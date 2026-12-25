@@ -94,7 +94,11 @@ def variable_name(signature: str, sort: str) -> str:
     return member_name(signature, sort, VARIABLE_MEMBER)
 
 
-def data_value_type(signature: Signature, sort: str) -> TypeExpr:
+def data_value_type(
+    signature: Signature,
+    sort: str,
+    constants: Mapping[str, TypeExpr] | None = None,
+) -> TypeExpr:
     """The value type of a data or index argument.
 
     Parameters
@@ -103,18 +107,35 @@ def data_value_type(signature: Signature, sort: str) -> TypeExpr:
         The signature.
     sort : str
         A data or index sort.
+    constants : Mapping[str, TypeExpr] or None
+        The resolved type of each constant sort (`Sort.constant`), by sort.
 
     Returns
     -------
     TypeExpr
         The program type of `Sort.value_type`: ``Int`` for an index sort;
-        for a data sort the type it states, or else the type its
+        for a constant the type the declaring module resolved; for any
+        other data sort the type it states, or else the type its
         vocabulary's literals determine, ``String`` when it declares none;
         and a nominal type named after the sort when its unstated
         vocabulary mixes value types, which computations pass along but
         cannot inspect.
+
+    Raises
+    ------
+    SignatureFamilyError
+        If the sort is a constant that ``constants`` does not resolve.
     """
-    value_type = signature.sorts[sort].value_type
+    declared = signature.sorts[sort]
+    if declared.constant is not None:
+        resolved = (constants or {}).get(sort)
+        if resolved is None:
+            raise SignatureFamilyError(
+                f"sort {sort!r} of signature {signature.name!r} holds values of "
+                f"{declared.constant}, which the declaring module has not resolved"
+            )
+        return resolved
+    value_type = declared.value_type
     if value_type is None:
         return TypeApplication(
             constructor=TypeConstructorRef(
@@ -163,10 +184,16 @@ class SignatureFamilies(ValueModel):
     module : str
         The name of the module that declares the families, which their
         identities derive from.
+    constants : tuple of (str, TypeExpr)
+        The type of each constant sort of the signature (`Sort.constant`),
+        as the declaring module resolves it.
     """
 
     signature: Signature = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     module: str
+    constants: tuple[tuple[str, TypeExpr], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @dx.model_validator()
     def _check_shape(self) -> None:
@@ -203,17 +230,16 @@ class SignatureFamilies(ValueModel):
             if sort.kind != "object":
                 continue
             name = family_name(self.signature.name, sort.name)
-            identity = FamilyId.derive(self.module, "family", name)
+            identity = FamilyId.owned(self.module, name, "family", name)
             members = [
-                ConstructorId.derive(identity, "constructor", c.name)
+                ConstructorId.declared(identity, c.name)
                 for c in self.signature.constructors_t
                 if c.codomain == sort.name
             ]
             if sort.name in self.signature.variable_sorts:
                 members.append(
-                    ConstructorId.derive(
+                    ConstructorId.declared(
                         identity,
-                        "constructor",
                         variable_name(self.signature.name, sort.name),
                     )
                 )
@@ -268,7 +294,7 @@ class SignatureFamilies(ValueModel):
         """
         if self.signature.sorts[sort].kind == "object":
             return self.type_of(sort)
-        return data_value_type(self.signature, sort)
+        return data_value_type(self.signature, sort, dict(self.constants))
 
     @cached_property
     def constructors(self) -> Mapping[str, ConstructorDecl]:
@@ -291,7 +317,7 @@ class SignatureFamilies(ValueModel):
                 for position, sort in enumerate(constructor.domain)
             )
             found[constructor.name] = ConstructorDecl(
-                id=ConstructorId.derive(family.id, "constructor", constructor.name),
+                id=ConstructorId.declared(family.id, constructor.name),
                 family=family.id,
                 name=constructor.name,
                 telescope=(),
@@ -302,7 +328,7 @@ class SignatureFamilies(ValueModel):
             family = self.families[sort]
             name = variable_name(self.signature.name, sort)
             found[name] = ConstructorDecl(
-                id=ConstructorId.derive(family.id, "constructor", name),
+                id=ConstructorId.declared(family.id, name),
                 family=family.id,
                 name=name,
                 telescope=(),
@@ -520,6 +546,7 @@ class SignatureFamilies(ValueModel):
             return self.syntax(argument, sort)
         if isinstance(argument, Term):
             raise SignatureFamilyError(f"sort {sort!r} takes a value, not a term")
+        self._refuse_constant(sort)
         value_type = data_value_type(self.signature, sort)
         if value_type == STRING and not isinstance(argument, str):
             raise SignatureFamilyError(f"data sort {sort!r} holds strings")
@@ -533,6 +560,31 @@ class SignatureFamilies(ValueModel):
         if refusal is not None:
             raise SignatureFamilyError(refusal)
         return LiteralValue(value=argument, type=value_type)
+
+    def _refuse_constant(self, sort: str) -> None:
+        """Refuse a constant sort at the host boundary.
+
+        A structural `Term` holds a Python scalar at a data position, which
+        is what an encoder embeds and a decoder samples; a value of a
+        constant's declared type has no such form.
+
+        Parameters
+        ----------
+        sort : str
+            A data sort.
+
+        Raises
+        ------
+        SignatureFamilyError
+            If the sort is a constant.
+        """
+        constant = self.signature.sorts[sort].constant
+        if constant is not None:
+            raise SignatureFamilyError(
+                f"sort {sort!r} of signature {self.signature.name!r} holds values "
+                f"of {constant}; a structural term holds Int, String or Real "
+                "values at a data position, so it has no term form"
+            )
 
     def value(self, term: Term, sort: str) -> RuntimeConstructor:
         """The runtime value of a structural term, as the machine holds it.
@@ -617,6 +669,7 @@ class SignatureFamilies(ValueModel):
                     )
                 arguments.append(self.term(field, field_sort))
                 continue
+            self._refuse_constant(field_sort)
             value_type = data_value_type(self.signature, field_sort)
             host: DataLeaf
             if value_type == STRING:
@@ -665,7 +718,11 @@ class SignatureFamilies(ValueModel):
 
 
 @lru_cache(maxsize=256)
-def signature_families(signature: Signature, module: str) -> SignatureFamilies:
+def signature_families(
+    signature: Signature,
+    module: str,
+    constants: tuple[tuple[str, TypeExpr], ...] = (),
+) -> SignatureFamilies:
     """The families of a signature in a module, built once.
 
     Parameters
@@ -674,13 +731,15 @@ def signature_families(signature: Signature, module: str) -> SignatureFamilies:
         The signature.
     module : str
         The declaring module's name.
+    constants : tuple of (str, TypeExpr)
+        The resolved type of each constant sort.
 
     Returns
     -------
     SignatureFamilies
         The families.
     """
-    return SignatureFamilies(signature=signature, module=module)
+    return SignatureFamilies(signature=signature, module=module, constants=constants)
 
 
 __all__ = [

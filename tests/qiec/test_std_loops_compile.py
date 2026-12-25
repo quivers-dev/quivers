@@ -277,7 +277,9 @@ object One : FinSet 1
 define probe() : Real !{{}} =
 {binds}    return {_total(f"a{len(lets)}", rank)}
 
-program check : One -> One
+object Values : Real 1
+
+program check : One -> Values
     let v <- probe()
     let w <- sample Normal(loc=0.0, scale=1.0)
     score s = v
@@ -308,7 +310,9 @@ define probe() : Real !{} =
     let weights = [1.0, 10.0, 100.0]
     return sum(real(first) * weights) + sum(real(second) * weights)
 
-program check : One -> One
+object Values : Real 1
+
+program check : One -> Values
     let v <- probe()
     let w <- sample Normal(loc=0.0, scale=1.0)
     score s = v

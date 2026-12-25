@@ -317,11 +317,13 @@ define doubled(i : Int) : Real !{} =
     return 2.0 * real(i)
 
 define all_doubled() : Real[Fin 400] !{} =
-    let ys <- traverse(for i : Fin 400. i, i -> doubled(i))
+    let ys <- traverse(for i : Fin 400. int(i), i -> doubled(i))
     return ys
 
-program drawn() : Once -> Once
-    let us <- traverse(for i : Fin 400. i, i -> draw(i))
+object Values : Real 1
+
+program drawn() : Once -> Values
+    let us <- traverse(for i : Fin 400. int(i), i -> draw(i))
     let spread = max(us) - min(us)
     return spread
 

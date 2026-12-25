@@ -18,7 +18,7 @@ theory Carrier
 
 theory Monoid[C : Carrier]
     operations
-        unit : -> S
+        unit : S
         mul : S, S -> S
     equations
         left_unit : mul(unit, x) = x
@@ -137,7 +137,7 @@ theory Carrier
 
 theory Monoid[C : Carrier]
     operations
-        unit : -> S
+        unit : S
         mul : S, S -> S
     equations
         left_unit : mul(unit, x) = x
@@ -235,6 +235,15 @@ operation tables), and inclusion (`extensions`, each with its classification).
 | an obligation neither established nor assumed, or refuted by a model | the view, with the equation and its image |
 | a model that misses a symbol, has an infinite carrier, or violates a law | the model, with the assignment |
 | a declared classification refuted, or not established and not assumed | the inclusion |
+
+Every command that accepts a module makes these checks, through
+[`check_flat_program`][quivers.dsl.check_flat_program]: `quivers.dsl.load` and
+`quivers.dsl.loads` raise the refusal, `qvr check` reports it as an error, `qvr test` reports the
+module as failing to load and runs none of its tests, and `qvr lock` and `qvr build` refuse to lock
+or build the package. `qvr test` also prints one `law` line for each equation of the theory of each
+model given by interpretations or by a free extension, as it does for the laws of a signature
+([testing](testing.md#running-tests)). A reduct prints none: it satisfies the equations its view
+establishes or assumes, which the view's obligations record.
 
 The words `theory`, `view`, `model`, `include`, `operations`, `over`, `renaming`, `of`, `along`,
 `reduct`, and `free` are keywords only where their declarations and expressions use them, so each

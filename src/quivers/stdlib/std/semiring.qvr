@@ -62,8 +62,8 @@ export theory Carrier
 export theory Semiring
     include Carrier
     operations
-        zero : -> W
-        one : -> W
+        zero : W
+        one : W
         plus : W, W -> W
         times : W, W -> W
     equations

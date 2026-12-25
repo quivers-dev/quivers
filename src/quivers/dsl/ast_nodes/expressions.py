@@ -4,6 +4,8 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.ast_nodes.qiec import QiecStaticArgument
+
 
 class Expr(dx.TaggedUnion, discriminator="kind"):
     """Sum of value-expression node kinds (morphism computations)."""
@@ -297,12 +299,14 @@ class ExprMorphismCall(Expr):
     Used by `ContractionDecl` declarations: when the user
     writes ``let out = op_apply(arg1, arg2, kernel)``, the
     ``op_apply`` identifier resolves to a registered contraction
-    and the arguments are looked up in the morphism scope.
+    and the arguments are looked up in the morphism scope. Static
+    arguments in brackets, ``op[n + 1](x)``, are written as in every
+    other static position.
     """
 
     callee: str
     args: tuple[str, ...]
-    static_args: tuple[str, ...] = ()
+    static_args: tuple[QiecStaticArgument, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["expr_morphism_call"] = "expr_morphism_call"

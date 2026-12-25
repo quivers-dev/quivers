@@ -20,8 +20,11 @@ site, so a draw from a declared family is one site whatever its sampler
 draws inside.
 
 The static binders of the telescope are solved at each use from the
-shapes of the arguments and of the value, so every binder must occur as a
-bare extent of some parameter's type or of the value type.
+shapes of the arguments and of the value, or written there as static
+arguments, ``Placed[3](rate)``. A family's binder that is the bare extent of
+no parameter's axis or value's axis is always written. A bijector is applied
+without static arguments, so every binder of one must occur as a bare extent
+of some parameter's type or of the domain type.
 """
 
 from __future__ import annotations
@@ -43,7 +46,9 @@ from quivers.qiec.families import (
 )
 from quivers.qiec.family_shapes import FamilyShapeSignature
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
-from quivers.qiec.kinds import IndexBinder, Telescope
+from quivers.qiec.index_arithmetic import infer_index_extents
+from quivers.qiec.kinds import NAT, IndexBinder, Telescope
+from quivers.qiec.substitution import StaticSubstitution, substitute_index
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -276,7 +281,13 @@ def type_rank(type_: TypeExpr) -> int:
 def unfixed_binders(
     telescope: Telescope, types: tuple[TypeExpr, ...]
 ) -> tuple[str, ...]:
-    """The binders of a telescope no type fixes as a bare extent.
+    """The binders of a telescope the types' shapes leave open at every use.
+
+    The extents of all the types are taken together, as `solve_binders`
+    takes them: ``Real[Fin (n + m)]`` beside ``Real[Fin (n + m + m)]`` fixes
+    both binders. Whether they do is a property of the equations and not of
+    the sizes, so it is read by solving them at one choice of sizes, all
+    different and none zero.
 
     Parameters
     ----------
@@ -289,18 +300,30 @@ def unfixed_binders(
     Returns
     -------
     tuple[str, ...]
-        The names of the index binders that occur bare in no extent.
+        The names of the index binders the extents do not determine.
     """
-    bare = {
-        extent.name
-        for type_ in types
-        for extent in _extents(type_)
-        if isinstance(extent, IndexVariable)
-    }
+    extents = [extent for type_ in types for extent in _extents(type_)]
+    fixed = {extent.name for extent in extents if isinstance(extent, IndexVariable)}
+    sizes = StaticSubstitution(
+        types=(),
+        indices=tuple(
+            (binder.name, IndexLiteral(value=position + 2, sort=NAT))
+            for position, binder in enumerate(telescope)
+            if isinstance(binder, IndexBinder) and binder.sort == NAT
+        ),
+        effects=(),
+    )
+    evidence = [
+        (extent, int(size.value))
+        for extent in extents
+        if extent.sort == NAT
+        and isinstance(size := substitute_index(extent, sizes), IndexLiteral)
+    ]
+    fixed |= infer_index_extents(evidence).keys()
     return tuple(
         binder.name
         for binder in telescope
-        if isinstance(binder, IndexBinder) and binder.name not in bare
+        if isinstance(binder, IndexBinder) and binder.name not in fixed
     )
 
 
@@ -308,6 +331,7 @@ def solve_binders(
     telescope: Telescope,
     types: tuple[TypeExpr, ...],
     shapes: tuple[tuple[int, ...] | None, ...],
+    written: tuple[IndexLiteral, ...] = (),
 ) -> tuple[IndexLiteral, ...]:
     """Read each static binder off the shapes of the values at one use.
 
@@ -320,6 +344,9 @@ def solve_binders(
     shapes : tuple[tuple[int, ...] | None, ...]
         The intrinsic shape of each value at this use, ``None`` for one not
         supplied.
+    written : tuple[IndexLiteral, ...]
+        The static arguments written at this use, one per binder, which the
+        shapes must agree with; empty when the shapes fix them.
 
     Returns
     -------
@@ -330,9 +357,17 @@ def solve_binders(
     ------
     ValueError
         If two values give a binder different extents, a value's rank is
-        not its type's, or no value fixes a binder.
+        not its type's, the values together leave a binder open, or the
+        written arguments are not one per binder.
     """
-    solved: dict[str, int] = {}
+    if written and len(written) != len(telescope):
+        raise ValueError(
+            f"{len(written)} static argument(s) for {len(telescope)} static binder(s)"
+        )
+    solved: dict[str, int] = {
+        binder.name: int(size.value)
+        for binder, size in zip(telescope, written, strict=False)
+    }
     for type_, shape in zip(types, shapes, strict=True):
         if shape is None:
             continue
@@ -354,6 +389,18 @@ def solve_binders(
                 raise ValueError(
                     f"an axis declared of extent {extent.value} has {size} entries"
                 )
+    # A binder that is no axis of its own is fixed by the axes it occurs in,
+    # taken together, and an axis that is an expression must have its size.
+    solved = infer_index_extents(
+        [
+            (extent, size)
+            for type_, shape in zip(types, shapes, strict=True)
+            if shape is not None
+            for extent, size in zip(_extents(type_), shape, strict=True)
+            if extent.sort == NAT
+        ],
+        solved,
+    )
     literals: list[IndexLiteral] = []
     for binder in telescope:
         if not isinstance(binder, IndexBinder):

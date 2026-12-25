@@ -573,7 +573,9 @@ def observation_variant(
         )
     role = ("prior" if drop else "generative") + ("" if likelihoods else ".unscored")
     variant = computation.with_(
-        id=ComputationId.derive(module.module, "computation", computation.name, role),
+        id=ComputationId.owned(
+            module.module, computation.name, "computation", computation.name, role
+        ),
         name=f"{computation.name}.{role}",
         parameters=tuple(
             parameter

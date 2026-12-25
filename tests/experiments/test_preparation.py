@@ -201,7 +201,9 @@ def test_prepared_observations_match_direct_observations_in_nuts(
 define center(raw : Real[Fin 3]) : {y : Real[Fin 3]} !{} =
     return {y = for i : Fin 3. raw[i] - 1.0}
 
-export program regression : Obs -> Obs
+object Values : Real 1
+
+export program regression : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
@@ -263,7 +265,7 @@ def test_preparation_refuses_an_unhandled_effect(tmp_path: Path) -> None:
     file = _write(
         tmp_path,
         """effect Reader
-    value : Unit -> Real
+    value : Real
 
 instance source : Reader
 
@@ -362,7 +364,7 @@ def test_closed_stage_refuses_a_handler_without_declared_semantics(
     file = _write(
         tmp_path,
         """effect Source
-    read : Unit -> Int
+    read : Int
 
 instance source : Source
 

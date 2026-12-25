@@ -10,14 +10,16 @@ Constructors split into two AST kinds so downstream walkers dispatch
 without re-parsing the constructor name:
 
 * `DiscreteConstructor` (currently only ``FinSet(N)``)
-* `ContinuousConstructor` (``Real``, ``Simplex``, ``Sphere``,
-  ``Ball``, ``CholeskyFactor``, ``Covariance``, ``Correlation``,
-  ``Orthogonal``, ``Stiefel``, ``LowerTriangular``, ``Diagonal``)
+* `ContinuousConstructor` (a sized space of the
+  [space catalogue][quivers.dsl.spaces.SPACES]: ``Real``, ``Complex``,
+  ``Simplex``, ``Covariance``, ...)
 """
 
 from typing import Literal
 
 import didactic.api as dx
+
+from quivers.dsl.spaces import SpaceName
 
 
 class ObjectExpr(dx.TaggedUnion, discriminator="kind"):
@@ -150,6 +152,20 @@ class ObjectOffset(ObjectExpr):
     kind: Literal["object_offset"] = "object_offset"
 
 
+class ObjectNegated(ObjectExpr):
+    """A number taken from a sum: the ``J`` of ``I - J``, or a literal ``-1``.
+
+    A difference ``I - J`` is the `ObjectCoproduct` of ``I`` and the
+    negation of ``J``. It is written in an argument of a rule's conclusion,
+    whose value the rule computes.
+    """
+
+    value: ObjectExpr
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_negated"] = "object_negated"
+
+
 class ObjectScope(ObjectExpr):
     """A scope ``x y. body``: an argument of a constructor that binds variables.
 
@@ -217,27 +233,13 @@ class DiscreteConstructor(ObjectExpr):
 class ContinuousConstructor(ObjectExpr):
     """A continuous-space constructor call.
 
-    The eleven continuous constructors are: ``Real``, ``Simplex``,
-    ``Sphere``, ``Ball``, ``CholeskyFactor``, ``Covariance``,
-    ``Correlation``, ``Orthogonal``, ``Stiefel``, ``LowerTriangular``,
-    ``Diagonal``. The compiler dispatches on the ``constructor``
-    field to pick the appropriate
-    [`quivers.continuous.spaces.ContinuousSpace`][quivers.continuous.spaces.ContinuousSpace] subclass.
+    The constructor is a name of the
+    [space catalogue][quivers.dsl.spaces.SPACES], whose row states its
+    size arguments, its options and the runtime model the compiler
+    builds for it.
     """
 
-    constructor: Literal[
-        "Real",
-        "Simplex",
-        "Sphere",
-        "Ball",
-        "CholeskyFactor",
-        "Covariance",
-        "Correlation",
-        "Orthogonal",
-        "Stiefel",
-        "LowerTriangular",
-        "Diagonal",
-    ]
+    constructor: SpaceName
     args: tuple[str, ...] = ()
     kwargs: dict[str, float | int | str] = dx.field(default_factory=dict)
     line: int = 0

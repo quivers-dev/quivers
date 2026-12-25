@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from textwrap import indent
 
 import pytest
 
 from quivers.dsl import QiecDiagnosticError, lower_flat_to_qiec
 from quivers.dsl.modules import MappingLoader, interpret_source
-from quivers.incremental.identity import IdentityError
+from quivers.incremental.identity import IdentityError, check_source
 from quivers.incremental.pipeline import ModuleBuild
 from quivers.qiec import invoke_entry
 from quivers.qiec.module import QiecModule
@@ -42,15 +43,23 @@ module Arg : Argument
 type Build = Callable[[str], QiecModule]
 
 
-@pytest.fixture(params=["graph", "incremental"])
-def build(request: pytest.FixtureRequest) -> Build:
-    """Elaborate the same module through either module graph builder."""
+@pytest.fixture(params=["graph", "incremental", "identity"])
+def build(request: pytest.FixtureRequest, tmp_path: Path) -> Build:
+    """Check the same module as a load, an incremental build and a hash do."""
 
     def elaborate(source: str) -> QiecModule:
         modules = {"shapes": SHAPES}
         if request.param == "graph":
             flat = interpret_source(source, loader=MappingLoader(modules))
             return lower_flat_to_qiec(flat)
+        if request.param == "identity":
+            (tmp_path / "shapes.qvr").write_text(SHAPES)
+            return check_source(
+                source.encode(),
+                module_name="main",
+                file_path=str(tmp_path / "main.qvr"),
+                roots=(tmp_path,),
+            )
         pipeline = ModuleBuild(MappingLoader({"main": source, **modules}))
         pipeline.load("main")
         return pipeline.elaborate.get("main")
@@ -91,7 +100,7 @@ define main() : Bool !{} =
     )
     with pytest.raises(
         (QiecDiagnosticError, IdentityError),
-        match=r"\[qiec-coverage\] case is not exhaustive: no branch matches .*:B",
+        match=r"\[qiec-coverage\] case is not exhaustive: no branch matches B; ",
     ):
         build(source)
 

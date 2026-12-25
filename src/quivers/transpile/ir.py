@@ -40,16 +40,23 @@ from torch.distributions.constraints import Constraint
 
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprNode,
+    LetExprVar,
 )
 from quivers.qiec import QiecModule
 from quivers.qiec._json import JsonValue
 from quivers.transpile.qiec_ir import (
     IRQiecCheckedModule,
+    IRQiecComprehension,
     IRQiecId,
+    IRQiecIndexFold,
+    IRQiecLetBinding,
+    IRQiecLetValue,
+    IRQiecLocal,
     IRQiecModule,
     IRQiecNamedComputation,
     IRQiecStatic,
     IRQiecValue,
+    IRQiecVar,
 )
 
 
@@ -74,6 +81,252 @@ class IRQiecValueExpr(LetExprNode):
 
     value: IRQiecValue
     kind: Literal["qiec_value"] = "qiec_value"
+
+    def let_children(self) -> tuple[LetExprNode, ...]:
+        """Read the program names the value reads, as variables.
+
+        A local the value binds itself, as a comprehension, a let or a fold
+        does, is not read from the program.
+
+        Returns
+        -------
+        tuple[LetExprNode, ...]
+            One variable per free local of the value, in the order of first
+            use.
+        """
+        return tuple(LetExprVar(name=name) for name in _value_reads(self.value))
+
+    def with_let_children(self, children: tuple[LetExprNode, ...]) -> LetExprNode:
+        """Read each name under its rewritten variable's name.
+
+        A binder of the value that a new name would capture is renamed
+        first.
+
+        Parameters
+        ----------
+        children : tuple[LetExprNode, ...]
+            The rewritten form of each variable `let_children` gives, in the
+            same order.
+
+        Returns
+        -------
+        LetExprNode
+            The node over the renamed value.
+
+        Raises
+        ------
+        TypeError
+            If a child is not a variable: a checked value holds no let
+            expression, so its reads can be renamed but not replaced.
+        """
+        reads = _value_reads(self.value)
+        renames: dict[str, str] = {}
+        for name, child in zip(reads, children, strict=True):
+            if not isinstance(child, LetExprVar):
+                raise TypeError(
+                    f"a checked value reads {name!r} by name, so it can be renamed "
+                    f"but not replaced by a {type(child).__name__}"
+                )
+            if child.name != name:
+                renames[name] = child.name
+        if not renames:
+            return self
+        renamed = _renamed(self.value, renames, _local_names(self.value))
+        return self.with_(value=cast(IRQiecValue, renamed))
+
+
+type _Part = dx.Model | tuple[_Part, ...] | str | int | float | bool | None
+"""A field of a checked value: a node, a tuple of fields, or a scalar."""
+
+
+def _value_reads(value: IRQiecValue) -> tuple[str, ...]:
+    """The free locals of a checked value, in the order of first use.
+
+    Parameters
+    ----------
+    value : IRQiecValue
+        The value.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The name of every `IRQiecVar` no enclosing comprehension, let or fold
+        of the value binds, each once.
+    """
+    found: list[str] = []
+
+    def visit(part: _Part, bound: frozenset[str]) -> None:
+        """Record the free locals of one field.
+
+        Parameters
+        ----------
+        part : _Part
+            The field.
+        bound : frozenset[str]
+            The locals the value binds around it.
+        """
+        if isinstance(part, IRQiecVar):
+            name = part.local.name
+            if name not in bound and name not in found:
+                found.append(name)
+        elif isinstance(part, IRQiecStatic | IRQiecLocal):
+            return
+        elif isinstance(part, IRQiecComprehension):
+            visit(part.body, bound | {part.binder.name})
+        elif isinstance(part, IRQiecLetValue):
+            inner = bound
+            for binding in part.bindings:
+                visit(binding.value, inner)
+                inner = inner | {binding.binder.name}
+            visit(part.body, inner)
+        elif isinstance(part, IRQiecIndexFold):
+            visit(part.initial, bound)
+            visit(part.body, bound | {part.state.name, part.index.name})
+        elif isinstance(part, tuple):
+            for item in part:
+                visit(item, bound)
+        elif isinstance(part, dx.Model):
+            for field in type(part).__field_specs__:
+                visit(getattr(part, field), bound)
+
+    visit(value, frozenset())
+    return tuple(found)
+
+
+def _local_names(part: _Part) -> frozenset[str]:
+    """Every local name a checked value reads or binds.
+
+    Parameters
+    ----------
+    part : _Part
+        The value, or a field of it.
+
+    Returns
+    -------
+    frozenset[str]
+        The names, free and bound.
+    """
+    if isinstance(part, IRQiecLocal):
+        return frozenset({part.name})
+    if isinstance(part, IRQiecStatic):
+        return frozenset()
+    if isinstance(part, tuple):
+        return frozenset().union(*(_local_names(item) for item in part))
+    if isinstance(part, dx.Model):
+        return frozenset().union(
+            *(
+                _local_names(getattr(part, field))
+                for field in type(part).__field_specs__
+            )
+        )
+    return frozenset()
+
+
+def _renamed(part: _Part, renames: Mapping[str, str], taken: frozenset[str]) -> _Part:
+    """A checked value with free locals renamed, binders renamed against capture.
+
+    Parameters
+    ----------
+    part : _Part
+        The value, or a field of it.
+    renames : Mapping[str, str]
+        The new name of each free local renamed.
+    taken : frozenset[str]
+        Every local name of the whole value, which a fresh binder avoids.
+
+    Returns
+    -------
+    _Part
+        The field with every free occurrence of a renamed local renamed.
+    """
+    if not renames or isinstance(part, IRQiecStatic | str | int | float | bool | None):
+        return part
+    if isinstance(part, IRQiecVar):
+        new = renames.get(part.local.name)
+        return part if new is None else part.with_(local=part.local.with_(name=new))
+
+    def scope(
+        binder: IRQiecLocal, active: Mapping[str, str]
+    ) -> tuple[IRQiecLocal, dict[str, str]]:
+        """Enter a binder's scope.
+
+        Parameters
+        ----------
+        binder : IRQiecLocal
+            The local bound.
+        active : Mapping[str, str]
+            The renames outside it.
+
+        Returns
+        -------
+        tuple[IRQiecLocal, dict[str, str]]
+            The binder, renamed when a new name would be captured by it, and
+            the renames inside its scope.
+        """
+        inner = {name: new for name, new in active.items() if name != binder.name}
+        if binder.name not in inner.values():
+            return binder, inner
+        avoided = taken | set(inner) | set(inner.values())
+        fresh = binder.name
+        while fresh in avoided:
+            fresh += "'"
+        return binder.with_(name=fresh), inner | {binder.name: fresh}
+
+    if isinstance(part, IRQiecComprehension):
+        binder, inner = scope(part.binder, renames)
+        return part.with_(binder=binder, body=_value(part.body, inner, taken))
+    if isinstance(part, IRQiecLetValue):
+        active: Mapping[str, str] = renames
+        bindings: list[IRQiecLetBinding] = []
+        for binding in part.bindings:
+            value = _value(binding.value, active, taken)
+            binder, active = scope(binding.binder, active)
+            bindings.append(binding.with_(binder=binder, value=value))
+        return part.with_(
+            bindings=tuple(bindings), body=_value(part.body, active, taken)
+        )
+    if isinstance(part, IRQiecIndexFold):
+        state, inner = scope(part.state, renames)
+        index, inner = scope(part.index, inner)
+        return part.with_(
+            initial=_value(part.initial, renames, taken),
+            state=state,
+            index=index,
+            body=_value(part.body, inner, taken),
+        )
+    if isinstance(part, tuple):
+        items = tuple(_renamed(item, renames, taken) for item in part)
+        return part if all(a is b for a, b in zip(items, part, strict=True)) else items
+    changes = {
+        field: new
+        for field in type(part).__field_specs__
+        if (new := _renamed(old := getattr(part, field), renames, taken)) is not old
+    }
+    return part.with_(**changes) if changes else part
+
+
+def _value(
+    value: IRQiecValue, renames: Mapping[str, str], taken: frozenset[str]
+) -> IRQiecValue:
+    """A checked value with free locals renamed, as `_renamed` renames them.
+
+    Parameters
+    ----------
+    value : IRQiecValue
+        The value.
+    renames : Mapping[str, str]
+        The new name of each free local renamed.
+    taken : frozenset[str]
+        Every local name of the whole value.
+
+    Returns
+    -------
+    IRQiecValue
+        The renamed value.
+    """
+    renamed = _renamed(value, renames, taken)
+    assert isinstance(renamed, IRQiecValue)
+    return renamed
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +386,40 @@ class LetExprAffineMap(LetExprNode):
     rows: int
     transform: Literal["identity", "exp"]
     kind: Literal["let_expr_affine_map"] = "let_expr_affine_map"
+
+    def let_children(self) -> tuple[LetExprNode, ...]:
+        """Read the map's operands.
+
+        Returns
+        -------
+        tuple[LetExprNode, ...]
+            The weight, the bias, and each source's value, in that order.
+        """
+        return (self.weight, self.bias, *(source.value for source in self.sources))
+
+    def with_let_children(self, children: tuple[LetExprNode, ...]) -> LetExprNode:
+        """Rebuild the map over rewritten operands, its layout unchanged.
+
+        Parameters
+        ----------
+        children : tuple[LetExprNode, ...]
+            The weight, the bias, and each source's value, as `let_children`
+            orders them.
+
+        Returns
+        -------
+        LetExprNode
+            The map over the rewritten operands.
+        """
+        weight, bias, *values = children
+        return self.with_(
+            weight=weight,
+            bias=bias,
+            sources=tuple(
+                source.with_(value=value)
+                for source, value in zip(self.sources, values, strict=True)
+            ),
+        )
 
 
 def affine_domain_width(expr: LetExprAffineMap) -> int:

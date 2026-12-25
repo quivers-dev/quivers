@@ -53,15 +53,15 @@ SOURCE = (
         "    lexicon",
     )
     + """
-program listed : Token -> Result
+program listed : Token -> Mix.Outcomes
     let rows = parse_outcomes(Mix, sentence, "item")
     return rows
 
-program normalized : Token -> Result
+program normalized : Token -> Mix.Outcomes
     let rows = parse_normalized_outcomes(Mix, sentence, "item")
     return rows
 
-program forms : Token -> Result
+program forms : Token -> Mix.Outcomes
     let rows = parse_outcomes(Mix, sentence, "form")
     return rows
 

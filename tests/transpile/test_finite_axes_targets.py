@@ -39,20 +39,24 @@ export irt
 """
 
 RENDERED: dict[str, tuple[str, ...]] = {
-    "pyro": ('pyro.plate("Subject" ,3)', 'pyro.plate("Item" ,2)', "eta[1,0]*y[1,0]"),
+    "pyro": ('pyro.plate("Subject" ,3)', 'pyro.plate("Item" ,2)', "eta[0,1]*y[0,1]"),
     "numpyro": (
         'numpyro.plate("Subject" ,3)',
         'numpyro.plate("Item" ,2)',
-        "eta[1,0]*y[1,0]",
+        "eta[0,1]*y[0,1]",
     ),
-    "pymc": ('"Subject" :np.arange(3)', 'dims=("Subject" ,)', "eta[1,0]*y[1,0]"),
-    "edward2": ("eta[1,0]*y[1,0]", "eta[0,2]*y[0,2]"),
-    "webppl": ("eta[1][0]*y[1][0]", "eta[0][2]*y[0][2]"),
-    "turing": ("filldist(Normal(0, 1) , 3)", "eta[2,1] .* y[2,1]"),
+    "pymc": ('"Subject" :np.arange(3)', 'dims=("Subject" ,)', "eta[0,1]*y[0,1]"),
+    "edward2": ("eta[0,1]*y[0,1]", "eta[2,0]*y[2,0]"),
+    "webppl": ("eta[0][1]*y[0][1]", "eta[2][0]*y[2][0]"),
+    "turing": ("filldist(Normal(0, 1) , 3)", "eta[1,2] .* y[1,2]"),
     "gen": ("for m_Subject in 1:3", "for m_Item in 1:2"),
     "church": ("(iota 3)", "(iota 2)", "(list-ref(list-ref y "),
 }
-"""Each rendering target, with text its program must contain."""
+"""Each rendering target, with text its program must contain.
+
+The tensors are laid out in the order their type writes the axes, Subject
+then Item, so a cell is read at its Subject position first.
+"""
 
 REFUSED: dict[str, str] = {
     "stan": "requires the `comprehension` QIEC capability",
@@ -67,7 +71,7 @@ def test_every_target_is_covered() -> None:
 
 
 @pytest.mark.parametrize("target", sorted(RENDERED))
-def test_a_target_renders_plates_and_the_canonical_layout(target: str) -> None:
+def test_a_target_renders_plates_and_the_written_layout(target: str) -> None:
     rendered = transpile(parse(SOURCE), target=target).decode()
     for fragment in RENDERED[target]:
         assert fragment in rendered
@@ -86,15 +90,15 @@ def test_the_index_map_gives_the_layout_targets_read() -> None:
         for item in layout["parameters"]
         if item["entry"] == "irt" and item["parameter"] == "y"
     )
-    assert response["type"] == "Real[Item, Subject]"
+    assert response["type"] == "Real[Subject, Item]"
     assert response["axes"] == [
-        {"name": "Item", "extent": 2, "coordinates": ["I1", "I2"], "named": True},
         {
             "name": "Subject",
             "extent": 3,
             "coordinates": ["Ann", "Bo", "Cy"],
             "named": True,
         },
+        {"name": "Item", "extent": 2, "coordinates": ["I1", "I2"], "named": True},
     ]
     predict = [item for item in layout["parameters"] if item["entry"] == "predict"]
     assert [item["parameter"] for item in predict] == ["ability", "difficulty"]

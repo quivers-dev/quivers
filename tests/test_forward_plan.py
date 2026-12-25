@@ -42,35 +42,28 @@ _CORPORA = (
 )
 
 
-def _compiles_to_program(path: pathlib.Path) -> bool:
-    """Whether a fixture compiles to a module that exports a program.
+_NO_PROGRAM: dict[str, str] = {
+    "composition_decl": "line 6, col 0: composition 'log_prob': missing required "
+    "entries ['join', 'tensor_op']",
+    "morphism_decl_init_family": "line 3, col 42: morphism 'prior': option 'scale' "
+    "is not read by role=kernel",
+    "option_flag": "line 6, col 42: sample step: unknown option 'learnable'",
+    "option_number": "line 3, col 43: morphism 'kernel': option 'scale' is not read "
+    "by role=kernel",
+    "qiec_computation_decl": "",
+    "qiec_effectful_computation": "",
+    "qiec_weight_primitives": "",
+}
+"""The fixtures that give no program to run, by name.
 
-    The corpora hold fixtures that exercise compile errors and exports of
-    other kinds; a forward run needs a program.
+Each has the error its compilation stops at, or nothing where the module
+compiles and exports no program."""
 
-    Parameters
-    ----------
-    path : pathlib.Path
-        The fixture.
-
-    Returns
-    -------
-    bool
-        Whether its export is a `MonadicProgram`.
-    """
-    try:
-        exported = loads(path.read_text()).morphism
-    except CompileError:
-        return False
-    return isinstance(exported, MonadicProgram)
-
-
-_FIXTURES = sorted(
-    path
-    for corpus in _CORPORA
-    for path in (_ROOT / corpus).glob("*.qvr")
-    if _compiles_to_program(path)
+_SOURCES = sorted(
+    path for corpus in _CORPORA for path in (_ROOT / corpus).glob("*.qvr")
 )
+
+_FIXTURES = [path for path in _SOURCES if path.stem not in _NO_PROGRAM]
 
 Output = torch.Tensor | dict[str, torch.Tensor]
 
@@ -169,6 +162,24 @@ def _runs(run: Callable[[], Output], seed: int, count: int) -> list[Output] | Ex
         return error
 
 
+@pytest.mark.parametrize("name", sorted(_NO_PROGRAM))
+def test_a_fixture_without_a_program_is_pinned_to_its_reason(name: str) -> None:
+    """A fixture no test here runs has an error, or a module without a program.
+
+    Parameters
+    ----------
+    name : str
+        The fixture's name.
+    """
+    (path,) = (path for path in _SOURCES if path.stem == name)
+    if _NO_PROGRAM[name]:
+        with pytest.raises(CompileError) as refused:
+            loads(path.read_text())
+        assert str(refused.value).startswith(_NO_PROGRAM[name])
+    else:
+        assert loads(path.read_text()).morphism is None
+
+
 @pytest.mark.parametrize("path", _FIXTURES, ids=lambda path: path.stem)
 def test_runs_equal_the_machine(path: pathlib.Path) -> None:
     """Consecutive runs from a seed equal the machine's, or both raise alike.
@@ -199,7 +210,9 @@ _REGRESSION = """
 object Row : FinSet 6
 object Column : FinSet 3
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+object Values : Real 1
+
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Values
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let mean = matmul(design, beta)
     let sigma <- sample LogNormal(loc=0.0, scale=0.5)
@@ -439,7 +452,9 @@ def test_a_mapped_plan_rechecks_external_indices() -> None:
     """Values at a warm layout still pass the external index check."""
     program = _program("""
 object One : FinSet 1
-program lookup(table : Real[Fin 3], i : Int) : One -> One
+object Values : Real 1
+
+program lookup(table : Real[Fin 3], i : Int) : One -> Values
     let loc = table[i]
     observe y : One <- Normal(loc=loc, scale=1.0)
     return y
@@ -538,7 +553,9 @@ def test_a_draw_its_family_refuses_is_refused() -> None:
     """
     source = """
 object Obs : FinSet 3
-program uniform_fixture : Obs -> Obs
+object Values : Real 1
+
+program uniform_fixture : Obs -> Values
     observe y : Obs <- Uniform(low=1.0, high=0.0)
     return y
 export uniform_fixture

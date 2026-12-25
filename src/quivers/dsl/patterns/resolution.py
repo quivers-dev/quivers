@@ -43,6 +43,7 @@ from quivers.dsl.patterns.structures import (
     UNIT_VALUE,
     Alternative,
     MatchStructure,
+    position_alternative,
 )
 from quivers.qiec.identifiers import StaticScopeId
 from quivers.qiec.names import module_qualified, split_module
@@ -53,8 +54,11 @@ from quivers.qiec.types import (
     UNIT,
     TypeApplication,
     TypeExpr,
+    fin_extent,
+    guaranteed_size,
     render_static,
 )
+from quivers.qiec.phrases import Mention, Phrase, mention_name, mention_static, phrase
 
 
 class PatternError(Exception):
@@ -64,17 +68,31 @@ class PatternError(Exception):
     ----------
     node : object
         The authored node to blame, carrying ``line`` and ``col``.
-    message : str
-        What is wrong and what to write instead.
+    message : str | Phrase
+        What is wrong and what to write instead: text, or a phrase that
+        keeps the types it mentions.
     code : str
         The diagnostic code.
+    operand : TypeExpr | None
+        The type matched against, when the pattern names a constructor it
+        does not have or has a form its values do not take: matching needs
+        that type's constructors known.
     """
 
-    def __init__(self, node: object, message: str, code: str = "qiec-pattern"):
-        super().__init__(message)
+    def __init__(
+        self,
+        node: object,
+        message: str | Phrase,
+        code: str = "qiec-pattern",
+        *,
+        operand: TypeExpr | None = None,
+    ):
+        self.phrase = message if isinstance(message, Phrase) else None
+        self.message = message if isinstance(message, str) else message.render()
+        super().__init__(self.message)
         self.node = node
-        self.message = message
         self.code = code
+        self.operand = operand
 
 
 class ResolvedPattern(dx.TaggedUnion, discriminator="kind"):
@@ -429,8 +447,12 @@ class PatternResolver(ValueModel):
             ):
                 raise PatternError(
                     pattern,
-                    f"a tuple pattern of {len(pattern.items)} components cannot "
-                    f"match a value of type {render_static(type_)}",
+                    phrase(
+                        f"a tuple pattern of {len(pattern.items)} components cannot "
+                        "match a value of type ",
+                        mention_static(type_),
+                    ),
+                    operand=type_,
                 )
             alternative = choices[0]
             fields = resolution_statics(structure, alternative)
@@ -545,17 +567,23 @@ class PatternResolver(ValueModel):
         if alternatives and synonym is not None:
             raise PatternError(
                 pattern,
-                f"{pattern.name!r} is both an alternative of "
-                f"{render_static(type_)} and a pattern synonym declared at line "
-                f"{synonym.line}; rename the synonym",
+                phrase(
+                    f"{pattern.name!r} is both an alternative of ",
+                    mention_static(type_),
+                    " and a pattern synonym declared at line "
+                    f"{synonym.line}; rename the synonym",
+                ),
             )
         if alternatives:
             (alternative,) = alternatives
             if pattern.type_expr is not None:
                 raise PatternError(
                     pattern,
-                    f"{pattern.name!r} is a constructor of {render_static(type_)}, "
-                    "so it takes no type annotation",
+                    phrase(
+                        f"{pattern.name!r} is a constructor of ",
+                        mention_static(type_),
+                        ", so it takes no type annotation",
+                    ),
                 )
             if alternative.arity:
                 raise PatternError(
@@ -572,10 +600,13 @@ class PatternResolver(ValueModel):
         if "." in pattern.name:
             raise PatternError(
                 pattern,
-                f"constructor {pattern.name!r} does not belong to "
-                f"{_type_name(type_)!r}; a dotted name in a pattern names a "
-                "constructor and never binds",
+                phrase(
+                    f"constructor {pattern.name!r} does not belong to ",
+                    *_quoted_type_name(type_),
+                    "; a dotted name in a pattern names a constructor and never binds",
+                ),
                 code="qiec-coverage",
+                operand=type_,
             )
         if frame is not None:
             raise PatternError(
@@ -623,16 +654,45 @@ class PatternResolver(ValueModel):
         PatternError
             If the name is no alternative of the type and no synonym, is
             both, or is given the wrong number of fields, static names, or
-            bound names.
+            bound names, or names an alternative selected by a static
+            position without writing the position.
         """
-        alternatives = self._named(structure, pattern.constructor)
+        written = (
+            f"{pattern.constructor}[{', '.join(map(str, pattern.positions))}]"
+            if pattern.positions
+            else pattern.constructor
+        )
+        alternatives = self._named(structure, written)
+        if not alternatives and not pattern.positions:
+            positional = [
+                alternative.name
+                for alternative in structure.alternatives()
+                if alternative.name.startswith(f"{pattern.constructor}[")
+            ]
+            if positional:
+                raise PatternError(
+                    pattern,
+                    phrase(
+                        f"{pattern.constructor!r} selects an alternative of ",
+                        mention_static(type_),
+                        " by a position written in brackets, "
+                        f"one of {', '.join(positional)}, as in "
+                        f"`{positional[0]}(a)`; a name in the brackets is not a "
+                        "position",
+                    ),
+                    code="qiec-coverage",
+                    operand=type_,
+                )
         synonym = self.synonyms.get(pattern.constructor)
         if alternatives and synonym is not None:
             raise PatternError(
                 pattern,
-                f"{pattern.constructor!r} is both an alternative of "
-                f"{render_static(type_)} and a pattern synonym declared at line "
-                f"{synonym.line}; rename the synonym",
+                phrase(
+                    f"{pattern.constructor!r} is both an alternative of ",
+                    mention_static(type_),
+                    " and a pattern synonym declared at line "
+                    f"{synonym.line}; rename the synonym",
+                ),
             )
         statics = tuple(
             frame.statics.get(binder.name, binder.name)
@@ -653,9 +713,12 @@ class PatternResolver(ValueModel):
         if not alternatives:
             raise PatternError(
                 pattern,
-                f"constructor {pattern.constructor!r} does not belong to "
-                f"{_type_name(type_)!r}",
+                phrase(
+                    f"constructor {written!r} does not belong to ",
+                    *_quoted_type_name(type_),
+                ),
                 code="qiec-coverage",
+                operand=type_,
             )
         (alternative,) = alternatives
         if statics and len(statics) != len(alternative.telescope):
@@ -735,12 +798,14 @@ class PatternResolver(ValueModel):
         Returns
         -------
         ResolvedPattern
-            A literal, or the ``Bool`` or ``Unit`` alternative it names.
+            A literal, or the ``Bool``, ``Unit`` or ``Fin n`` alternative it
+            names.
 
         Raises
         ------
         PatternError
-            If the literal does not belong to the type, or is a real
+            If the literal does not belong to the type (at ``Fin e``, a
+            position not below every size ``e`` may take), or is a real
             number, whose equality a pattern does not test.
         """
         value = pattern.value
@@ -761,6 +826,26 @@ class PatternResolver(ValueModel):
                 "real numbers for exact equality; bind a variable and compare "
                 "in a guard",
             )
+        extent = fin_extent(type_)
+        if extent is not None and isinstance(value, LetExprLiteral):
+            position = int(value.value)
+            if not 0 <= position < guaranteed_size(extent):
+                raise PatternError(
+                    pattern,
+                    phrase(
+                        f"{position} is not an element of ",
+                        mention_static(type_),
+                        ", whose elements are the positions below ",
+                        mention_static(extent),
+                    ),
+                )
+            if structure.lowering == "position":
+                return RAlternative(
+                    alternative=position_alternative(position),
+                    line=pattern.line,
+                    col=pattern.col,
+                )
+            return RLiteral(value=position, line=pattern.line, col=pattern.col)
         if structure.lowering == "literal":
             if isinstance(value, LetExprLiteral) and type_ == INT:
                 return RLiteral(
@@ -770,7 +855,11 @@ class PatternResolver(ValueModel):
                 return RLiteral(value=value.value, line=pattern.line, col=pattern.col)
         raise PatternError(
             pattern,
-            f"the literal pattern cannot match a value of type {render_static(type_)}",
+            phrase(
+                "the literal pattern cannot match a value of type ",
+                mention_static(type_),
+            ),
+            operand=type_,
         )
 
     def _resolve_record(
@@ -815,7 +904,11 @@ class PatternResolver(ValueModel):
         if len(records) != 1 or structure.lowering not in ("product", "custom"):
             raise PatternError(
                 pattern,
-                f"a record pattern cannot match a value of type {render_static(type_)}",
+                phrase(
+                    "a record pattern cannot match a value of type ",
+                    mention_static(type_),
+                ),
+                operand=type_,
             )
         (alternative,) = records
         written = {field.label: field for field in pattern.fields}
@@ -825,7 +918,7 @@ class PatternResolver(ValueModel):
         if unknown:
             raise PatternError(
                 pattern,
-                f"{render_static(type_)} has no label {unknown[0]!r}",
+                phrase(mention_static(type_), f" has no label {unknown[0]!r}"),
             )
         missing = [label for label in alternative.labels if label not in written]
         if missing and not pattern.open:
@@ -966,8 +1059,12 @@ class PatternResolver(ValueModel):
                 if bound != first[name]:
                     raise PatternError(
                         pattern,
-                        f"the alternatives of an or-pattern bind {name!r} at "
-                        f"{render_static(first[name])} and {render_static(bound)}",
+                        phrase(
+                            f"the alternatives of an or-pattern bind {name!r} at ",
+                            mention_static(first[name]),
+                            " and ",
+                            mention_static(bound),
+                        ),
                     )
 
     def _check_linear(self, resolved: ResolvedPattern, pattern: QiecPattern) -> None:
@@ -1049,6 +1146,25 @@ def _names_statics(pattern: ResolvedPattern) -> bool:
     if isinstance(pattern, RBinder):
         return _names_statics(pattern.body)
     return False
+
+
+def _quoted_type_name(type_: TypeExpr) -> tuple[str | Mention, ...]:
+    """The name a diagnostic gives a type's family, in quotes.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The pieces of a phrase writing the family's name, or the type
+        when it applies no family, between quotes.
+    """
+    if isinstance(type_, TypeApplication):
+        return ("'", mention_name(type_.constructor.name), "'")
+    return ("'", mention_static(type_), "'")
 
 
 def _type_name(type_: TypeExpr) -> str:

@@ -37,9 +37,28 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexTerm,
     RecordType,
+    ShapeIndex,
     TypeExpr,
+    index_sort,
     render_static,
 )
+from quivers.qiec.phrases import mention_static, phrase
+
+
+def _is_nat(term: IndexTerm) -> bool:
+    """Whether an index term is of sort ``Nat``.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The term.
+
+    Returns
+    -------
+    bool
+        True for a term of sort ``Nat``; a shape is not one.
+    """
+    return not isinstance(term, ShapeIndex) and index_sort(term) == NAT
 
 
 def kernel_spec(name: str) -> TensorKernelSpec:
@@ -90,7 +109,8 @@ def _option_value(
     ------
     KernelTypeError
         If the kernel has no such option, or the value has the wrong sort
-        or is not among the declared choices.
+        or is not among the declared choices. An ``index`` option is an
+        extent, so its value is an index term of sort ``Nat``.
     """
     declared = spec.option(name)
     if declared is None:
@@ -115,6 +135,19 @@ def _option_value(
         raise KernelTypeError(
             f"kernel:{spec.name}:option",
             f"{spec.name}'s option {name!r} takes a {kind} value, not {value!r}",
+        )
+    if (
+        kind == "index"
+        and not isinstance(value, bool | int | float | str)
+        and not _is_nat(value)
+    ):
+        raise KernelTypeError(
+            f"kernel:{spec.name}:option",
+            phrase(
+                f"{spec.name}'s option {name!r} is an extent, a term of sort Nat, and ",
+                mention_static(value),
+                " is not a natural number",
+            ),
         )
     if kind == "str" and declared.choices and value not in declared.choices:
         raise KernelTypeError(
@@ -274,8 +307,12 @@ def kernel_result_type(
         ):
             raise KernelTypeError(
                 f"kernel:{name}:outputs",
-                f"{name}'s rule assigns {render_static(result)}, which is not the "
-                f"record of its outputs {', '.join(spec.outputs)}",
+                phrase(
+                    f"{name}'s rule assigns ",
+                    mention_static(result),
+                    ", which is not the "
+                    f"record of its outputs {', '.join(spec.outputs)}",
+                ),
             )
     return result
 

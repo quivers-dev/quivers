@@ -81,12 +81,24 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   conflicts: $ => [
+    // ``morphism f : A -> B ~ g(x[y``: the index of an initializer's
+    // argument, or a static argument of a morphism called inside it, as in
+    // ``g(x[Real](h))``. The token after ``]`` decides.
+    [$.let_var, $.qiec_type_name],
+    [$.qiec_type_application, $.qiec_constructor_value],
+    [$.qiec_shape_index, $.let_list],
+    [$._let_atom, $.let_injection],
+    [$.qiec_row_field, $.let_record_field],
+    [$.qiec_index_name, $.let_var],
+    [$.let_hole, $.qiec_type_hole],
+    [$.qiec_row_field, $.let_injection],
+    [$.qiec_record_type, $.let_record],
+    [$.qiec_index_literal, $._numeric_literal],
+    [$.qiec_type_name, $.let_lambda],
     // ``module M : S`` then a newline: a module specification, unless an
     // indented body follows.
     [$.module_spec, $._module_ascription],
     [$._qiec_type_expr, $.qiec_effectful_function_type],
-    [$._program_static_arguments, $.option_entry],
-    [$._program_static_arguments, $.object_atom],
     [$.qiec_constructor_value, $.let_var],
     [$._theory_term, $.theory_instantiation],
     [$.object_atom, $.object_features],
@@ -96,6 +108,15 @@ module.exports = grammar({
     [$._relation_state, $.relation_state_ref],
     [$.relation_decl, $.relation_spec],
     [$._relation_entry, $.relation_spec],
+    // ``return (a : x`` opens a labeled return tuple or a value checked
+    // against a type; the token after ``x`` decides
+    [$.return_label_entry, $.let_var],
+    // ``p[n`` in a draw opens a program's static arguments or an option
+    // block; the ``(`` that must follow static arguments decides
+    [$.qiec_type_name, $.option_entry],
+    // ``let x :`` opens a let step stating its type or a draw over a plate
+    // index; the ``=`` or ``<-`` after the type or index decides
+    [$.let_step, $._var_pattern],
   ],
 
 
@@ -142,7 +163,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $.object_offset, $.integer, $.string)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $._object_number)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 
@@ -398,15 +419,7 @@ module.exports = grammar({
       field('name', $.identifier),
       optional(field('binders', $.qiec_static_telescope)),
       ':',
-      choice(
-        seq(
-          field('arguments', $._qiec_value_type),
-          repeat(seq('*', field('arguments', $._qiec_value_type))),
-          '->',
-          field('result', $._qiec_type_expr),
-        ),
-        field('result', $._qiec_value_type),
-      ),
+      $._qiec_signature,
       $._newline,
     ),
 
@@ -425,17 +438,25 @@ module.exports = grammar({
       field('name', $.identifier),
       optional(field('binders', $.qiec_static_telescope)),
       ':',
-      choice(
-        seq(
-          field('arguments', $._qiec_value_type),
-          repeat(seq('*', field('arguments', $._qiec_value_type))),
-          '->',
-          field('result', $._qiec_type_expr),
-        ),
-        field('result', $._qiec_value_type),
-      ),
+      $._qiec_signature,
       $._newline,
     ),
+
+    /* The signature of a family constructor or an effect operation:
+     * ``Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))``, ``get : S``. An
+     * argument is any type but a function type, which is parenthesized; a
+     * function-typed result follows the arrow unparenthesized. */
+    _qiec_signature: $ => arity(
+      field('arguments', $._qiec_arity_entry),
+      field('result', $._qiec_type_expr),
+      field('result', $._qiec_arity_entry),
+    ),
+
+    _qiec_arity_entry: $ => prec(1, choice(
+      $._qiec_value_type,
+      $.qiec_product_type,
+      $.qiec_sum_type,
+    )),
 
     effect_instance_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
@@ -876,7 +897,7 @@ module.exports = grammar({
 
     relation_range: $ => seq(field('low', $.integer), '..', field('high', $.integer)),
 
-    /* ``for x in A, y in B when GUARD`` repeats its indented entries for
+    /* ``for x : A, y : B when GUARD`` repeats its indented entries for
      * every binding the guard accepts, the first binder varying slowest. */
     relation_schema: $ => seq(
       'for', commaSep1(field('binders', $.relation_schema_binder)),
@@ -894,7 +915,7 @@ module.exports = grammar({
     ),
 
     relation_schema_binder: $ => seq(
-      field('name', $.identifier), 'in', field('domain', $._relation_domain),
+      field('name', $.identifier), ':', field('domain', $._relation_domain),
     ),
 
     _relation_guard: $ => choice(
@@ -1115,6 +1136,9 @@ module.exports = grammar({
     qiec_index_telescope: $ => bracketedList($, '(', field('binders', $.qiec_index_binder), ')'),
 
     qiec_type_kind: _ => 'Type',
+
+    /* The kind of the types with finitely many values. */
+    qiec_finite_kind: _ => 'FinSet',
     qiec_row_kind: _ => 'Row',
     qiec_effect_kind: _ => 'Effect',
 
@@ -1134,10 +1158,11 @@ module.exports = grammar({
     ),
 
     /* ``S[n]`` restricts a sort of a syntax to the terms whose free
-     * variables all lie below ``n``. */
+     * variables all lie below ``n``; ``S[n, h]`` gives one bound for each
+     * sort of variables such a term can hold. */
     qiec_user_index_sort: $ => seq(
       field('name', $.identifier),
-      optional(seq('[', field('scope', $.identifier), ']')),
+      optional(seq('[', commaSep1(field('scope', $.identifier)), optional(','), ']')),
     ),
 
     _qiec_type_expr: $ => choice(
@@ -1145,6 +1170,7 @@ module.exports = grammar({
       $.qiec_function_type,
       $.qiec_effectful_function_type,
       $.qiec_product_type,
+      $.qiec_sum_type,
       $.qiec_type_application,
       $.qiec_type_name,
       $.qiec_type_paren,
@@ -1176,12 +1202,11 @@ module.exports = grammar({
       optional(seq('=', field('default', $._let_arith))),
     ),
 
-    /* A non-arrow, non-product type factor. Declaration signatures use this
-     * rule on the left of their own ``*`` / ``->`` separators so Panproto's
-     * named ``arguments`` and ``result`` fields cannot be swallowed by a
-     * nested expression node. Parentheses remain available when a genuinely
-     * higher-order argument type is needed. */
-    _qiec_value_type: $ => choice(
+    /* A type that is not a function, product or sum. In an arity a type
+     * before ``->`` is a whole argument, so the arrow ends the arity rather
+     * than continuing a function type; a function-typed argument is
+     * parenthesized. */
+    _qiec_value_type: $ => prec(1, choice(
       $.qiec_type_hole,
       $.qiec_type_application,
       $.qiec_type_name,
@@ -1190,7 +1215,7 @@ module.exports = grammar({
       $.qiec_variant_type,
       $.qiec_fin_type,
       $.qiec_tensor_type,
-    ),
+    )),
 
     qiec_function_type: $ => prec.right(1, seq(
       field('parameter', $._qiec_type_expr),
@@ -1207,10 +1232,21 @@ module.exports = grammar({
       field('row', $.qiec_effect_row),
     ),
 
-    qiec_product_type: $ => prec.left(2, seq(
-      field('left', $._qiec_type_expr),
+    /* Products bind tighter than sums, and both tighter than ``->``:
+     * ``A * B + C -> D`` is ``((A * B) + C) -> D``. */
+    qiec_product_type: $ => prec.left(3, seq(
+      field('left', choice($._qiec_type_expr, $.qiec_index_literal)),
       '*',
-      field('right', $._qiec_type_expr),
+      field('right', choice($._qiec_type_expr, $.qiec_index_literal)),
+    )),
+
+    /* ``A + B``: the positional sum of finite types, its summands in
+     * written order. ``A + B + C`` has three summands; a parenthesized sum
+     * is one summand, so ``(A + B) + C`` has two. */
+    qiec_sum_type: $ => prec.left(2, seq(
+      field('left', choice($._qiec_type_expr, $.qiec_index_literal)),
+      '+',
+      field('right', choice($._qiec_type_expr, $.qiec_index_literal)),
     )),
 
     qiec_type_application: $ => prec(4, seq(
@@ -1252,10 +1288,11 @@ module.exports = grammar({
     qiec_type_paren: $ => seq('(', field('type', $._qiec_type_expr), ')'),
 
     /* ``Fin n``: the positions ``0`` to ``n - 1``, a tensor's positional
-     * axis. ``Real[Fin 3, Fin 2]`` is a 3-by-2 array read by position;
+     * axis. The extent is atomic, so ``Fin (n + 1)`` has ``n + 1``
+     * positions and ``Fin n + Fin m`` is a sum of two types. ``Real[Fin 3, Fin 2]`` is a 3-by-2 array read by position;
      * ``Real[World]`` is read by the values of the finite type ``World``,
      * as the type application ``Real[World]`` with a saturated head. */
-    qiec_fin_type: $ => seq('Fin', field('extent', $._qiec_index_term)),
+    qiec_fin_type: $ => seq('Fin', field('extent', $._qiec_index_atom)),
 
     /* A tensor of a compound element type: ``(Pair[Int])[World]``. */
     qiec_tensor_type: $ => prec.left(seq(
@@ -1268,11 +1305,35 @@ module.exports = grammar({
     )),
 
     _qiec_index_term: $ => choice(
+      $._qiec_index_atom,
+      $.qiec_index_binary,
+    ),
+
+    _qiec_index_atom: $ => choice(
       $.qiec_index_application,
       $.qiec_index_name,
       $.qiec_index_literal,
       $.qiec_shape_index,
+      $.qiec_index_paren,
     ),
+
+    /* ``n + 1``, ``2 * n * m``: size arithmetic, ``*`` binding tighter
+     * than ``+``; the same terms as ``nat_add(n, 1)`` and
+     * ``nat_mul(nat_mul(2, n), m)``. */
+    qiec_index_binary: $ => choice(
+      prec.left(1, seq(
+        field('left', $._qiec_index_term),
+        field('op', '+'),
+        field('right', $._qiec_index_term),
+      )),
+      prec.left(2, seq(
+        field('left', $._qiec_index_term),
+        field('op', '*'),
+        field('right', $._qiec_index_term),
+      )),
+    ),
+
+    qiec_index_paren: $ => seq('(', field('term', $._qiec_index_term), ')'),
 
     qiec_index_application: $ => seq(
       field('constructor', $.identifier),
@@ -1594,13 +1655,23 @@ module.exports = grammar({
       optional(seq(':', field('type', $._qiec_type_expr))),
     ),
 
+    /* ``Cons[m](x, xs)`` binds the constructor's static telescope;
+     * ``inj[1](p)`` names the constructor at static positions instead. */
     qiec_constructor_pattern: $ => seq(
       field('constructor', $.identifier),
       choice(
         seq(
           '[',
-          field('binders', $.qiec_case_static_binder),
-          repeat(seq(',', field('binders', $.qiec_case_static_binder))),
+          choice(
+            seq(
+              field('binders', $.qiec_case_static_binder),
+              repeat(seq(',', field('binders', $.qiec_case_static_binder))),
+            ),
+            seq(
+              field('positions', $.qiec_index_literal),
+              repeat(seq(',', field('positions', $.qiec_index_literal))),
+            ),
+          ),
           optional(','),
           ']',
           optional($._qiec_pattern_arguments),
@@ -1687,13 +1758,15 @@ module.exports = grammar({
      * there is one expression tree for both surfaces. */
     _qiec_value: $ => $._let_arith,
 
-    /* A constructor applied to explicit static arguments. Without them a
-     * constructor application is an ordinary call, ``Cons(x, xs)``. A
-     * dotted name ``Vec.Cons`` qualifies the constructor by its family. */
+    /* A constructor or a function applied to explicit static arguments.
+     * Without them an application is an ordinary call, ``Cons(x, xs)``. A
+     * dotted name ``Vec.Cons`` qualifies the constructor by its family. The
+     * arguments may be named, as in an ordinary call:
+     * ``reindex_axis[Fin 6](x, axis=0)``. */
     qiec_constructor_value: $ => seq(
       field('constructor', $.identifier),
       '[', commaSep1(field('static_arguments', $.qiec_static_argument)), ']',
-      '(', commaSep(field('fields', $._let_arith)), ')',
+      '(', commaSep(field('fields', choice($.let_named_argument, $._let_arith))), ')',
     ),
 
     /* A typed hole ``?name`` stands for a value the author has not written
@@ -2214,8 +2287,9 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* ``X Y : Cat``: names that share one type, as in ``Hom(a b : Ob)``. */
     schema_parameter: $ => seq(
-      field('names', commaSep1($.identifier)),
+      repeat1(field('names', $.identifier)),
       ':',
       field('type', $._object_expr),
     ),
@@ -2459,7 +2533,7 @@ module.exports = grammar({
             field('items', choice(
               $._statement, $.alphabet_spec, $.relation_spec, $.signature_include,
             )),
-            field('laws', $.syntax_equations),
+            field('laws', $.signature_laws),
             $._newline,
           )),
           choice($._dedent, $._eof),
@@ -2498,7 +2572,8 @@ module.exports = grammar({
     )),
 
     /* A family specified by its kind alone (abstract), or by a type it
-     * equals (manifest): ``family T : Type`` / ``family T : Type = Real``. */
+     * equals (manifest): ``family T : Type`` / ``family T : Type = Real``.
+     * ``family T : FinSet`` specifies one whose values are finitely many. */
     family_spec: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'family',
@@ -2506,8 +2581,13 @@ module.exports = grammar({
       optional(field('parameters', $.qiec_static_telescope)),
       optional(field('indices', $.qiec_index_telescope)),
       ':',
-      field('kind', $.qiec_type_kind),
-      optional(seq('=', field('definition', $._qiec_type_expr))),
+      choice(
+        field('kind', $.qiec_finite_kind),
+        seq(
+          field('kind', $.qiec_type_kind),
+          optional(seq('=', field('definition', $._qiec_type_expr))),
+        ),
+      ),
       $._newline,
     ),
 
@@ -2547,7 +2627,7 @@ module.exports = grammar({
       field('domain', $._object_expr),
       '->',
       field('codomain', $._object_expr),
-      optional(field('options', $.option_block)),
+      optional(field('options', alias($.program_option_block, $.option_block))),
       'returns',
       field('result', $._qiec_type_expr),
       $._newline,
@@ -2570,7 +2650,7 @@ module.exports = grammar({
       $._newline,
     ),
 
-    /* ``S with family T = U``: a signature, refined by type equations. */
+    /* ``S with family T = U``: a signature, refined by sharing constraints. */
     signature_expr: $ => choice(
       seq(
         field('base', choice($.identifier, alias('Deduction', $.identifier))),
@@ -2586,12 +2666,26 @@ module.exports = grammar({
       ),
     ),
 
+    /* ``with family T = U`` makes a family of the refined signature equal to
+     * a type; ``with alphabet A = B`` makes an alphabet of it the alphabet a
+     * path names. The right side of an alphabet constraint is a path, never
+     * a type expression. */
     sharing_constraint: $ => seq(
       'with',
-      'family',
-      field('name', $.identifier),
-      '=',
-      field('type', $._qiec_type_expr),
+      choice(
+        seq(
+          'family',
+          field('name', $.identifier),
+          '=',
+          field('type', $._qiec_type_expr),
+        ),
+        seq(
+          'alphabet',
+          field('name', $.identifier),
+          '=',
+          field('alphabet', $.identifier),
+        ),
+      ),
     ),
 
     /* ``module M`` with an indented body declares a structure; parameters
@@ -2734,6 +2828,9 @@ module.exports = grammar({
       $.deduction_template,
       $.deduction_lexical_rule,
       $.deduction_refines,
+      /* An obligation of the rules of the deduction, or of every deduction
+       * that extends the signature. */
+      $.static_assert_decl,
     ),
 
     _signature_word: _ => 'signature',
@@ -2845,20 +2942,21 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* An item constructor may close with options, such as ``[terms=built]``,
+       in the bracketed ``key=value`` form of a deduction header's options. */
     deduction_item_constructor: $ => seq(
       'constructor',
       field('name', $.identifier),
       ':',
-      field('slots', $.deduction_item_slot),
-      repeat(seq('*', field('slots', $.deduction_item_slot))),
-      '->',
-      'Item',
+      arity(field('slots', $.deduction_item_slot), 'Item', null),
+      optional(field('options', $.option_block)),
       $._newline,
     ),
 
-    /* A slot holds a position (``Int``), an item (``Item``), or a value of
-     * a first-order data type such as ``Formula`` or ``F.Formula``. */
-    deduction_item_slot: $ => choice('Int', 'Item', field('type', $._qiec_value_type)),
+    /* A slot holds an integer (``Int``), a position (``Nat``), an item
+     * (``Item``), or a value of a first-order data type such as ``Formula``
+     * or ``F.Formula``. */
+    deduction_item_slot: $ => choice('Int', 'Item', field('type', $._qiec_arity_entry)),
 
     /* ``NP[num : Num]``: an atom that carries features, each ranging over a
      * declared category set; a refinement adds them to its base's atoms. */
@@ -3150,16 +3248,18 @@ module.exports = grammar({
       $._dedent,
     ),
 
-    /* ``mul : M, M -> M``; a constant is ``unit : -> M``. An input may be
+    /* ``mul : M, M -> M``; a constant is ``unit : M``. An input may be
      * named, ``(f : Hom(a, b))``, or implicit, ``{a b : Ob}``, so that later
      * sorts can depend on it; ``comp : {a b c : Ob}, (f : Hom(a, b)),
      * (g : Hom(b, c)) -> Hom(a, c)``. */
     theory_operation: $ => seq(
       field('name', $.identifier),
       ':',
-      optional(commaSep1(field('inputs', $._theory_input))),
-      '->',
-      field('output', $._object_term),
+      arity(
+        field('inputs', $._theory_input),
+        field('output', $._object_term),
+        field('output', $._object_term),
+      ),
       $._newline,
     ),
 
@@ -3334,7 +3434,9 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'syntax',
       field('name', $.identifier),
-      optional($._syntax_params),      $._newline,
+      optional($._syntax_params),
+      optional(seq('extends', commaSep1(field('extends', $.identifier)))),
+      $._newline,
       $._indent,
       repeat1(choice($._syntax_body_entry, $._newline)),
       $._dedent,
@@ -3381,9 +3483,11 @@ module.exports = grammar({
     constructor_decl: $ => seq(
       field('name', $.identifier),
       ':',
-      optional(commaSep1(field('arguments', $.constructor_argument))),
-      '->',
-      field('codomain', $._sig_sort),
+      arity(
+        field('arguments', $.constructor_argument),
+        field('codomain', $._sig_sort),
+        field('codomain', $._sig_sort),
+      ),
       $._newline,
     ),
 
@@ -3419,6 +3523,30 @@ module.exports = grammar({
         $._newline,
       )),
       $._dedent,
+    ),
+
+    /* ``equations`` of a module signature: laws every module that matches
+     * the signature satisfies. */
+    signature_laws: $ => seq(
+      'equations',
+      $._newline,
+      $._indent,
+      repeat1(choice(field('laws', $.law_decl), $._newline)),
+      $._dedent,
+    ),
+
+    /* ``name : lhs = rhs when guard within tolerance``: two value
+     * expressions equal at every assignment of their free variables that
+     * the guard admits, up to the tolerance where one is given. */
+    law_decl: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('left', $._let_arith),
+      '=',
+      field('right', $._let_arith),
+      optional(seq('when', field('guard', $._let_arith))),
+      optional(seq('within', field('tolerance', $._let_arith))),
+      $._newline,
     ),
 
     equation_decl: $ => seq(
@@ -3748,7 +3876,7 @@ module.exports = grammar({
       field('domain', $._object_expr),
       '->',
       field('codomain', $._object_expr),
-      optional(field('options', $.option_block)),
+      optional(field('options', alias($.program_option_block, $.option_block))),
       $._newline,
       $._indent,
       repeat(choice(field('steps', choice($._program_step, $.report_step)), $._newline)),
@@ -3795,7 +3923,7 @@ module.exports = grammar({
     // Shared argument productions keep the three draw forms in one parser
     // automaton. Static application is distinguished from options by the
     // mandatory following runtime argument list, including an empty ().
-    _program_static_arguments: $ => bracketedList($, '[', field('static_args', choice($.identifier, $.signed_number)), ']'),
+    _program_static_arguments: $ => bracketedList($, '[', field('static_args', $.qiec_static_argument), ']'),
 
     _program_value_arguments: $ => parenthesizedList($, field('args', $._draw_arg)),
 
@@ -3852,6 +3980,7 @@ module.exports = grammar({
     let_step: $ => seq(
       'let',
       field('name', $.identifier),
+      optional(seq(':', field('type', $._qiec_type_expr))),
       '=',
       field('value', $._let_arith),
       $._newline,
@@ -3891,7 +4020,7 @@ module.exports = grammar({
 
     return_step: $ => seq(
       'return',
-      field('return', $._return_pattern),
+      field('return', choice($.return_labeled_tuple, $._let_arith)),
       $._newline,
     ),
 
@@ -3941,11 +4070,11 @@ module.exports = grammar({
       ']',
     ),
 
+    /* ``probs=transition[int(previous)]`` reads a table at any index a
+     * let expression takes. */
     bracket_index_arg: $ => prec(1, seq(
       field('name', $.identifier),
-      '[',
-      field('index', $._object_expr),
-      ']',
+      $._let_indices,
     )),
 
     /* Variable patterns share the parenthesized-tuple shape with
@@ -3959,25 +4088,18 @@ module.exports = grammar({
       ')',
     ),
 
-    _return_pattern: $ => choice(
-      $.identifier,
-      $.return_labeled_tuple,
-      $.return_tuple,
-    ),
-
-    return_tuple: $ => seq(
+    /* ``(effects: theta, mean: mu)`` names a program's outputs. One labeled
+     * output is written with a trailing comma, ``(effects: theta,)``, since
+     * ``(x : T)`` is the value ``x`` checked against ``T``. */
+    return_labeled_tuple: $ => seq(
       '(',
-      commaSep1($.identifier),
-      optional(','),
+      $.return_label_entry,
+      choice(
+        seq(repeat1(seq(',', $.return_label_entry)), optional(',')),
+        ',',
+      ),
       ')',
     ),
-
-    return_labeled_tuple: $ => prec(1, seq(
-      '(',
-      commaSep1($.return_label_entry),
-      optional(','),
-      ')',
-    )),
 
     return_label_entry: $ => seq(
       field('label', $.identifier),
@@ -4005,15 +4127,26 @@ module.exports = grammar({
     object_atom: $ => $.identifier,
 
     /* ``NP[sg]``, ``NP[n]``: an atom at feature values, in the categories
-     * of a refined deduction. Where an option block may follow an object
-     * (``B [learnable]``), the option block is the reading. */
+     * of a refined deduction. ``Pair[Region, 3]``, ``Option[Real]``: a type
+     * at its static arguments, in a program's header. Where an option block
+     * may follow an object (``B [learnable]``), the option block is the
+     * reading; a program's options all have values, so ``Pair[Region]`` is
+     * no option block there. */
     object_features: $ => prec.dynamic(-1, seq(
       field('atom', $.identifier),
       '[',
-      field('features', $._object_expr),
-      repeat(seq(',', field('features', $._object_expr))),
+      commaSep1(field('features', $._object_feature)),
       ']',
     )),
+
+    _object_feature: $ => choice(
+      $._object_expr,
+      $.integer,
+      alias($.object_scalar, $.object_atom),
+    ),
+
+    object_scalar: _ => choice('Real', 'Complex'),
+
     object_paren: $ => seq('(', $._object_expr, ')'),
 
     object_product: $ => prec.left(PREC.object_product, seq(
@@ -4035,6 +4168,42 @@ module.exports = grammar({
       '+',
       field('right', $._object_expr),
     )),
+
+    /* A number or string an item's argument computes, where it is no object
+     * expression: ``I - J``, ``I + J - 1``, ``1 + I``, ``S + "s"``, ``-1``.
+     * ``I + J`` is an ``object_coproduct`` and ``I + 1`` an ``object_offset``. */
+    _object_number: $ => choice(
+      $.object_offset,
+      $.object_sum,
+      $.object_difference,
+      $.object_negative,
+      $.object_number_paren,
+      $.integer,
+      $.string,
+    ),
+
+    object_sum: $ => prec.left(PREC.object_coproduct, choice(
+      seq(
+        field('left', $._object_number),
+        '+',
+        field('right', choice($._object_expr, $._object_number)),
+      ),
+      seq(
+        field('left', $._object_expr),
+        '+',
+        field('right', choice($.object_negative, $.object_number_paren, $.string)),
+      ),
+    )),
+
+    object_difference: $ => prec.left(PREC.object_coproduct, seq(
+      field('left', choice($._object_expr, $._object_number)),
+      '-',
+      field('right', choice($._object_expr, $._object_number)),
+    )),
+
+    object_negative: $ => seq('-', $.integer),
+
+    object_number_paren: $ => seq('(', $._object_number, ')'),
 
     object_slash: $ => prec.left(PREC.object_slash, seq(
       field('result', $._object_expr),
@@ -4111,6 +4280,7 @@ module.exports = grammar({
     continuous_constructor: $ => prec(PREC.object_apply, seq(
       field('constructor', choice(
         'Real',
+        'Complex',
         'Simplex',
         'Sphere',
         'Ball',
@@ -4148,6 +4318,18 @@ module.exports = grammar({
 
     option_block: $ => bracketedList($, '[', $.option_entry, ']'),
 
+    /* A program's options, ``[effects = [Sample], posterior_of = m]``: each
+     * has a value. */
+    program_option_block: $ => bracketedList(
+      $, '[', alias($.program_option_entry, $.option_entry), ']',
+    ),
+
+    program_option_entry: $ => seq(
+      field('key', $.identifier),
+      '=',
+      field('value', $._option_value),
+    ),
+
     option_entry: $ => seq(
       field('key', $.identifier),
       optional(seq('=', field('value', $._option_value))),
@@ -4158,9 +4340,29 @@ module.exports = grammar({
       $.option_list,
       $.option_tuple,
       $.option_call,
+      $.option_type,
       $.identifier,
       $.signed_number,
       $.string,
+    ),
+
+    /* An option value that is an applied type, such as a data sort's
+     * ``type=D.Option[Int]`` or ``type=D.Vector[Int](3)``: a head applied to
+     * bracketed static arguments and, after them, to its indices, as a type
+     * expression writes it. A bare type name is an identifier value, and a
+     * head applied to indices alone is an option call. */
+    option_type: $ => seq(
+      field('constructor', $.identifier),
+      '[',
+      commaSep1(field('arguments', $.qiec_static_argument)),
+      optional(','),
+      ']',
+      optional(seq(
+        '(',
+        commaSep1(field('indices', $._qiec_index_term)),
+        optional(','),
+        ')',
+      )),
     ),
 
     option_call: $ => prec(2, seq(
@@ -4458,7 +4660,8 @@ module.exports = grammar({
 
     /* ``case { l(x) => e, m => f }`` is a function on a variant, one branch
      * per alternative; two such functions on disjoint rows combine with
-     * ``++``. */
+     * ``++``. ``case { inj[0](a) => e, inj[1](b) => f }`` is a function on a
+     * sum, a branch naming its summand by position. */
     let_case_value: $ => seq(
       'case',
       '{',
@@ -4468,6 +4671,13 @@ module.exports = grammar({
 
     let_case_branch: $ => seq(
       field('label', $.identifier),
+      optional(seq(
+        '[',
+        field('positions', $.qiec_index_literal),
+        repeat(seq(',', field('positions', $.qiec_index_literal))),
+        optional(','),
+        ']',
+      )),
       optional(seq('(', field('binder', $.identifier), ')')),
       '=>',
       field('body', $._let_arith),
@@ -4494,7 +4704,7 @@ module.exports = grammar({
 
     let_factor_case: $ => seq(
       field('label', $.integer),
-      '->',
+      '=>',
       field('value', $._let_arith),
     ),
 
@@ -4550,8 +4760,10 @@ module.exports = grammar({
      * magnitude takes every spelling a float or an integer takes. */
     let_imaginary: _ => token(/([0-9]+\.[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][+-]?[0-9]+)?|[0-9]+([eE][+-]?[0-9]+)?)i/),
 
+    /* ``unit`` alone is the value of type ``Unit``; ``unit()`` calls a
+     * computation of that name. */
     let_call: $ => prec(1, seq(
-      field('func', $.identifier),
+      field('func', choice($.identifier, alias($.let_unit, $.identifier))),
       $._let_call_args,
     )),
 
@@ -4715,6 +4927,23 @@ function commaSep1(rule) {
 
 function commaSep(rule) {
   return optional(commaSep1(rule));
+}
+
+/**
+ * The signature of an operation or constructor: its arity, the argument
+ * entries separated by commas, then ``->`` and the result. A constant has
+ * no arguments and no arrow, ``c : S``. Every declaration with an arity
+ * spells it with this rule; ``*`` inside an entry is the product type, so
+ * ``C : A * B -> T`` takes one argument of type ``A * B``.
+ * @param {RuleOrLiteral} entry an argument entry
+ * @param {RuleOrLiteral} result the result after the arrow
+ * @param {RuleOrLiteral | null} constant the sort of a constant, or null
+ *   for a declaration form that has no constants
+ * @returns {Rule}
+ */
+function arity(entry, result, constant) {
+  const arrow = seq(commaSep1(entry), '->', result);
+  return constant === null ? arrow : choice(arrow, constant);
 }
 
 /* Bracketed comma-separated list.

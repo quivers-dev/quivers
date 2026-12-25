@@ -45,7 +45,9 @@ from quivers.qiec.numbers import host_value
 
 BETA_BERNOULLI = """\
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     observe y <- Bernoulli(probs=theta)
     return theta
@@ -54,7 +56,9 @@ export prog
 
 LET_STEP = """\
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b
@@ -66,7 +70,9 @@ export prog
 IID_PLATE = """\
 object N : FinSet 3
 object Obs : FinSet 8
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let xs : N <- sample Normal(loc=0.0, scale=1.0)
     observe y : N <- Normal(loc=xs, scale=0.5)
     return xs
@@ -77,7 +83,9 @@ GROUPED = """\
 object Component : FinSet 3
 object Item : FinSet 2
 object Resp : FinSet 4
-program prog(concentration : Real) : Resp -> Resp
+object Values : Real 1
+
+program prog(concentration : Real) : Resp -> Values
     let probs <- sample Dirichlet(concentration=concentration) [over=Component]
     let mu : Component <- sample Normal(loc=0.0, scale=5.0)
     let sigma : Component <- sample HalfNormal(scale=1.0)
@@ -98,7 +106,9 @@ export prog
 
 SCORED = """\
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     score penalty = x * x
     return x
@@ -428,11 +438,13 @@ def test_forms_outside_the_elaboration_are_reported_at_the_step(
 _PAIRED = """\
 object X : FinSet 2
 object R : FinSet 2
-program sub : X -> R * R
+object Values : Real 1
+
+program sub : X -> Values * Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=a, scale=1.0)
     return (a, b)
-program main : X -> R
+program main : X -> Values
     let (u, v) <- program sub
     let s = u + v
     let w <- sample Normal(loc=s, scale=1.0)
@@ -489,7 +501,7 @@ def test_a_pattern_of_the_wrong_arity_is_reported_at_the_step() -> None:
     assert captured.value.code == "qiec-program"
     assert "destructures 3 names" in captured.value.message
     assert "returns 2" in captured.value.message
-    assert captured.value.line == 8
+    assert captured.value.line == 10
 
 
 _TEMPLATE = """\
@@ -574,7 +586,7 @@ morphism my_prior : Subj -> UnitSpace [role=kernel] ~ Normal(loc=0.0, scale=1.0)
 program with_prior[G : FinSet, prior : Mor[Subj, UnitSpace]] : G -> Real 1
     let v : G <- apply prior
     return v
-program demo : Subj -> Subj
+program demo : Subj -> UnitSpace
     let by_subj <- program with_prior[Subj, my_prior]()
     return by_subj
 export demo
@@ -615,7 +627,7 @@ def test_a_template_over_a_morphism_draws_through_the_morphism_it_is_given() -> 
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(
             _MORPHISM_TEMPLATE.replace(
-                "with_prior[Subj, my_prior]()", "with_prior[Subj, 2.0]()"
+                "with_prior[Subj, my_prior]()", "with_prior[Subj, 2]()"
             )
         )
     assert "takes a declared morphism" in captured.value.message
@@ -624,7 +636,7 @@ def test_a_template_over_a_morphism_draws_through_the_morphism_it_is_given() -> 
 def test_a_template_draw_with_the_wrong_arguments_is_reported() -> None:
     source = _TEMPLATE.replace(
         "let theta <- program school_effects[School](0.6)",
-        "let theta <- program school_effects[0.6](School)",
+        "let theta <- program school_effects[2](School)",
     )
     with pytest.raises(QiecDiagnosticError) as captured:
         _module(source)
@@ -637,8 +649,8 @@ def test_an_input_without_a_plate_gets_a_static_extent() -> None:
     program, which a run reads off the data and the log joint agrees
     with torch on."""
     module = _module(
-        "object Obs : FinSet 3\nprogram prog : Obs -> Obs\n"
-        "    let x <- sample Dirichlet(concentration=alpha)\n    return x\nexport prog\n"
+        "object Obs : FinSet 3\nobject Values : Real 1\n\nprogram prog : Obs -> Values\n"
+        "    let x <- sample Dirichlet(concentration=alpha)\n    return sum(x * x)\nexport prog\n"
     )
     computation = next(item for item in module.computations if item.name == "prog")
     assert [binder.name for binder in computation.telescope] == ["alpha_extent"]
@@ -646,7 +658,7 @@ def test_an_input_without_a_plate_gets_a_static_extent() -> None:
     assert entry.telescope == computation.telescope
     (alpha,) = computation.parameters
     assert render_static(alpha.type) == "Real[Fin alpha_extent]"
-    assert render_static(computation.type.result) == "Real[Fin alpha_extent]"
+    assert render_static(computation.type.result) == "Real"
     run = run_program(
         module,
         "prog",
@@ -656,7 +668,7 @@ def test_an_input_without_a_plate_gets_a_static_extent() -> None:
     expected = td.Dirichlet(torch.tensor([1.0, 2.0, 3.0])).log_prob(
         torch.tensor([0.2, 0.3, 0.5])
     )
-    assert host_value(run.value) == (0.2, 0.3, 0.5)
+    assert host_value(run.value) == pytest.approx(0.38)
     assert run.log_joint == pytest.approx(expected.item(), rel=1e-6)
     with pytest.raises(KeyError, match="alpha"):
         run_program(module, "prog", data={"alpha": 1.0}, sites={"x": (1.0,)})
@@ -674,7 +686,9 @@ define noisy(x : Real) : Real !{random} =
 
 instance random : Random
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)
@@ -760,18 +774,19 @@ def test_open_extents_reach_marginal_helpers_and_callers() -> None:
     with an index literal."""
     module = _module(
         "object Obs : FinSet 3\n"
-        "program prog : Obs -> Obs\n"
+        "object Values : Real 1\n"
+        "program prog : Obs -> Values\n"
         "    let probs <- sample Dirichlet(concentration=alpha)\n"
         "    marginalize z <- Categorical(probs=probs)\n"
         "        observe y <- Normal(loc=mu[z], scale=1.0)\n"
-        "    return probs\n"
+        "    return sum(probs * probs)\n"
         "export prog\n"
-        "program outer : Obs -> Obs\n"
+        "program outer : Obs -> Values\n"
         "    let inner <- prog(alpha, mu, y)\n"
         "    return inner\n"
         "export outer\n"
         "define fixed(alpha : Real[Fin 3], mu : Real[Fin 3], y : Real)"
-        " : Real[Fin 3] !{random, score} =\n"
+        " : Real !{random, score} =\n"
         "    let inner <- prog[3](alpha, mu, y)\n"
         "    return inner\n"
     )
@@ -808,7 +823,9 @@ REDUCED = """\
 object Component : FinSet 3
 object Item : FinSet 2
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let probs <- sample Dirichlet(concentration=1.5) [over=Component]
     let mu : Component <- sample Normal(loc=0.0, scale=5.0)
     let sigma : Component <- sample HalfNormal(scale=1.0)
@@ -823,7 +840,9 @@ object Component : FinSet 2
 object Item : FinSet 2
 object Subj : FinSet 3
 object Resp : FinSet 6
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let probs <- sample Dirichlet(concentration=1.0) [over=Component]
     let mu : Component <- sample Normal(loc=0.0, scale=5.0)
     let sigma : Component <- sample HalfNormal(scale=1.0)
@@ -838,7 +857,9 @@ object Outer : FinSet 2
 object Inner : FinSet 2
 object Item : FinSet 2
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let probs_outer <- sample Dirichlet(concentration=1.0) [over=Outer]
     let probs_inner : Outer <- sample Dirichlet(concentration=1.0) [over=Inner]
     let mu : Inner <- sample Normal(loc=0.0, scale=5.0)
@@ -856,7 +877,9 @@ object Inner : FinSet 2
 object Item : FinSet 2
 object Subj : FinSet 2
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let probs_outer <- sample Dirichlet(concentration=1.0) [over=Outer]
     let probs_inner : Outer <- sample Dirichlet(concentration=1.0) [over=Inner]
     let mu : Inner <- sample Normal(loc=0.0, scale=5.0)
@@ -871,7 +894,9 @@ export prog
 HOISTED_DRAW = """\
 object Component : FinSet 2
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let probs <- sample Dirichlet(concentration=1.0) [over=Component]
     marginalize cls : Component <- Categorical(probs=probs)
         let mu : Component <- sample Normal(loc=0.0, scale=5.0)
@@ -1170,7 +1195,9 @@ def test_a_product_map_into_an_empty_group_requires_empty_rows(
 object Outer : FinSet 2
 object Unit : FinSet {unit_count}
 object Row : FinSet {row_count}
-program grouped : Row -> Row
+object Flags : Bool
+
+program grouped : Row -> Flags
     let probs = [0.75, 0.25]
     let rates = [0.1, 0.9]
     marginalize z : Choice <- Categorical(probs=probs) [over=[Outer, Unit]]
@@ -1277,7 +1304,7 @@ def test_a_vector_family_gathers_its_spread_literals(
 
 def test_an_integer_atom_beside_an_integer_family_shares_its_element() -> None:
     source = (
-        "object Obs : FinSet 4\nprogram prog : Obs -> Obs\n"
+        "object Obs : FinSet 4\nobject Values : Real 1\n\nprogram prog : Obs -> Values\n"
         "    let rate <- sample Gamma(concentration=2.0, rate=1.0)\n"
         "    let y <- sample Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=rate)])\n"
         "    return rate\nexport prog\n"
@@ -1681,13 +1708,13 @@ export prog
     ("family", "codomain", "value", "site"),
     [
         ("Gamma", "Real 1", torch.tensor([1.3]), (1.3,)),
-        ("Poisson", "Real 1", torch.tensor([2.0]), (2,)),
         ("Beta", "Real 1", torch.tensor([0.4]), (0.4,)),
         ("Exponential", "Real 2", torch.tensor([0.3, 0.9]), (0.3, 0.9)),
         ("LogitNormal", "Real 2", torch.tensor([0.3, 0.9]), (0.3, 0.9)),
         ("StudentT", "Real 2", torch.tensor([0.3, -0.7]), (0.3, -0.7)),
         ("Dirichlet", "Real 3", torch.tensor([0.2, 0.5, 0.3]), (0.2, 0.5, 0.3)),
         ("Categorical", "FinSet 4", torch.tensor([2]), 2),
+        ("Poisson", "Real 1", torch.tensor([2.0]), (2,)),
         ("Bernoulli", "FinSet 2", torch.tensor([1]), True),
     ],
 )
@@ -1834,7 +1861,8 @@ def test_a_scan_step_program_carries_the_cells_inputs() -> None:
         ("cell_param_bias", "bias", "Real[Fin 6]"),
         ("lm_head_param_weight", "weight", "Real[Fin 5, Fin 3]"),
         ("lm_head_param_bias", "bias", "Real[Fin 5]"),
-        ("next_token", "observation", "Int"),
+        # A class kernel's draw is read at its codomain `Token`.
+        ("next_token", "observation", "Fin 5"),
     ]
     torch.manual_seed(5)
     table = torch.randn(5, 4)

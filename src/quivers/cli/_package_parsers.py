@@ -115,7 +115,7 @@ def add_package_parsers(
     lock.add_argument(
         "--check",
         action="store_true",
-        help="Compile the root and verify published modules against their pins.",
+        help="Also check published modules against their pins.",
     )
     lock.add_argument(
         "--workspace", action="store_true", help="Lock every workspace member."

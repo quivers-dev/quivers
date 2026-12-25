@@ -28,6 +28,7 @@ from quivers.qiec import (
     solve_extent,
     solve_index_equation,
 )
+from quivers.qiec.types import size_atom
 
 
 def _nat(value: int) -> IndexLiteral:
@@ -75,12 +76,11 @@ def _alphabet(name: str) -> AbstractAxisExtent:
     AbstractAxisExtent
         The extent ranging over the alphabet.
     """
-    return AbstractAxisExtent(
-        axis=TypeApplication(
-            constructor=TypeConstructorRef(id=TypeId.derive("tests", name), name=name),
-            arguments=(),
-        )
+    family = TypeApplication(
+        constructor=TypeConstructorRef(id=TypeId.derive("tests", name), name=name),
+        arguments=(),
     )
+    return AbstractAxisExtent(axis=family, size=size_atom(family))
 
 
 def test_an_open_extent_equal_to_an_alphabet_is_the_alphabet() -> None:

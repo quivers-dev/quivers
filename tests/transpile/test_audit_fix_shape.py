@@ -285,7 +285,9 @@ def test_zip_stan_indexes_the_rate_inside_the_response_loop() -> None:
 _SCALAR_DIRICHLET_SRC = """
 object K : FinSet 4
 
-program dirichlet_scalar_conc : K -> K
+object Values : Real 1
+
+program dirichlet_scalar_conc : K -> Values
     let p <- sample Dirichlet(concentration=a) [over=K]
     return p
 

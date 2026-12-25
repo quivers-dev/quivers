@@ -108,6 +108,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgNamed,
     DrawArgScalar,
 )
+from quivers.dsl.ast_nodes.program_steps import plain_indices
 from quivers.dsl.family_schemas import (
     FAMILY_ALIASES,
     PARAMETER_ALIASES,
@@ -3003,7 +3004,7 @@ def _unwrap_draw_arg(arg):
     if isinstance(arg, DrawArgScalar):
         return arg.value
     if isinstance(arg, DrawArgIndex):
-        return Indexed(name=arg.name, indices=arg.indices)
+        return Indexed(name=arg.name, indices=plain_indices(arg))
     return arg
 
 
@@ -3081,7 +3082,7 @@ def _inline_argument(
     if isinstance(arg, DrawArgName):
         return "var", arg.text
     if isinstance(arg, DrawArgIndex):
-        return "var", Indexed(name=arg.name, indices=arg.indices)
+        return "var", Indexed(name=arg.name, indices=plain_indices(arg))
     if isinstance(arg, str | Indexed):
         return "var", arg
     if isinstance(arg, DrawArgDist):
@@ -4056,6 +4057,27 @@ def _make_dynamic_operator_distribution(
                 bound, parameters, own_ranks, own_integers, strict=True
             )
         ]
+        # A number filling a tensor parameter of a nested family is that
+        # number at every entry, at the extents the other arguments fix:
+        # the rule a step's family follows (`_literal_axes`).
+        nested_axes: tuple[tuple[tuple[int, int], ...] | None, ...] = (None,) * len(
+            parameters
+        )
+        if any(
+            isinstance(
+                arg.value if isinstance(arg, DrawArgNamed) else arg, DrawArgScalar
+            )
+            and rank >= 1
+            for arg, rank in zip(bound, own_ranks, strict=True)
+        ):
+            nested_axes = _literal_axes(
+                current,
+                tuple(parameters),
+                # Only each argument's kind decides where a literal spreads.
+                [(_inline_argument(arg)[0], None) for arg in bound],
+                tuple(own_ranks),
+                families,
+            )
         event_rank = record.event_rank
         if not event_rank:
             event_shape = ()
@@ -4071,6 +4093,17 @@ def _make_dynamic_operator_distribution(
                 name: fn(params)
                 for name, (fn, _) in zip(parameters, children, strict=True)
             }
+            for position, axes in enumerate(nested_axes):
+                if axes is not None:
+                    name = parameters[position]
+                    item = values[name]
+                    values[name] = item.reshape(*item.shape, *(1 for _ in axes)).expand(
+                        *item.shape,
+                        *(
+                            values[parameters[source]].shape[axis]
+                            for source, axis in axes
+                        ),
+                    )
             if reserve is not None:
                 for name, rank in zip(parameters, own_ranks, strict=True):
                     item = values[name]

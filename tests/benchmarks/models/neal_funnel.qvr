@@ -11,7 +11,9 @@
 # Neal 2003, doi:10.1214/aos/1056562461. Tier-3 hard-geometry
 # stress.
 object Latent : FinSet 9
-program neal_funnel : Latent -> Latent
+object Values : Real 1
+
+program neal_funnel : Latent -> Values
     let v <- sample Normal(loc=0.0, scale=3.0)
     let sigma = exp(0.5 * v)
     let x : Latent <- sample Normal(loc=0.0, scale=sigma)

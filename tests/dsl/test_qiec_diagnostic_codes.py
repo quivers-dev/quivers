@@ -13,15 +13,20 @@ would pass even if every condition collapsed to one code.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
+
+import quivers
 
 from quivers.dsl import parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
-from quivers.dsl.qiec_tooling import QIEC_DIAGNOSTIC_CODES
+from quivers.dsl.qiec_tooling import QIEC_DIAGNOSTIC_CODES, qiec_diagnostic
 
 
 _HANDLER = """effect E
-    op : Unit -> Int
+    op : Int
 handler h for E : Int -> Int [coverage=total, implementation=authored]
     return x =>
         return {answer}
@@ -74,6 +79,11 @@ _CASES: dict[str, tuple[str, str]] = {
         "define two() : Int !{} =\n    one()\n",
         "qiec-call-arity",
     ),
+    "a call with the wrong static arity": (
+        "define one[A : Type](x : A) : A !{} =\n    return x\n"
+        "define two() : Int !{} =\n    one[Int, Int](1)\n",
+        "qiec-call-arity",
+    ),
     "a filter with data-dependent output shape": (
         "define positives() : Real[Fin 2] !{} =\n"
         "    return filter([-1.0, 1.0], x -> x > 0.0)\n",
@@ -82,6 +92,17 @@ _CASES: dict[str, tuple[str, str]] = {
     "an eager-only builtin": (
         "define dropped(x : Real[Fin 2]) : Real[Fin 2] !{} =\n    return dropout(x)\n",
         "qiec-builtin:host-only",
+    ),
+    "a branch every earlier branch already matches": (
+        "define flip(b : Bool) : Int !{} =\n"
+        "    case b\n"
+        "        true =>\n"
+        "            return 1\n"
+        "        false =>\n"
+        "            return 0\n"
+        "        _ =>\n"
+        "            return 2\n",
+        "qiec-redundant",
     ),
 }
 
@@ -122,3 +143,41 @@ def test_a_valid_module_raises_nothing() -> None:
     above fail for a reason unrelated to the code being tested.
     """
     lower_qvr_to_qiec(parse(_handler()), module_name="codes")
+
+
+def test_every_code_the_source_raises_is_published() -> None:
+    """No carried code is reclassified by its message text.
+
+    Every ``"qiec-..."`` literal in the package is a code some rejection
+    carries, so each must be in the published set; otherwise
+    `qiec_diagnostic`, and the CLI that reports through it, would print the
+    code its text suggests, such as ``qiec-handler`` for an effect law a
+    handler refutes.
+    """
+    root = Path(quivers.__file__).parent
+    raised = {
+        match
+        for path in root.rglob("*.py")
+        for match in re.findall(r'"(qiec-[a-z0-9:-]+)"', path.read_text())
+    }
+    assert raised - QIEC_DIAGNOSTIC_CODES == set()
+
+
+@pytest.mark.parametrize(
+    "code", ["qiec-effect-law", "qiec-effect-interchange", "qiec-simplex"]
+)
+def test_a_carried_code_is_reported_as_carried(code: str) -> None:
+    error = QiecDiagnosticError(
+        "effect law `swap` of instance `cell` is refuted by the listed handler "
+        "`constant`",
+        code=code,
+        file="main.qvr",
+    )
+    assert qiec_diagnostic(error, None).code == code
+
+
+def test_an_exception_without_a_code_is_classified_by_its_text() -> None:
+    """Control: classification remains for an exception that carries no code."""
+    assert (
+        qiec_diagnostic(ValueError("unknown handler 'h'"), None).code == "qiec-handler"
+    )

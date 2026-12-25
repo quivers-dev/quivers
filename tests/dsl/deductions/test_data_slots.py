@@ -19,7 +19,7 @@ object Domain : FinSet 1
 family Formula : Type deriving (Eq, Show)
     constructor Atom : Int -> Formula
     constructor Bot : Formula
-    constructor Imp : Formula * Formula -> Formula
+    constructor Imp : Formula, Formula -> Formula
 """
 
 SEQUENTS = (
@@ -28,7 +28,7 @@ SEQUENTS = (
 deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done] deriving (Eq)
     atoms need, done, nil
     constructor hyp : Formula -> Item
-    constructor cons : Formula * Item -> Item
+    constructor cons : Formula, Item -> Item
     rule identity : need(hyp(A), A) |- done(hyp(A), A)
     rule axiom : need(cons(A, G), A) |- done(cons(A, G), A)
     rule imp_right : need(G, Imp(A, B)) |- need(cons(A, G), B)

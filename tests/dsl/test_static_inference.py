@@ -41,7 +41,7 @@ export program model(data : Real[Fin 3]) : Row -> Out
 def test_static_arguments_from_a_request_and_a_handler_instance() -> None:
     loads(
         """effect Read[A : Type]
-    get : Unit -> A
+    get : A
 
 effect Echo
     echo[A : Type] : A -> A
@@ -112,12 +112,14 @@ define noise[Width : Nat](scale : Real) : Sampleable[Real] !{} =
     let w <- widths[Width](scale)
     return Normal(loc=sum(w), scale=1.0)
 
-program summed[Width : Nat](scale : Real) : Once -> Once
+object Values : Real 1
+
+program summed[Width : Nat](scale : Real) : Once -> Values
     let w <- widths[Width](scale)
     let total = sum(w)
     return total
 
-program noisy[Width : Nat](scale : Real) : Once -> Once
+program noisy[Width : Nat](scale : Real) : Once -> Values
     let e <- sample noise[Width](scale)
     return e
 

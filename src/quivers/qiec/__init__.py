@@ -11,6 +11,45 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.qiec.totality import (
+        TotalityError,
+        prove_total,
+    )
+    from quivers.qiec.index_sort_types import (
+        index_sort_type,
+        static_element,
+    )
+    from quivers.qiec.types import (
+        fin_extent,
+        fin_type,
+        sum_summands,
+        sum_type,
+    )
+    from quivers.qiec.structural_laws import (
+        UnitIncoherence,
+    )
+    from quivers.qiec.invariants import (
+        InternalInvariantError,
+    )
+    from quivers.qiec.phrases import (
+        AxisMention,
+        DimensionMention,
+        Mention,
+        NameMention,
+        Phrase,
+        RowMention,
+        SizeMention,
+        StaticMention,
+        TypeMention,
+        mention_axis,
+        mention_dimension,
+        mention_name,
+        mention_row,
+        mention_size,
+        mention_static,
+        mention_type,
+        phrase,
+    )
     from quivers._values import HeldValue
     from quivers.qiec._deduction_witness import deduction_certificate_value
     from quivers.qiec.builtins import (
@@ -694,6 +733,7 @@ if TYPE_CHECKING:
         eliminate_finite,
         eliminate_finite_source,
     )
+    from quivers.qiec.erasure import erase_axes
     from quivers.qiec.effects import (
         ArgumentDef,
         ComputationType,
@@ -764,6 +804,7 @@ if TYPE_CHECKING:
         RuntimeRecord,
         RuntimeTypeMismatch,
         RuntimeVariant,
+        RuntimeInjection,
         RuntimeValidator,
         TailResume,
         UnhandledEffectError,
@@ -1317,9 +1358,15 @@ if TYPE_CHECKING:
         RecordRestriction,
         RecordValue,
         RecursiveBinding,
+        SumBranch,
+        SumCase,
+        SumInjection,
         VariantBranch,
         VariantCase,
         VariantEmbed,
+        Ordinal,
+        FromOrdinal,
+        StaticElement,
         VariantInjection,
         VariantRest,
         VariantSplit,
@@ -1369,7 +1416,13 @@ if TYPE_CHECKING:
         rewrite,
         substitute_locals,
     )
-    from quivers.qiec.types import AbstractAxisExtent, AxisExtent, AxisType, render_axis
+    from quivers.qiec.types import (
+        AbstractAxisExtent,
+        AxisExtent,
+        AxisType,
+        axis_name,
+        render_axis,
+    )
     from quivers.qiec.axis_data import (
         align_axes,
         AxisDataError,
@@ -1392,17 +1445,17 @@ if TYPE_CHECKING:
         axis_cardinality,
         axis_elements,
         axis_extent,
-        axis_name,
-        canonical_dimensions,
-        canonical_axis_order,
+        apart,
         check_axes,
         check_axis_extent,
         constructor_field_types,
         element_label,
+        element_at,
         element_ordinal,
-        erase_axes,
         family_of,
-        is_canonical,
+        int_apart,
+        closed_axis,
+        permuted_axes_note,
         named_dimensions,
         named_extents,
         positional_dimension,
@@ -1542,7 +1595,6 @@ if TYPE_CHECKING:
         SCALAR_FIELDS,
         SingularSystem,
         TensorKernelSpec,
-        axis_product,
         broadcast_batch,
         field_of,
         literal_extent,
@@ -1565,6 +1617,33 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "TotalityError",
+    "prove_total",
+    "index_sort_type",
+    "static_element",
+    "fin_extent",
+    "fin_type",
+    "sum_summands",
+    "sum_type",
+    "UnitIncoherence",
+    "InternalInvariantError",
+    "AxisMention",
+    "DimensionMention",
+    "Mention",
+    "NameMention",
+    "Phrase",
+    "RowMention",
+    "SizeMention",
+    "StaticMention",
+    "TypeMention",
+    "mention_axis",
+    "mention_dimension",
+    "mention_name",
+    "mention_row",
+    "mention_size",
+    "mention_static",
+    "mention_type",
+    "phrase",
     "computation_runtime",
     "computation_statics",
     "HeldValue",
@@ -1879,6 +1958,7 @@ __all__ = [
     "RuntimeConstructor",
     "RuntimeRecord",
     "RuntimeVariant",
+    "RuntimeInjection",
     "RuntimeDistribution",
     "RuntimeHandler",
     "RuntimeProvider",
@@ -2583,9 +2663,15 @@ __all__ += [
     "RecordRestriction",
     "RecordValue",
     "RecursiveBinding",
+    "SumBranch",
+    "SumCase",
+    "SumInjection",
     "VariantBranch",
     "VariantCase",
     "VariantEmbed",
+    "Ordinal",
+    "FromOrdinal",
+    "StaticElement",
     "VariantInjection",
     "VariantRest",
     "VariantSplit",
@@ -2715,16 +2801,18 @@ __all__ += [
     "axis_elements",
     "axis_extent",
     "axis_name",
-    "canonical_dimensions",
-    "canonical_axis_order",
+    "apart",
     "check_axes",
     "check_axis_extent",
     "constructor_field_types",
     "element_label",
+    "element_at",
     "element_ordinal",
     "erase_axes",
     "family_of",
-    "is_canonical",
+    "int_apart",
+    "closed_axis",
+    "permuted_axes_note",
     "named_dimensions",
     "named_extents",
     "positional_dimension",
@@ -2887,7 +2975,6 @@ __all__ += [
     "TensorKernelAbort",
     "TensorKernelSpec",
     "abstract_alphabets",
-    "axis_product",
     "bijection_chain",
     "bijection_shapes",
     "bijection_type",
@@ -2961,6 +3048,7 @@ if TYPE_CHECKING:
         scopes_hold,
         Pending,
         RuleScope,
+        RuleView,
         deferred_judgment_matches,
         miller_parameters,
         abstraction_indices,
@@ -2990,7 +3078,9 @@ if TYPE_CHECKING:
         quotient_of,
     )
     from quivers.qiec.kinds import (
+        INT_SORT,
         TEXT,
+        IntSort,
         TextSort,
     )
     from quivers.qiec.types import (
@@ -3007,6 +3097,7 @@ __all__ += [
     "scopes_hold",
     "Pending",
     "RuleScope",
+    "RuleView",
     "deferred_judgment_matches",
     "miller_parameters",
     "abstraction_indices",
@@ -3031,7 +3122,9 @@ __all__ += [
     "ground_pattern",
     "item_pattern",
     "quotient_of",
+    "INT_SORT",
     "TEXT",
+    "IntSort",
     "TextSort",
     "IndexInstantiation",
     "instantiate_indices",

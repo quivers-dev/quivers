@@ -51,9 +51,11 @@ from quivers.qiec.rules import (
     Rule,
     RulePresentation,
     UndefinedInstance,
+    _variables,
     evaluate_index,
     ground_literal,
     abstraction_indices,
+    match_image,
     match_index,
     miller_parameters,
     schematic_variables,
@@ -78,6 +80,7 @@ from quivers.qiec.types import (
     TypeExpr,
     render_static,
 )
+from quivers.qiec.phrases import Phrase, mention_static, phrase
 from quivers.stochastic.indexed import guard_holds
 
 META = "?"
@@ -323,26 +326,41 @@ class Unifier:
     ----------
     binders : Binders
         Where terms bind variables.
-    levels : Mapping[int, int]
+    levels : dict[int, int]
         The level of each metavariable whose level is not zero, shared and
-        never copied, since a metavariable's level is fixed when it is made.
+        never copied, since a metavariable's level is fixed when it is made;
+        pruning adds the levels of the metavariables it makes.
+    allocate : Callable[[int], int]
+        Reserves fresh metavariable numbers and gives the first.
+    give_up : Callable[[], None]
+        Called when a unifier may exist that no level describes, so that a
+        search records that its closure is incomplete.
     bindings : Mapping[int, Ground] or None
         Initial bindings, copied.
     scopes : Mapping[int, int] or None
         Initial scopes, copied.
+    pruned : Mapping[int, int] or None
+        For each metavariable that pruning has made, the one it stands in
+        for, copied.
     """
 
     def __init__(
         self,
         binders: Binders,
-        levels: Mapping[int, int],
+        levels: dict[int, int],
+        allocate: Callable[[int], int],
+        give_up: Callable[[], None],
         bindings: Mapping[int, Ground] | None = None,
         scopes: Mapping[int, int] | None = None,
+        pruned: Mapping[int, int] | None = None,
     ) -> None:
         self.binders = binders
         self.levels = levels
+        self.allocate = allocate
+        self.give_up = give_up
         self.bindings: dict[int, Ground] = dict(bindings or {})
         self.scopes: dict[int, int] = dict(scopes or {})
+        self.pruned: dict[int, int] = dict(pruned or {})
 
     def copy(self) -> Unifier:
         """An independent copy, for a branch of the search.
@@ -352,7 +370,15 @@ class Unifier:
         Unifier
             The copy.
         """
-        return Unifier(self.binders, self.levels, self.bindings, self.scopes)
+        return Unifier(
+            self.binders,
+            self.levels,
+            self.allocate,
+            self.give_up,
+            self.bindings,
+            self.scopes,
+            self.pruned,
+        )
 
     def level(self, number: int) -> int:
         """The level of a metavariable.
@@ -507,6 +533,56 @@ class Unifier:
             self.scopes[number] = own
         return True
 
+    def prune(self, term: Ground, depth: int, seen: int, around: int) -> bool:
+        """Keep a term's metavariables from the variables a binding cannot see.
+
+        The term is at a position under ``around`` binders, and the
+        metavariable it is bound to sees only the variables of the outer
+        ``seen``. A metavariable of level ``k`` sees those of the outermost
+        ``k`` binders around its own position. One that sees a hidden
+        variable and none bound inside the term is bound to a fresh
+        metavariable of level ``seen`` (Miller 1991). One that sees a
+        variable bound inside the term sees every hidden one as well, and
+        no level describes the rest, so the binding is given up.
+
+        Parameters
+        ----------
+        term : Ground
+            A resolved term.
+        depth : int
+            The binders around it.
+        seen : int
+            The level of the metavariable being bound.
+        around : int
+            The binders around the whole term.
+
+        Returns
+        -------
+        bool
+            Whether every metavariable could be kept from them.
+        """
+        number = meta_number(term)
+        if number is None:
+            if not isinstance(term, tuple):
+                return True
+            counts = self.binders.under(term)
+            return all(
+                self.prune(part, depth + (counts[index] if counts else 0), seen, around)
+                for index, part in enumerate(term[1:])
+            )
+        level = self.level(number)
+        if number in self.bindings or level <= seen:
+            return True
+        if level > around:
+            return False
+        fresh = self.allocate(1)
+        self.levels[fresh] = seen
+        self.pruned[fresh] = self.pruned.get(number, number)
+        if number in self.scopes:
+            self.scopes[fresh] = self.scopes[number] - level + seen
+        self.bindings[number] = metavariable(fresh)
+        return True
+
     def bind(self, number: int, term: Ground, depth: int) -> bool:
         """Bind an unbound metavariable at a position under ``depth`` binders.
 
@@ -524,7 +600,8 @@ class Unifier:
         bool
             Whether the binding exists: the term does not contain the
             metavariable, mentions none of the variables bound between the
-            metavariable's level and the position, and keeps its scope.
+            metavariable's level and the position, and keeps its scope. A
+            binding that `prune` gives up is reported and does not exist.
         """
         level = self.level(number)
         assert depth >= level
@@ -535,7 +612,10 @@ class Unifier:
         if lift:
             if any(index < lift for index in self.binders.free(term)):
                 return False
-            term = self.binders.shift(term, -lift)
+            if not self.prune(term, depth, level, depth):
+                self.give_up()
+                return False
+            term = self.binders.shift(self.resolve(term, depth), -lift)
         bound = self.scopes.get(number)
         if bound is not None and not self.restrict(term, bound, level):
             return False
@@ -852,7 +932,7 @@ def _structural_types(
     return frozenset(structural)
 
 
-def schematic_refusal(sorts: SchematicSorts) -> str | None:
+def schematic_refusal(sorts: SchematicSorts) -> Phrase | None:
     """Why a deduction's schematic variables are outside what search decides.
 
     Parameters
@@ -862,7 +942,7 @@ def schematic_refusal(sorts: SchematicSorts) -> str | None:
 
     Returns
     -------
-    str or None
+    Phrase or None
         The first refusal: a schematic variable whose sort has no ground
         term, so the rule stands for no instance; or, under structural
         laws, one whose sort the laws rewrite or contain, for which
@@ -875,21 +955,25 @@ def schematic_refusal(sorts: SchematicSorts) -> str | None:
         for name in schematic_variables(rule):
             type_ = types[name]
             if type_ not in sorts.least:
-                return (
+                return phrase(
                     f"rule {rule.name!r} concludes with {name!r}, which no premise "
-                    f"binds, at {render_static(type_)}, which has no closed term; "
+                    "binds, at ",
+                    mention_static(type_),
+                    ", which has no closed term; "
                     "a schematic variable stands for every term of its sort in "
-                    "its scope, and a closed term is in every scope"
+                    "its scope, and a closed term is in every scope",
                 )
             if type_ in sorts.structural:
                 views = ", ".join(map(repr, presentation.laws.views))
-                return (
+                return phrase(
                     f"rule {rule.name!r} concludes with {name!r}, which no premise "
-                    f"binds, at {render_static(type_)}, which the structural laws "
+                    "binds, at ",
+                    mention_static(type_),
+                    ", which the structural laws "
                     f"of {views} rewrite or contain; a schematic variable needs a "
                     "sort the laws leave untouched, so that unification modulo "
                     "the laws reduces to syntactic unification against the "
-                    "members of a class"
+                    "members of a class",
                 )
     return None
 
@@ -1042,7 +1126,14 @@ class SchematicSearch:
         Unifier
             A unifier with no binding, sharing the levels of the search.
         """
-        return Unifier(self.binders, self.levels)
+        return Unifier(self.binders, self.levels, self.allocate, self.give_up_binding)
+
+    def give_up_binding(self) -> None:
+        """Record that the search may have missed a unifier (`Unifier.prune`)."""
+        self.restricted = (
+            "two terms may be equal through a variable bound around one of them "
+            "and a variable bound inside it, which the search does not derive"
+        )
 
     # -- the closure -------------------------------------------------------
 
@@ -1288,6 +1379,9 @@ class SchematicSearch:
                 for entry, offset in zip(chosen, offsets, strict=True):
                     for number, sort in enumerate(entry.sorts):
                         inference_sorts[offset + number] = sort
+                for fresh, original in completed[0].pruned.items():
+                    if original in inference_sorts:
+                        inference_sorts[fresh] = inference_sorts[original]
                 yield (
                     Inference(
                         rule,
@@ -1397,7 +1491,7 @@ class SchematicSearch:
         -------
         tuple of Unifier and Item, or None
             The unifier and the conclusion, or ``None`` when a pattern, an
-            arithmetic constraint, a scope or the guard fails.
+            arithmetic constraint, a view, a scope or the guard fails.
 
         Raises
         ------
@@ -1439,6 +1533,8 @@ class SchematicSearch:
             value = self.instantiate(term, variables, unifier, term.depth)
             if not unifier.unify(metavariable(number), value, term.depth):
                 return None
+        if not self.views(rule, variables, unifier):
+            return None
         for scope in rule.scopes:
             bound = unifier.resolve(metavariable(variables[scope.bound]))
             if not isinstance(bound, int):
@@ -1463,6 +1559,52 @@ class SchematicSearch:
             for term in rule.conclusion.arguments
         )
         return unifier, Item(family=rule.conclusion.family, arguments=arguments)
+
+    def views(self, rule: Rule, variables: Mapping[str, int], unifier: Unifier) -> bool:
+        """Match a rule's views on the ground terms its premises matched.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule.
+        variables : Mapping of str to int
+            The metavariable of each rule variable.
+        unifier : Unifier
+            The unifier, extended in place by what each pattern binds.
+
+        Returns
+        -------
+        bool
+            Whether every image matches its pattern.
+
+        Raises
+        ------
+        ValueError
+            If a view reads a term with a metavariable, which the static
+            analysis excludes.
+        """
+        for view in rule.views:
+            read = self.ground_binding(view.arguments, variables, unifier)
+            if read is None:
+                raise ValueError(
+                    f"a view of {rule.name!r} reads a term a schematic rule left open"
+                )
+            image = self.presentation.view_images(
+                view, tuple(read[name] for name in view.arguments)
+            )
+            matched: Binding = {}
+            for variable in _variables(view.pattern):
+                matched.update(
+                    self.ground_binding((variable.name,), variables, unifier) or {}
+                )
+            if not match_image(view.pattern, image, matched):
+                return False
+            if not all(
+                unifier.unify(metavariable(variables[name]), value, 0)
+                for name, value in matched.items()
+            ):
+                return False
+        return True
 
     def solve(
         self,
@@ -2318,6 +2460,7 @@ def _body_levels(rule: Rule, binders: Binders) -> dict[str, int]:
         )
         for argument in judgment.arguments
     ]
+    pending.extend((view.pattern, 0) for view in rule.views)
     while pending:
         term, depth = pending.pop()
         if isinstance(term, IndexVariable):

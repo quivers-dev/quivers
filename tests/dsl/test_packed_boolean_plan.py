@@ -31,11 +31,11 @@ PROGRAM = """
 define projection(left : Bool, right : Bool) : Bool !{} =
     return {argument}
 
-program raw_rows : Token -> Result
+program raw_rows : Token -> Parity.BooleanOutcomes
     let rows = parse_packed_boolean_outcomes(Parity, sentence, parity)
     return rows
 
-program normalized_rows : Token -> Result
+program normalized_rows : Token -> Parity.BooleanOutcomes
     let rows = parse_normalized_packed_boolean_outcomes(Parity, sentence, parity)
     return rows
 

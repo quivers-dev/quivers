@@ -149,6 +149,22 @@ class TextSort(QiecModel):
     tag: Literal["text"] = "text"
 
 
+class IntSort(QiecModel):
+    """The sort of integer indices.
+
+    An integer index is data compared by equality, as a string is. It may
+    be negative, and it has no arithmetic: a pattern ``N + 1`` matches a
+    natural number, an index of `NatSort`.
+
+    Parameters
+    ----------
+    tag
+        The serialization discriminator; always ``"int"``.
+    """
+
+    tag: Literal["int"] = "int"
+
+
 class ContextSort(QiecModel):
     """A logic-program context indexed by a stable signature name.
 
@@ -187,8 +203,11 @@ class UserIndexSort(QiecModel):
         indices for natural-number fields.
     text_fields : tuple[tuple[int, int], ...]
         Strictly increasing pairs of zero-based constructor and argument
-        indices for string fields, disjoint from `nat_fields`. Other fields
-        recurse at this sort.
+        indices for string fields.
+    int_fields : tuple[tuple[int, int], ...]
+        Strictly increasing pairs of zero-based constructor and argument
+        indices for integer fields. The natural-number, string and integer
+        fields are disjoint, and every other field recurses at this sort.
     binding_fields : tuple[tuple[int, int, int], ...]
         Strictly increasing triples of a constructor, one of its recursive
         arguments, and how many variables that argument binds: the
@@ -221,6 +240,9 @@ class UserIndexSort(QiecModel):
     text_fields: tuple[tuple[int, int], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    int_fields: tuple[tuple[int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     binding_fields: tuple[tuple[int, int, int], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -241,9 +263,10 @@ class UserIndexSort(QiecModel):
         ValueError
             If the name is empty, there are no constructors, a
             constructor name repeats, the arities do not align with the
-            constructors, an arity is negative, Nat or text fields are out
-            of order, repeated or outside a constructor, a field is both, or
-            a reference field is no natural-number field of a constructor
+            constructors, an arity is negative, Nat, text or Int fields are
+            out of order, repeated or outside a constructor, a field is of
+            two of these sorts, or a reference field is no natural-number
+            field of a constructor
             that is no variable constructor.
         """
         if not self.name:
@@ -258,7 +281,13 @@ class UserIndexSort(QiecModel):
             raise ValueError("index constructor arities must align with constructors")
         if any(arity < 0 for arity in self.arities):
             raise ValueError("index constructor arities cannot be negative")
-        for label, fields in (("Nat", self.nat_fields), ("text", self.text_fields)):
+        scalar = (
+            ("Nat", self.nat_fields),
+            ("text", self.text_fields),
+            ("Int", self.int_fields),
+        )
+        data: set[tuple[int, int]] = set()
+        for label, fields in scalar:
             if tuple(sorted(set(fields))) != fields:
                 raise ValueError(
                     f"{label} fields must be distinct and in constructor order"
@@ -269,11 +298,11 @@ class UserIndexSort(QiecModel):
                     and 0 <= argument < self.arities[constructor]
                 ):
                     raise ValueError(f"{label} field outside index constructor layout")
-        if set(self.nat_fields) & set(self.text_fields):
-            raise ValueError("a field cannot be both a Nat and a text field")
+            if data & set(fields):
+                raise ValueError("a field cannot be of two of the sorts Nat, text, Int")
+            data |= set(fields)
         if tuple(sorted(set(self.binding_fields))) != self.binding_fields:
             raise ValueError("binding fields must be distinct and in constructor order")
-        data = set(self.nat_fields) | set(self.text_fields)
         for constructor, argument, count in self.binding_fields:
             if not (
                 0 <= constructor < len(self.constructors)
@@ -409,7 +438,7 @@ class UserIndexSort(QiecModel):
 
     def argument_sorts(
         self, name: str, count: int
-    ) -> tuple[NatSort | TextSort | UserIndexSort, ...]:
+    ) -> tuple[NatSort | TextSort | IntSort | UserIndexSort, ...]:
         """Return a constructor's field sorts in argument order.
 
         Parameters
@@ -422,7 +451,7 @@ class UserIndexSort(QiecModel):
 
         Returns
         -------
-        tuple of NatSort, TextSort or UserIndexSort
+        tuple of NatSort, TextSort, IntSort or UserIndexSort
             One sort per field.
 
         Raises
@@ -435,7 +464,7 @@ class UserIndexSort(QiecModel):
             raise ValueError(
                 f"index constructor {name!r} expects {arity} arguments, got {count}"
             )
-        if not self.nat_fields and not self.text_fields:
+        if not self.nat_fields and not self.text_fields and not self.int_fields:
             return (self,) * arity
         constructor = self.constructors.index(name)
         return tuple(
@@ -443,18 +472,22 @@ class UserIndexSort(QiecModel):
             if (constructor, index) in self.nat_fields
             else TEXT
             if (constructor, index) in self.text_fields
+            else INT_SORT
+            if (constructor, index) in self.int_fields
             else self
             for index in range(arity)
         )
 
 
-type IndexSort = NatSort | TextSort | ShapeSort | ContextSort | UserIndexSort
-"""The sort of an index binder: naturals, strings, shapes, contexts, or a declared sort."""
+type IndexSort = NatSort | TextSort | IntSort | ShapeSort | ContextSort | UserIndexSort
+"""The sort of an index binder: naturals, strings, integers, shapes, contexts, or a declared sort."""
 
 NAT = NatSort()
 """The sort of natural-number indices."""
 TEXT = TextSort()
 """The sort of string indices."""
+INT_SORT = IntSort()
+"""The sort of integer indices."""
 SHAPE = ShapeSort()
 """The sort of static tensor shapes."""
 
@@ -558,8 +591,10 @@ __all__ = [
     "EFFECT",
     "EffectBinder",
     "EffectKind",
+    "INT_SORT",
     "IndexBinder",
     "IndexSort",
+    "IntSort",
     "Kind",
     "NAT",
     "NatSort",

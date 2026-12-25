@@ -464,6 +464,15 @@ def build_parser() -> argparse.ArgumentParser:
         "the one containing the working directory).",
     )
     migrate.add_argument(
+        "--root",
+        dest="roots",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="An import root of the files being migrated, searched after each "
+        "file's own directory, as for qvr check --root (repeatable).",
+    )
+    migrate.add_argument(
         "paths",
         nargs="*",
         help=".qvr files, Markdown or .qvr.md files, or directories to migrate; "

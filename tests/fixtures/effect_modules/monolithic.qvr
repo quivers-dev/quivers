@@ -4,7 +4,7 @@
 family Sentence : Type
     constructor Fact : Int -> Sentence
     constructor Not : Sentence -> Sentence
-    constructor And : Sentence * Sentence -> Sentence
+    constructor And : Sentence, Sentence -> Sentence
 
 define holds(world_kind : Int, cut : Int, n : Int) : Bool !{} =
     if world_kind == 0 then

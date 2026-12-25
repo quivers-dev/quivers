@@ -741,10 +741,7 @@ def _draw_expression(cell: MarkovCell, argument: DrawArg, what: str) -> LetExprN
     if isinstance(argument, DrawArgIndex):
         return LetExprIndex(
             array=LetExprVar(name=argument.name, line=argument.line, col=argument.col),
-            indices=tuple(
-                LetExprVar(name=index, line=argument.line, col=argument.col)
-                for index in argument.indices
-            ),
+            indices=argument.indices,
             line=argument.line,
             col=argument.col,
         )

@@ -45,12 +45,13 @@ import std.grammar.ccg.semantics
 open std.grammar.ccg.semantics
 import std.data as D
 import std.syntax.lambda as L
+import std.grammar as G
 import std.grammar.ccg as C
 ```
 
 The rules of its deduction signatures are pinned by the [specification module](https://github.com/quivers-dev/quivers/blob/main/tests/stdlib/specs/semantics.qvr), which declares grammars over them and tests the sentences each derives.
 
-Imports: [`std.data`](../../data.qvr.md), [`std.syntax.lambda`](../../syntax/lambda.qvr.md), [`std.grammar.ccg`](../../grammar/ccg.qvr.md)
+Imports: [`std.data`](../../data.qvr.md), [`std.syntax.lambda`](../../syntax/lambda.qvr.md), [`std.grammar`](../../grammar.qvr.md), [`std.grammar.ccg`](../../grammar/ccg.qvr.md)
 
 ## `Application` (deduction signature)
 
@@ -108,13 +109,13 @@ The sentence category, slashes, chart items, and application of meanings.
 
 Constructors:
 
-- `Abstract`: `constructor Abstract : Sign * Sign -> Sign`
-- `Apply`: `constructor Apply : Sign * Sign -> Sign`
+- `Abstract`: `constructor Abstract : Sign, Sign -> Sign`
+- `Apply`: `constructor Apply : Sign, Sign -> Sign`
 - `Atom`: `constructor Atom : String -> Sign`
 - `Bound`: `constructor Bound : Int -> Sign`
-- `Over`: `constructor Over : Sign * Sign -> Sign`
-- `Spanned`: `constructor Spanned : Sign * Sign -> Sign`
-- `Under`: `constructor Under : Sign * Sign -> Sign`
+- `Over`: `constructor Over : Sign, Sign -> Sign`
+- `Spanned`: `constructor Spanned : Sign, Sign -> Sign`
+- `Under`: `constructor Under : Sign, Sign -> Sign`
 - `Variable`: `constructor Variable : Sign -> Sign`
 
 A chart item written out: a category or a meaning by its parts, and an

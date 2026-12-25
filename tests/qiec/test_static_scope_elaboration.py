@@ -35,7 +35,7 @@ from quivers.qiec.serialization import dumps, loads
 
 _SOURCE = """
 effect Reader
-    read_value : Unit -> Real
+    read_value : Real
 
 instance reader : Reader
 instance other : Reader

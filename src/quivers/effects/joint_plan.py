@@ -56,6 +56,7 @@ from quivers.continuous.parameter_parts import (
 )
 from quivers.continuous.program_steps import Draw, Let, Observe, Score
 from quivers.continuous.programs import (
+    GivenValue,
     MonadicProgram,
     _evaluator,
     install_evaluator,
@@ -67,6 +68,7 @@ from quivers.effects.batching import (
     batching_obstacles,
     inner_names,
 )
+from quivers.effects.host_layout import ValueRanges, untensored_value
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
@@ -81,6 +83,7 @@ from quivers.effects.interpreter import (
     _site_morphism,
     _split_observations,
     check_host_data,
+    checked_value_ranges,
     host_value,
 )
 from quivers.effects.program_module import INPUT_NAME, HostStep, ProgramKernel
@@ -91,7 +94,13 @@ from quivers.qiec.builtins import (
     SCORE_ADD,
     occurrence_value,
 )
-from quivers.qiec.evaluator import EvaluationError, RuntimeTypeMismatch, trip_count
+from quivers.qiec.evaluator import (
+    EvaluationError,
+    RuntimeConstructor,
+    RuntimeInjection,
+    RuntimeTypeMismatch,
+    trip_count,
+)
 from quivers.qiec.tensor_kernels import literal_extent
 from quivers.qiec.terms import (
     Bind,
@@ -252,6 +261,7 @@ class _Evaluation:
         "fixed",
         "events",
         "scores",
+        "scored",
         "total",
         "positions",
         "extents",
@@ -278,6 +288,8 @@ class _Evaluation:
         ] = []
         # The contributions of each score step, by the step's position.
         self.scores: dict[int, list[torch.Tensor]] = {}
+        # The sites that contributed: one an intervention fixes does not.
+        self.scored: set[str] = set()
         # The accumulator's running total, folded as the machine folds it.
         self.total: object = 0.0
         # The iteration each enclosing loop is at, outermost first: a
@@ -605,6 +617,7 @@ class _Sample(_Instruction):
             )
         weight = log_prob(value)
         state.total = _ADD(state.total, weight)
+        state.scored.add(self.label)
         state.slots[self.target] = value
         state.events.append(
             ("site", None, (self.label, torch.as_tensor(weight)), index)
@@ -1089,6 +1102,8 @@ class JointPlan:
         The names of the given values standing in for let bindings.
     axis : _RunAxis
         The classification of the run's bindings before it runs.
+    ranges : ValueRanges
+        The integers the host data of the layout may hold.
     """
 
     def __init__(
@@ -1101,8 +1116,10 @@ class JointPlan:
         sites: tuple[str, ...],
         supplied: tuple[str, ...],
         axis: _RunAxis,
+        ranges: ValueRanges,
     ) -> None:
         self._program = program
+        self.ranges = ranges
         self._kernel = kernel
         self._instructions = tuple(instructions)
         self._slots = slots
@@ -1361,6 +1378,9 @@ class JointPlan:
             Each binding's density, shape ``(1,)``, and their sum.
         """
         densities: dict[str, torch.Tensor] = {}
+        # The entries that contributed to the run's accumulator. A step that
+        # did not has no density: its entry is a zero, no term of the total.
+        scored = set(state.scored)
         for kind, step, payload, _index in state.events:
             if kind == "site":
                 assert isinstance(payload, tuple)
@@ -1370,21 +1390,27 @@ class JointPlan:
                 densities[label] = weight if earlier is None else earlier + weight
                 continue
             assert step is not None and isinstance(step.spec, Let | Score)
-            if step.kind != "score" and isinstance(payload, tuple | list):
-                # As `TraceHandler` records them: a let binding a product or
-                # a collection of values contributes no density.
+            if step.kind != "score" and isinstance(
+                payload, tuple | list | RuntimeConstructor | RuntimeInjection
+            ):
+                # As `TraceHandler` records them: a let binding a product, a
+                # collection of values, or an element of a family or a sum
+                # contributes no density.
                 continue
             assert isinstance(payload, torch.Tensor)
-            if step.kind == "score":
-                contributions = state.scores.get(step.position, [])
-                if contributions:
-                    density = contributions[0]
-                    for item in contributions[1:]:
-                        density = density + item
-                else:
-                    density = torch.zeros_like(payload)
+            contributions = state.scores.get(step.position, [])
+            if contributions:
+                density = contributions[0]
+                for item in contributions[1:]:
+                    density = density + item
+                scored.add(step.spec.name)
             else:
-                density = torch.zeros((), device=payload.device)
+                density = (
+                    torch.zeros_like(payload)
+                    if step.kind == "score"
+                    else torch.zeros((), device=payload.device)
+                )
+                scored.discard(step.spec.name)
             densities[step.spec.name] = density
         # A density of one entry is its own sum, and the first addend of the
         # total is its own sum with zero: both are read as they are, which
@@ -1394,7 +1420,7 @@ class JointPlan:
             label: (density if density.numel() == 1 else density.sum()).reshape(1)
             for label, density in densities.items()
         }
-        addends = iter(per_run.values())
+        addends = (density for label, density in per_run.items() if label in scored)
         total = next(addends, None)
         if total is None:
             return per_run, torch.zeros(1, device=device)
@@ -1602,14 +1628,16 @@ def prepare_joint(
     """
     if x.dim() and int(x.shape[0]) != 1:
         return f"the input has {int(x.shape[0])} runs"
-    for name, value in values.items():
-        if not isinstance(value, torch.Tensor):
-            return f"{name!r} is a {type(value).__name__}, not a tensor"
+    reason = untensored_value(program, values)
+    if reason is not None:
+        return reason
     reason = _machine_obstacle(program)
     if reason is not None:
         return reason
     sites, supplied, data = _split_observations(program, values)
-    per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
+    per_run_data, ranges = checked_value_ranges(
+        program, data, runs=1 if x.dim() else None
+    )
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, values)
     compiler = _Compiler(kernel)
@@ -1638,6 +1666,7 @@ def prepare_joint(
         tuple(sites),
         tuple(supplied),
         axis,
+        ranges,
     )
 
 
@@ -1647,7 +1676,9 @@ class JointPlans:
     A consumer that scores the same program at many values of a few
     layouts, an MCMC potential for instance, holds one: each layout is
     prepared the first time it is scored, and the reason a layout cannot
-    be prepared is kept with it, so the decision is made once.
+    be prepared is kept with it, so the decision is made once. The host
+    data are checked at their types with the layout, so a consumer gives
+    the same data at every value of the sites.
 
     Parameters
     ----------
@@ -1720,9 +1751,9 @@ class JointPlans:
         reason = _machine_obstacle(self._program)
         if reason is not None:
             return reason
-        for name, value in values.items():
-            if not isinstance(value, torch.Tensor):
-                return f"{name!r} is a {type(value).__name__}, not a tensor"
+        reason = untensored_value(self._program, values)
+        if reason is not None:
+            return reason
         signature = joint_signature(self._x, values)
         plan = self._plans.get(signature)
         if plan is None:
@@ -1797,6 +1828,39 @@ def _named_values(
     return intermediates if values is None else values
 
 
+def recheck_host_data(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    ranges: ValueRanges,
+) -> None:
+    """Hold the host data of one run to the checks their layout does not settle.
+
+    A plan is kept for a layout, and the values its layout was checked at
+    are not the ones a later call gives.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    x : torch.Tensor
+        The program input, one run.
+    values : Mapping[str, torch.Tensor]
+        The values given at sites and the host data, by name, of a layout
+        already checked.
+    ranges : ValueRanges
+        The integers the layout's host data may hold.
+
+    Raises
+    ------
+    ValueError, ExecutionFailure
+        If `check_host_data` refuses a datum.
+    """
+    if not ranges.hold(values):
+        _, _, data = _split_observations(program, values)
+        check_host_data(program, data, runs=1 if x.dim() else None)
+
+
 def compiled_joint(
     program: MonadicProgram, x: torch.Tensor, values: Mapping[str, torch.Tensor]
 ) -> JointPlan | str:
@@ -1836,7 +1900,7 @@ def _scoring_plan(
     """Find a plan with the same fixed sites its replay will use."""
     if fixed is None:
         return "handlers are on the stack"
-    reason = _program_obstacle(program)
+    reason = _program_obstacle(program) or untensored_value(program, values)
     if reason is not None:
         return reason
     try:
@@ -1852,6 +1916,8 @@ def _scoring_plan(
         plan = prepare_joint(program, x, values)
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
             del prepared[next(iter(prepared))]
+    elif isinstance(plan, JointPlan):
+        recheck_host_data(program, x, values, plan.ranges)
     prepared[signature] = plan
     return plan
 
@@ -1870,7 +1936,7 @@ class _CompiledEvaluator:
         program: MonadicProgram,
         x: torch.Tensor,
         sample_shape: torch.Size,
-        observations: Mapping[str, torch.Tensor] | None,
+        observations: Mapping[str, GivenValue] | None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward by its layout's forward plan, or on the machine.
 
@@ -1886,7 +1952,7 @@ class _CompiledEvaluator:
             Program input.
         sample_shape : torch.Size
             Leading sample dimensions.
-        observations : Mapping[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, and host data.
 
         Returns

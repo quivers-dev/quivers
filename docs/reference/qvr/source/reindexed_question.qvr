@@ -7,10 +7,10 @@ $Terms.declare_terms(([| index Ty = Entity | Deg | Proposition |] : SynDecl))
 
 family Expr(t : Ty) : Type
     constructor Pure[a : Ty] : Term(Empty, a) -> Expr(a)
-    constructor ApplyR[a : Ty, b : Ty] : Expr(Arr(a, b)) * Expr(a) -> Expr(b)
-    constructor ApplyL[a : Ty, b : Ty] : Expr(a) * Expr(Arr(a, b)) -> Expr(b)
-    constructor ComposeR[a : Ty, b : Ty, c : Ty] : Expr(Arr(b, c)) * Expr(Arr(a, b)) -> Expr(Arr(a, c))
-    constructor ComposeL[a : Ty, b : Ty, c : Ty] : Expr(Arr(a, b)) * Expr(Arr(b, c)) -> Expr(Arr(a, c))
+    constructor ApplyR[a : Ty, b : Ty] : Expr(Arr(a, b)), Expr(a) -> Expr(b)
+    constructor ApplyL[a : Ty, b : Ty] : Expr(a), Expr(Arr(a, b)) -> Expr(b)
+    constructor ComposeR[a : Ty, b : Ty, c : Ty] : Expr(Arr(b, c)), Expr(Arr(a, b)) -> Expr(Arr(a, c))
+    constructor ComposeL[a : Ty, b : Ty, c : Ty] : Expr(Arr(a, b)), Expr(Arr(b, c)) -> Expr(Arr(a, c))
 
 object Word : FinSet 5
 object Mass : Real 1

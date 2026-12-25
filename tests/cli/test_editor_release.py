@@ -753,3 +753,73 @@ def test_grammar_pin_check_rejects_a_stale_parser(monkeypatch, capsys) -> None:
     monkeypatch.setattr(checker.subprocess, "run", git_show)
     assert checker.check_grammar_pin() == 1
     assert "parser.c" in capsys.readouterr().err
+
+
+def _operator_scopes(source: str) -> list[tuple[str, str]]:
+    """Scope the text of one line as the TextMate scanner does.
+
+    The leftmost match wins, and the earlier pattern wins a tie, so a
+    spelling keeps its scope only if its pattern comes before the shorter
+    ones it starts with.
+
+    Parameters
+    ----------
+    source : str
+        A line of source.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        Each match of an operator, number or punctuation pattern whose text
+        holds a ``-``, with its scope.
+    """
+    grammar = json.loads((VSCODE / "syntaxes/qvr.tmLanguage.json").read_text())
+    kept = ("keyword-operator", "numeric-literal", "punctuation")
+    order = [entry["include"][1:] for entry in grammar["patterns"]]
+    patterns = [
+        (re.compile(pattern["match"]), pattern["name"])
+        for name in order
+        if name in kept
+        for pattern in grammar["repository"][name]["patterns"]
+    ]
+    found: list[tuple[str, str]] = []
+    position = 0
+    while matches := [
+        (match.start(), rank, match, scope)
+        for rank, (pattern, scope) in enumerate(patterns)
+        if (match := pattern.search(source, position)) is not None
+    ]:
+        _start, _rank, match, scope = min(matches, key=lambda item: item[:2])
+        if "-" in match.group():
+            found.append((match.group(), scope))
+        position = match.end()
+    return found
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("total(I - J)", [("-", "keyword.operator.arithmetic.qvr")]),
+        ("total(I - 1)", [("-", "keyword.operator.arithmetic.qvr")]),
+        ("f : A -> B", [("->", "keyword.operator.qvr")]),
+        ("a --> b", [("--", "keyword.operator.edge.qvr")]),
+        ("a -- b", [("--", "keyword.operator.edge.qvr")]),
+        ("total(-1)", [("-1", "constant.numeric.integer.qvr")]),
+        ("x = -1.5", [("-1.5", "constant.numeric.float.qvr")]),
+        ("n(I) |- t(I)", [("|-", "keyword.operator.sequent.qvr")]),
+        ("x |-> y", [("|->", "keyword.operator.body-arrow.qvr")]),
+    ],
+)
+def test_textmate_scopes_a_minus_apart_from_arrows_and_signs(
+    source: str, expected: list[tuple[str, str]]
+) -> None:
+    """A lone minus is arithmetic, and no longer spelling loses its scope.
+
+    Parameters
+    ----------
+    source
+        A line of source.
+    expected
+        The matches of the line that hold a ``-``, with their scopes.
+    """
+    assert _operator_scopes(source) == expected

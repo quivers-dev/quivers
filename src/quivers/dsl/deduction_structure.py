@@ -20,15 +20,22 @@ it into a `DeductionStructure`:
 
 * every sort of the domain is sent to ``Item``, and the domain has no
   dependent sorts, parameters or rewriting rules;
-* every operation is sent, once, to an application of an atom the
-  codomain declares or includes, in which each of the operation's
-  variables occurs exactly once and every other name is an atom;
+* every operation with inputs is sent, once, to an application of an atom
+  the codomain declares or includes, in which each of the operation's
+  variables occurs exactly once and every other name is an atom, and every
+  constant is sent, once, to an atom or to such an application without
+  variables;
 * the templates of two operations never match one term;
-* every equation is *permutative*: its two sides are applications whose
-  operations and variables agree as multisets, so each class of items is
-  finite and all its members have one size. Unit laws, idempotence and
-  absorption are refused by this property, naming the equation and its
-  origin;
+* every equation is a *unit law* or *permutative*. A unit law states that a
+  binary operation applied to a constant, its unit, and a variable, on one
+  side or the other, is that variable. The two sides of a permutative
+  equation are applications whose operations and variables agree as
+  multisets, so its classes are finite and their members have one size.
+  Idempotence and absorption are neither and are refused, naming the
+  equation and its origin;
+* the unit laws respect the permutative ones
+  (`quivers.qiec.structural_laws.StructuralQuotient.incoherence`), so a
+  class has one member without units up to the permutative laws;
 * the view assumes nothing, since the quotient establishes every equation
   in the deduction's items.
 
@@ -178,10 +185,10 @@ def structural_theories(module: Module) -> Callable[[ViewDecl], TheoryValue]:
 
 _STATE_AS_RULES = (
     "The chart keeps one entry per class and enumerates a class's members, "
-    "which a unit, idempotence or absorption law makes infinite; state such a "
+    "which an idempotence or absorption law makes infinite; state such a "
     "law as rules of the deduction, which derive the items it relates"
 )
-"""What a refusal of a non-permutative law tells its author to do instead."""
+"""What a refusal of an inadmissible law tells its author to do instead."""
 
 
 def _object(
@@ -358,6 +365,41 @@ def _variables_of(term: Json) -> Iterable[str]:
                 yield from _variables_of(item)
 
 
+def _is_unit_law(lhs: Json, rhs: Json) -> bool:
+    """Whether an equation states that a constant is a unit of a binary operation.
+
+    Parameters
+    ----------
+    lhs, rhs : Json
+        Its sides, in panproto's serialized shape.
+
+    Returns
+    -------
+    bool
+        Whether one side is a variable and the other a binary operation
+        applied to that variable and to a constant, in either order.
+    """
+    for kept, applied in ((lhs, rhs), (rhs, lhs)):
+        if not (isinstance(kept, dict) and "Var" in kept):
+            continue
+        application = applied.get("App") if isinstance(applied, dict) else None
+        if not isinstance(application, dict):
+            continue
+        arguments = application["args"]
+        assert isinstance(arguments, list)
+        constants = [
+            isinstance(item, dict)
+            and isinstance(inner := item.get("App"), dict)
+            and not inner["args"]
+            for item in arguments
+        ]
+        if len(arguments) == 2 and any(
+            constants[slot] and arguments[1 - slot] == kept for slot in (0, 1)
+        ):
+            return True
+    return False
+
+
 def _fresh(name: str, taken: set[str]) -> str:
     """A variable name that no atom and no earlier variable uses.
 
@@ -456,12 +498,16 @@ def read_structural_view(
         col = member.col if member is not None else view.col
         lhs, rhs = equation["lhs"], equation["rhs"]
         described = f"equation {local!r} of {origin!r}"
+        if _is_unit_law(lhs, rhs):
+            continue
         for side in (lhs, rhs):
             if not (isinstance(side, dict) and "App" in side):
                 raise StructureError(
-                    f"{where}: {described} has a variable as a side, so its "
-                    "classes need not be finite; a structural law is permutative, "
-                    f"with operations on both sides. {_STATE_AS_RULES}",
+                    f"{where}: {described} has a variable as a side and is no unit "
+                    "law, so its classes need not be finite; a structural law is "
+                    "permutative, with operations on both sides, or states that "
+                    "a binary operation applied to a constant and a variable is "
+                    f"the variable. {_STATE_AS_RULES}",
                     line,
                     col,
                 )
@@ -504,14 +550,7 @@ def read_structural_view(
                 )
             sent_sorts.add(source.name)
             continue
-        if source.kind == "name" and source.name in entries:
-            raise StructureError(
-                f"{where}: {source.name!r} is a constant; a structural operation "
-                "takes at least one input, so that its image is an application",
-                mapping.line,
-                mapping.col,
-            )
-        if source.kind != "apply" or source.name not in entries:
+        if source.kind not in ("name", "apply") or source.name not in entries:
             raise StructureError(
                 f"{where}: {source.name!r} is no sort or operation of "
                 f"{domain.name!r}; an operation is written applied to its "
@@ -543,10 +582,17 @@ def read_structural_view(
         renamed = {name: _fresh(name, names_in_use) for name in names}
         operation = f"{where}, operation {source.name!r}"
         template = _object(mapping.target, renamed, visible, operation)
-        if not isinstance(template, ObjectEffectApply):
+        if not isinstance(template, ObjectEffectApply) and not (
+            not inputs and isinstance(template, TypeName) and template.name in visible
+        ):
             raise StructureError(
-                f"{operation}: its image is an application of an atom of "
-                f"{view.codomain!r}",
+                f"{operation}: its image is "
+                + (
+                    "an application of an atom"
+                    if inputs
+                    else "an atom or its application"
+                )
+                + f" of {view.codomain!r}",
                 mapping.line,
                 mapping.col,
             )
@@ -600,6 +646,8 @@ def read_structural_view(
         line = member.line if member is not None else view.line
         col = member.col if member is not None else view.col
         lhs, rhs = equation["lhs"], equation["rhs"]
+        # A unit law has its one variable on both sides, and the sides of a
+        # permutative law have the same variables.
         variables = list(dict.fromkeys(_variables_of(lhs)))
         renamed = {name: _fresh(name, names_in_use) for name in variables}
 

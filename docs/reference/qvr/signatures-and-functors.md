@@ -15,6 +15,7 @@ and its soundness argument.
 | Item | States |
 | --- | --- |
 | `family T : Type` | an *abstract* family: matching modules choose it, generic code cannot look inside |
+| `family T : FinSet` | an abstract family whose values are finitely many, so generic code may use it as an axis or a plate |
 | `family T : Type = Real` | a *manifest* family: a family that equals a type |
 | `define f(x : T) : U !{e}` | a computation by its type and effect row |
 | `deduction G : A -> B` | a deduction by its header |
@@ -38,7 +39,8 @@ A signature's items are not exported one by one: a module matches the signature 
 all of them. A family without constructors, a computation without a body, a deduction without
 rules, or a program without a body outside a signature is refused (`signature-item`): it specifies
 an item and declares nothing. In a module, `family T : Type = U` names the type `U`, and every use
-of `T` reads `U`.
+of `T` reads `U`. Where a type names an object, two aliases of one type name one object, and a
+parameter family such as `O.State` names one object at each application.
 
 ### Programs, morphisms, and nested modules
 
@@ -53,16 +55,18 @@ states the type of the program's value. Generic code runs the parameter's progra
 ```qvr
 object Row : FinSet 4
 
+object Values : Real 1
+
 signature Drawing
-    program draw(scale : Real) : Row -> Row [effects = [Sample]] returns Real
+    program draw(scale : Real) : Row -> Values [effects = [Sample]] returns Real
 
 module Model : Drawing
-    export program draw(scale : Real) : Row -> Row
+    export program draw(scale : Real) : Row -> Values
         let z <- sample Normal(loc=0.0, scale=scale)
         return z
 
 module Use(D : Drawing)
-    export program top : Row -> Row
+    export program top : Row -> Values
         let a <- D.draw(2.0)
         observe y : Row <- Normal(loc=a, scale=1.0)
         return y
@@ -98,10 +102,45 @@ declares it abstractly. A signature's own `family T : Type = Int`, or a family w
 refines an included abstract `T`. Any other name declared twice is refused (`signature-item`), and a
 signature that includes itself, directly or through others, is refused (`module-recursion`).
 
+### Finite types
+
+A tensor axis, a `for` and a plate each range over a finite type. Generic code ranges over a type of
+its parameter when the signature states that the type is finite:
+
+<!-- compile: standalone -->
+```qvr
+signature Layout
+    family Row : FinSet
+
+module Totals(L : Layout)
+    export define total(y : Real[L.Row]) : Real !{} =
+        return sum(y)
+
+module Four
+    export family Row : Type = Fin 4
+
+module FourTotals = Totals(Four)
+```
+
+`family Row : FinSet` is matched by any finite type: `Fin n`, `Bool`, an enumerated object, an index
+sort whose constructors take no arguments, and a record, variant or family of finite types. The
+number of its values is known only at the application, as an alphabet's is, and generic code cannot
+name them. A family with parameters, `family Row[n : Nat] : FinSet`, is finite at every argument. A
+type with infinitely many values, such as `Real[Fin 2]`, is refused where the functor is applied
+(`signature-mismatch`). A program's binder `[K : FinSet]` takes the same types, given by name.
+
+Over `family Row : Type` the signature admits types with infinitely many values, so `Real[L.Row]`,
+`for r : L.Row` and a plate over `L.Row` are refused in the body (`qiec-axis`). An alphabet is a finite
+type that also enumerates its symbols: an `alphabet` item satisfies a signature that asks for a
+`FinSet` family, and a `FinSet` family does not satisfy one that asks for an alphabet.
+
 ### Alphabet and relation interfaces
 
 An `alphabet A` item matches an exported enumerated object such as `object A : {a, ab, bb}`, or
 an index sort whose constructors take no arguments, such as `index A = Early | Late`.
+An abstract `family T : Type` item asks for any type, so it is matched by a family, an index sort,
+or an enumerated object as well. An object that is not a type of values, such as `object T : Real 3`
+or `object T : FinSet 3`, is refused (`signature-mismatch`).
 Its symbol type and nominal tensor axis are available when checking generic code. For instance,
 `Real[A]` gives one entry per symbol and has a different type from `Real[B]` for another alphabet
 `B`. The matching module determines the symbols, their order, and the size of the axis. Generic
@@ -204,23 +243,50 @@ reference for [tapes, weights, and queries](relation-declarations.qvr.md).
 
 ### Laws
 
-An `equations` block states laws over the signature's computations, in the equation syntax of
-[theories](theories.md); a law reaches a nested module's computation as `Base.rate`. They form
-the signature's theory. A computation's parameter or result whose type applies one of the
-signature's families has that family's sort, and any other type, such as `Bool` or
-`Real[Fin 2]`, is a sort of its own, named by its head; a computation's static binders are not
-written in a law's terms. Every module that matches the signature is checked as a model of the
-theory once the program is compiled, by `load`, `loads`, `qvr check`, `qvr test`, and
-[`check_signature_laws`][quivers.dsl.check_signature_laws] alike, so a module whose instances
-break a law runs none of its tests.
+An `equations` block states laws over the signature's computations. A law
+`name : lhs = rhs` relates two value expressions, read as the sides of an
+[`expect`](testing.md) are, and holds at every assignment of its variables. It may apply the
+computations of the signature and of its nested modules (`Base.rate`), the constructors and
+computations in scope, and the built-in functions, and it may calculate, compare and read
+literals. A computation is applied by a call, so one without parameters is written `unit()`. A
+name that is no declaration in scope is a variable of the law; its type is that of the
+parameters it fills. A computation's bare name is refused where it stands for a value, and names
+the function where a parameter takes one. Two clauses may follow the sides, in this order:
+
+- `when guard` restricts the law to the assignments at which the guard, a truth value, is true.
+- `within tolerance` states that the sides are close: corresponding numbers differ by at most the
+  tolerance, a number that is not negative, in absolute value, and everything else in the two
+  values is equal, as in `expect a == b within t`. The sides are then evaluated in `float64`. The
+  tolerance may mention the law's variables.
+
+<!-- compile: standalone -->
+```qvr
+signature Clock
+    family Time : Type
+    define before(s : Time, t : Time) : Bool !{}
+    define size(t : Time) : Real !{}
+    equations
+        transitive : before(r, t) = true when before(r, s) && before(s, t)
+        inverse : exp(size(x)) * exp(-size(x)) = 1.0 within 1.0e-9
+```
+
+A law with a guard or a tolerance is not the equality of its sides, and is never used as one. The
+laws that are equations between applications of the signature's computations form the
+signature's theory. A computation's parameter or result whose type applies one of the signature's
+families has that family's sort, and any other type, such as `Bool` or `Real[Fin 2]`, is a sort
+of its own, named by its head; a computation's static binders are not written in a law's terms.
+Every module that matches the signature is checked against its laws once the program is compiled,
+by `load`, `loads`, `qvr check`, `qvr test`, and
+[`check_signature_laws`][quivers.dsl.check_signature_laws] alike, so a module that breaks a law
+runs none of its tests.
 
 A law whose every carrier is a closed finite type, `Bool`, `Unit`, or a data family of the
 module, reached through the signature's families or through the other types its computations
 take, and whose operations take no static binders, is checked at every assignment of those
-carriers. A law that fails is refused with the assignment and both sides' values
-(`signature-mismatch`).
+carriers. This decides the law. A law that fails is refused with the assignment and both sides'
+values (`signature-mismatch`).
 
-Any other law, over `Int`, real numbers, tensors or records of them, over a sort that stands for
+Any other law, one within a tolerance, over `Int`, real numbers, tensors or records of them, over a sort that stands for
 more than one type, or over computations generic in static binders, is tested at the module.
 The law is typed there: each of its applications is the computation that realizes the operation,
 its static binders are solved from the types of its arguments and of the place it fills, and each
@@ -229,20 +295,35 @@ instantiated at 1, 2 and 3, so the law is tested at every combination of sizes o
 binders. Each variable then ranges over the values a [`property`](testing.md#properties) variable
 of its type ranges over: every assignment when all are finite and there are at most 10,000, and
 otherwise 100 assignments drawn from seed 0 with sizes growing to 20, divided over the
-instantiations (at least 10 each). Both sides run in exact numbers and are compared exactly. A
-failing assignment is shrunk, and the module is refused with the instantiation, the assignment
-and both sides' values. [`check_signature_laws`][quivers.dsl.check_signature_laws] reports each
-law as `checked` or `tested`, with the cases, the seed and the instantiations, and `qvr test`
+instantiations (at least 10 each). An assignment the guard excludes is drawn again, and a law
+whose guard admits none of ten times as many is refused. Both sides run in exact numbers and are
+compared exactly, unless the law has a tolerance. That a law held at these assignments is
+evidence for it and no proof. A failing assignment is shrunk, and the module is refused with the
+instantiation, the assignment and both sides' values. [`check_signature_laws`][quivers.dsl.check_signature_laws] reports each
+law as `checked` or `tested`, with the cases, the seed, the instantiations and the tolerance, and `qvr test`
 prints the same before the module's tests.
 
 A law that can be neither checked nor tested is refused at the match with the reason: a variable
 that stands for two types at the module, a free static binder that is not a `Nat`, sides of two
 types, a variable whose type has no generated values (a function type, an opaque family without
 `F__arbitrary`), an operation that performs effects, or a side with no exact value, such as one
-that runs `exp` or a floating-point tensor kernel. Such a law is written instead as a
+that runs `exp` or a floating-point tensor kernel, in a law without a tolerance. Such a law is
+stated `within` one, or written instead as a
 [`property`](testing.md#properties) over the module's computations, which `qvr test` runs at the
 values and in the numbers it declares, and, for a computation with static binders, at the
 instances the property names.
+
+Generic code may pass a module parameter where a signature with laws is required, to a functor
+its body applies or to a computation it calls. A parameter has no values to test a law on, and it
+is known to satisfy the laws its own signature states and no others. Each law owed must follow from
+one of them by its form: the same sides, read through the match up to the names of the variables
+and the direction, under the same guard or none, and at least as close. An equality thus gives the
+same law `within` any literal tolerance, and a tolerance gives any larger one, while a law `within`
+a tolerance never gives the equality. Otherwise the use is refused in the generic code, whether or
+not that code is ever applied (`signature-mismatch`). The same holds for a module item of a parameter, a hole, and a sealing of
+generic code, each known by its signature alone. The laws are checked on each concrete argument
+where it is matched. Other generic modules, a functor's body or an application at a parameter, owe
+their laws at each application, where the module they stand for is concrete.
 
 <!-- compile: standalone -->
 ```qvr
@@ -251,8 +332,8 @@ signature Monoid
     define unit() : T !{}
     define plus(x : T, y : T) : T !{}
     equations
-        left_unit : plus(unit, x) = x
-        right_unit : plus(x, unit) = x
+        left_unit : plus(unit(), x) = x
+        right_unit : plus(x, unit()) = x
 
 family Parity : Type
     constructor Even : Parity
@@ -346,8 +427,8 @@ A module matches a signature when it exports every item with the specified kind 
 A mismatch is refused with the missing or mismatched item named (`signature-mismatch`):
 
 ```text
-main.qvr:28:13: error[signature-mismatch]: module main.Partial does not match signature main.WorldModel: it exports no computation 'holds'
-main.qvr:31:13: error[signature-mismatch]: module main.Wrong does not match signature main.WorldModel: computation 'holds' does not have the specified type and effect row: [qiec-call] call to 'main.Wrong:holds' argument 0: expected Real, got Int
+main.qvr:28:13: error[signature-mismatch]: module Partial does not match signature WorldModel: it exports no computation 'holds'
+main.qvr:31:13: error[signature-mismatch]: module Wrong does not match signature WorldModel: computation 'holds' does not have the specified type and effect row: [qiec-call] call to 'Wrong.holds' argument 0: expected Real, got Int
 ```
 
 ## Functors
@@ -388,8 +469,15 @@ define rate(n : Int) : Bool !{} =
 
 The body is checked once at the signatures of its parameters, whether or not the functor is ever
 applied, so a body that relies on more than its parameters' signatures is refused at the functor.
+A result signature written after the parameters, `module F(A : S) : R` or `:> R`, is part of the
+functor: the body is matched against `R` there, at the parameters' signatures, so a body that
+matches `R` only for some arguments is refused at the ascription (`signature-mismatch`), and an
+application never refuses what that match accepts.
 Each argument must match its parameter's signature, with the item and the parameter named when it
 does not. A functor cannot be named into before it is applied (`module-application`).
+A module's or a signature's name names nothing else in its scope: a record, a family or any other
+declaration of the same name beside it is refused at the later of the two
+(`module-alias-clash`).
 
 ### Sharing
 
@@ -414,15 +502,131 @@ module Discourse(G : Grammar, W : WorldModel with family Entity = G.Entity)
 An argument for `W` whose `Entity` is not the grammar's is refused (`sharing-mismatch`), naming the
 constraint and what the family is instead. Inside the body, `W.Entity` and `G.Entity` are one type.
 
+`S with alphabet A = P` shares an alphabet the same way: its alphabet item `A` must be the alphabet
+the path `P` names, an alphabet item of another parameter or an alphabet a module declares. Two
+alphabets are one only when they are one declaration, and an object declared as another object
+(`object Input : Symbols.Input`) is that object's declaration. A join of one parameter's relation
+with another's is then well typed in the functor's own check:
+
+```qvr
+import std.strings as S
+
+signature Kernel
+    alphabet Input
+    alphabet Response
+    relation answer [algebra=markov]
+        input Input
+        output Response
+        weights : {miss : Real, hit : Real}
+
+signature Task
+    alphabet Input
+    alphabet Response
+    relation task [algebra=markov]
+        input Response
+        output Input
+
+module Run(K : Kernel, T : Task with alphabet Input = K.Input with alphabet Response = K.Response)
+    relation run = join(K.answer, T.task, 0, 1, keep_shared=true)
+
+    export define probability(record : String, w : run.Weights) : Real !{} =
+        let lim <- S.limits()
+        run.weight(run.any0, run.tape1_split(record), run.tape2_split(record), w, lim)
+
+module Symbols
+    export object Input : {offer, idle}
+    export object Response : {failure, success, nothing}
+
+module Attempts : Kernel
+    export object Input : Symbols.Input
+    export object Response : Symbols.Response
+    export relation answer [algebra=markov]
+        input Input
+        output Response
+        state ready
+        initial ready [weight=1.0]
+        arc ready -> ready [labels=(offer, failure), weight=miss]
+        arc ready -> ready [labels=(offer, success), weight=hit]
+        arc ready -> ready [labels=(idle, nothing), weight=1.0]
+        final ready [weight=1.0]
+
+module UntilSuccess : Task
+    export object Input : Symbols.Input
+    export object Response : Symbols.Response
+    export relation task [algebra=markov]
+        input Response
+        output Input
+        state open, closed
+        initial open [weight=1.0]
+        arc open -> open [labels=(failure, offer), weight=1.0]
+        arc open -> closed [labels=(success, offer), weight=1.0]
+        arc closed -> closed [labels=(nothing, idle), weight=1.0]
+        final open [weight=1.0]
+        final closed [weight=1.0]
+
+module Played = Run(Attempts, UntilSuccess)
+
+export define first_failure() : Real !{} =
+    Played.probability("failure success nothing", {miss = 0.5, hit = 0.5})
+```
+
+An argument whose `Input` is another declaration is refused at the application
+(`sharing-mismatch`), naming the alphabet the constraint requires and the argument's own. The two
+forms mix in one list, `T : Task with alphabet Input = K.Input with family Score = K.Score`, and
+each names an item of its own kind: `with family` an abstract family, `with alphabet` an alphabet
+(`signature-item` otherwise, naming the kind the item has). The right side of `with alphabet` is a
+path, never a type expression.
+
 A deduction bound shares its weights the same way. `Deduction extends S` admits every deduction
 extending the deduction signature `S`, and states, besides its items, the members every deduction
 provides, over a weight sort `D.W` it holds abstract. `Deduction[W = I] extends S`, in the bracket
 a deduction's header takes, constrains `D.W` to be the carrier of the semiring instance `I` and
 admits only deductions that run in `I`'s algebra on that carrier; a Boolean instance also gives
-the finite witnesses. Both bounds type a computation's module parameter ([what every deduction
-provides](composable-deductions.md#what-every-deduction-provides)). A functor parameter bounded
-by a deduction signature is refused where it is declared (`module-abstraction`): a functor takes
-modules, and a deduction is not one, so no application could satisfy it.
+the finite witnesses. Both bounds type a computation's module parameter and a functor's ([what every
+deduction provides](composable-deductions.md#what-every-deduction-provides)).
+
+### Functors over deductions
+
+A functor whose parameter has a deduction bound is applied to a deduction as to a module, and the
+rule that admits a deduction for a computation's module parameter admits it here:
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Steps
+    atoms start, done
+    rule finish : start |- done
+
+deduction Direct[W = std.semiring.Boolean] : Domain -> Domain
+    extends Steps
+
+signature Prover
+    family Goal : Type
+    define proves(goal : Goal) : Bool !{}
+
+module Proves(K : Deduction[W = std.semiring.Boolean] extends Steps) : Prover
+    export family Goal : Type = K.Item
+
+    export define proves(goal : Goal) : Bool !{} =
+        let facts = K.weighted_cons(K.start, true, K.weighted_nil)
+        let result <- K.Certificate.search(facts, goal, 10, 100)
+        case result
+            K.WitnessResult.Proved(_) =>
+                return true
+            _ =>
+                return false
+
+module P = Proves(Direct)
+```
+
+The body is checked once at the bound, and an application that the bound does not admit is refused
+where it is written (`signature-mismatch`). A functor may pass its parameter on to another functor
+or to a computation with a module parameter, and may
+[interpret its certificates](composable-deductions.md#interpreting-the-certificates-of-a-parameter).
+A deduction is an argument and not a module: `module X = Direct` is refused (`module-application`).
 
 ### Applicative and generative functors
 
@@ -440,10 +644,16 @@ weights or latent lexical categories, an encoder, a decoder).
 
 Static interpretation names each declaration by the module it belongs to. A module declared in a
 module extends its parent's path (`main.Boolean:World`); an application names its functor and
-arguments (`main.Discourse(main.Parity):truth`), followed by `#` and the application's binding for
-a generative functor (`main.Prior(main.Ints)#main.G1:draw`). A diagnostic that names an abstract
-family of the checking program spells it `F#W:World` for a functor parameter and
-`(M:>S)#site:World` for a sealed module.
+arguments (`main.Discourse(main.Parity):truth`), followed by `#` and the application's site for
+a generative functor (`main.Prior(main.Ints)#main.G1:draw`). A site is the binding when the
+application or sealing is the binding's whole module expression, and the binding followed by `/`
+and an index from 1 for each one written inside it, outermost first (`module Q = F(M :> S)` seals
+at `main.Q/1`). An application written as a call's module argument has no binding, so its site is
+the module it is written in followed by `/` and the application's line and column
+(`main.Recorded(main.Exp)#main/35:19`). A module declared in a generative application or a sealing extends the
+parenthesized parent, `((main.M:>main.S)#main.P).Inner:T`. The checking program names an abstract family `F#W:World` for a functor parameter
+and `(M:>S)#site:World` for a sealed module, and a diagnostic spells it as source does: `W.World`,
+`P.World` for `module P = M :> S` (`P.Inner.T` for a module item of it), and `(M :> S).World` for a sealing inside a larger expression.
 
 ## Module parameters of computations
 
@@ -484,8 +694,15 @@ define main(n : Int) : Int !{} =
 
 `describe` is checked once at `Reader`, and each call is a call of its specialization at the module
 passed (`main.describe(main.Numbers):describe`), so no compiled computation takes a module. A call
-at the same module reuses one specialization. A value where a module parameter expects a module,
-or a module anywhere else, is refused (`module-application`).
+at the same module reuses one specialization. The call may be a function value's body, as in
+`traverse(xs, x -> scale[n](R, x))`, with static arguments, and the module it passes on is matched
+there in the same way. A module argument is a module's name or a functor applied to module
+arguments, `run(Recorded(L), ...)` or
+`run(Recorded(Passed(L)), ...)`. Generic code may apply a functor to its own module parameter
+there, as `module M = Recorded(L)` would apply it; the application is matched against the
+parameter's signature where it is written, and an applicative functor's application at the same
+arguments is one module, so two calls at it share one specialization. A value where a module
+parameter expects a module, or a module anywhere else, is refused (`module-application`).
 
 ### Implicit module parameters
 
@@ -551,7 +768,16 @@ determined by the module, so the specialization takes it at that type [@white201
 | `signature-mismatch` | a module that lacks an item or has one of another kind or type |
 | `sharing-mismatch` | an argument for which a sharing constraint does not hold |
 | `signature-item` | an item a signature cannot state, or a specification outside a signature |
-| `module-abstraction` | an abstract family of a parameter or a sealed module used as a concrete type |
-| `module-application` | applying a non-functor, the wrong number of arguments, a functor's members before application, a module where a value is expected |
+| `module-abstraction` | an abstract family of a parameter or a sealed module used as a concrete type: generic code gives a value of the family where another type is required, takes a value of another type as the family, or reads the family's values or operations (a constructor, a symbol, an operator, or a member derived for it such as `K.T.show`) where only an instantiation fixes them |
+| `module-application` | applying a non-functor, the wrong number of arguments, a functor's members before application, a module where a value is expected, a deduction named as a module (`module X = D`) |
 | `module-recursion` | modules or family aliases defined in terms of themselves |
 | `implicit-ambiguous`, `implicit-missing` | an implicit module parameter with two solutions, or none |
+
+The decision rests on the types the refusal compared, not on its message. A refusal of generic code
+that relates the families of two parameters or sealed modules, such as a body returning `A.T` where
+`B.T` is declared or a binder over one alphabet indexing an axis of another, keeps its own code and
+message: the two abstractions' families are distinct in the generic code, and an instantiation may or
+may not equate them. So does a refusal that is not about what the family is, such as axes selected
+out of their written order, or a case that misses the values an abstraction does not name. The type,
+axis and operator refusals of generic code write an abstract item as source writes it, such as
+`B.Component` or `Sealed.World`.

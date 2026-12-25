@@ -71,7 +71,9 @@ export measure
 """
     else:
         definitions = """
-program measure(p : Real) : UnitInput -> Output
+object Flag : Bool
+
+program measure(p : Real) : UnitInput -> Flag
     let flip <- sample Bernoulli(probs=p)
     return flip
 export measure

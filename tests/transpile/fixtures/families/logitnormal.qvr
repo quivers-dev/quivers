@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the LogitNormal family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program logitnormal_fixture : Obs -> Obs
+object Values : Real 1
+
+program logitnormal_fixture : Obs -> Values
     let theta <- sample LogitNormal(mu=0.0, sigma=1.0)
     return theta
 export logitnormal_fixture

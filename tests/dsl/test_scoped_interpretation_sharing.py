@@ -14,7 +14,7 @@ from quivers.qiec import Bind, Case, QiecModule, RuleError, dumps, loads, run_na
 _SOURCE = """\
 effect Experiment
     mark : Real -> Real
-    toss : Unit -> Bool
+    toss : Bool
 
 instance events : Experiment
 
@@ -23,7 +23,7 @@ syntax Scope
         Expr : object
     constructors
         Left : Expr -> Expr
-        Right : -> Expr
+        Right : Expr
         Fuse : Expr, Expr -> Expr
     constructors
         Twice : (value : Expr).Expr -> Expr

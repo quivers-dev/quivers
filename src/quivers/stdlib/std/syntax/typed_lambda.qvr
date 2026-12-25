@@ -23,7 +23,7 @@ export family Term(g : Ty, t : Ty) : Type
     constructor Const[c : Ty, a : Ty] : String -> Term(c, a)
     constructor Var[c : Ty, a : Ty] : Bound(c, a) -> Term(c, a)
     constructor Lam[c : Ty, a : Ty, b : Ty] : Term(Extend(a, c), b) -> Term(c, Arr(a, b))
-    constructor App[c : Ty, a : Ty, b : Ty] : Term(c, Arr(a, b)) * Term(c, a) -> Term(c, b)
+    constructor App[c : Ty, a : Ty, b : Ty] : Term(c, Arr(a, b)), Term(c, a) -> Term(c, b)
 
 #! The innermost binder, usable in construction and patterns.
 export pattern V0() = Here

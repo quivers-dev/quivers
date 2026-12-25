@@ -24,16 +24,19 @@ _ABS = 1e-12
 _SOURCE = """\
 import std.weights as weights
 
-program mixture_law[Alternative : Nat](log_weight : Real[Fin Alternative], log_likelihood : Real[Fin Alternative]) : Unit -> Unit
+object Value : Real 1
+
+program mixture_law[Alternative : Nat](log_weight : Real[Fin Alternative], log_likelihood : Real[Fin Alternative]) : Unit -> Value
     marginalize alternative <- Categorical(logits=log_weight)
         score evidence = log_likelihood[alternative]
-    return log_weight
+    let returned = 0.0
+    return returned
 
 export define marginalized(log_weight : Real[Fin 2], log_likelihood : Real[Fin 2]) : Real !{} =
     let run <- weighed(log_weight, log_likelihood)
     return weight_value(run[1])
 
-define weighed(log_weight : Real[Fin 2], log_likelihood : Real[Fin 2]) : Real[Fin 2] * LogWeight !{} =
+define weighed(log_weight : Real[Fin 2], log_likelihood : Real[Fin 2]) : Real * LogWeight !{} =
     handle score with weights.weigh in
         mixture_law[2](log_weight, log_likelihood)
 

@@ -47,6 +47,7 @@ from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, Valu
 from quivers.core.laws import PLUS_IDEMPOTENT, PLUS_SELECTIVE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
+from quivers.qiec.host_values import host_weighted_items
 from quivers.qiec.rules import RulePresentation, UndefinedInstance
 from quivers.qiec.structural_laws import (
     PatternHole,
@@ -2023,6 +2024,9 @@ def run_agenda(
 
     Raises
     ------
+    HostValueError
+        If ``axioms`` does not give pairs of a tuple and a tensor, before
+        the run starts.
     RuntimeError
         If the agenda runs for more than ``max_iterations`` steps.
     """
@@ -2038,7 +2042,7 @@ def run_agenda(
     queue_before = agenda.work_counts() if isinstance(agenda, ReportsWork) else None
     occurrences: list[Item] = []
     weights_seen: list[torch.Tensor] = []
-    for item, w in axioms:
+    for item, w in host_weighted_items(axioms, "$axioms"):
         if quotient is not None:
             item = _canonical_item(quotient, item)
         occurrences.append(item)
@@ -2256,11 +2260,20 @@ class _RuleJoins:
         self._any: list[tuple[int, int]] = []
         for rule_index, rule in enumerate(rules):
             for position, pattern in enumerate(rule.premises):
-                form = _form(pattern)
-                target = (
-                    self._any if form is None else self._by_form.setdefault(form, [])
+                # An item without units is an instance of the pattern under
+                # some choice of the variables that take a unit.
+                spelled = (
+                    (pattern,)
+                    if quotient is None
+                    else quotient.unit_patterns(self._holes[rule_index, position])
                 )
-                target.append((rule_index, position))
+                for form in dict.fromkeys(_form(item) for item in spelled):
+                    target = (
+                        self._any
+                        if form is None
+                        else self._by_form.setdefault(form, [])
+                    )
+                    target.append((rule_index, position))
         self._relations: dict[tuple[int, int], list[tuple[Item, Bindings]]] = {}
         self._tries: dict[
             tuple[int, int, int], tuple[tuple[str, ...], Trie[HeldValue, Item]]

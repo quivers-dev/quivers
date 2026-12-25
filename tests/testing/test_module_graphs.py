@@ -19,7 +19,7 @@ from quivers.testing.runner import ModuleReport, TestResult
 
 LIBRARY = """export family Seq[A : Type] : Type
     constructor Empty : Seq[A]
-    constructor More : A * Seq[A] -> Seq[A]
+    constructor More : A, Seq[A] -> Seq[A]
 
 export family Maybe[A : Type] : Type
     constructor Nothing : Maybe[A]
@@ -240,7 +240,7 @@ def test_a_polymorphic_function_needs_the_type_to_fix_its_statics(
     assert "is not a function of type" in result.message
 
 
-def test_the_right_side_of_a_comparison_needs_a_typed_left_side(
+def test_the_left_side_of_a_comparison_is_typed_by_its_arguments(
     tmp_path: Path,
 ) -> None:
     result = _single(
@@ -248,8 +248,7 @@ def test_the_right_side_of_a_comparison_needs_a_typed_left_side(
         'test "a constructor first" =\n'
         "    expect Just(5) == transform(A=Int, B=Int, f=identity, m=Just(5))\n",
     )
-    assert result.status == "error"
-    assert "needs the type it is passed at" in result.message
+    assert result.status == "passed", result.message
 
 
 def test_a_returned_function_must_have_the_parameter_type(tmp_path: Path) -> None:
@@ -302,7 +301,7 @@ def test_a_doc_example_refuses_a_name_its_module_does_not_import(
     results = _results(run_module(tmp_path / "tally.qvr"))
     example = results["an imported computation by its alias"]
     assert example.status == "error"
-    assert "T.More" in example.message
+    assert "'T.Empty' names no binding or constructor" in example.message
 
 
 def test_a_value_a_test_cannot_read_is_an_error_of_the_test(tmp_path: Path) -> None:
@@ -465,7 +464,7 @@ def test_static_arguments_in_brackets_instantiate_a_term(tmp_path: Path) -> None
         ("identity[Int, Bool](1) == 1", "identity' takes 1 static argument(s), got 2"),
         (
             "transform(A=Int, B=Int, f=identity, m=Just[Bool](true)) == Nothing",
-            "is given as Bool, but the type it is passed at",
+            "is given as Bool but inferred as Int from the expected type",
         ),
         ("Just[Int, Int](5) == Just(5)", "Just' takes 1 static argument(s), got 2"),
         ("below[Int](1, 2)", "below' takes 0 static argument(s), got 1"),
@@ -541,9 +540,9 @@ def test_a_constructor_solves_its_own_static_binders_as_the_checker_does(
     [
         (
             "code[Entity](Read[Truth](3)) == 3",
-            "is given as Truth, but the type it is passed at",
+            "is given as Truth but inferred as Entity from the expected type",
         ),
-        ("Read(3) == Read(3)", "needs the type it is passed at"),
+        ("Read(3) == Read(3)", "cannot infer static argument 'a' of constructor"),
     ],
 )
 def test_a_constructor_static_binder_is_checked(

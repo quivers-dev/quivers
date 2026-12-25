@@ -101,19 +101,19 @@ def test_a_mismatched_product_of_sizes_is_refused() -> None:
 
 
 _POSITIONAL = """\
-define flat[n : Nat, m : Nat](x : Real[Fin n, Fin m]) : Real[Fin nat_mul(m, n)] !{} =
+define flat[n : Nat, m : Nat](x : Real[Fin n, Fin m]) : Real[Fin n * Fin m] !{} =
     return flatten(x)
 
 define round[n : Nat, m : Nat](x : Real[Fin n, Fin m]) : Real[Fin n, Fin m] !{} =
-    return unflatten(flatten(x), inner=m)
+    return unflatten(flatten(x))
 
 define split[n : Nat, m : Nat](x : Real[Fin nat_mul(n, m)]) : Real[Fin n, Fin m] !{} =
     return unflatten(x, outer=n)
 
-define again[n : Nat, m : Nat](x : Real[Fin nat_mul(n, m)]) : Real[Fin nat_mul(n, m)] !{} =
+define again[n : Nat, m : Nat](x : Real[Fin nat_mul(n, m)]) : Real[Fin n * Fin m] !{} =
     return flatten(unflatten(x, inner=m))
 
-define middle(x : Real[Fin 2, Fin 3, Fin 4]) : Real[Fin 6, Fin 4] !{} =
+define middle(x : Real[Fin 2, Fin 3, Fin 4]) : Real[Fin 2 * Fin 3, Fin 4] !{} =
     return flatten(x, axis=0)
 """
 
@@ -152,6 +152,39 @@ def test_a_split_is_written_as_a_size() -> None:
     assert _run(module, "split", (entries,), ("n=3", "m=2")) == rows
 
 
+def test_a_split_written_as_a_number_divides_the_axis() -> None:
+    """A literal factor is an extent, and the other factor its quotient.
+
+    Mutation caught: a factor reader that passes the literal to the
+    division as it is written, which fails on an ``int``.
+    """
+    module = _module(
+        "define split(x : Real[Fin 6]) : Real[Fin 3, Fin 2] !{} =\n"
+        "    return unflatten(x, inner=2)\n\n"
+        "define other(x : Real[Fin 6]) : Real[Fin 2, Fin 3] !{} =\n"
+        "    return unflatten(x, outer=2)\n"
+    )
+    entries = tuple(float(entry) for entry in range(6))
+    assert _run(module, "split", (entries,)) == (
+        entries[0:2],
+        entries[2:4],
+        entries[4:6],
+    )
+    assert _run(module, "other", (entries,)) == (entries[0:3], entries[3:6])
+
+
+@pytest.mark.parametrize("factor", ["2.5", "true"])
+def test_a_factor_that_is_no_extent_is_refused_naming_it(factor: str) -> None:
+    source = (
+        "define bad(x : Real[Fin 6]) : Real[Fin 3, Fin 2] !{} =\n"
+        f"    return unflatten(x, inner={factor})\n"
+    )
+    with pytest.raises(QiecDiagnosticError) as caught:
+        _module(source)
+    assert caught.value.code == "kernel:unflatten:option"
+    assert {"2.5": "2.5", "true": "True"}[factor] in caught.value.message
+
+
 @pytest.mark.parametrize(
     ("body", "code"),
     [
@@ -171,15 +204,17 @@ def test_a_split_that_is_not_the_axis_is_refused(body: str, code: str) -> None:
     assert caught.value.code == code
 
 
-def test_flatten_refuses_a_named_axis_beside_a_positional_one() -> None:
-    source = (
+def test_flatten_merges_a_named_axis_and_a_positional_one_into_their_product() -> None:
+    accepted = (
         "object A : {a1, a2}\n\n"
-        "define bad(x : Real[A, Fin 3]) : Real[Fin 6] !{} =\n"
+        "define good(x : Real[A, Fin 3]) : Real[A * Fin 3] !{} =\n"
         "    return flatten(x)\n"
     )
+    _module(accepted)
+    positional = accepted.replace("Real[A * Fin 3]", "Real[Fin 6]")
     with pytest.raises(QiecDiagnosticError) as caught:
-        _module(source)
-    assert caught.value.code == "kernel:flatten:axis-product"
+        _module(positional)
+    assert caught.value.code == "qiec-kind"
 
 
 _NAMED = """\
@@ -196,7 +231,7 @@ define pick(x : Real[A, B]) : Real !{} =
     let y = flatten(x)
     return y[(A.a2, B.b1)]
 
-define swapped(y : Real[B * A]) : Real[A, B] !{} =
+define swapped(y : Real[B * A]) : Real[B, A] !{} =
     return unflatten(y)
 """
 
@@ -206,10 +241,17 @@ def test_named_axes_flatten_to_their_product_type_and_back() -> None:
     assert _run(module, "flat", (_TABLE,)) == (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     assert _run(module, "round", (_TABLE,)) == _TABLE
     assert _run(module, "pick", (_TABLE,)) == 4.0
-    # B * A lists (b1, a1), (b1, a2), ...; the split axes are put in the
-    # canonical order A, B.
+    # B * A lists (b1, a1), (b1, a2), ...; the split axes take its place,
+    # B outermost, as the product is written.
     pairs = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
-    assert _run(module, "swapped", (pairs,)) == ((1.0, 3.0, 5.0), (2.0, 4.0, 6.0))
+    assert _run(module, "swapped", (pairs,)) == ((1.0, 2.0), (3.0, 4.0), (5.0, 6.0))
+    with pytest.raises(QiecDiagnosticError, match="write the transpose"):
+        _module(
+            _NAMED.replace(
+                "swapped(y : Real[B * A]) : Real[B, A]",
+                "swapped(y : Real[B * A]) : Real[A, B]",
+            )
+        )
 
 
 def test_a_named_axis_takes_its_factors_from_its_type() -> None:
@@ -226,7 +268,7 @@ _PRODUCTS = """\
 define contract[n : Nat, m : Nat](a : Real[Fin 2, Fin nat_mul(n, m)], b : Real[Fin nat_mul(m, n), Fin 2]) : Real[Fin 2, Fin 2] !{} =
     return matmul(a, b)
 
-define kr[n : Nat, m : Nat](a : Real[Fin n, Fin m], b : Real[Fin m, Fin n]) : Real[Fin nat_mul(m, n), Fin nat_mul(n, m)] !{} =
+define kr[n : Nat, m : Nat](a : Real[Fin n, Fin m], b : Real[Fin m, Fin n]) : Real[Fin n * Fin m, Fin m * Fin n] !{} =
     return kron(a, b)
 """
 
@@ -248,7 +290,9 @@ object Row : FinSet 1
 object A : {a1, a2}
 object B : {b1, b2, b3}
 
-program main(x : Real[A, B]) : Row -> Row
+object Values : Real 1
+
+program main(x : Real[A, B]) : Row -> Values
     let y = flatten(x)
     let z = unflatten(y)
     let w = y[(A.a2, B.b3)] + z[A.a1, B.b2]

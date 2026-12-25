@@ -9,8 +9,12 @@ supply when they link to the code that states it. Each installed handler
 is checked, by the finite, polynomial, or rational method the equation
 names. A decided counterexample refutes the handler. An equation outside
 the decidable fragment, or one whose check exhausts its budget, is
-recorded as *assumed* for that handler, never as checked: handler
-correctness is undecidable in general [@plotkin2013handling].
+decided as *assumed* for that handler, never as checked: handler
+correctness is undecidable in general [@plotkin2013handling]. A source
+law with an assumed decision is refused where it is declared, so a law
+in a module is checked or refused. A handler generic in its static
+parameters is decided at the instantiation every installation for the
+instance runs (`quivers.qiec.handler_instances.handler_at_instance`).
 """
 
 from __future__ import annotations
@@ -19,10 +23,19 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.effect_law_schema import EffectEquation, EffectLawObligation
-from quivers.qiec.effect_laws import check_finite_effect_law, check_scalar_effect_law
+from quivers.qiec.effect_laws import (
+    FiniteEffectLawDecision,
+    ScalarEffectLawDecision,
+    check_finite_effect_law,
+    check_scalar_effect_law,
+)
+from quivers.qiec.handler_instances import (
+    HandlerInstantiationError,
+    handler_at_instance,
+)
 from quivers.qiec.identifiers import EffectInstanceId, HandlerId
 from quivers.qiec.laws import FiniteLawLimit, FiniteLawUnsupported
 from quivers.qiec.module import QiecModule, _children
@@ -60,6 +73,9 @@ class TheoryDecision(QiecModel):
     reason
         The counterexample for a refutation, or why the equation is
         assumed; empty when checked.
+    evidence
+        The method's decision when it decided the equation, either way;
+        ``None`` when the equation is assumed.
     """
 
     equation: EffectEquation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -67,6 +83,9 @@ class TheoryDecision(QiecModel):
     handler_name: str
     status: Literal["checked", "refuted", "assumed"]
     reason: str = ""
+    evidence: FiniteEffectLawDecision | ScalarEffectLawDecision | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 def installed_handlers_of(
@@ -200,43 +219,72 @@ def decide_local_theory(
     TheoryDecision
         The decision.
     """
-    handler = next(item for item in module.handlers if item.id == obligation.handler)
+    installed = next(item for item in module.handlers if item.id == obligation.handler)
+    handler = installed
+    if handler.telescope:
+        # A generic handler is decided at the instantiation every
+        # installation for the instance runs (`handler_at_instance`).
+        side = next(
+            item for item in module.computations if item.id == obligation.equation.left
+        )
+        instance = next(
+            item.entry
+            for item in module.instances
+            if item.entry.instance == obligation.equation.instance
+        )
+        try:
+            instantiated = handler_at_instance(
+                handler, instance.effect, side.type.result
+            )
+        except HandlerInstantiationError as error:
+            return TheoryDecision(
+                equation=obligation.equation,
+                handler=installed.id,
+                handler_name=installed.name,
+                status="assumed",
+                reason=str(error),
+            )
+        module = module.with_(handlers=(*module.handlers, instantiated))
+        obligation = obligation.with_(handler=instantiated.id)
+        handler = instantiated
     module, obligation = _at_side_type(module, obligation, handler)
+    evidence: FiniteEffectLawDecision | ScalarEffectLawDecision
     try:
         if obligation.method == "finite":
-            finite = check_finite_effect_law(
+            evidence = check_finite_effect_law(
                 module, obligation.equation, obligation.handler
             )
-            counterexample = finite.result.counterexample
         else:
-            scalar = check_scalar_effect_law(
+            evidence = check_scalar_effect_law(
                 module,
                 obligation.equation,
                 obligation.handler,
                 method=obligation.method,
             )
-            counterexample = scalar.result.counterexample
+        counterexample = evidence.result.counterexample
     except _UNDECIDED as error:
         return TheoryDecision(
             equation=obligation.equation,
-            handler=obligation.handler,
-            handler_name=handler.name,
+            handler=installed.id,
+            handler_name=installed.name,
             status="assumed",
             reason=str(error),
         )
     if counterexample is None:
         return TheoryDecision(
             equation=obligation.equation,
-            handler=obligation.handler,
-            handler_name=handler.name,
+            handler=installed.id,
+            handler_name=installed.name,
             status="checked",
+            evidence=evidence,
         )
     return TheoryDecision(
         equation=obligation.equation,
-        handler=obligation.handler,
-        handler_name=handler.name,
+        handler=installed.id,
+        handler_name=installed.name,
         status="refuted",
         reason=str(counterexample),
+        evidence=evidence,
     )
 
 

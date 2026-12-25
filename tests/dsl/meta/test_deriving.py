@@ -33,7 +33,7 @@ TERMS = """family Term : Type deriving (Eq, Ord, Hash, Show, Fold)
     constructor Const : String -> Term
     constructor Num : Int -> Term
     constructor Flag : Bool -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
     constructor Neg : Term -> Term
 
 define term_eq(x : Term, y : Term) : Bool !{} =
@@ -209,7 +209,7 @@ VECTORS = """index Nat = Z | S(Nat)
 
 family Vec(n : Nat) : Type deriving (Eq, Ord, Hash, Show)
     constructor VNil : Vec(Z)
-    constructor VCons[m : Nat] : Int * Vec(m) -> Vec(S(m))
+    constructor VCons[m : Nat] : Int, Vec(m) -> Vec(S(m))
 
 define vec_eq[n : Nat, k : Nat](x : Vec(n), y : Vec(k)) : Bool !{} =
     case x
@@ -345,7 +345,7 @@ def test_derived_operations_on_an_indexed_family_agree(vectors) -> None:
 
 
 PAIRS = """family Pair[A : Type] : Type deriving (Eq, Ord, Hash, Show, Map, Fold)
-    constructor Two : A * A -> Pair[A]
+    constructor Two : A, A -> Pair[A]
     constructor One : A -> Pair[A]
 
 family Holder : Type deriving (Eq, Show)
@@ -472,7 +472,7 @@ def test_an_instance_at_a_parametric_field_type_is_passed_along(pairs) -> None:
 
 def test_deriving_names_the_field_whose_type_lacks_an_instance() -> None:
     source = """family Weighted : Type deriving (Hash)
-    constructor W : Int * Real -> Weighted
+    constructor W : Int, Real -> Weighted
 """
     with pytest.raises(QiecDiagnosticError) as raised:
         compile_source(source)
@@ -485,7 +485,7 @@ def test_deriving_names_the_field_whose_type_lacks_an_instance() -> None:
     constructor Inner1 : Int -> Inner
 
 family Outer : Type deriving (Eq)
-    constructor Outer1 : Int * Inner -> Outer
+    constructor Outer1 : Int, Inner -> Outer
 """
     with pytest.raises(QiecDiagnosticError) as raised:
         compile_source(source)
@@ -542,7 +542,7 @@ meta define size_fields(family : String, fields : Seq[FieldDesc], xs : Seq[Strin
 
 family Tree : Type deriving (Size)
     constructor Leaf : Int -> Tree
-    constructor Node : Tree * Tree -> Tree
+    constructor Node : Tree, Tree -> Tree
 
 define five : Int !{} =
     let t = (Node(Leaf(1), Node(Leaf(2), Leaf(3))) : Tree)
@@ -559,8 +559,8 @@ def test_a_deriving_handler_written_in_qvr_derives() -> None:
 
 ARBITRARY = """family Shape : Type deriving (Arbitrary, Eq)
     constructor Dot : Real -> Shape
-    constructor Label : String * Bool -> Shape
-    constructor Join : Shape * Shape -> Shape
+    constructor Label : String, Bool -> Shape
+    constructor Join : Shape, Shape -> Shape
 
 family Box[A : Type] : Type deriving (Arbitrary)
     constructor Box1 : A -> Box[A]
@@ -608,7 +608,7 @@ def test_a_generator_is_refused_where_no_value_can_be_chosen() -> None:
     ):
         compile_source(
             "family Stream : Type deriving (Arbitrary)\n"
-            "    constructor More : Int * Stream -> Stream\n"
+            "    constructor More : Int, Stream -> Stream\n"
         )
     with pytest.raises(QiecDiagnosticError, match="family Vec is indexed"):
         compile_source(

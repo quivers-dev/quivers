@@ -185,7 +185,7 @@ def test_the_exact_domain_converts_at_the_host_boundary() -> None:
 
 _FINITE_MODEL = """
 effect Choice
-    select_reading : Unit -> Bool
+    select_reading : Bool
 
 instance lexical : Choice
 instance pronoun : Choice

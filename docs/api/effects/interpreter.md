@@ -11,3 +11,12 @@ Install a `TraceHandler` first to obtain an
 [execution trace](../../tutorials/python/05-variational-inference.md#tracing-the-model).
 
 ::: quivers.effects.interpreter
+
+## Data layout
+
+`host_layout` decides whether a datum is one value every run of a call shares or one value per
+run, for programs compiled to native steps and for programs that run their checked computation.
+[Input rows are independent runs](../../guides/inference-foundations.md#input-rows-are-independent-runs)
+states the rule.
+
+::: quivers.effects.host_layout

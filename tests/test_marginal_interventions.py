@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -74,7 +75,7 @@ object Val : Real 1
 
 program pair : Row -> Val
     let mu : A <- sample Normal(loc=0.0, scale=1.0)
-    let pa : A <- sample HalfNormal(scale=1.0)
+    let pa <- sample Dirichlet(concentration=1.0) [over=A]
     marginalize a : A <- Categorical(probs=pa) [over=G]
         observe y : Row <- Normal(loc=mu[a], scale=1.0) [via=idx]
         observe w : Row <- Normal(loc=mu[a], scale=0.5) [via=jdx]
@@ -125,7 +126,7 @@ def _pair_rest(values: Values, y: torch.Tensor) -> torch.Tensor:
     """The priors and the observation outside the block."""
     return (
         D.Normal(0.0, 1.0).log_prob(values["mu"]).sum()
-        + D.HalfNormal(1.0).log_prob(values["pa"]).sum()
+        + D.Dirichlet(torch.ones_like(values["pa"])).log_prob(values["pa"])
         + D.Normal(2.0 * y, 1.0).log_prob(values["v"]).sum()
     )
 
@@ -237,7 +238,7 @@ def test_many_runs_and_positions_agree_with_each_alone() -> None:
     data = {name: value for name, value in values.items() if name not in _LATENTS}
     registry = LatentRegistry.from_model(program, set(data))
     potential = PotentialFn(program, registry, _X, data)
-    positions = torch.randn(4, 4)
+    positions = torch.randn(4, 3)
     plain = potential.log_density_batch(positions)
     with do(fixed):
         batched, gradients = potential.value_and_grad_batch(positions)
@@ -317,8 +318,8 @@ object Val : Real 1
 program nest : Row -> Val
     let mu : A <- sample Normal(loc=0.0, scale=1.0)
     let nu : B <- sample Normal(loc=0.0, scale=1.0)
-    let pa : A <- sample HalfNormal(scale=1.0)
-    let pb : B <- sample HalfNormal(scale=1.0)
+    let pa <- sample Dirichlet(concentration=1.0) [over=A]
+    let pb <- sample Dirichlet(concentration=1.0) [over=B]
     marginalize a : A <- Categorical(probs=pa) [over=G]
         marginalize b : B <- Categorical(probs=pb) [over=G]
             let loc_y = mu[a] + nu[b]
@@ -397,7 +398,7 @@ object Val : Real 1
 
 program shared : Row -> Val
     let mu : A <- sample Normal(loc=0.0, scale=1.0)
-    let pa : A <- sample HalfNormal(scale=1.0)
+    let pa <- sample Dirichlet(concentration=1.0) [over=A]
     marginalize a : A <- Categorical(probs=pa)
         observe y : Row <- Normal(loc=mu[a], scale=1.0)
     let after = 2.0 * y
@@ -419,7 +420,7 @@ def test_a_block_with_one_latent_loses_its_whole_factor() -> None:
     fixed = torch.tensor([2.0, -0.3, 0.8, -1.1])
     rest = (
         D.Normal(0.0, 1.0).log_prob(values["mu"]).sum()
-        + D.HalfNormal(1.0).log_prob(values["pa"]).sum()
+        + D.Dirichlet(torch.ones_like(values["pa"])).log_prob(values["pa"])
         + D.Normal(2.0 * fixed, 1.0).log_prob(values["v"]).sum()
     )
     with do({"y": fixed}):
@@ -464,7 +465,7 @@ object Val : Real 1
 
 program by_row : Row -> Val
     let mu : A <- sample Normal(loc=0.0, scale=1.0)
-    let pa : A <- sample HalfNormal(scale=1.0)
+    let pa <- sample Dirichlet(concentration=1.0) [over=A]
     marginalize a : A <- Categorical(probs=pa) [over=Row]
         observe y : Row <- Normal(loc=mu[a], scale=1.0) [via=idx]
     return mu
@@ -510,10 +511,9 @@ def _flat() -> Values:
 
 
 def _prior(values: Values) -> torch.Tensor:
-    return (
-        D.Normal(0.0, 1.0).log_prob(values["mu"]).sum()
-        + D.HalfNormal(1.0).log_prob(values["pa"]).sum()
-    )
+    return D.Normal(0.0, 1.0).log_prob(values["mu"]).sum() + D.Dirichlet(
+        torch.ones_like(values["pa"])
+    ).log_prob(values["pa"])
 
 
 def _by_unit(values: Values) -> torch.Tensor:
@@ -714,7 +714,7 @@ object Val : Real 1
 
 program two : Row -> Val
     let mu : A <- sample Normal(loc=0.0, scale=1.0)
-    let pa : A <- sample HalfNormal(scale=1.0)
+    let pa <- sample Dirichlet(concentration=1.0) [over=A]
     marginalize a : A <- Categorical(probs=pa) [over=G]
         observe y : Row <- Normal(loc=mu[a], scale=1.0) [via=idx]
         observe w : Col <- Normal(loc=mu[a], scale=0.5) [via=jdx]
@@ -769,8 +769,8 @@ object Val : Real 1
 program nested_plates : Row -> Val
     let mu : A <- sample Normal(loc=0.0, scale=1.0)
     let nu : B <- sample Normal(loc=0.0, scale=1.0)
-    let pa : A <- sample HalfNormal(scale=1.0)
-    let pb : B <- sample HalfNormal(scale=1.0)
+    let pa <- sample Dirichlet(concentration=1.0) [over=A]
+    let pb <- sample Dirichlet(concentration=1.0) [over=B]
     marginalize a : A <- Categorical(probs=pa) [over=G]
         marginalize b : B <- Categorical(probs=pb) [over=[G, H]]
             observe y : Row <- Normal(loc=nu[b], scale=1.0) [via=[g, h]]
@@ -830,3 +830,80 @@ def test_the_elbo_of_a_subsampled_block_is_unbiased() -> None:
     average, spread = _average(loss, "Row", 5, 2)
     assert torch.allclose(average, full, atol=1e-9)
     assert spread > 0.1
+
+
+def _half_normal_probs(source: str) -> str:
+    """The same model with each class weight drawn from a half-normal prior.
+
+    Parameters
+    ----------
+    source : str
+        A model whose class weights have a Dirichlet prior.
+
+    Returns
+    -------
+    str
+        The model with ``let p : K <- sample HalfNormal(scale=1.0)`` in place
+        of each ``let p <- sample Dirichlet(concentration=1.0) [over=K]``.
+    """
+    changed = re.sub(
+        r"let (\w+) <- sample Dirichlet\(concentration=1\.0\) \[over=(\w+)\]",
+        r"let \1 : \2 <- sample HalfNormal(scale=1.0)",
+        source,
+    )
+    assert changed != source
+    return changed
+
+
+@pytest.mark.parametrize(
+    "source, values",
+    [
+        (PAIR, _pair),
+        (NEST, _nest),
+        (
+            SHARED,
+            lambda: {
+                "mu": torch.tensor([-0.6, 0.9, 0.1]),
+                "pa": torch.tensor([0.3, 0.5, 0.2]),
+                "y": torch.tensor([0.4, -1.0, 0.2, 1.5]),
+                "v": torch.tensor([0.0, 0.5, -0.5, 1.0]),
+            },
+        ),
+        (BY_ROW, _flat),
+        (
+            TWO_PLATES,
+            lambda: {
+                **_flat(),
+                "idx": torch.arange(3),
+                "jdx": torch.arange(3),
+                "y": torch.tensor([0.4, -1.0, 0.2]),
+                "w": torch.tensor([0.1, 0.7, -0.2]),
+            },
+        ),
+        (
+            NESTED_PLATES,
+            lambda: {
+                "mu": torch.tensor([-0.6, 0.9]),
+                "nu": torch.tensor([0.5, -0.2]),
+                "pa": torch.tensor([0.3, 0.7]),
+                "pb": torch.tensor([0.4, 0.6]),
+                "g": torch.tensor([0, 0, 1, 1]),
+                "h": torch.tensor([0, 1, 0, 1]),
+                "y": torch.tensor([0.4, -1.0, 0.2, 1.5]),
+                "w": torch.tensor([0.1, 0.7, -0.2, 0.9]),
+            },
+        ),
+    ],
+    ids=["pair", "nest", "shared", "by_row", "two_plates", "nested_plates"],
+)
+def test_half_normal_class_weights_off_the_simplex_are_refused(
+    source: str, values: Callable[[], Values]
+) -> None:
+    """A half-normal draw is not a point of the simplex, and nothing divides it
+    by its sum: the model scores a simplex point and refuses a typical draw."""
+    program = _compiled(_half_normal_probs(source))
+    given = values()
+    assert math.isfinite(_joint(program, given))
+    drawn = {**given, "pa": given["pa"] * 1.5}
+    with pytest.raises(ValueError, match="point of the probability simplex"):
+        _joint(program, drawn)

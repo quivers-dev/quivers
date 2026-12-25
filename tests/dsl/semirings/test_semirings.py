@@ -251,7 +251,7 @@ def test_a_cyclic_deduction_over_a_semiring_without_a_fixpoint_is_refused(
     message = str(captured.value)
     assert "may derive an item from itself" in message
     assert "'ab'" in message and "'ba'" in message
-    assert f"std.semiring:{instance}" in message
+    assert f"SR.{instance}" in message
     assert "line 5" in message
 
 
@@ -393,7 +393,7 @@ def test_an_unknown_instance_is_refused_with_the_instances_in_scope() -> None:
         loads(source)
     message = str(captured.value)
     assert "'Inside', which is not a semiring instance in scope" in message
-    assert "std.semiring:LogProb" in message and "std.semiring:Counting" in message
+    assert "SR.LogProb" in message and "SR.Counting" in message
     with pytest.raises(Exception, match="module std.semiring exports no 'Inside'"):
         loads(source.replace("= Inside", "= SR.Inside"))
 
@@ -412,9 +412,7 @@ def test_a_generic_deduction_must_range_over_a_semiring_theory() -> None:
     source = "import std.semiring as SR\n\nobject Term : FinSet 16\n\n" + AB.replace(
         "NAME", "G"
     ).replace("HEAD", ": SR.Carrier")
-    with pytest.raises(
-        CompileError, match="not a theory that includes std.semiring:Semiring"
-    ):
+    with pytest.raises(CompileError, match=r"not a theory that includes SR\.Semiring"):
         loads(source)
 
 

@@ -18,8 +18,8 @@ following structured diagnostics:
 
 * ``code="family-arg-shape"`` -- ``severity="warning"``: a
   literal vector argument has the wrong length for the family's
-  reported event size, or a literal simplex argument has elements
-  that do not sum to 1.
+  reported event size. A literal simplex argument off the simplex is
+  refused when the module is checked (`quivers.dsl.literal_simplex`).
 """
 
 from __future__ import annotations
@@ -413,25 +413,6 @@ def _check_arg_against_constraint(
             # required length; the per-call validation in Lower fills
             # this in. Skip silently here.
             return
-    if isinstance(constraint, _c._Simplex) and isinstance(arg, DrawArgList):
-        literal_values = _list_literal_floats(arg)
-        if literal_values is None:
-            return
-        total = sum(literal_values)
-        if not _approx_equal(total, 1.0):
-            out.append(
-                Violation(
-                    code="family-arg-shape",
-                    severity="warning",
-                    message=(
-                        f"family {family!r}: argument {arg_name!r} is "
-                        f"declared as a simplex but the literal "
-                        f"{literal_values!r} sums to {total!r} (expected 1.0)"
-                    ),
-                    line=line,
-                    col=col,
-                )
-            )
 
 
 def _read_arg_constraints(meta: FamilyMeta) -> dict[str, Constraint] | None:
@@ -448,21 +429,6 @@ def _list_literal_length(arg: DrawArgList) -> int | None:
         if not isinstance(item, DrawArgScalar):
             return None
     return len(arg.items)
-
-
-def _list_literal_floats(arg: DrawArgList) -> list[float] | None:
-    """Return the float values when every item is a numeric
-    literal; ``None`` otherwise."""
-    out: list[float] = []
-    for item in arg.items:
-        if not isinstance(item, DrawArgScalar):
-            return None
-        out.append(item.value)
-    return out
-
-
-def _approx_equal(a: float, b: float, *, atol: float = 1e-6) -> bool:
-    return abs(a - b) <= atol
 
 
 __all__ = ["validate_family_arg_shapes"]

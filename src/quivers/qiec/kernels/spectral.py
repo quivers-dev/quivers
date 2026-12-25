@@ -58,6 +58,7 @@ from quivers.qiec.types import (
     TypeExpr,
     render_static,
 )
+from quivers.qiec.phrases import mention_static, phrase
 
 _FAMILY = "spectral"
 
@@ -102,8 +103,11 @@ def _number(
         names = " or ".join(sorted(render_static(item) for item in admitted))
         raise KernelTypeError(
             f"kernel:{kernel}:element",
-            f"{kernel} takes {operand} with {names} entries, not "
-            f"{render_static(element)}",
+            phrase(
+                f"{kernel} takes {operand} with {names} entries, not ",
+                mention_static(element),
+            ),
+            operand=element,
         )
     return element
 
@@ -220,8 +224,11 @@ def _known(kernel: str, axis: IndexTerm, purpose: str) -> int:
     if extent is None:
         raise KernelTypeError(
             f"kernel:{kernel}:extent",
-            f"{kernel} needs the length of the axis {render_static(axis)} to "
-            f"state {purpose}, and it is not known statically",
+            phrase(
+                f"{kernel} needs the length of the axis ",
+                mention_static(axis),
+                f" to state {purpose}, and it is not known statically",
+            ),
         )
     return extent
 
@@ -359,8 +366,12 @@ def _aligned(
         if index != position and mine != theirs and _extent(mine) != 1:
             raise KernelTypeError(
                 f"kernel:{kernel}:axis",
-                f"{kernel} takes {operand} with axis {index} the signal's "
-                f"{render_static(theirs)} or a single entry, not {render_static(mine)}",
+                phrase(
+                    f"{kernel} takes {operand} with axis {index} the signal's ",
+                    mention_static(theirs),
+                    " or a single entry, not ",
+                    mention_static(mine),
+                ),
             )
     return element, own[position]
 

@@ -131,7 +131,7 @@ def test_python_and_experiment_share_the_checked_annotation_rows(tmp_path):
         equal_nan=True,
     )
     model = compose(
-        "program demo : SourceWord -> SourceWord\n"
+        "object Values : Real 1\nprogram demo : SourceWord -> Values\n"
         "    let mu : SourceWord <- sample Normal(loc=0.0, scale=1.0)\n"
         "    return mu\n\nexport demo\n",
         schema,

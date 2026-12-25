@@ -33,7 +33,7 @@ from quivers.qiec import (
 
 _SOURCE = """
 effect Reader
-    get : Unit -> Bool
+    get : Bool
 
 instance reader : Reader
 

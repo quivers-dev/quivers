@@ -24,7 +24,9 @@ distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
 
 object Row : FinSet 3
 
-program fit(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Shifted(loc=mu, scale=2.0)
     return mu
@@ -151,12 +153,12 @@ define innovation(s : Real) : Real !{random} =
 
 distribution Arma[n : Nat](loc : Real[Fin n], ar : Real[Fin 2], ma : Real[Fin 1], scale : Real) [scale=positive] : Real[Fin n]
     define log_density(y : Real[Fin n]) : Real !{} =
-        let eps = lfilter(concat([1.0], 0.0 - ar), concat([1.0], ma), y - loc)
+        let eps = lfilter(reindex_axis[Fin 3](concat([1.0], 0.0 - ar)), reindex_axis[Fin 2](concat([1.0], ma)), y - loc)
         let z = eps / scale
         return 0.0 - sum(0.5 * z * z + log(scale) + 0.9189385332046727)
     define sample() : Real[Fin n] !{random} =
         let eps <- traverse(loc, m -> innovation(scale))
-        return loc + lfilter(concat([1.0], ma), concat([1.0], 0.0 - ar), eps)
+        return loc + lfilter(reindex_axis[Fin 2](concat([1.0], ma)), reindex_axis[Fin 3](concat([1.0], 0.0 - ar)), eps)
 ```
 
 ## Declared bijectors
@@ -188,7 +190,9 @@ bijector Shear(scale : Real, slope : Real) [scale=positive] : Real[Fin 2] -> Rea
 
 object Row : FinSet 3
 
-program fit(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=1.0), transforms=[Exp, Cube(scale=2.0)])
     return mu

@@ -26,6 +26,8 @@ from collections.abc import Iterator
 import pytest
 import torch
 
+from quivers.qiec._recheck_reads import REFUSED_REUSES
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _user_configuration(
@@ -66,6 +68,27 @@ def _grad_mode_kept() -> Iterator[None]:
             f"the test left grad mode {'enabled' if left else 'disabled'}, "
             f"where it began {'enabled' if enabled else 'disabled'}"
         )
+
+
+@pytest.fixture(autouse=True)
+def _reused_bodies_check() -> Iterator[None]:
+    """Fail a test in which the kernel refused a body another program lowered.
+
+    A body is reused only where everything it refers to is the same, and the
+    recheck is the guard behind that. A refusal means its key is too narrow,
+    also when the test expects the program to be refused.
+
+    Yields
+    ------
+    None
+        While the test runs.
+    """
+    REFUSED_REUSES.clear()
+    yield
+    refused = list(REFUSED_REUSES)
+    REFUSED_REUSES.clear()
+    if refused:
+        pytest.fail(f"the kernel refused reused bodies: {', '.join(refused)}")
 
 
 def pytest_addoption(parser):

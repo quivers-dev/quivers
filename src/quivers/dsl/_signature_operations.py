@@ -31,20 +31,30 @@ the computations that call them do:
   ``naming="level"`` prints it.
 
 The shifting and substitution operations exist when some argument of the
-signature binds a variable. Equality, order, and hashing exist when every
-data sort holds values of one type, which a primitive compares; ``show``
-exists when every data sort holds strings or integers, which are the
-values a string primitive prints.
+signature binds a variable. Equality exists when every data sort holds
+values of one type, which a primitive compares; a constant of the
+signature (`quivers.structural.signature.Sort.constant`) is a leaf its
+type's equality compares, exactly as ``==`` compares two of its values.
+Order and hashing exist when equality does and every constant's type has
+an ``ord`` and a ``hash`` instance; ``show`` exists when every data sort
+holds strings or integers, which are the values a string primitive prints,
+or is a constant whose type has a ``show`` instance.
 """
 
 from __future__ import annotations
 
 import itertools
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING
+from functools import cached_property
+from typing import TYPE_CHECKING, TypeIs
 
 from quivers.dsl import ast_nodes as surface
-from quivers.qiec.checking import ComputationSignature
+from quivers.qiec.checking import (
+    ComputationSignature,
+    KernelError,
+    KernelRegistry,
+    validate_outcome_key,
+)
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import EffectRow
 from quivers.qiec.identifiers import (
@@ -54,7 +64,8 @@ from quivers.qiec.identifiers import (
     StaticScopeId,
 )
 from quivers.qiec.module import NamedComputation
-from quivers.qiec.names import member_name, split_module
+from quivers.qiec.kinds import TypeBinder
+from quivers.qiec.names import member_name, split_module, declaration_of
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -64,13 +75,29 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     If,
+    Lambda,
     LiteralValue,
     Local,
+    Projection,
     Return,
     Value,
     Var,
 )
-from quivers.qiec.types import BOOL, INT, STRING, TypeApplication, TypeExpr
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    STRING,
+    UNIT,
+    FunctionType,
+    RecordType,
+    StaticArgument,
+    TypeApplication,
+    TypeExpr,
+    TypeVariable,
+    VariantType,
+    product_type,
+)
 from quivers.structural.families import (
     SignatureFamilies,
     family_name,
@@ -80,6 +107,48 @@ from quivers.structural.signature import Constructor
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
+
+
+def _is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
+    """Whether a static argument is a type.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        A type argument of a family application.
+
+    Returns
+    -------
+    TypeIs[TypeExpr]
+        True for a type, false for an index or an effect row.
+    """
+    return isinstance(
+        argument,
+        TypeVariable | TypeApplication | FunctionType | RecordType | VariantType,
+    )
+
+
+def exact_key_type(type_: TypeExpr, registry: KernelRegistry) -> bool:
+    """Whether the kernel compares values of a type by `structural_equal`.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A closed type.
+    registry : KernelRegistry
+        The module's declarations.
+
+    Returns
+    -------
+    bool
+        True for a closed regular algebraic data type over exact scalars
+        (`quivers.qiec.checking.validate_outcome_key`).
+    """
+    try:
+        validate_outcome_key(type_, registry)
+    except KernelError:
+        return False
+    return True
 
 
 HASH_MODULUS = 2_147_483_647
@@ -152,13 +221,381 @@ class SignatureOperations:
         self.signatures: dict[str, ComputationSignature] = {}
         self._bodies: list[Callable[[], NamedComputation]] = []
         self.binding = bool(self.signature.variable_sorts)
-        self.comparable = all(
-            sort.kind != "data" or sort.value_type is not None
+        self.constants: dict[str, TypeExpr] = dict(families.constants)
+        self.printable = all(
+            sort.kind != "data"
+            or sort.value_type in ("String", "Int")
+            or (
+                sort.constant is not None
+                and self.has_instance(self.constants[sort.name], "show")
+            )
             for sort in self.signature.sorts_t
         )
-        self.printable = all(
-            sort.kind != "data" or sort.value_type in ("String", "Int")
+
+    # -- constants -------------------------------------------------------
+
+    def has_instance(self, type_: TypeExpr, method: str) -> bool:
+        """Whether a constant's type has an instance of a class method.
+
+        ``Bool`` and ``Unit`` have every method by their primitives. A
+        family has the method when the module declares or derives the instance
+        computation ``F.method``, or when it is a sort of another signature
+        that generates the method for its sorts; its type
+        arguments must then have the method too, whose instance functions
+        the family's instance receives.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The constant's type.
+        method : str
+            ``eq``, ``ord``, ``hash`` or ``show``.
+
+        Returns
+        -------
+        bool
+            Whether the method is available at the type.
+        """
+        if type_ in (BOOL, UNIT):
+            return True
+        if type_ in (INT, STRING):
+            return True
+        if type_ == REAL:
+            return method in ("eq", "ord")
+        if not isinstance(type_, TypeApplication):
+            return False
+        generated = self._sort_instance(type_.constructor.name, method)
+        if generated is not None:
+            return generated
+        name = member_name(type_.constructor.name, method)
+        if name not in self._instances:
+            return False
+        return all(
+            _is_type(argument) and self.has_instance(argument, method)
+            for argument in type_.arguments
+        )
+
+    @cached_property
+    def _instances(self) -> frozenset[str]:
+        """The instance computations the module declares or derives.
+
+        Returns
+        -------
+        frozenset of str
+            Computation names: those the module declares, and those its
+            deriving clauses request
+            (`quivers.dsl.qiec_lowering.QvrQiecSource.derived_instances`).
+        """
+        return self.elaborator.source.derived_instances | frozenset(
+            statement.name
+            for statement in self.elaborator.statements
+            if isinstance(statement, surface.QiecComputationDecl)
+        )
+
+    @cached_property
+    def comparable(self) -> bool:
+        """Whether the signature has an equality: every data sort holds values
+        of one type, and that type's equality is decidable."""
+        return all(
+            sort.kind != "data"
+            or sort.value_type is not None
+            or (
+                sort.constant is not None
+                and self.has_equality(self.constants[sort.name])
+            )
             for sort in self.signature.sorts_t
+        )
+
+    @cached_property
+    def orderable(self) -> bool:
+        """Whether the signature has an order: it has an equality, and every
+        constant's type has an ``ord`` instance."""
+        return self.comparable and all(
+            self.has_instance(type_, "ord") for type_ in self.constants.values()
+        )
+
+    @cached_property
+    def hashable(self) -> bool:
+        """Whether the signature has a hash: it has an equality, and every
+        constant's type has a ``hash`` instance."""
+        return self.comparable and all(
+            self.has_instance(type_, "hash") for type_ in self.constants.values()
+        )
+
+    def has_equality(self, type_: TypeExpr) -> bool:
+        """Whether the values of a constant's type have a decidable equality.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The constant's type.
+
+        Returns
+        -------
+        bool
+            True for a closed family of exact values, which the kernel
+            compares, and for a type with an ``eq`` instance.
+        """
+        return (
+            isinstance(type_, TypeApplication)
+            and exact_key_type(type_, self.elaborator.registry)
+        ) or self.has_instance(type_, "eq")
+
+    def _sort_instance(self, name: str, method: str) -> bool | None:
+        """Whether a sort of a signature has a class method.
+
+        Parameters
+        ----------
+        name : str
+            A family's name.
+        method : str
+            ``eq``, ``ord``, ``hash`` or ``show``.
+
+        Returns
+        -------
+        bool or None
+            Whether the signature generates the method for its sorts, or
+            ``None`` when the family is no signature's sort.
+        """
+        for structural in self.elaborator._structural_signatures.values():
+            operations = structural.operations
+            if operations is None or name not in {
+                member_name(operations.signature.name, sort.name)
+                for sort in operations.signature.sorts_t
+                if sort.kind == "object"
+            }:
+                continue
+            available = {
+                "eq": operations.comparable,
+                "ord": operations.orderable,
+                "hash": operations.hashable,
+                "show": operations.printable,
+            }
+            return available[method]
+        return None
+
+    def _constant_equal(
+        self, type_: TypeExpr, left: Value, right: Value
+    ) -> Computation:
+        """Equality of two values of a constant's type, as ``==`` compares them.
+
+        A value of a closed exact family compares by `structural_equal`,
+        the primitive ``==`` lowers to, which the kernel admits on such a
+        type; any other family by its ``eq`` instance.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The constant's type.
+        left, right : Value
+            The two values.
+
+        Returns
+        -------
+        Computation
+            The comparison.
+        """
+        primitive = self._primitive_method(type_, "eq", (left, right))
+        if primitive is not None:
+            return primitive
+        if isinstance(type_, TypeApplication) and exact_key_type(
+            type_, self.elaborator.registry
+        ):
+            return Return(value=self.prim("structural_equal", left, right))
+        return self._constant_method(type_, "eq", BOOL, (left, right))
+
+    def _constant_method(
+        self,
+        type_: TypeExpr,
+        method: str,
+        result: TypeExpr,
+        operands: tuple[Value, ...],
+    ) -> Computation:
+        """Apply a class method to values of a constant's type.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type: a builtin scalar, ``Bool``, ``Unit``, or a family whose
+            instance `has_instance` admits.
+        method : str
+            ``eq``, ``ord``, ``hash`` or ``show``.
+        result : TypeExpr
+            The method's result type.
+        operands : tuple of Value
+            Two operands for ``eq`` and ``ord``, one otherwise.
+
+        Returns
+        -------
+        Computation
+            The method's value.
+        """
+        primitive = self._primitive_method(type_, method, operands)
+        if primitive is not None:
+            return primitive
+        assert isinstance(type_, TypeApplication)
+        name = member_name(type_.constructor.name, method)
+        signature = self.elaborator.computation_signatures[name]
+        family = self.elaborator.registry.family_for_type(type_)
+        count = len(family.parameters)
+        statics = (
+            *type_.arguments[:count],
+            *(type_.arguments[count:] * len(operands)),
+        )
+        functions = tuple(
+            self._instance_function(argument, method, result, len(operands))
+            for argument, binder in zip(
+                type_.arguments[:count], family.parameters, strict=True
+            )
+            if isinstance(binder, TypeBinder) and _is_type(argument)
+        )
+        return Call(
+            callee=signature.id,
+            name=name,
+            static_arguments=statics,
+            arguments=(*functions, *operands),
+            result_type=result,
+            effects=signature.effects,
+            origin=self.elaborator._origin(
+                self.declaration,
+                self.origin_path("call", name, next(self._serial)),
+                "call",
+            ),
+        )
+
+    def _primitive_method(
+        self, type_: TypeExpr, method: str, operands: tuple[Value, ...]
+    ) -> Computation | None:
+        """A class method at a builtin type, by its primitives.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+        method : str
+            ``eq``, ``ord``, ``hash`` or ``show``.
+        operands : tuple of Value
+            The operands.
+
+        Returns
+        -------
+        Computation or None
+            The method's value, or ``None`` when the type is not builtin.
+        """
+        first, *rest = operands
+        if type_ == UNIT:
+            constant: dict[str, Value] = {
+                "eq": self.boolean(True),
+                "ord": self.integer(0),
+                "hash": self.integer(0),
+                "show": self.text("()"),
+            }
+            return Return(value=constant[method])
+        if type_ == BOOL:
+            if method == "eq":
+                return Return(value=self.prim("eq_bool", first, *rest))
+            if method == "ord":
+                return If(
+                    condition=self.prim("eq_bool", first, *rest),
+                    then=Return(value=self.integer(0)),
+                    otherwise=If(
+                        condition=first,
+                        then=Return(value=self.integer(1)),
+                        otherwise=Return(value=self.integer(-1)),
+                    ),
+                )
+            if method == "hash":
+                return If(
+                    condition=first,
+                    then=Return(value=self.integer(1)),
+                    otherwise=Return(value=self.integer(0)),
+                )
+            return If(
+                condition=first,
+                then=Return(value=self.text("true")),
+                otherwise=Return(value=self.text("false")),
+            )
+        if type_ in (INT, STRING, REAL):
+            left = self.local("leaf", type_)
+            right = self.local("leaf", type_)
+            if method == "eq":
+                computation = self._leaf_equal(left, right)
+            elif method == "ord":
+                computation = self._leaf_compare(left, right)
+            elif method == "hash" and type_ == STRING:
+                computation = Return(value=self.prim("string_hash", Var(local=left)))
+            elif method == "hash":
+                computation = Return(
+                    value=self.prim(
+                        "mod_int",
+                        self.prim("abs_int", Var(local=left)),
+                        self.integer(HASH_MODULUS),
+                    )
+                )
+            elif type_ == STRING:
+                computation = Return(value=Var(local=left))
+            else:
+                computation = Return(value=self.prim("int_to_string", Var(local=left)))
+            bound: Computation = computation
+            for second in rest:
+                bound = Bind(binder=right, first=Return(value=second), then=bound)
+            return Bind(binder=left, first=Return(value=first), then=bound)
+        return None
+
+    def _instance_function(
+        self, argument: TypeExpr, method: str, result: TypeExpr, arity: int
+    ) -> Lambda:
+        """The instance function a family's instance receives for a type argument.
+
+        A derived instance takes, for each type parameter, a function from
+        one operand, or a tuple of ``arity`` of them, to the method's result
+        (`quivers.dsl.meta.deriving`).
+
+        Parameters
+        ----------
+        argument : TypeExpr
+            The type argument.
+        method : str
+            The method.
+        result : TypeExpr
+            Its result type.
+        arity : int
+            The number of operands.
+
+        Returns
+        -------
+        Lambda
+            The function.
+        """
+        parameter_type = argument if arity == 1 else product_type(*(argument,) * arity)
+        parameter = self.local("operands", parameter_type)
+        operands: tuple[Value, ...] = (
+            (Var(local=parameter),)
+            if arity == 1
+            else tuple(
+                Projection(
+                    value=Var(local=parameter), position=position, result_type=argument
+                )
+                for position in range(arity)
+            )
+        )
+        if method == "eq":
+            body = self._constant_equal(argument, *operands)
+        else:
+            body = self._constant_method(argument, method, result, operands)
+        serial = next(self._serial)
+        path = self.origin_path("instance", method, serial)
+        return Lambda(
+            code=ComputationId.owned(
+                self.module, declaration_of(path), "function", *map(str, path)
+            ),
+            name=f"{method}_{serial}",
+            parameter=parameter,
+            body=body,
+            result_type=FunctionType(
+                parameter=parameter_type, result=result, effects=EffectRow()
+            ),
+            origin=self.elaborator._origin(self.declaration, path, "function"),
         )
 
     # -- names and types -------------------------------------------------
@@ -233,17 +670,15 @@ class SignatureOperations:
             ``Sig.Names`` with ``nil`` and ``cons``.
         """
         name = names_family_name(self.signature.name)
-        identity = FamilyId.derive(self.module, "family", name)
+        identity = FamilyId.owned(self.module, name, "family", name)
         return FamilyDecl(
             id=identity,
             name=name,
             parameters=(),
             indices=(),
             constructors=(
-                ConstructorId.derive(identity, "constructor", member_name(name, "nil")),
-                ConstructorId.derive(
-                    identity, "constructor", member_name(name, "cons")
-                ),
+                ConstructorId.declared(identity, member_name(name, "nil")),
+                ConstructorId.declared(identity, member_name(name, "cons")),
             ),
             closed=True,
         )
@@ -585,8 +1020,9 @@ class SignatureOperations:
                     static_arguments=(),
                     fields=fields,
                     body=branches(declared.name, fields),
-                    scope=StaticScopeId.derive(
+                    scope=StaticScopeId.owned(
                         self.module,
+                        declaration_of(self.origin_path("case", next(self._serial))),
                         self.origin_path("case", next(self._serial)),
                         "branch",
                         position,
@@ -647,6 +1083,21 @@ class SignatureOperations:
 
     # -- registration ----------------------------------------------------
 
+    def identity(self, name: str) -> ComputationId:
+        """The identity of a computation generated for the signature.
+
+        Parameters
+        ----------
+        name : str
+            The computation's name, as `op` builds it.
+
+        Returns
+        -------
+        ComputationId
+            The identity its declaration has.
+        """
+        return ComputationId.owned(self.module, name, "computation", name)
+
     def declare(
         self,
         name: str,
@@ -673,7 +1124,7 @@ class SignatureOperations:
         if name in self.provided:
             return
         signature = ComputationSignature(
-            id=ComputationId.derive(self.module, "computation", name),
+            id=self.identity(name),
             name=name,
             telescope=(),
             parameters=parameters,
@@ -738,7 +1189,9 @@ class SignatureOperations:
                 self._declare_occurs(sort)
             if self.comparable:
                 self._declare_eq(sort)
+            if self.orderable:
                 self._declare_ord(sort)
+            if self.hashable:
                 self._declare_hash(sort)
             if self.printable:
                 self._declare_show(sort)
@@ -1342,6 +1795,8 @@ class SignatureOperations:
         Computation
             The comparison.
         """
+        if left.type not in (INT, STRING, REAL):
+            return self._constant_equal(left.type, Var(local=left), Var(local=right))
         primitive = (
             "eq_int"
             if left.type == INT
@@ -1469,6 +1924,10 @@ class SignatureOperations:
         Computation
             ``-1``, ``0`` or ``1``.
         """
+        if left.type not in (INT, STRING, REAL):
+            return self._constant_method(
+                left.type, "ord", INT, (Var(local=left), Var(local=right))
+            )
         if left.type == STRING:
             return Return(
                 value=self.prim("string_compare", Var(local=left), Var(local=right))
@@ -1674,6 +2133,27 @@ class SignatureOperations:
                                 ),
                             )
                         )
+                    elif local.type not in (INT, STRING, REAL):
+                        steps.append(
+                            (
+                                "h",
+                                INT,
+                                self.bind(
+                                    "constant_hash",
+                                    INT,
+                                    self._constant_method(
+                                        local.type, "hash", INT, (Var(local=local),)
+                                    ),
+                                    lambda hashed: Return(
+                                        value=self.prim(
+                                            "mod_int",
+                                            self.prim("abs_int", Var(local=hashed)),
+                                            self.integer(HASH_MODULUS),
+                                        )
+                                    ),
+                                ),
+                            )
+                        )
                     elif local.type == STRING:
                         steps.append(
                             (
@@ -1777,8 +2257,13 @@ class SignatureOperations:
                         static_arguments=(),
                         fields=(),
                         body=Return(value=free),
-                        scope=StaticScopeId.derive(
-                            self.module, self.origin_path("lookup"), "branch", 0, nil.id
+                        scope=StaticScopeId.owned(
+                            self.module,
+                            declaration_of(self.origin_path("lookup")),
+                            self.origin_path("lookup"),
+                            "branch",
+                            0,
+                            nil.id,
                         ),
                     ),
                     CaseBranch(
@@ -1796,8 +2281,9 @@ class SignatureOperations:
                                 self.prim("sub_int", Var(local=index), self.integer(1)),
                             ),
                         ),
-                        scope=StaticScopeId.derive(
+                        scope=StaticScopeId.owned(
                             self.module,
+                            declaration_of(self.origin_path("lookup")),
                             self.origin_path("lookup"),
                             "branch",
                             1,
@@ -1910,6 +2396,10 @@ class SignatureOperations:
                         )
                     elif self.kind(field_sort) == "index":
                         printed = self.call(lookup, scope, Var(local=local))
+                    elif field_sort in self.constants:
+                        printed = self._constant_method(
+                            local.type, "show", STRING, (Var(local=local),)
+                        )
                     elif local.type == STRING:
                         printed = Return(
                             value=self._concat(

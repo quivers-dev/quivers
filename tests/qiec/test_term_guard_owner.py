@@ -66,12 +66,12 @@ def test_a_family_spelled_like_an_item_family_is_not_the_owners(
         for symbol in [constructor.name.split(".", 1)[1]]
     )
     family = family.with_(constructors=tuple(item.id for item in renamed))
-    with pytest.raises(dx.ValidationError, match="closed item declarations"):
+    with pytest.raises(dx.ValidationError, match="closed generated item family"):
         _rebuilt(guard, item_family=family, item_constructors=renamed)
 
 
 def test_a_guard_owned_by_another_deduction_refuses_this_family(
     guard: _TermGuard,
 ) -> None:
-    with pytest.raises(dx.ValidationError, match="closed item declarations"):
+    with pytest.raises(dx.ValidationError, match="closed generated item family"):
         _rebuilt(guard, origin=guard.origin.with_(module="Foo"))

@@ -39,10 +39,10 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 instance cell : State[Int]
@@ -205,7 +205,7 @@ def test_concrete_effect_cannot_refine_a_uniform_family_parameter() -> None:
     constructor StateToken : Token[State[Int]]
 
 effect State[S : Type]
-    get : Unit -> S
+    get : S
 """,
         "effect-parameter.qvr",
     )
@@ -250,7 +250,7 @@ def test_effect_operation_type_can_reference_a_later_interface_header() -> None:
 effect First
     inspect : Token[Second] -> Unit
 effect Second
-    inspect : Unit -> Unit
+    inspect : Unit
 """
         )
     )
@@ -323,7 +323,7 @@ def test_case_branch_static_binders_scope_annotations_and_lower_to_skolems() -> 
         DECLARATIONS
         + """
 effect Inspect
-    probe[n : Nat] : Unit -> Int
+    probe[n : Nat] : Int
 instance inspector : Inspect
 define annotated_probe[n : Nat](xs : Vec[Int](S(n))) : Int !{inspector} =
     case xs motive (k : Nat) => Int
@@ -383,7 +383,7 @@ define rebuild[A : Type, n : Nat](xs : Vec[A](S(n))) : Vec[A](S(n)) !{} =
     [
         (
             """effect E
-    op : Unit -> Unit
+    op : Unit
 handler h for E : Unit -> Unit [coverage=total, coverage=partial, implementation=foreign]
     op resumes 0
 """,
@@ -414,7 +414,7 @@ def test_duplicate_qiec_options_are_source_located(source: str, message: str) ->
         ),
         (
             """effect E
-    op : Unit -> Unit
+    op : Unit
 handler h for E : Unit -> Unit [coverage=partial, implementation=foreign]
     op resumes 0
     op resumes 1
@@ -423,7 +423,7 @@ handler h for E : Unit -> Unit [coverage=partial, implementation=foreign]
         ),
         (
             """effect E
-    op : Unit -> Unit
+    op : Unit
 instance x : E
 define f() : Unit !{| rho lacks x, x} =
     return unit
@@ -433,7 +433,7 @@ define f() : Unit !{| rho lacks x, x} =
         (
             """index Nat = Z | S(Nat)
 family Vec[A : Type](n : Nat) : Type
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 define duplicate_fields[n : Nat](xs : Vec[Int](S(n))) : Int !{} =
     case xs motive (k : Nat) => Int
         Cons[m](item, item) =>
@@ -477,7 +477,7 @@ define negative_real() : Real !{} =
 def test_open_row_lacks_must_be_proved_by_the_inferred_tail() -> None:
     parsed = parse(
         """effect State[S : Type]
-    get : Unit -> S
+    get : S
 instance cell : State[Int]
 handler h for State[Int] : Int -> Int [coverage=total, introduces=!{| sigma}, implementation=foreign]
     get resumes 1
@@ -516,9 +516,9 @@ def test_type_telescope_binders_shadow_builtin_type_names() -> None:
 def test_effect_binder_accepts_a_fully_applied_concrete_effect() -> None:
     parsed = parse(
         """effect Inner[T : Type]
-    get : Unit -> T
+    get : T
 effect Outer[F : Effect]
-    lift : Unit -> Unit
+    lift : Unit
 instance concrete : Outer[Inner[Int]]
 """,
         "nested-effects.qvr",
@@ -535,9 +535,9 @@ instance concrete : Outer[Inner[Int]]
 def test_applied_effect_arguments_check_the_inner_telescope_exactly() -> None:
     parsed = parse(
         """effect Inner[T : Type]
-    get : Unit -> T
+    get : T
 effect Outer[F : Effect]
-    lift : Unit -> Unit
+    lift : Unit
 instance bad : Outer[Inner[Int, String]]
 """,
         "bad-nested-effects.qvr",

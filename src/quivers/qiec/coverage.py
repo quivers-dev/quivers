@@ -494,6 +494,7 @@ def check_coverage(
     patterns: tuple[BranchPattern, ...],
     *,
     certified_impossible: frozenset[ConstructorId] = frozenset(),
+    default: bool = False,
 ) -> CoverageResult:
     """Check constructor coverage without pretending opaque cases are total.
 
@@ -506,6 +507,8 @@ def check_coverage(
     certified_impossible : frozenset[ConstructorId]
         Constructors an equality solver has proven cannot occur, which
         may therefore be omitted without making the match incomplete.
+    default : bool
+        Whether the match has a body for the constructors no pattern names.
 
     Returns
     -------
@@ -538,7 +541,7 @@ def check_coverage(
     )
     if unresolved:
         status = CoverageStatus.UNKNOWN
-    elif missing or duplicates:
+    elif duplicates or (missing and not default):
         status = CoverageStatus.INCOMPLETE
     else:
         status = CoverageStatus.COMPLETE
@@ -701,6 +704,8 @@ def check_indexed_coverage(
     scrutinee: TypeApplication,
     patterns: tuple[BranchPattern, ...],
     assumptions: tuple[IndexEquation, ...] = (),
+    *,
+    default: bool = False,
 ) -> CoverageResult:
     """Coverage with omissions justified by closed-index contradiction.
 
@@ -720,11 +725,14 @@ def check_indexed_coverage(
         The branch patterns written.
     assumptions : tuple[IndexEquation, ...]
         Equations the enclosing branches established.
+    default : bool
+        Whether the match has a body for the constructors no pattern names.
 
     Returns
     -------
     CoverageResult
-        Coverage judged against the constructors that remain possible.
+        Coverage judged against the constructors that remain possible. With
+        a default, ``missing`` holds the constructors it can run for.
 
     Raises
     ------
@@ -753,6 +761,7 @@ def check_indexed_coverage(
         family,
         patterns,
         certified_impossible=frozenset(impossible),
+        default=default,
     )
 
 

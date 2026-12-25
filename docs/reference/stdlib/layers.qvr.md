@@ -21,13 +21,13 @@ Imports: [`std.data`](data.qvr.md)
 
 Constructors:
 
-- `InvalidAlignment`: `constructor InvalidAlignment : String * String -> AlignmentProblem`
-- `InvalidTokenIndex`: `constructor InvalidTokenIndex : String * TokenSpace * Int -> AlignmentProblem`
+- `InvalidAlignment`: `constructor InvalidAlignment : String, String -> AlignmentProblem`
+- `InvalidTokenIndex`: `constructor InvalidTokenIndex : String, TokenSpace, Int -> AlignmentProblem`
 - `MissingAlignment`: `constructor MissingAlignment : String -> AlignmentProblem`
 - `MissingAlignmentEndpoints`: `constructor MissingAlignmentEndpoints : String -> AlignmentProblem`
 - `UncheckedAlignment`: `constructor UncheckedAlignment : String -> AlignmentProblem`
-- `UnresolvedAlignmentEndpoint`: `constructor UnresolvedAlignmentEndpoint : String * D.Option[String] * D.Option[String] * D.Option[String * String] -> AlignmentProblem`
-- `WrongTokenSpace`: `constructor WrongTokenSpace : String * TokenSpace * TokenSpace -> AlignmentProblem`
+- `UnresolvedAlignmentEndpoint`: `constructor UnresolvedAlignmentEndpoint : String, D.Option[String], D.Option[String], D.Option[String * String] -> AlignmentProblem`
+- `WrongTokenSpace`: `constructor WrongTokenSpace : String, TokenSpace, TokenSpace -> AlignmentProblem`
 
 Failures in opening an alignment or projecting a coordinate. Each starts
 with the requested alignment AT-URI. `UnresolvedAlignmentEndpoint` gives
@@ -43,7 +43,7 @@ Constructors:
 
 - `ElementsEmpty`: `constructor ElementsEmpty : Elements`
 - `ElementsOne`: `constructor ElementsOne : Value -> Elements`
-- `ElementsSplit`: `constructor ElementsSplit : Int * Elements * Elements -> Elements`
+- `ElementsSplit`: `constructor ElementsSplit : Int, Elements, Elements -> Elements`
 
 A balanced tree of array elements in their original order. The first
 field of `ElementsSplit` gives the size of its left subtree.
@@ -60,7 +60,7 @@ expect at(value=Array(ElementsSplit(1, ElementsOne(Integer(4)), ElementsOne(Inte
 
 Constructors:
 
-- `FieldEntry`: `constructor FieldEntry : String * Value * FieldsByName * FieldsByName -> FieldsByName`
+- `FieldEntry`: `constructor FieldEntry : String, Value, FieldsByName, FieldsByName -> FieldsByName`
 - `FieldsEmpty`: `constructor FieldsEmpty : FieldsByName`
 
 Object fields keyed by name, with lesser names in the left subtree.
@@ -77,7 +77,7 @@ expect field(value=Fields(FieldEntry("count", Integer(0), FieldsEmpty, FieldsEmp
 
 Constructors:
 
-- `BoundSnapshot`: `constructor BoundSnapshot : String * String * D.Option[String] * FieldsByName -> Snapshot`
+- `BoundSnapshot`: `constructor BoundSnapshot : String, String, D.Option[String], FieldsByName -> Snapshot`
 
 The exact file digest, lexicon tree hash, optional source revision, and
 validated records keyed by AT-URI. Read the original tree with `records`
@@ -95,7 +95,7 @@ expect digest(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == "
 
 Constructors:
 
-- `ResolvedTokenAlignment`: `constructor ResolvedTokenAlignment : String * TokenSpace * TokenSpace * FieldsByName * FieldsByName -> TokenAlignment`
+- `ResolvedTokenAlignment`: `constructor ResolvedTokenAlignment : String, TokenSpace, TokenSpace, FieldsByName, FieldsByName -> TokenAlignment`
 
 The source and target spaces named by a Layers token alignment, with the
 checked matches in both directions. Open it with `token_alignment`.
@@ -115,7 +115,7 @@ Constructors:
 
 - `Array`: `constructor Array : Elements -> Value`
 - `Boolean`: `constructor Boolean : Bool -> Value`
-- `Decimal`: `constructor Decimal : Real * String -> Value`
+- `Decimal`: `constructor Decimal : Real, String -> Value`
 - `Fields`: `constructor Fields : FieldsByName -> Value`
 - `Integer`: `constructor Integer : Int -> Value`
 - `LargeDecimal`: `constructor LargeDecimal : String -> Value`

@@ -1,6 +1,8 @@
 # Exercises the GP event axis named by `over=<input_locations_axis>`.
 object Idx : FinSet 8
-program prog(x : Real[Fin Idx]) : Idx -> Idx
+object Values : Real 1
+
+program prog(x : Real[Fin Idx]) : Idx -> Values
     let f <- sample GP(length_scale=1.0, amplitude=1.0, inputs=x) [over=Idx]
     return f
 export prog

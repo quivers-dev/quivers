@@ -72,7 +72,7 @@ def _tree_string_graph_handler(
     effect = COMPUTE.with_(arguments=(UNIT, result))
     return HandlerDef(
         name=name,
-        id=HandlerId.derive(module, *identity),
+        id=HandlerId.owned(module, name, *identity),
         effect=effect,
         clauses=(
             HandlerClauseDef(

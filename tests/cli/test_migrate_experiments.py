@@ -16,6 +16,12 @@ from quivers.cli._markdown_migration import migrate_markdown
 
 from tests.cli._migration_support import migrate_release
 
+
+def _no_package(files: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    """A page here has no ``compile: file`` blocks to migrate together."""
+    raise AssertionError(f"unexpected package files {files!r}")
+
+
 DOCUMENT = """# A literate module
 
 ```qvr
@@ -41,7 +47,11 @@ def _rename_seed(source: bytes) -> bytes:
 
 def test_a_literate_module_migrates_its_code_and_examples_and_keeps_its_prose() -> None:
     result = migrate_markdown(
-        DOCUMENT, _rename_seed, path=Path("doc.qvr.md"), literate=True
+        DOCUMENT,
+        _rename_seed,
+        path=Path("doc.qvr.md"),
+        literate=True,
+        migrate_package=_no_package,
     )
     assert [(item.line, item.mode, item.status) for item in result.outcomes] == [
         (3, "cumulative", "migrated"),
@@ -58,7 +68,11 @@ def test_an_example_whose_header_a_migration_rewrites_is_listed_for_review() -> 
         return source.replace(b'example "block"', b'example "other"')
 
     result = migrate_markdown(
-        DOCUMENT, rewrite_header, path=Path("doc.qvr.md"), literate=True
+        DOCUMENT,
+        rewrite_header,
+        path=Path("doc.qvr.md"),
+        literate=True,
+        migrate_package=_no_package,
     )
     example = result.outcomes[1]
     assert (example.line, example.status) == (10, "review")
@@ -68,7 +82,11 @@ def test_an_example_whose_header_a_migration_rewrites_is_listed_for_review() -> 
 
 def test_the_release_hop_passes_a_literate_module_through() -> None:
     result = migrate_markdown(
-        DOCUMENT, migrate_release, path=Path("doc.qvr.md"), literate=True
+        DOCUMENT,
+        migrate_release,
+        path=Path("doc.qvr.md"),
+        literate=True,
+        migrate_package=_no_package,
     )
     assert result.text == DOCUMENT
     assert [(item.mode, item.status) for item in result.outcomes] == [

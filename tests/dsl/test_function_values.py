@@ -319,7 +319,7 @@ def test_a_resumption_cannot_be_captured_by_a_function() -> None:
     error = _refused(
         """
 effect Ask
-    ask : Unit -> Real
+    ask : Real
 
 handler answer for Ask : Real -> Real [coverage=total, forwards=none, implementation=authored]
     return x =>
@@ -409,7 +409,8 @@ define main() : Real !{tally} =
 """
     )
     assert error.code == "qiec-primitive"
-    assert "use `traverse`" in str(error)
+    assert "performs effects" in str(error)
+    assert "`let ys <- traverse(xs, f)`" in str(error)
 
 
 def test_a_fold_refuses_a_named_computation_of_the_wrong_arity() -> None:
@@ -419,32 +420,19 @@ def test_a_fold_refuses_a_named_computation_of_the_wrong_arity() -> None:
     assert "takes 1 parameter(s)" in str(error)
 
 
-def test_a_map_of_a_function_at_a_data_fixed_extent_names_traverse() -> None:
-    # `map` expands a function value one application per item, which needs a
-    # literal extent; the refusal names the traversal that takes any extent
-    with pytest.raises(QiecDiagnosticError, match="literal leading extent") as error:
-        _module(
-            """define half(e : Real) : Real !{} =
+def test_a_map_of_a_function_at_a_data_fixed_extent_is_its_traversal() -> None:
+    # `map` applies a pure function value once per item at any extent, as
+    # the traversal it is
+    source = """define half(e : Real) : Real !{} =
     return e / 2.0
 
 define halves[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
-    return map(xs, half)
-"""
-        )
-    assert "`let ys <- traverse(xs, f)`" in str(error.value)
-    assert (
-        _run(
-            """define half(e : Real) : Real !{} =
-    return e / 2.0
-
-define halves[n : Nat](xs : Real[Fin n]) : Real[Fin n] !{} =
-    let ys <- traverse(xs, half)
-    return ys
+    BODY
 
 define main() : Real !{} =
     let ys <- halves[3]([2.0, 4.0, 6.0])
     return ys[2]
 """
-        )
-        == 3.0
-    )
+    mapped = source.replace("BODY", "return map(xs, half)")
+    traversed = source.replace("BODY", "let ys <- traverse(xs, half)\n    return ys")
+    assert _run(mapped) == _run(traversed) == 3.0

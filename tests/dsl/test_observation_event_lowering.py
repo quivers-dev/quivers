@@ -13,7 +13,9 @@ from quivers.transpile import transpile, UnsupportedConstruct
 
 
 NORMAL = """object Row : FinSet 4
-program p(y:Real[Fin Row],c:Int[Fin Row],u:Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y:Real[Fin Row],c:Int[Fin Row],u:Real[Fin Row]) : Row -> Values
     let a <- sample Normal(loc=0.0,scale=2.0)
     observe y:Row <- Normal(loc=a,scale=1.0) [cens=c,cens_upper=u]
     return a

@@ -23,10 +23,10 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
+from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
-from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecEffectRow,
@@ -39,7 +39,11 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 
 
-class SharingConstraint(dx.Model):
+class SignatureConstraint(dx.TaggedUnion, discriminator="kind"):
+    """A sharing constraint refining a signature."""
+
+
+class SharingConstraint(SignatureConstraint):
     """``with family T = U``: an abstract family of a signature made manifest.
 
     Attributes
@@ -50,12 +54,37 @@ class SharingConstraint(dx.Model):
         The type it equals.
     line, col : int
         The location of the constraint.
+    kind : str
+        The discriminator; always ``"sharing_constraint"``.
     """
 
     name: str
     type_expr: QiecTypeExpr
     line: int = 0
     col: int = 0
+    kind: Literal["sharing_constraint"] = "sharing_constraint"
+
+
+class AlphabetSharing(SignatureConstraint):
+    """``with alphabet A = B``: an alphabet of a signature made the alphabet a path names.
+
+    Attributes
+    ----------
+    name : str
+        The alphabet item of the refined signature.
+    alphabet : str
+        The path of the alphabet it equals, as written.
+    line, col : int
+        The location of the constraint.
+    kind : str
+        The discriminator; always ``"alphabet_sharing"``.
+    """
+
+    name: str
+    alphabet: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["alphabet_sharing"] = "alphabet_sharing"
 
 
 class SignatureExpr(dx.Model):
@@ -74,8 +103,8 @@ class SignatureExpr(dx.Model):
     semiring : DeductionSemiring | None
         For ``Deduction[W = I] extends S``, the semiring parameter fixing
         the weights; ``None`` otherwise.
-    constraints : tuple[SharingConstraint, ...]
-        The ``with family`` constraints, in order.
+    constraints : tuple[SignatureConstraint, ...]
+        The ``with family`` and ``with alphabet`` constraints, in order.
     line, col : int
         The location of the reference.
     """
@@ -83,7 +112,7 @@ class SignatureExpr(dx.Model):
     base: str = ""
     core: str = ""
     semiring: DeductionSemiring | None = None
-    constraints: tuple[SharingConstraint, ...] = ()
+    constraints: tuple[SignatureConstraint, ...] = ()
     line: int = 0
     col: int = 0
 
@@ -190,6 +219,41 @@ class ModuleParameter(dx.Model):
     col: int = 0
 
 
+class LawDecl(dx.Model):
+    """A law of a signature: ``name : lhs = rhs [when guard] [within tolerance]``.
+
+    The sides, the guard and the tolerance are value expressions in the
+    signature's scope. A bare name that no declaration in scope has is a
+    variable of the law, which holds at every value of its variables that
+    the guard admits. A law without a guard and a tolerance is an equation;
+    one with a guard is a conditional equation; one with a tolerance states
+    that the sides are close and no equation.
+
+    Attributes
+    ----------
+    name : str
+        The law's name.
+    left, right : LetExprNode
+        Its sides.
+    guard : LetExprNode | None
+        The truth value that admits an assignment of the variables, or
+        ``None`` for a law that holds at every assignment.
+    tolerance : LetExprNode | None
+        The largest absolute difference of two corresponding numbers of the
+        sides, or ``None`` for an equality.
+    line, col : int
+        The location of the law.
+    """
+
+    name: str
+    left: LetExprNode
+    right: LetExprNode
+    guard: LetExprNode | None = None
+    tolerance: LetExprNode | None = None
+    line: int = 0
+    col: int = 0
+
+
 class SignatureDecl(Statement):
     """``signature S`` with items, or ``signature S = T with ...``.
 
@@ -201,7 +265,7 @@ class SignatureDecl(Statement):
         Its items, in order.
     definition : SignatureExpr | None
         The refined signature it abbreviates, for the ``=`` form.
-    equations : tuple[EquationDecl, ...]
+    equations : tuple[LawDecl, ...]
         The laws of its ``equations`` blocks.
     docs : tuple[str, ...]
         Doc-comment lines.
@@ -212,7 +276,7 @@ class SignatureDecl(Statement):
     name: str
     items: tuple[Statement, ...] = ()
     definition: SignatureExpr | None = None
-    equations: tuple[EquationDecl, ...] = ()
+    equations: tuple[LawDecl, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -524,7 +588,9 @@ __all__ = [
     "ProgramSpec",
     "QiecComputationSpec",
     "QiecFamilySpec",
+    "AlphabetSharing",
     "SharingConstraint",
+    "SignatureConstraint",
     "SignatureDecl",
     "SignatureExpr",
     "SignatureInclude",

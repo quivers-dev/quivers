@@ -46,9 +46,13 @@ def test_the_boolean_interpretation_folds_indexed_span_proofs() -> None:
     assert parameter.type.constructor.name == "Mix.SpanProof"
 
 
-def test_a_lexical_leaf_clause_is_no_clause_of_a_span_interpretation() -> None:
+def test_a_lexical_leaf_clause_names_the_certificates_instead_of_the_spans() -> None:
+    """The leaf a clause names selects the proofs an interpretation folds, so
+    the span's operation is refused at a certificate's lexical leaf."""
     source = BOOLEAN_SPAN_INTERPRETATION.replace(
         b"axiom span = is_x", b"axiom lexical = is_x"
     )
-    with pytest.raises(QiecDiagnosticError, match="unknown axiom 'lexical'"):
+    with pytest.raises(
+        QiecDiagnosticError, match="operation 'is_x' takes .*axiom 'lexical' offers"
+    ):
         loads(source.decode())

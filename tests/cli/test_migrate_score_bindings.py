@@ -110,8 +110,10 @@ def test_malformed_legacy_scores_are_refused(old):
 
 def test_compact_predecessor_migrates_legacy_scores_beside_short_resumptions():
     fixture = (
-        Path(__file__).resolve().parents[2]
-        / "docs/examples/qiec/bounded-weighted-total.qvr"
+        Path(__file__).resolve().parent
+        / "fixtures"
+        / "released-v0.97.0"
+        / "bounded-weighted-total.qvr"
     ).read_bytes()
     existing = b"\ndefine typed : Real = path_entropy()\n"
     old = (
@@ -120,7 +122,7 @@ def test_compact_predecessor_migrates_legacy_scores_beside_short_resumptions():
     expected = b"define bound : LogWeight = tree_log_prob(chain)\n"
     source = fixture + existing + old
     assert compose_migration("legacy-score-heads", "HEAD")(source) == (
-        fixture + existing + expected
+        compose_migration("v0.97.0", "HEAD")(fixture + existing + expected)
     )
     with pytest.raises(MigrationError, match="weighted-total-long"):
         compose_migration("weighted-total-long", "HEAD")(source)

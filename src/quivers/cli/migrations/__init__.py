@@ -72,7 +72,17 @@ from quivers.cli.migrations import v0_83_0_to_v0_84_0 as _hop_83_84
 from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as _hop_89_90
 from quivers.cli.migrations import v0_96_0_to_v0_97_0 as _hop_96_97
-from quivers.cli.migrations._common import MigrationError
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as _hop_97_98
+from quivers.cli.migrations._common import MigrationError, parse_validated_source
+from quivers.cli.migrations._features import Feature
+from quivers.cli.migrations._unit import (
+    FileMigrationError,
+    MigrationNote,
+    MigrationUnit,
+    UnitFile,
+    UnitMigration,
+    UnitMigrator,
+)
 from quivers._grammar_manifest import SCHEMA_COMMITS, revisions_are_identical
 from quivers.cli.migrations._vcs import (
     BlameReport,
@@ -326,9 +336,7 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
         "v0.95.0", "v0.96.0", resolve_commit=commit_id
     ),
     (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): _hop_96_97.migrate,
-    (_hop_96_97.TARGET_REVISION, "HEAD"): _identity.migrator(
-        _hop_96_97.TARGET_REVISION, "HEAD", resolve_commit=commit_id
-    ),
+    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.migrate,
 }
 """The one-hop migrator registered for each adjacent pair of `CHAIN`,
 a ``bytes -> bytes`` rewrite of ``.qvr`` source."""
@@ -418,7 +426,9 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): (
         _hop_96_97.SOURCE_RULE_COVERAGE
     ),
-    (_hop_96_97.TARGET_REVISION, "HEAD"): _identity.SOURCE_RULE_COVERAGE,
+    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): (
+        _hop_97_98.SOURCE_RULE_COVERAGE
+    ),
 }
 """The source-side grammar rules each hop's converters cover, keyed by
 adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
@@ -429,14 +439,35 @@ _RELEASE_SEMANTICS = "; ".join(
     f"{name}: {reason}" for name, reason in _hop_release.SEMANTIC_REASONS.items()
 )
 
-SEMANTIC_HOPS: dict[tuple[str, str], str] = (
-    {(_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): _RELEASE_SEMANTICS}
-    if _RELEASE_SEMANTICS
-    else {}
-)
+SEMANTIC_HOPS: dict[tuple[str, str], str] = {
+    **(
+        {
+            (
+                _hop_release.SOURCE_REVISION,
+                _hop_release.TARGET_REVISION,
+            ): _RELEASE_SEMANTICS
+        }
+        if _RELEASE_SEMANTICS
+        else {}
+    ),
+    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): "; ".join(
+        f"{name}: {reason}" for name, reason in _hop_97_98.SEMANTIC_REASONS.items()
+    ),
+}
 """The adjacent pairs of `CHAIN` whose hop may change the checked meaning of
 the source, with the reason. A hop absent from this table must preserve the
 content hash of every declaration it rewrites."""
+
+FEATURE_HOPS: dict[tuple[str, str], tuple[Feature, ...]] = {
+    (_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): (
+        _hop_release.FEATURES
+    ),
+    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.FEATURES,
+}
+"""The hops built from features, by adjacent pair of `CHAIN`, with their
+features in composition order. The hash gate checks each such hop through its
+syntactic features and each feature alone, so a feature that may change
+meaning neither hides an older hop nor escapes the gate."""
 
 
 def _declared_identity_pairs() -> frozenset[tuple[str, str]]:
@@ -465,16 +496,29 @@ _SEMANTIC_PAIRS = frozenset({("v0.62.0", "v0.64.2")})
 
 _OPEN_PAIRS = frozenset(
     (hop.SOURCE_REVISION, hop.TARGET_REVISION)
-    for hop in (_hop_77_78, _hop_83_84, _hop_85_86, _hop_89_90, _hop_96_97)
+    for hop in (_hop_77_78, _hop_83_84, _hop_85_86, _hop_89_90, _hop_96_97, _hop_97_98)
     if hop.TARGET_REVISION == "HEAD"
 )
 """The release hop's edge while it targets the working grammar, which may
 still equal the released grammar."""
 
 
+UNIT_MIGRATORS: dict[tuple[str, str], UnitMigrator] = {
+    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.migrate_unit,
+}
+"""The hops that read what a unit's source means, by pair. A hop listed
+here migrates a whole unit at once; every other hop of `MIGRATORS`
+rewrites each file of a unit on its own."""
+
+
 def _validate_registry() -> frozenset[tuple[str, str]]:
     """Fail closed when the executable chain drifts from its manifests."""
     expected_edges = set(zip(CHAIN, CHAIN[1:]))
+    if not set(UNIT_MIGRATORS) <= expected_edges:
+        raise MigrationError(
+            "unit migrators name pairs that are not adjacent CHAIN edges: "
+            f"{sorted(set(UNIT_MIGRATORS) - expected_edges)!r}"
+        )
     migration_edges = set(MIGRATORS)
     coverage_edges = set(COVERAGE)
     if migration_edges != expected_edges:
@@ -650,6 +694,161 @@ def compose_migration(from_ref: str, to_ref: str) -> _Migrator:
         return source
 
     return _composite
+
+
+def lift_file_migrator(migrator: _Migrator) -> UnitMigrator:
+    """Lift a migrator of single files to one of units.
+
+    Parameters
+    ----------
+    migrator : Callable[[bytes], bytes]
+        A rewrite of one complete file.
+
+    Returns
+    -------
+    Callable[[MigrationUnit], UnitMigration]
+        The rewrite of each file of a unit alone, in the unit's order; a
+        refusal names the file it was raised in.
+    """
+
+    def run(unit: MigrationUnit) -> UnitMigration:
+        files: list[UnitFile] = []
+        for item in unit.files:
+            try:
+                files.append(UnitFile(path=item.path, source=migrator(item.source)))
+            except MigrationError as error:
+                raise FileMigrationError.located(item.path, error) from error
+        return UnitMigration(files=tuple(files))
+
+    return run
+
+
+def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
+    """Compose the hops between two releases into one migrator of units.
+
+    Parameters
+    ----------
+    from_ref : str
+        The source release, a member of `CHAIN`.
+    to_ref : str
+        The target release, a member of `CHAIN` no earlier than
+        ``from_ref``.
+
+    Returns
+    -------
+    Callable[[MigrationUnit], UnitMigration]
+        A rewrite of every file of a unit from ``from_ref``'s grammar to
+        ``to_ref``'s. A hop of `UNIT_MIGRATORS` reads the unit as the
+        earlier hops left it; every other hop rewrites each file alone.
+        A file that does not parse at ``from_ref`` but parses at
+        ``to_ref`` is already migrated: it is left as written, read with
+        the unit as context, and noted. The notes of every hop are kept,
+        in hop order, after those notes. The migrator raises
+        `FileMigrationError` for a file that parses at neither revision,
+        giving both failures.
+
+    Raises
+    ------
+    MigrationError
+        When either release is not in `CHAIN`, when ``to_ref`` precedes
+        ``from_ref``, or when a hop between them has no migrator.
+    """
+    pairs = _chain_slice(from_ref, to_ref)
+    if not pairs:
+        return lift_file_migrator(compose_migration(from_ref, to_ref))
+    missing = [pair for pair in pairs if pair not in MIGRATORS]
+    if missing:
+        raise MigrationError(
+            "missing migrator(s) for pair(s): "
+            + ", ".join(f"{a} -> {b}" for a, b in missing),
+        )
+    steps = [
+        UNIT_MIGRATORS.get(pair) or lift_file_migrator(MIGRATORS[pair])
+        for pair in pairs
+    ]
+
+    def _composite(unit: MigrationUnit) -> UnitMigration:
+        pending: list[UnitFile] = []
+        settled: list[UnitFile] = []
+        for item in unit.files:
+            if _at_target(item, from_ref, to_ref):
+                settled.append(item)
+            else:
+                pending.append(item)
+        notes: list[MigrationNote] = [
+            MigrationNote(
+                path=item.path,
+                line=1,
+                column=1,
+                message=(
+                    f"already migrated: the source parses at {to_ref} and not at "
+                    f"{from_ref}, so it is left as written"
+                ),
+            )
+            for item in settled
+        ]
+        files = tuple(pending)
+        context = (
+            *((item.path, item.source) for item in unit.context),
+            *((item.path, item.source) for item in settled),
+        )
+        if files:
+            for step in steps:
+                result = step(
+                    MigrationUnit.of(
+                        ((item.path, item.source) for item in files),
+                        roots=unit.roots,
+                        context=context,
+                        build=unit.build,
+                    )
+                )
+                files = result.files
+                notes.extend(result.notes)
+        migrated = {item.path: item for item in (*files, *settled)}
+        return UnitMigration(
+            files=tuple(migrated[item.path] for item in unit.files),
+            notes=tuple(notes),
+        )
+
+    return _composite
+
+
+def _at_target(item: UnitFile, from_ref: str, to_ref: str) -> bool:
+    """Whether a unit's file is already written at the target surface.
+
+    Parameters
+    ----------
+    item : UnitFile
+        The file.
+    from_ref : str
+        The source revision.
+    to_ref : str
+        The target revision.
+
+    Returns
+    -------
+    bool
+        False when the file parses at ``from_ref``, so it is migrated;
+        True when it does not but parses at ``to_ref``, so it is left as
+        written.
+
+    Raises
+    ------
+    FileMigrationError
+        If the file parses at neither revision; the message gives both
+        failures.
+    """
+    try:
+        parse_validated_source(from_ref, item.source)
+    except MigrationError as at_source:
+        try:
+            parse_validated_source(to_ref, item.source)
+        except MigrationError as at_target:
+            raise FileMigrationError(
+                item.path, f"{at_source}; and {at_target}"
+            ) from at_target
+        return True
+    return False
 
 
 def available_targets(from_ref: str) -> tuple[str, ...]:

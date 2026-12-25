@@ -9,7 +9,7 @@ syntax Lam (E, T)
         emb : data [dim=64]
     constructors
         app : term, term -> term
-        unit : -> term
+        unit : term
         lam : (x : term).term -> term
         anno : (a : emb), (x : term : a).term -> term
     vertex_kinds
@@ -436,3 +436,165 @@ export syntax
   (export_decl
     value: (expr_ident
       (identifier))))
+
+================================================================================
+A data sort holds an applied type
+================================================================================
+
+syntax Tagged
+    sorts
+        Tree : object
+        Tag : data [type=D.Option[Int]]
+        Pairs : data [type=D.List[D.Pair[Int, String]], dim=4]
+        Row : data [type=D.Vector[Int,](3)]
+    constructors
+        Leaf : Tag -> Tree
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (syntax_decl
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind))
+      (sort_decl
+        (identifier)
+        (sort_kind)
+        (option_block
+          (option_entry
+            (identifier)
+            (option_type
+              (identifier)
+              (qiec_static_argument
+                (qiec_type_name
+                  (identifier)))))))
+      (sort_decl
+        (identifier)
+        (sort_kind)
+        (option_block
+          (option_entry
+            (identifier)
+            (option_type
+              (identifier)
+              (qiec_static_argument
+                (qiec_type_application
+                  (identifier)
+                  (qiec_static_argument
+                    (qiec_type_name
+                      (identifier)))
+                  (qiec_static_argument
+                    (qiec_type_name
+                      (identifier)))))))
+          (option_entry
+            (identifier)
+            (signed_number
+              (integer)))))
+      (sort_decl
+        (identifier)
+        (sort_kind)
+        (option_block
+          (option_entry
+            (identifier)
+            (option_type
+              (identifier)
+              (qiec_static_argument
+                (qiec_type_name
+                  (identifier)))
+              (qiec_index_literal
+                (integer)))))))
+    (syntax_constructors
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (identifier)))))
+
+================================================================================
+A syntax extends one syntax
+================================================================================
+
+syntax Proofs extends L.FirstOrder
+    sorts
+        Derivation : object
+    constructors
+        Assumed : Formula -> Derivation
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (syntax_decl
+    (identifier)
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind)))
+    (syntax_constructors
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (identifier)))))
+
+================================================================================
+A parametrized syntax extends two
+================================================================================
+
+syntax Proofs(E, T) extends L.FirstOrder, Names
+    sorts
+        Derivation : object
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (syntax_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (identifier)
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind)))))
+
+================================================================================
+An extends clause names a syntax
+:error
+================================================================================
+
+syntax Proofs extends
+    sorts
+        Derivation : object
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+A list of extended syntaxes has no trailing comma
+:error
+================================================================================
+
+syntax Proofs extends A,
+    sorts
+        Derivation : object
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+An applied type has an argument
+:error
+================================================================================
+
+syntax Tagged
+    sorts
+        Tag : data [type=D.Option[]]
+
+--------------------------------------------------------------------------------
+
+

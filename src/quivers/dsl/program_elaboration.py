@@ -25,6 +25,7 @@ import didactic.api as dx
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from math import prod
 from types import MappingProxyType
@@ -33,6 +34,13 @@ from typing import TYPE_CHECKING, Literal, NoReturn, cast
 from quivers._independent import reserved_parameter_axes
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
+from quivers.dsl._grouping_plates import (
+    grouping_factors,
+    identity_refusal,
+    nominal_factors,
+    object_text,
+    reads_by_identity,
+)
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
     LINEAR_PARSE,
@@ -47,6 +55,7 @@ from quivers.dsl._deduction_outcomes import (
 )
 from quivers.qiec.foreign import DEDUCTION_OUTCOME_KEYS
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
+from quivers.dsl.static_arguments import StaticIndexError, static_as_index
 from quivers.dsl.ast_nodes import (
     CallStep,
     CompositionDecl,
@@ -94,11 +103,16 @@ from quivers.dsl.ast_nodes import (
     ReturnStep,
     QiecAnnotatedValue,
     QiecCallComputation,
+    QiecComputation,
     QiecTypeApplication,
     QiecTypeExpr,
     QiecTypeName,
     QiecValueParameter,
+    QiecIndexApplication,
+    QiecIndexExpr,
     QiecIndexLiteral,
+    QiecIndexName,
+    QiecStaticArgument,
     QiecIndexBinder,
     QiecNatSort,
     QiecTypeBinder,
@@ -112,8 +126,10 @@ from quivers.dsl.ast_nodes import (
     TypeEnumSet,
     TypeFromExpr,
     TypeName,
+    ObjectOfType,
+    TypeOfValues,
 )
-from quivers.qiec.axes import axis_name, product_components
+from quivers.qiec.axes import product_components
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.kernel_application import (
     kernel_result_type,
@@ -133,6 +149,7 @@ from quivers.qiec.checking import (
     CheckContext,
     ComputationSignature,
     KernelError,
+    read_as_classes,
     infer_computation,
 )
 from quivers.core.algebras import LOG_PROB
@@ -161,12 +178,15 @@ from quivers.qiec.family_shapes import (
     family_shape_equations,
     instantiate_family_shapes,
     match_family_shapes,
+    static_argument_conflict,
+    unsolved_extent,
 )
 from quivers.qiec.identifiers import (
     ComputationId,
     HandlerId,
     SiteProvenance,
     SourceOrigin,
+    TypeId,
 )
 from quivers.qiec.kinds import NAT, IndexBinder, TypeBinder, TelescopeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
@@ -175,6 +195,7 @@ from quivers.qiec.programs import (
     ProgramEntry,
     ProgramParameter,
     ProgramSite,
+    SiteKind,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -227,7 +248,12 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.types import (
+    axis_name,
+    AbstractAxisExtent,
     BOOL,
+    add_indices,
+    multiply_indices,
+    COMPLEX,
     INT,
     REAL,
     AxisExtent,
@@ -243,9 +269,12 @@ from quivers.qiec.types import (
     ShapeIndex,
     StaticArgument,
     TypeApplication,
+    TypeConstructorRef,
     TypeExpr,
     TypeRow,
     TypeVariable,
+    fin_extent,
+    fin_type,
     product_type,
     render_static,
 )
@@ -272,7 +301,12 @@ from quivers.continuous.deterministic import learned_function_draw_message
 from quivers.continuous.param_source import attention_draw_message
 from quivers.structural.decoder import decoder_draw_message
 from quivers.structural.encoder import encoder_draw_message
-from quivers.dsl.draw_args import bind_family_arguments, kernel_argument_refusal
+from quivers.dsl.draw_args import (
+    bind_family_arguments,
+    is_literal,
+    kernel_argument_refusal,
+)
+from quivers.dsl.literal_simplex import SIMPLEX_CODE, draw_literal_rows, off_simplex
 from quivers.continuous.family_spec import FAMILY_REGISTRY, KernelTransform
 from quivers.core._util import EPS
 from quivers.dsl.kernel_heads import (
@@ -290,6 +324,7 @@ from quivers.dsl.latent_weights import (
     refuse_malformed_weight_options,
 )
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
+from quivers.dsl.modules.type_objects import type_object
 from quivers.dsl._bijections import (
     BijectionError,
     BijectorLink,
@@ -301,14 +336,28 @@ from quivers.dsl.program_templates import (
     TemplateError,
     TemplateBindings,
     draw_argument_expression,
+    instantiate_header,
     instantiate_program,
     instantiate_tied,
+    names_static_parameter,
     program_locals,
     reads_name,
     runtime_program_parameters,
     shared_sites,
     static_program_parameters,
     template_bindings,
+    written_statics,
+)
+from quivers.dsl._symbol_families import finite_element_type
+from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl._codomain_readings import (
+    ORDERED_VALUES,
+    DrawReading,
+    draw_reading,
+    indicator_weight,
+    observed_point,
+    read_drawn,
+    with_element,
 )
 from quivers.dsl.pure_builtins import (
     _REDUCTIONS,
@@ -320,7 +369,11 @@ from quivers.dsl.pure_builtins import (
     SHAPE_BUILTINS,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.draw_value_calls import argument_expression, is_value_call
+from quivers.dsl.ast_nodes.program_steps import plain_indices
+from quivers.dsl.draw_value_calls import (
+    argument_expression,
+    is_value_call,
+)
 from quivers.dsl.markov_chains import (
     MarkovCell,
     affine_functions,
@@ -334,6 +387,7 @@ from quivers.dsl.sequence_functions import (
     _SequenceFunctionElaboration,
     sequence_source_kind,
 )
+from quivers.dsl.spaces import VALUE_TYPES, coordinate_width, space_spec
 from quivers.dsl.step_resolution import (
     ResolvedDist,
     SourceLocated,
@@ -346,7 +400,18 @@ from quivers.dsl.step_resolution import (
     resolve_step_dist,
 )
 from quivers.dsl.deduction_interface import deduction_member_name
-from quivers.qiec.names import member_name, module_qualified, split_module
+from quivers.qiec.names import PRELUDE, member_name, module_qualified
+from quivers.qiec.phrases import (
+    Mention,
+    Phrase,
+    joined,
+    mention_row,
+    mention_size,
+    mention_name,
+    mention_static,
+    mention_type,
+    phrase,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -384,12 +449,6 @@ OPERATOR_ALIASES: Mapping[str, str] = MappingProxyType(
     {"Truncate": "Restrict", "Pushforward": "Transformed"}
 )
 
-#: Families whose construction is a measure a step normalizes at its
-#: boundary rather than a probability measure as built.
-MEASURE_FAMILIES: frozenset[str] = frozenset(
-    {"Restrict", "Mixture", "Transformed", "Independent"}
-)
-
 #: The diagnostic code of a program construct whose elaboration is not yet
 #: defined: a parsing chart, a chart method, or a morphism parameterized by
 #: a network. Such a program is reported rather than approximated, and a
@@ -423,10 +482,6 @@ type _HeadReader = Callable[
     [int, int, Literal["identity", "exp", "exp_floor"], TypeExpr], Value
 ]
 
-#: Families whose sample is an index into their own alphabet, with the
-#: argument naming the alphabet.
-_CLASS_INDEX_FAMILIES: dict[str, str] = {"Categorical": "probs"}
-
 _MATRIX_CONSTRAINTS: frozenset[str] = frozenset({"lower_cholesky", "positive_definite"})
 """Parameter constraints a matrix meets only as a whole: a broadcast scalar
 is no Cholesky factor or covariance, so a free name filling such a
@@ -457,6 +512,57 @@ def _scalar_literal(argument: DrawArg | str | float | _Spread) -> int | float | 
     if isinstance(argument, str) and _is_number_text(argument):
         return float(argument) if any(c in argument for c in ".eE") else int(argument)
     return None
+
+
+def _spread_literal(
+    record: DistributionFamily,
+    parameter: FamilyParameter,
+    argument: DrawArg | str | float | _Spread,
+) -> bool:
+    """Whether one number fills a tensor parameter at every entry.
+
+    The rule is one for a step's family and for a family nested in
+    another's argument, such as a mixture component or a restriction's
+    base.
+
+    Parameters
+    ----------
+    record : DistributionFamily
+        The family.
+    parameter : FamilyParameter
+        The parameter the argument fills.
+    argument : DrawArg | str | float | _Spread
+        The argument.
+
+    Returns
+    -------
+    bool
+        True for a literal filling a parameter of positive rank whose
+        constraint holds entrywise; it is lowered once the draw fixes the
+        parameter's extents.
+
+    Raises
+    ------
+    ValueError
+        If a literal fills a tensor parameter whose constraint holds only of
+        the tensor as a whole, with the message the caller reports at its
+        step.
+    """
+    if (
+        not parameter.rank
+        or parameter.constraint in ("sampleable", "bijection")
+        or _scalar_literal(argument) is None
+    ):
+        return False
+    if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+        raise ValueError(
+            f"family {record.name!r} takes its {parameter.name!r} as a "
+            f"tensor of {parameter.rank} axis(es) under the constraint "
+            f"{parameter.constraint!r}, which holds of the tensor as a "
+            f"whole, so no single number written for every entry meets "
+            f"it; write the {parameter.name} as a tensor"
+        )
+    return True
 
 
 def marginal_helper_name(program: str, latent: str) -> str:
@@ -490,24 +596,275 @@ class ObjectInfo(QiecModel):
         coordinate count when continuous. An object parameter of a
         program template has an index variable for its size, bound by
         the template's telescope.
-    real_width
-        The width of a ``Real N`` object, whose values are real vectors.
+    width
+        The number of coordinates of a coordinate space (``Real N``,
+        ``Complex N``), whose values are vectors of that many numbers.
+    coordinates
+        The number type of a coordinate space's coordinates, ``Real`` or
+        ``Complex``, read from the space's row of the
+        [space catalogue][quivers.dsl.spaces.SPACES].
     finite
         Whether the object is a finite set.
     arrow_factors
         Ordered nominal factors when this object is an explicit finite product.
+    declared_type
+        For an object declared by a declared type of values
+        (``object Proofs : Meaning.Proofs``), or for a type named where an
+        object stands, the type as written; the elaborator resolves it to
+        the object's value type.
+    elements
+        For a finite set of named symbols, or a finite type passed for a
+        program's object parameter, the type of its elements as written.
+        ``None`` for a finite set given by its size, whose elements are
+        the positions ``Fin extent``.
+    in_header
+        Whether ``declared_type`` is written in a program's header, where
+        the program's static binders are in scope.
     """
 
     extent: int | IndexTerm | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    real_width: int | IndexVariable | None = dx.field(
+    width: int | IndexVariable | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    coordinates: TypeExpr | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     finite: bool = False
     arrow_factors: tuple[PlateAxis, ...] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
+    declared_type: QiecTypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    elements: QiecTypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    in_header: bool = False
+
+    @property
+    def real_width(self) -> int | IndexVariable | None:
+        """The width of a ``Real N`` object, whose values are real vectors.
+
+        Returns
+        -------
+        int | IndexVariable | None
+            The coordinate width when the coordinates are real; ``None``
+            for every other object, a ``Complex N`` one included.
+        """
+        return self.width if self.coordinates == REAL else None
+
+
+class CodomainElement(dx.Model):
+    """One node of a returned component's element type, in pre-order.
+
+    Parameters
+    ----------
+    kind
+        A builtin's name (``"Real"``, ``"Int"``, ``"String"``, ...),
+        ``"declared"`` for a declared type, or ``"product"`` for a product
+        type, whose components follow as the next ``parts`` subtrees.
+    written
+        A declared type as the root module writes it, when the root can
+        name it, else ``None``.
+    parts
+        The number of component subtrees following a product node; zero
+        for every other node.
+    """
+
+    kind: str
+    written: str | None = None
+    parts: int = 0
+
+
+class CodomainFactor(dx.Model):
+    """One codomain factor a program declaration compares, as observed.
+
+    Parameters
+    ----------
+    program
+        The program's flat name.
+    program_line
+        The program declaration's line in the elaborated program.
+    program_col
+        Its column.
+    position
+        The factor's position in the codomain, from zero.
+    factor_line
+        The factor's line as written.
+    factor_col
+        Its column.
+    object_name
+        The object the factor names, or ``None`` for a factor written
+        otherwise.
+    returned
+        The name the factor receives its value from; several names, joined
+        by ``", "``, when their count does not match the factors'.
+    returned_type
+        The returned value's type, rendered with its flat names.
+    returned_type_written
+        The returned value's element type as the root module writes it,
+        when its element is a declared type the root can name, else
+        ``None``.
+    element
+        Each returned component's element kind, in order: a builtin's
+        name (``"Real"``, ``"Int"``, ``"Bool"``, ``"LogWeight"``,
+        ``"Complex"``), or ``"declared"`` for a declared type. A single
+        value has one entry; a product, one per component.
+    element_tree
+        Each returned component's element type in pre-order, components
+        in order: a product element's node is followed by its components'
+        subtrees, so a table of tuples is described down to its builtin
+        and declared leaves.
+    coordinate
+        The factor's coordinate type, ``"Real"`` or ``"Complex"``, for a
+        coordinate space, else ``None``.
+    number
+        The width of a coordinate space when static, else ``None``.
+    fits
+        Whether the returned value is a table of the factor's values.
+    """
+
+    program: str
+    program_line: int
+    program_col: int
+    position: int
+    factor_line: int
+    factor_col: int
+    object_name: str | None
+    returned: str
+    returned_type: str
+    returned_type_written: str | None
+    element: tuple[str, ...]
+    element_tree: tuple[CodomainElement, ...]
+    coordinate: str | None
+    number: int | None
+    fits: bool
+
+
+CodomainObserver = Callable[[CodomainFactor], None]
+"""Called with each codomain factor a program declaration compares."""
+
+CODOMAIN_OBSERVER: ContextVar[CodomainObserver | None] = ContextVar(
+    "CODOMAIN_OBSERVER", default=None
+)
+"""The observer of every codomain factor compared in this context, if any.
+
+A program declaration's comparison calls it once per compared factor,
+before any refusal. A value whose type mentions a
+``Type`` binder is compared where the program is instantiated and is not
+reported."""
+
+
+class CodomainDraw(ValueModel):
+    """A kernel draw read at its codomain as values of another type.
+
+    A family's samples have an element type of its own: ``Int`` for a class
+    position or a count, ``Bool`` for a truth value. A kernel drawing from it
+    binds elements of its codomain: ``Fin K`` at a finite set, a number at a
+    coordinate space.
+
+    Parameters
+    ----------
+    program
+        The program's name in the elaborated program.
+    binder
+        The name the step binds.
+    step_line
+        The step's line in the elaborated program, from one.
+    step_col
+        Its column, from zero.
+    binder_line
+        The bound name's line, when the step records it, else ``None``.
+    binder_col
+        Its column, when the step records it, else ``None``.
+    morphism
+        The kernel drawn through.
+    element
+        The family's own element type.
+    extent
+        ``K``, at a finite codomain of a static size, else ``None``.
+    """
+
+    program: str
+    binder: str
+    step_line: int
+    step_col: int
+    binder_line: int | None
+    binder_col: int | None
+    morphism: str
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: int | None
+
+
+class ReportedDraw(ValueModel):
+    """One draw, observation or marginalization of an elaborated program.
+
+    Parameters
+    ----------
+    program
+        The program's name in the elaborated program.
+    site
+        The site's label.
+    kind
+        Whether the step samples, observes, or marginalizes.
+    family
+        The distribution family.
+    step_line
+        The step's line in the elaborated program, from one; a program
+        drawn in place keeps the lines of its own steps.
+    step_col
+        Its column, from zero.
+    element
+        The element type of the value.
+    extents
+        The value's axes, outermost first, plates before the event.
+    event_rank
+        How many of the axes, from the last, are one event's.
+    codomain_length
+        The length the program's codomain gave the draw's event, where the
+        step states none, else ``None``.
+    """
+
+    program: str
+    site: str
+    kind: str
+    family: str
+    step_line: int
+    step_col: int
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extents: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    event_rank: int
+    codomain_length: int | None
+
+
+DrawObserver = Callable[[ReportedDraw], None]
+"""Called with each draw of a program."""
+
+DRAW_OBSERVER: ContextVar[DrawObserver | None] = ContextVar(
+    "DRAW_OBSERVER", default=None
+)
+"""The observer of every program's draws in this context, if any.
+
+A program reports its draws before its codomain is compared, so a refused
+program has reported them, and again once every extent the comparison fixes
+is read, so the last report of a site is its final type."""
+
+
+CodomainDrawObserver = Callable[[CodomainDraw], None]
+"""Called with each kernel draw read at its codomain as another type."""
+
+CODOMAIN_DRAW_OBSERVER: ContextVar[CodomainDrawObserver | None] = ContextVar(
+    "CODOMAIN_DRAW_OBSERVER", default=None
+)
+"""The observer of every kernel draw read at another type in this context.
+
+The draw typing calls it once per step whose draw is read at its kernel's
+codomain, as an element of ``Fin K`` or through a conversion of its values
+(`draw_reading`), and never
+for a draw that keeps its family's own type."""
 
 
 _CALL_LABEL_ROLES: frozenset[ParameterRole] = frozenset(
@@ -588,6 +945,12 @@ class _Scope(QiecModel):
     factors
         The axes a product grouping axis flattens, in order; the group
         itself for a single axis.
+    grouping
+        The grouping object's nominal factors, which an observation with
+        no index map has to be plated over; ``None`` when the grouping
+        axis names no object.
+    grouping_text
+        The grouping object as written.
     weight_instance_cell
         Owned one-element cell.
         The local ``Weight`` instance a marginalization scope adds its
@@ -620,6 +983,8 @@ class _Scope(QiecModel):
     factors: tuple[PlateAxis, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    grouping: tuple[str, ...] | None = None
+    grouping_text: str = ""
     weight_instance_cell: list[NamedEffectInstance | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -1028,7 +1393,7 @@ def _names_support(record: DistributionFamily, axis: PlateAxis) -> bool:
         axis to name, so the axis replicates the latent.
     """
     del axis
-    return record.name in _CLASS_INDEX_FAMILIES
+    return bool(record.class_count)
 
 
 def _fixed_event(record: DistributionFamily) -> bool:
@@ -1070,7 +1435,7 @@ def _enumerable(record: DistributionFamily) -> bool:
         family. A continuous family, a relaxation of a discrete one
         included, has no atoms to sum: its marginal is an integral.
     """
-    return record.finite_support is not None or record.name in _CLASS_INDEX_FAMILIES
+    return record.finite_support is not None or bool(record.class_count)
 
 
 def _bare_init_family(morphism: MorphismDecl) -> str | None:
@@ -1396,18 +1761,47 @@ def _unknown_call(
         reduction, a last-axis operation, a family, or a macro.
     """
     for node in walk_let_expr(expr):
-        if not isinstance(node, LetExprCall):
-            continue
-        if (
-            node.func not in PURE_BUILTINS
-            and node.func not in families
-            and node.func not in macros
-            and node.func not in _CHART_BUILTINS
-            and node.func != "site"
-            and (known is None or not known(node))
+        if isinstance(node, LetExprCall) and not _pure_layer_call(
+            node, macros, families, known=known
         ):
             return node.func
     return None
+
+
+def _pure_layer_call(
+    call: LetExprCall,
+    macros: Mapping[str, object],
+    families: Mapping[str, DistributionFamily] = FAMILIES,
+    *,
+    known: Callable[[LetExprCall], bool] | None = None,
+) -> bool:
+    """Whether the pure layer defines what a call names.
+
+    Parameters
+    ----------
+    call : LetExprCall
+        The call.
+    macros : Mapping[str, object]
+        The lambda-bound names in scope.
+    families : Mapping[str, DistributionFamily]
+        The distribution families in scope.
+    known : Callable[[LetExprCall], bool] or None
+        Further calls the caller defines, such as constructor calls.
+
+    Returns
+    -------
+    bool
+        Whether the call is a builtin, a reduction, a last-axis
+        operation, a family, a macro, a site, or one ``known`` accepts.
+    """
+    return (
+        call.func in PURE_BUILTINS
+        or call.func in families
+        or call.func in macros
+        or call.func in _CHART_BUILTINS
+        or call.func == "site"
+        or (known is not None and known(call))
+    )
 
 
 def _chart_construct(
@@ -1676,10 +2070,7 @@ def _elaborate_nested_program(
     # the nested program, under a name none of its binders can take,
     # so its uses fix it and the caller ties it to the enclosing extent.
     enclosing = (
-        {
-            name: elaborator._program_objects.pop(name)
-            for name in saved_state.template_objects
-        }
+        elaborator._release_program_objects(saved_state.template_objects)
         if saved_state is not None
         else {}
     )
@@ -1859,17 +2250,23 @@ def _scan_step_inputs(
             if expected == actual or _index_variables_in((expected,)) & binders:
                 continue
             read = reads.get((parameter.name, position))
-            reason = (
-                f"reads it by {read[0]!r}, an index of {read[1]!r}, whose extent "
-                f"is {render_static(expected)}"
+            reason_pieces = (
+                (
+                    f"reads it by {read[0]!r}, an index of {read[1]!r}, whose "
+                    "extent is ",
+                    mention_static(expected),
+                )
                 if read is not None
-                else f"reads it at extent {render_static(expected)}"
+                else ("reads it at extent ", mention_static(expected))
             )
             elaborator._fail(
                 node,
-                f"the scan passes {local.name!r} with extent "
-                f"{render_static(actual)} at axis {position}, but the cell "
-                f"{scan.step!r} {reason}",
+                phrase(
+                    f"the scan passes {local.name!r} with extent ",
+                    mention_static(actual),
+                    f" at axis {position}, but the cell {scan.step!r} ",
+                    *reason_pieces,
+                ),
                 code="qiec-program",
             )
     unresolved = [
@@ -2256,9 +2653,13 @@ def _elaborate_marginal_chain(
     if per_position != entry_type:
         elaborator._fail(
             node,
-            f"the marginalized chain feeds {cell.name!r} entries of "
-            f"{render_static(per_position)}, not the "
-            f"{render_static(entry_type)} it reads",
+            phrase(
+                f"the marginalized chain feeds {cell.name!r} entries of ",
+                mention_static(per_position),
+                ", not the ",
+                mention_static(entry_type),
+                " it reads",
+            ),
             code="qiec-program",
         )
     table_type = substitute_type(signature.result, substitution)
@@ -2288,7 +2689,9 @@ def _elaborate_marginal_chain(
     sequence = _helper_local(_CHAIN, "xs", local.type)
     carried = _helper_local(_CHAIN, "log_filter", filter_type)
     passed_locals = tuple(_helper_input(_CHAIN, item) for item in passed)
-    identity = ComputationId.derive(elaborator.source.module_name, "computation", name)
+    identity = ComputationId.owned(
+        elaborator.source.module_name, name, "computation", name
+    )
     helper = ComputationSignature(
         id=identity,
         name=name,
@@ -2708,6 +3111,10 @@ def _elaborate_gaussian_chain(
         for name, expression in quantities
     )
     row_name = chain_row_program(state.declaration.name, node.name)
+    # The row returns one value per quantity: the transition's location is
+    # a state, and every other quantity is a table of reals, a value of
+    # `Real 1` over its plates.
+    reals = ContinuousConstructor(constructor="Real", args=("1",), line=line, col=col)
     # The row keeps the cell's static binders, which the tables the
     # scanning program passes fix, as they fix a finite chain's.
     row_decl = ProgramDecl(
@@ -2716,7 +3123,9 @@ def _elaborate_gaussian_chain(
         type_params=cell_decl.type_params,
         binders=cell_decl.binders,
         domain=ObjectProduct(components=(cell.entry_object, cell.state_object)),
-        codomain=cell.state_object,
+        codomain=ObjectProduct(
+            components=(cell.state_object, *(reals for _ in quantities[1:]))
+        ),
         draws=tuple(draws),
         return_vars=tuple(name for name, _ in quantities),
         line=cell_decl.line,
@@ -2782,9 +3191,13 @@ def _elaborate_gaussian_chain(
     if per_position != entry_type:
         elaborator._fail(
             node,
-            f"the marginalized chain feeds {cell.name!r} entries of "
-            f"{render_static(per_position)}, not the "
-            f"{render_static(entry_type)} it reads",
+            phrase(
+                f"the marginalized chain feeds {cell.name!r} entries of ",
+                mention_static(per_position),
+                ", not the ",
+                mention_static(entry_type),
+                " it reads",
+            ),
             code="qiec-program",
         )
     passed, positional, row_statics, substitution = _scan_step_inputs(
@@ -2850,7 +3263,9 @@ def _elaborate_gaussian_chain(
     covariance = _helper_local(_CHAIN, "covariance", matrix_type)
     observed_params = tuple(_helper_input(_CHAIN, item) for item in observed_locals)
     passed_locals = tuple(_helper_input(_CHAIN, item) for item in passed)
-    identity = ComputationId.derive(elaborator.source.module_name, "computation", name)
+    identity = ComputationId.owned(
+        elaborator.source.module_name, name, "computation", name
+    )
     helper = ComputationSignature(
         id=identity,
         name=name,
@@ -3342,9 +3757,13 @@ def _positions_value(
         elif shape[1][0] != extent:
             elaborator._fail(
                 node,
-                f"the branches paired position by position run over "
-                f"{render_static(extent)} and {render_static(shape[1][0])} "
-                f"positions; pair sequences over one input",
+                phrase(
+                    "the branches paired position by position run over ",
+                    mention_static(extent),
+                    " and ",
+                    mention_static(shape[1][0]),
+                    " positions; pair sequences over one input",
+                ),
                 code="qiec-program",
             )
         if len(shape[1]) == 1:
@@ -3449,8 +3868,12 @@ def _scan_initial_state(
         )
     elaborator._fail(
         node,
-        f"the scan starts from {init!r}, of type {render_static(bound.type)}, "
-        f"but its state has type {render_static(state_type)}",
+        phrase(
+            f"the scan starts from {init!r}, of type ",
+            mention_static(bound.type),
+            ", but its state has type ",
+            mention_static(state_type),
+        ),
         code="qiec-program",
     )
 
@@ -3791,7 +4214,10 @@ def _argument_names(argument: DrawArg) -> list[str]:
     if isinstance(argument, DrawArgName):
         return [argument.text]
     if isinstance(argument, DrawArgIndex):
-        return [argument.name, *argument.indices]
+        return [
+            argument.name,
+            *(name for index in argument.indices for name in free_let_names(index)),
+        ]
     if isinstance(argument, DrawArgList):
         return [name for item in argument.items for name in _argument_names(item)]
     if isinstance(argument, DrawArgDist):
@@ -3894,17 +4320,117 @@ def _element_of(parameter: FamilyParameter | _ScalarParameter) -> TypeApplicatio
     return REAL
 
 
+def _enclosing_module(display: str) -> str | None:
+    """The module a module's code is written in, as a flat-name prefix.
+
+    A nested module ``P.Inner`` is written in ``P``. An application
+    ``F(A)``, or a generative one ``F(A)#site``, holds its own copies of
+    the declarations written in the functor's body, so the module enclosing
+    it is the one enclosing ``F``. A sealing ``(M:>S)#site`` is written as
+    ``M``, and a module nested in a generative application or a sealing,
+    ``(F(A)#site).Inner``, in that application or sealing. A functor's
+    parameter ``F#W`` belongs to ``F``.
+    (`quivers.dsl.modules.identity.module_display` renders each so.)
+
+    Parameters
+    ----------
+    display : str
+        A module's flat-name prefix.
+
+    Returns
+    -------
+    str | None
+        The prefix of the enclosing module, or ``None`` for a top-level
+        module path of one segment.
+    """
+    if display.startswith("("):
+        close = _matching_parenthesis(display, 0)
+        inner, rest = display[1:close], display[close + 1 :]
+        if rest.startswith("."):
+            head, _, _ = rest.rpartition(".")
+            return f"({inner}){head}" if head else inner
+        return inner.split(":>", 1)[0] if ":>" in inner else inner
+    opening = display.find("(")
+    if opening >= 0:
+        close = _matching_parenthesis(display, opening)
+        rest = display[close + 1 :]
+        if rest.startswith("."):
+            return display[: close + 1] + rest.rpartition(".")[0]
+        return _enclosing_module(display[:opening])
+    if "#" in display:
+        return display.partition("#")[0]
+    head, dot, _ = display.rpartition(".")
+    return head if dot else None
+
+
+def _declaring_module(flat: str) -> str | None:
+    """The module prefix of a flat-program name.
+
+    The prefix ends at the last ``:`` that separates it from the local
+    name. A sealing's display, ``(M:>S)#site``, writes ``:>`` inside the
+    prefix, and that ``:`` separates nothing.
+
+    Parameters
+    ----------
+    flat : str
+        A flat-program name, ``display:name``, or a root module's bare name.
+
+    Returns
+    -------
+    str | None
+        The display, or ``None`` for a bare name.
+    """
+    index = len(flat)
+    while (index := flat.rfind(":", 0, index)) >= 0:
+        if not flat.startswith(">", index + 1):
+            return flat[:index]
+    return None
+
+
+def _matching_parenthesis(text: str, opening: int) -> int:
+    """The index of the parenthesis closing the one at ``opening``.
+
+    Parameters
+    ----------
+    text : str
+        The text.
+    opening : int
+        The index of an opening parenthesis.
+
+    Returns
+    -------
+    int
+        The index of its closing parenthesis.
+
+    Raises
+    ------
+    ValueError
+        If the parenthesis is never closed.
+    """
+    depth = 0
+    for index in range(opening, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[index], 0)
+        if depth == 0:
+            return index
+    raise ValueError(f"unbalanced module display {text!r}")
+
+
 def _own_instance_name(
-    instances: Mapping[str, NamedEffectInstance], program: str, name: str
+    instances: Mapping[str, NamedEffectInstance],
+    program: str,
+    name: str,
+    sources: tuple[str, ...],
 ) -> str:
     """The instance a program addresses by one of its canonical names.
 
     A module that declares ``instance random : Random`` (or ``score``)
-    makes that instance its programs' own. In the flat program an
-    imported module's declaration is qualified by its module, so a
-    program of that module reads the name there, as the root's programs
-    read the root's declaration; a module declaring none shares the
-    built-in instance.
+    makes that instance its programs' own: the programs written in it,
+    and those of the modules, functors and functor applications written
+    inside it, alone and in every module that imports it. The program's
+    own module is read first, then each enclosing one
+    (`_enclosing_module`), up to the source module the program is written
+    in; a source module declaring none shares the built-in instance. In the flat program an imported module's declaration is
+    qualified by its module, and the root's is bare.
 
     Parameters
     ----------
@@ -3914,19 +4440,32 @@ def _own_instance_name(
         The program's flat name.
     name : str
         The canonical instance name, ``random`` or ``score``.
+    sources : tuple[str, ...]
+        The flat-name prefixes of the program's source modules, the
+        root's first; empty when the root imports nothing.
 
     Returns
     -------
     str
-        The flat name of the program's module's declaration of the
-        instance, or the bare canonical name when the program's module
-        is the root or declares no such instance.
+        The flat name of the nearest enclosing declaration of the
+        instance, or the bare canonical name when that is the root's or
+        no enclosing module declares one.
     """
-    module, _ = split_module(program)
+    module = _declaring_module(program)
     if module is None:
         return name
-    qualified = module_qualified(module, name)
-    return qualified if qualified in instances else name
+    root = sources[0] if sources else None
+    path: str | None = module
+    while path is not None:
+        if path == root:
+            return name
+        qualified = module_qualified(path, name)
+        if qualified in instances:
+            return qualified
+        if path in sources:
+            return name
+        path = _enclosing_module(path)
+    return name
 
 
 class _ProgramElaboration(_SequenceFunctionElaboration):
@@ -3938,6 +4477,19 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     lowered, which lets a program call a declared computation and a
     computation call a program.
     """
+
+    @property
+    def _source_modules(self: _Elaborator) -> tuple[str, ...]:
+        """The flat-name prefixes of the program's source modules.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The root's first, then each imported module's; empty when the
+            root imports nothing.
+        """
+        imported = self.source.imported
+        return () if imported is None else imported.sources
 
     def _declare_programs(self: _Elaborator) -> tuple[NamedComputation, ...]:
         """Elaborate every non-parametric program in the module.
@@ -3960,6 +4512,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if isinstance(statement, ProgramDecl) and _is_entry_point(statement)
         ]
         self._program_objects = _object_table(self.source.syntax.statements)
+        self._type_objects = self._named_type_objects()
+        self._program_objects.update(self._type_objects)
         if not declarations or not self.source.elaborate_programs:
             return ()
         try:
@@ -3976,6 +4530,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
             )
         self._refuse_kernel_arguments()
+        self._refuse_unread_kernel_supports()
         self._refuse_malformed_weight_options()
         self._program_latent_weight_names = frozenset(
             site
@@ -4006,11 +4561,114 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 and declaration.name not in cells
             ):
                 try:
-                    computations.extend(self._elaborate_program(declaration))
+                    with self._own_readings():
+                        computations.extend(self._elaborate_program(declaration))
                 except QiecDiagnosticError as error:
                     error.program = declaration.name
                     raise
         return tuple(computations)
+
+    def _named_type_objects(self: _Elaborator) -> dict[str, ObjectInfo]:
+        """The objects a program or morphism names by a type.
+
+        An object position may hold the name of a type: a record, a family
+        or an index sort of the module, or a builtin value type. It names
+        the object whose elements are the type's values. A type alias
+        named there is an object the flat program declares, so it is in
+        the object table already.
+
+        Returns
+        -------
+        dict[str, ObjectInfo]
+            Each such name that no object declaration takes, by name.
+        """
+        found: dict[str, ObjectInfo] = {}
+        for statement in self.source.syntax.statements:
+            if not isinstance(statement, ProgramDecl | MorphismDecl):
+                continue
+            for factor in (*_factors(statement.domain), *_factors(statement.codomain)):
+                if (
+                    isinstance(factor, TypeName)
+                    and factor.name not in self._program_objects
+                    and self._names_value_type(factor.name)
+                ):
+                    found[factor.name] = ObjectInfo(
+                        declared_type=QiecTypeName(name=factor.name)
+                    )
+        return found
+
+    def _names_value_type(self: _Elaborator, name: str) -> bool:
+        """Whether a name is that of a type with values, taking no arguments.
+
+        Parameters
+        ----------
+        name : str
+            A name in an object position.
+
+        Returns
+        -------
+        bool
+            True for a builtin value type, a finite index sort, and a
+            family or record declared without binders.
+        """
+        return name in VALUE_TYPES or self._names_finite_type(name)
+
+    def _bind_program_object(
+        self: _Elaborator, name: str, info: ObjectInfo, state: _ProgramState
+    ) -> None:
+        """Bind an object a program's telescope binds, while it elaborates.
+
+        Parameters
+        ----------
+        name : str
+            The binder's name.
+        info : ObjectInfo
+            The object's shape.
+        state : _ProgramState
+            The program's accumulating state, which records the name.
+        """
+        self._program_objects[name] = info
+        state.template_objects.append(name)
+
+    def _release_program_objects(
+        self: _Elaborator, names: Sequence[str]
+    ) -> dict[str, ObjectInfo]:
+        """Drop the objects a program's telescope bound.
+
+        Parameters
+        ----------
+        names : Sequence[str]
+            The binders' names.
+
+        Returns
+        -------
+        dict[str, ObjectInfo]
+            What each name was bound to. A name another header uses for a
+            type names that type's object again.
+        """
+        released = {name: self._program_objects.pop(name) for name in names}
+        self._program_objects.update(
+            (name, self._type_objects[name])
+            for name in names
+            if name in self._type_objects
+        )
+        return released
+
+    def _binds_declared_object(self: _Elaborator, name: str) -> bool:
+        """Whether a binder of this name would shadow a declared object.
+
+        Parameters
+        ----------
+        name : str
+            A static binder's name.
+
+        Returns
+        -------
+        bool
+            True for a declared object or an enclosing binder; false for a
+            name some header uses for a type, which a binder may take.
+        """
+        return self._program_objects.get(name) != self._type_objects.get(name)
 
     def site_ties(self: _Elaborator) -> SiteTies:
         """The sharing the program's ``share`` statements declare.
@@ -4062,6 +4720,243 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             offending, message = refusal
             node = offending if getattr(offending, "line", 0) else init
             self._fail(node, message, code="qiec-program")
+
+    def _kernel_family(
+        self: _Elaborator, morphism: MorphismDecl
+    ) -> DistributionFamily | None:
+        """The registry family a kernel declaration draws from.
+
+        Parameters
+        ----------
+        morphism : MorphismDecl
+            The declaration.
+
+        Returns
+        -------
+        DistributionFamily | None
+            The family of its ``~ Family`` initializer, when the
+            declaration is a kernel (by role, or by having no role) and
+            the family is in the registry; ``None`` otherwise.
+        """
+        role = _option_entry(morphism.options, "role")
+        if role is not None and not (
+            isinstance(role, OptionName) and role.value == "kernel"
+        ):
+            return None
+        init = morphism.init_family
+        family = (
+            init.family
+            if init is not None
+            else morphism.init_expr.name
+            if isinstance(morphism.init_expr, ExprIdent)
+            else None
+        )
+        return None if family is None else self.distribution_families.get(family)
+
+    def _refuse_unread_kernel_supports(self: _Elaborator) -> None:
+        """Refuse a kernel whose family's support has no reading at its codomain.
+
+        A kernel ``k : A -> B ~ F`` draws values of ``B``, so ``F``'s
+        support must be read at ``B``. The family's registry record states
+        its readings: a family of real or complex samples is read at a
+        coordinate space of that number type; a family whose record names
+        a class count (`DistributionFamily.class_count`) is read at a
+        finite set of as many elements as it has classes, its sample an
+        element of ``Fin K``. A finite codomain of a family of real or
+        complex samples names the plate the draw ranges over, as a finite
+        program codomain does, and is not read. Two conversions read the
+        rest (`draw_reading`): a finite support listed in its element
+        type's order, as Bernoulli's is in ``Bool``'s, is read at a finite
+        set of as many elements by that order, and a discrete family's
+        numbers are read at wider coordinates by the numeric tower's
+        embedding. A family of rank-zero samples is read at an object of
+        one value of its own element type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the first kernel declaration, in declaration order, whose
+            family has no reading at its codomain, whose literal class
+            argument is a nested list, or whose literal class vector has
+            as many entries as its finite codomain has not.
+        """
+        for name, morphism in self._program_morphisms.items():
+            record = self._kernel_family(morphism)
+            codomain = morphism.codomain
+            if record is None or not isinstance(codomain, TypeName):
+                continue
+            info = self._program_objects.get(codomain.name)
+            if info is None:
+                continue
+            refusal = self._unread_support(name, record, morphism, codomain.name, info)
+            if refusal is not None:
+                self._fail(morphism, refusal, code="qiec-program")
+            if not (info.finite and record.class_count and info.extent is not None):
+                continue
+            init = morphism.init_family
+            bound = (
+                bind_family_arguments(
+                    init.family, init.args, record.parameter_names, allow_defaults=False
+                )
+                if init is not None and init.args
+                else ()
+            )
+            for parameter, value in bound:
+                if parameter not in record.class_count or not isinstance(
+                    value, DrawArgList
+                ):
+                    continue
+                written = next(
+                    (
+                        item
+                        for item in (init.args if init is not None else ())
+                        if isinstance(item, DrawArgNamed)
+                        and item.parameter == parameter
+                    ),
+                    morphism,
+                )
+                if any(isinstance(item, DrawArgList) for item in value.items):
+                    self._fail(
+                        written,
+                        f"morphism {name!r} gives {record.name} {parameter} a nested "
+                        f"list; a kernel's {parameter} is one vector, with an entry "
+                        f"per element of its codomain {codomain.name!r}",
+                        code="qiec-program",
+                    )
+                if _extent(info.extent) != IndexLiteral(
+                    value=len(value.items), sort=NAT
+                ):
+                    self._fail(
+                        written,
+                        phrase(
+                            f"morphism {name!r} draws among {len(value.items)} classes "
+                            f"of {record.name} {parameter}, but its codomain "
+                            f"{codomain.name!r} has ",
+                            mention_static(_extent(info.extent)),
+                            " elements; give one entry per element",
+                        ),
+                        code="qiec-program",
+                    )
+
+    def _unread_support(
+        self: _Elaborator,
+        name: str,
+        record: DistributionFamily,
+        morphism: MorphismDecl,
+        codomain: str,
+        info: ObjectInfo,
+    ) -> Phrase | None:
+        """Why a kernel family's support has no reading at its codomain.
+
+        Parameters
+        ----------
+        name : str
+            The kernel.
+        record : DistributionFamily
+            Its family.
+        morphism : MorphismDecl
+            Its declaration, at which a declared type is resolved.
+        codomain : str
+            The codomain object's name.
+        info : ObjectInfo
+            The codomain object.
+
+        Returns
+        -------
+        Phrase | None
+            The refusal, naming the reading the family would need, or
+            ``None`` when the family is read at the codomain.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the codomain is an object of a declared type that names no
+            type.
+        """
+        element = record.element
+        numbers = element in (REAL, COMPLEX)
+        if draw_reading(record, info) is not None:
+            return None
+        if info.declared_type is not None:
+            declared = self._declared_object_type(info.declared_type, morphism)
+            if declared == element and record.event_rank == 0:
+                return None
+            if declared == element:
+                return phrase(
+                    f"kernel {name!r} draws from {record.name}, whose samples are "
+                    f"tensors of rank {record.event_rank} of ",
+                    mention_static(element),
+                    f", at {codomain!r}, an object of one ",
+                    mention_static(declared),
+                    " value; declare the codomain as a space with an axis for "
+                    "each entry of a sample",
+                )
+            return phrase(
+                f"kernel {name!r} draws from {record.name}, whose samples are ",
+                mention_static(element),
+                f" values, at {codomain!r}, an object of one ",
+                mention_static(declared),
+                " value; declare the codomain as "
+                + ("a coordinate space of " if numbers else "an object of "),
+                mention_static(element),
+                " coordinates" if numbers else " values",
+            )
+        if info.coordinates is not None:
+            if element == info.coordinates:
+                return None
+            if numbers:
+                return phrase(
+                    f"kernel {name!r} draws from {record.name}, whose samples are ",
+                    mention_static(element),
+                    f", at the coordinate space {codomain!r} of ",
+                    mention_static(info.coordinates),
+                    " coordinates; declare the codomain over ",
+                    mention_static(element),
+                    " coordinates",
+                )
+            return phrase(
+                f"kernel {name!r} draws from {record.name}, whose samples are ",
+                mention_static(element),
+                " values, at the coordinate space "
+                f"{codomain!r}; reading them as coordinates needs an embedding "
+                "of ",
+                mention_static(element),
+                " into ",
+                mention_static(info.coordinates),
+                ", which the numeric tower does not give. Declare the codomain "
+                "as an object of ",
+                mention_static(element),
+                " values",
+            )
+        if not info.finite or numbers or record.class_count:
+            return None
+        ordered = ORDERED_VALUES.get(element)
+        if (
+            record.finite_support is not None
+            and ordered is not None
+            and record.finite_support == ordered[0]
+            and info.extent is not None
+        ):
+            return phrase(
+                f"kernel {name!r} draws from {record.name}, whose "
+                f"{len(record.finite_support)} values are read in ",
+                mention_static(element),
+                "'s order as the elements of a finite set of "
+                f"{len(record.finite_support)} elements, but its codomain "
+                f"{codomain!r} has ",
+                mention_static(_extent(info.extent)),
+                f" elements; declare the codomain with {len(record.finite_support)} "
+                "elements",
+            )
+        return phrase(
+            f"kernel {name!r} draws from {record.name}, whose samples are ",
+            mention_static(element),
+            f" values, at the finite set {codomain!r}; a finite set does not hold ",
+            mention_static(element),
+            " values. Declare the codomain as an object of ",
+            mention_static(element),
+            " values",
+        )
 
     def _refuse_malformed_weight_options(self: _Elaborator) -> None:
         """Refuse a declaration whose latent-weight options disagree.
@@ -4218,7 +5113,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         declared_handlers: dict[str, HandlerDef] = {}
         for (grouped, reduction), name in MARGINAL_HANDLERS.items():
             declared_handlers[name] = HandlerDef(
-                id=HandlerId.derive(self.source.module_name, "handler", name),
+                id=HandlerId.derive(PRELUDE, "handler", name),
                 name=name,
                 effect=random.ref,
                 clauses=(
@@ -4235,9 +5130,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 foreign=Enumeration(grouped=grouped, reduction=reduction),
             )
         declared_handlers[ENUMERATE_TABLE_HANDLER] = HandlerDef(
-            id=HandlerId.derive(
-                self.source.module_name, "handler", ENUMERATE_TABLE_HANDLER
-            ),
+            id=HandlerId.derive(PRELUDE, "handler", ENUMERATE_TABLE_HANDLER),
             name=ENUMERATE_TABLE_HANDLER,
             effect=random.ref,
             clauses=(
@@ -4254,7 +5147,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             foreign=Enumeration(reduction="table"),
         )
         declared_handlers[COLLECT_HANDLER] = HandlerDef(
-            id=HandlerId.derive(self.source.module_name, "handler", COLLECT_HANDLER),
+            id=HandlerId.derive(PRELUDE, "handler", COLLECT_HANDLER),
             name=COLLECT_HANDLER,
             effect=weight_effect.apply((weight,)),
             clauses=(HandlerClauseDef(operation=add.id, grade=ResumptionGrade.LINEAR),),
@@ -4301,11 +5194,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code="qiec-program",
             )
         random = self._program_instance(
-            _own_instance_name(self.instances, declaration.name, RANDOM_INSTANCE),
+            _own_instance_name(
+                self.instances, declaration.name, RANDOM_INSTANCE, self._source_modules
+            ),
             "Random",
         )
         score = self._program_instance(
-            _own_instance_name(self.instances, declaration.name, SCORE_INSTANCE),
+            _own_instance_name(
+                self.instances, declaration.name, SCORE_INSTANCE, self._source_modules
+            ),
             "Score",
         )
         state = _ProgramState(declaration=declaration, random=random, score=score)
@@ -4320,6 +5217,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._program_state = state
         scope = _Scope()
         self._program_parameters(declaration, scope, state)
+        self._bind_static_sizes(declaration, scope)
         state.input_shapes.update(self._infer_input_shapes(declaration))
         state.tables.update(_gathered_tables(declaration.draws))
         state.table_events.update(self._table_event_ranks(declaration, state.tables))
@@ -4330,7 +5228,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for site in state.sites
             if site.kind == "sample" and site.name in scope.locals
         }
-        self._unify_result_extents(declaration, scope, state)
+        self._report_draws(state)
+        self._compare_codomain(declaration, scope, state)
         result, result_type = self._program_return(declaration, scope, state)
         body = self._fold_steps(scope, Return(value=result))
         reported = self._program_reports(declaration, scope, state)
@@ -4389,6 +5288,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     ),
                 )
             ]
+        self._report_draws(state)
         row_entries: list[RowEntry] = []
         if state.uses_random_cell[0]:
             row_entries.append(random.entry)
@@ -4431,8 +5331,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if parameter.name in available:
                 authored.append(available.pop(parameter.name))
         telescope = (*authored, *available.values())
-        identity = ComputationId.derive(
-            self.source.module_name, "computation", declaration.name
+        identity = ComputationId.owned(
+            self.source.module_name, declaration.name, "computation", declaration.name
         )
         signature = ComputationSignature(
             id=identity,
@@ -4454,7 +5354,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             parameters=parameters,
             body=body,
             type=ComputationType(effects=row, result=result_type),
-            origin=_origin_at(self, ("programs", declaration.name), "computation"),
+            origin=_origin_at(
+                self, ("programs", declaration.name), "computation", declaration
+            ),
         )
         context = CheckContext(locals=parameters)
         try:
@@ -4464,8 +5366,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if actual.result != result_type:
             self._fail(
                 declaration,
-                f"program body returns {actual.result!r}, expected {result_type!r}",
+                phrase(
+                    "program body returns ",
+                    mention_type(actual.result),
+                    ", expected ",
+                    mention_type(result_type),
+                ),
                 code="qiec-program",
+                expected=result_type,
+                actual=actual.result,
             )
         self.entries.append(
             ProgramEntry(
@@ -4492,8 +5401,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         )
         self._program_state = None
-        for name in state.template_objects:
-            del self._program_objects[name]
+        self._release_program_objects(state.template_objects)
         if report_body is None or report_type is None:
             return (computation, *state.helpers)
         reports = self._report_computation(
@@ -4543,7 +5451,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the computation does not check.
         """
         name = f"{declaration.name}.reports"
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         signature = ComputationSignature(
             id=identity,
             name=name,
@@ -4565,7 +5475,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             parameters=parameters,
             body=body,
             type=ComputationType(effects=row, result=result_type),
-            origin=_origin_at(self, ("programs", declaration.name), "computation"),
+            origin=_origin_at(
+                self, ("programs", declaration.name), "computation", declaration
+            ),
         )
 
     def _program_reports(
@@ -4662,8 +5574,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     )
                     continue
                 info = self._object_info(factor, declaration)
-                if info.real_width is not None:
-                    type_: TypeExpr = tensor_type(REAL, (_extent(info.real_width),))
+                value = self._object_value(info, factor)
+                if value is not None:
+                    type_: TypeExpr = value
                 elif info.finite:
                     type_ = INT
                     if info.extent is not None:
@@ -4689,10 +5602,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     continue
                 info = self._program_objects.get(factor.name)
                 name = factor.name.lower()
-                if info is not None and info.real_width is not None:
-                    type_ = tensor_type(REAL, (_extent(info.real_width),))
+                if (
+                    info is not None
+                    and info.coordinates is not None
+                    and info.width is not None
+                ):
+                    type_ = tensor_type(info.coordinates, (_extent(info.width),))
                 elif info is not None and info.finite and name in scanned:
                     type_ = INT
+                elif (
+                    info is not None
+                    and info.declared_type is not None
+                    and name in scanned
+                ):
+                    type_ = self._declared_object_type(info.declared_type, factor)
                 else:
                     continue
                 if name in scanned:
@@ -4828,17 +5751,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if isinstance(binder, IndexBinder):
                 state.extents[binder.name] = binder
                 if binder.sort == NAT:
-                    if binder.name in self._program_objects:
+                    if self._binds_declared_object(binder.name):
                         self._fail(
                             declaration,
                             f"static binder {binder.name!r} shadows an object",
                             code="qiec-program",
                         )
                     variable = IndexVariable(name=binder.name, sort=NAT)
-                    self._program_objects[binder.name] = ObjectInfo(
-                        extent=variable, finite=True
+                    self._bind_program_object(
+                        binder.name, ObjectInfo(extent=variable, finite=True), state
                     )
-                    state.template_objects.append(binder.name)
             else:
                 state.static_binders.append(binder)
         if declaration.type_params is None:
@@ -4846,7 +5768,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         for parameter in declaration.type_params:
             if not isinstance(parameter, ObjectParam):
                 continue
-            if parameter.name in self._program_objects:
+            if self._binds_declared_object(parameter.name):
                 self._fail(
                     parameter,
                     f"object parameter {parameter.name!r} of program "
@@ -4856,13 +5778,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             variable = IndexVariable(name=parameter.name, sort=NAT)
             state.extents[parameter.name] = IndexBinder(name=parameter.name, sort=NAT)
             if parameter.universe == "Space":
-                info = ObjectInfo(extent=variable, real_width=variable)
+                info = ObjectInfo(extent=variable, width=variable, coordinates=REAL)
             else:
                 info = ObjectInfo(
                     extent=variable, finite=parameter.universe == "FinSet"
                 )
-            self._program_objects[parameter.name] = info
-            state.template_objects.append(parameter.name)
+            self._bind_program_object(parameter.name, info, state)
 
     def _consumed_latent_types(
         self: _Elaborator, declaration: ProgramDecl
@@ -4973,8 +5894,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ):
                 self._fail(
                     node,
-                    f"program input {name!r} is read as {self._render(type_)} "
-                    f"here but as {self._render(existing.type)} elsewhere",
+                    phrase(
+                        f"program input {name!r} is read as ",
+                        mention_type(type_),
+                        " here but as ",
+                        mention_type(existing.type),
+                        " elsewhere",
+                    ),
                     code="qiec-program",
                 )
             if (
@@ -5102,6 +6028,44 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"program step {step.kind!r} has no QIEC elaboration",
                     code="qiec-program",
                 )
+
+    def _bind_static_sizes(
+        self: _Elaborator, declaration: ProgramDecl, scope: _Scope
+    ) -> None:
+        """Bind each static ``Nat`` binder the steps read to the ``Int`` it counts.
+
+        A static size is a number at every instance of the program, so the
+        steps may read it as a value; it is bound once, before the first
+        step, and every read sees that binding.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        scope : _Scope
+            The body's scope, which gains one binding per size read.
+        """
+        for parameter in declaration.binders:
+            if not (
+                isinstance(parameter, QiecIndexBinder)
+                and isinstance(parameter.sort, QiecNatSort)
+                and reads_name(declaration, parameter.name)
+            ):
+                continue
+            path = ("programs", declaration.name, "statics", parameter.name)
+            self._bind_step(
+                scope,
+                parameter.name,
+                INT,
+                Return(
+                    value=self._extent_value(
+                        IndexVariable(name=parameter.name, sort=NAT),
+                        scope.context(),
+                        path,
+                    )
+                ),
+                parameter,
+            )
 
     def _bind_step(
         self: _Elaborator,
@@ -5241,6 +6205,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         batch_axes, event_axes = distribution_axes(
             distribution, families=self.distribution_families
         )
+        self._record_draw(step, name, "sample", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=name,
@@ -5250,7 +6215,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=event_axes,
             )
         )
-        local = self._bind_step(scope, name, sampled, Perform(request=request), step)
+        local = self._read_draw(
+            scope,
+            name,
+            sampled,
+            Perform(request=request),
+            step,
+            ("programs", state.declaration.name, "sites", name, "reading"),
+        )
         plate = distribution.plate
         if len(plate.batch) == len(plate.event) == 1:
             row, column = plate.batch[0], plate.event[0]
@@ -5262,8 +6234,86 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 arrow = _FiniteArrow(
                     self._arrow_endpoint(row), self._arrow_endpoint(column)
                 )
-                if sampled == arrow.tensor:
+                if local.type == arrow.tensor:
                     state.arrows[name] = (local, arrow)
+
+    def _draw_reading_of(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        scope: _Scope,
+    ) -> DrawReading | None:
+        """The conversion reading a step's kernel draw at the kernel's codomain.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        scope : _Scope
+            The scope, in which a law bound by name shadows a morphism.
+
+        Returns
+        -------
+        DrawReading | None
+            The reading (`draw_reading`), or ``None`` when the step draws
+            through no declared kernel or its family's values are the
+            codomain's own.
+        """
+        if self._draws_law(step, scope):
+            return None
+        morphism = self._program_morphisms.get(step.morphism)
+        if morphism is None or not isinstance(morphism.codomain, TypeName):
+            return None
+        record = self._kernel_family(morphism)
+        info = self._program_objects.get(morphism.codomain.name)
+        if record is None or info is None:
+            return None
+        return draw_reading(record, info)
+
+    def _read_draw(
+        self: _Elaborator,
+        scope: _Scope,
+        name: str,
+        sampled: TypeExpr,
+        computation: Computation,
+        step: SampleStep | MarginalizeStep,
+        path: tuple[str | int, ...],
+    ) -> Local:
+        """Bind a step's draw, read at its kernel's codomain, to its name.
+
+        The draw is performed at the family's own type, which is the type
+        of the site a run supplies or a trace records. When the kernel's
+        family is read at its codomain by a conversion
+        (`_draw_reading_of`), the draw is bound unnamed and the name is
+        bound to the value converted.
+
+        Parameters
+        ----------
+        scope : _Scope
+            The scope receiving the bindings.
+        name : str
+            The name the step binds.
+        sampled : TypeExpr
+            The family's sample type.
+        computation : Computation
+            The draw.
+        step : SampleStep | MarginalizeStep
+            The step.
+        path : tuple[str | int, ...]
+            The structural path of the conversion.
+
+        Returns
+        -------
+        Local
+            The binder of the name.
+        """
+        reading = self._draw_reading_of(step, scope)
+        if reading is None:
+            return self._bind_step(scope, name, sampled, computation, step)
+        drawn = self._bind_step(scope, None, sampled, computation, step)
+        value, value_type = read_drawn(
+            self, reading, Var(local=drawn), sampled, step, path
+        )
+        return self._bind_step(scope, name, value_type, Return(value=value), step)
 
     def _elaborate_program_draw(
         self: _Elaborator, step: SampleStep, scope: _Scope, state: _ProgramState
@@ -5310,9 +6360,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self: _Elaborator,
         template: ProgramDecl,
         bindings: TemplateBindings,
+        node: SampleStep | CallStep,
         prefix: str,
     ) -> tuple[TemplateBindings, tuple[str, ...]]:
         """Give a supplied natural extent an object name inside an inlined body.
+
+        The name of an object stands for itself; any other
+        size is read by :meth:`_static_extent` and named afresh. The body
+        writes a ``FinSet`` parameter as a size too, ``Fin K``, so the
+        parameter's object is one there when it has an extent, and a finite
+        type, which has none, is written as its number of values, or named
+        afresh when the number is known only where a module is given.
 
         Parameters
         ----------
@@ -5320,6 +6378,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Program whose Nat binders are instantiated.
         bindings : TemplateBindings
             Capture-avoiding static and runtime argument substitutions.
+        node : SampleStep | CallStep
+            The draw, for the location of a refusal.
         prefix : str
             Invocation identity used to freshen local axis names.
 
@@ -5327,25 +6387,138 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         tuple[TemplateBindings, tuple[str, ...]]
             Substitution extended with static axes and their introduced names.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a size argument is not a size here.
         """
         objects = dict(bindings.objects)
+        statics = dict(bindings.statics)
         introduced: list[str] = []
+        for parameter in template.type_params or ():
+            if not isinstance(parameter, ObjectParam) or parameter.universe != "FinSet":
+                continue
+            argument = objects[parameter.name]
+            info = self._program_objects.get(argument)
+            if info is not None and info.extent is not None:
+                continue
+            size = self._axis(argument, node).size
+            if isinstance(size, IndexLiteral) and isinstance(size.value, int):
+                statics[parameter.name] = QiecIndexLiteral(value=size.value)
+                continue
+            name = f"__qvr_static${template.name}${prefix}${parameter.name}"
+            self._program_objects[name] = ObjectInfo(extent=size, finite=True)
+            statics[parameter.name] = QiecTypeName(name=name)
+            introduced.append(name)
         for parameter in template.binders:
             if not isinstance(parameter, QiecIndexBinder) or not isinstance(
                 parameter.sort, QiecNatSort
             ):
                 continue
             argument = bindings.statics[parameter.name]
-            if isinstance(argument, DrawArgName):
-                objects[parameter.name] = argument.text
-            elif isinstance(argument, DrawArgScalar):
-                name = f"__qvr_static${template.name}${prefix}${parameter.name}${int(argument.value)}"
-                self._program_objects[name] = ObjectInfo(
-                    extent=int(argument.value), finite=True
+            if (
+                isinstance(argument, QiecTypeName)
+                and argument.name in self._program_objects
+            ):
+                objects[parameter.name] = argument.name
+                continue
+            size = self._static_extent(argument)
+            spelled = size if isinstance(size, int) else render_static(size)
+            name = f"__qvr_static${template.name}${prefix}${parameter.name}${spelled}"
+            self._program_objects[name] = ObjectInfo(extent=size, finite=True)
+            objects[parameter.name] = name
+            introduced.append(name)
+        return bindings.with_(objects=objects, statics=statics), tuple(introduced)
+
+    def _static_extent(
+        self: _Elaborator, argument: QiecStaticArgument
+    ) -> int | IndexTerm:
+        """The extent a static size argument gives an index binder here.
+
+        A literal is its value and a name its finite object's extent, which
+        for a static binder of the enclosing program is the binder itself,
+        so a sum or product of them is the size sum or product of their
+        extents: a number when every extent is one, an index term over the
+        enclosing program's static extents otherwise.
+
+        Parameters
+        ----------
+        argument : QiecStaticArgument
+            A size argument the application admitted at an index binder.
+
+        Returns
+        -------
+        int or IndexTerm
+            The extent.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not size syntax, or a name in it is not a
+            finite object or static extent of this program.
+        """
+        try:
+            term = static_as_index(argument)
+        except StaticIndexError as error:
+            self._fail(argument, str(error), code="qiec-program")
+        return self._index_extent(term)
+
+    def _index_extent(self: _Elaborator, term: QiecIndexExpr) -> int | IndexTerm:
+        """The extent an index term built from sizes denotes here.
+
+        Parameters
+        ----------
+        term : QiecIndexExpr
+            A literal, a name, or a ``nat_add`` or ``nat_mul`` of such
+            terms.
+
+        Returns
+        -------
+        int or IndexTerm
+            The extent.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a name is not a finite object or static extent of this
+            program, or the term applies another index constructor.
+        """
+        if isinstance(term, QiecIndexLiteral):
+            return term.value
+        if isinstance(term, QiecIndexName):
+            info = self._program_objects.get(term.name)
+            if info is None or not info.finite or info.extent is None:
+                self._fail(
+                    term,
+                    f"`{term.name}` is not a size here: a static size is a number, a "
+                    "finite object, a static extent of the program, or a sum or "
+                    "product of them",
+                    code="qiec-program",
                 )
-                objects[parameter.name] = name
-                introduced.append(name)
-        return bindings.with_(objects=objects), tuple(introduced)
+            return info.extent
+        if (
+            isinstance(term, QiecIndexApplication)
+            and term.constructor in ("nat_add", "nat_mul")
+            and len(term.arguments) == 2
+        ):
+            left, right = (self._index_extent(item) for item in term.arguments)
+            if isinstance(left, int) and isinstance(right, int):
+                return left + right if term.constructor == "nat_add" else left * right
+            operands = tuple(
+                IndexLiteral(value=item, sort=NAT) if isinstance(item, int) else item
+                for item in (left, right)
+            )
+            return (
+                add_indices(*operands)
+                if term.constructor == "nat_add"
+                else multiply_indices(*operands)
+            )
+        self._fail(
+            term,
+            "a static size is a literal, a name, or a sum or product of them",
+            code="qiec-program",
+        )
 
     def _inline_program(
         self: _Elaborator,
@@ -5356,7 +6529,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         scope: _Scope,
         state: _ProgramState,
         *,
-        static_arguments: tuple[DrawArg, ...] = (),
+        static_arguments: tuple[QiecStaticArgument, ...] = (),
         labels: tuple[ApplyBinding, ...] = (),
     ) -> None:
         """Elaborate a program's steps in this program under a pattern.
@@ -5376,7 +6549,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The draw's pattern.
         arguments : tuple[DrawArg, ...]
             Runtime actuals, checked against the declared value parameters.
-        static_arguments : tuple[DrawArg, ...]
+        static_arguments : tuple[QiecStaticArgument, ...]
             Static actuals in the authored telescope's order.
         labels : tuple[ApplyBinding, ...]
             The draw's bindings of the program's input labels.
@@ -5409,19 +6582,41 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TemplateError as error:
             self._fail(node, error.message, code="qiec-program")
-        for parameter, argument in bindings.objects.items():
-            if argument not in self._program_objects:
-                self._fail(
-                    node,
-                    f"object {argument!r} passed as {parameter!r} of program "
-                    f"{name!r} is not declared",
-                    code="qiec-program",
-                )
         expected_objects = dict(self._program_objects)
+        passed: dict[str, ObjectInfo] = {}
         for parameter in template.type_params or ():
             if not isinstance(parameter, ObjectParam):
                 continue
-            actual = self._program_objects[bindings.objects[parameter.name]]
+            argument = bindings.objects[parameter.name]
+            actual = self._program_objects.get(argument)
+            typed = (
+                self._names_value_type(argument)
+                if actual is None
+                else actual.declared_type is not None
+            )
+            if actual is None and not typed:
+                self._fail(
+                    node,
+                    f"object {argument!r} passed as {parameter.name!r} of program "
+                    f"{name!r} is not declared",
+                    code="qiec-program",
+                )
+            if actual is None or (typed and parameter.universe == "FinSet"):
+                # A type is a finite set exactly when an axis ranges over it.
+                actual = (
+                    ObjectInfo(
+                        extent=self._axis(argument, node).size,
+                        finite=True,
+                        elements=(
+                            QiecTypeName(name=argument)
+                            if actual is None
+                            else actual.declared_type
+                        ),
+                    )
+                    if parameter.universe == "FinSet"
+                    else ObjectInfo(declared_type=QiecTypeName(name=argument))
+                )
+            passed[parameter.name] = actual
             if (
                 parameter.universe == "FinSet"
                 and not actual.finite
@@ -5434,16 +6629,22 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
             expected_objects[parameter.name] = actual
+        indices = {
+            binder.name
+            for binder in template.binders
+            if isinstance(binder, QiecIndexBinder)
+        }
         for formal, argument in bindings.statics.items():
-            if isinstance(argument, DrawArgScalar):
-                expected_objects[formal] = ObjectInfo(
-                    extent=int(argument.value), finite=True
-                )
-            elif (
-                isinstance(argument, DrawArgName)
-                and argument.text in self._program_objects
+            if (
+                isinstance(argument, QiecTypeName)
+                and argument.name in self._program_objects
             ):
-                expected_objects[formal] = self._program_objects[argument.text]
+                expected_objects[formal] = self._program_objects[argument.name]
+                continue
+            if formal in indices:
+                expected_objects[formal] = ObjectInfo(
+                    extent=self._static_extent(argument), finite=True
+                )
         for parameter in template.type_params or ():
             if not isinstance(parameter, MorphismParam):
                 continue
@@ -5474,39 +6675,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for object_name, info in self._program_objects.items()
             if info.extent is not None
         }
-        for parameter, argument in bindings.objects.items():
-            extent = self._program_objects[argument].extent
-            if extent is not None:
-                static_bindings[parameter] = _extent(extent)
+        for formal, info in passed.items():
+            if info.extent is not None:
+                static_bindings[formal] = _extent(info.extent)
         for parameter in template.binders:
             if not isinstance(
                 parameter, QiecIndexBinder | QiecTypeBinder | QiecEffectBinder
             ):
                 self._fail(node, "unsupported static binder", code="qiec-program")
-            actual = bindings.statics[parameter.name]
-            if isinstance(parameter, QiecIndexBinder):
-                if not isinstance(actual, DrawArgScalar | DrawArgName):
-                    self._fail(
-                        node,
-                        "a static index requires a name or a natural literal",
-                        code="qiec-program",
-                    )
-                authored = (
-                    QiecIndexLiteral(value=int(actual.value))
-                    if isinstance(actual, DrawArgScalar)
-                    else QiecTypeName(name=actual.text)
-                )
-            else:
-                if not isinstance(actual, DrawArgName):
-                    self._fail(
-                        node,
-                        f"static parameter {parameter.name!r} requires a name",
-                        code="qiec-program",
-                    )
-                authored = QiecTypeName(name=actual.text)
             lowered_binder = self._lower_telescope((parameter,))[0]
             static_bindings[parameter.name] = self._lower_static_argument(
-                authored, lowered_binder, telescope, static_bindings
+                bindings.statics[parameter.name],
+                lowered_binder,
+                telescope,
+                static_bindings,
             )
         checked_values = dict(bindings.values)
         for parameter, argument in zip(
@@ -5593,7 +6775,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ):
                 self._fail(
                     node,
-                    f"runtime parameter {parameter.name!r} of program {name!r} expects {self._render(expected)}, received {self._render(actual_type)}",
+                    phrase(
+                        f"runtime parameter {parameter.name!r} of program {name!r} expects ",
+                        mention_type(expected),
+                        ", received ",
+                        mention_type(actual_type),
+                    ),
                     code="qiec-program",
                 )
             if isinstance(expression, LetExprVar | LetExprLiteral):
@@ -5612,7 +6799,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state.parameter_constraints[alias] = "nonnegative"
             checked_values[parameter.name] = LetExprVar(name=alias)
         bindings, introduced = self._specialize_program_indices(
-            template, bindings.with_(values=checked_values), "_".join(binders)
+            template, bindings.with_(values=checked_values), node, "_".join(binders)
         )
         # A site a share ties to an earlier draw reads the caller's name for
         # that draw: a binding the share declares, not one of the spelling.
@@ -5646,6 +6833,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._elaborate_steps(steps, scope, state)
             finally:
                 scope.barriers.remove(barrier)
+            self._compare_instance_codomain(
+                template,
+                written_statics(bindings),
+                binders,
+                expected_objects,
+                node,
+                scope,
+                state,
+            )
         finally:
             for name in introduced:
                 self._program_objects.pop(name, None)
@@ -5836,7 +7032,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         batch_axes, event_axes = distribution_axes(
             distribution, families=self.distribution_families
         )
-        observed_type = self._sampled_type(distribution)
+        sampled = self._sampled_type(distribution)
+        reading = self._draw_reading_of(step, scope)
+        observed_type = (
+            sampled if reading is None else with_element(sampled, reading.element)
+        )
         if state.markov_row_cell[0] is not None and name == state.markov_entry_cell[0]:
             # The row of a marginalized chain's cell scores the entry it
             # reads as the observation its next state emits.
@@ -5845,9 +7045,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if entry.type != observed_type:
                 self._fail(
                     step,
-                    f"the cell observes its entry {name!r} of type "
-                    f"{render_static(entry.type)} from a family over "
-                    f"{render_static(observed_type)}",
+                    phrase(
+                        f"the cell observes its entry {name!r} of type ",
+                        mention_static(entry.type),
+                        " from a family over ",
+                        mention_static(observed_type),
+                    ),
                     code="qiec-program",
                 )
             observed = entry
@@ -5861,6 +7064,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 step,
                 axes=tuple(axis.name for axis in (*batch_axes, *event_axes)),
             )
+        self._record_draw(step, name, "observe", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=name,
@@ -5872,15 +7076,43 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         from quivers.dsl._observation_lowering import recorded_density
 
+        path = ("programs", state.declaration.name, "sites", name, "reading")
+        point: Value = Var(local=observed)
+        indicator: Value | None = None
+        if reading is not None:
+            point, indicator = observed_point(
+                self, reading, point, observed_type, step, path
+            )
         density: Value = recorded_density(
             self,
             distribution,
-            Var(local=observed),
+            point,
             step,
             scope,
             state,
             families=self.distribution_families,
         )
+        if indicator is not None:
+            # The pushforward along the embedding: the family's density at
+            # the preimage, and none off the image.
+            extents = tuple(axis.size for axis in batch_axes)
+            density = self._primitive(
+                "add_weight",
+                (
+                    density,
+                    indicator_weight(
+                        self,
+                        indicator,
+                        with_element(observed_type, REAL),
+                        extents,
+                        step,
+                        path,
+                    ),
+                ),
+                step,
+                (*path, "density"),
+                extents or None,
+            )
         density = self._weighted_observation(
             density, PlateShape(batch=batch_axes, event=event_axes), step, scope, state
         )
@@ -5910,16 +7142,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     groups=weight_scope.group.size,
                     result_type=tensor_type(LOG_WEIGHT, (weight_scope.group.size,)),
                 )
-            elif len(batch) == 1 and batch[0].size == weight_scope.group.size:
-                weight = density
             elif not batch:
+                weight = density
+            elif (
+                len(batch) == 1
+                and step.index is not None
+                and weight_scope.grouping is not None
+                and reads_by_identity(
+                    step.index, weight_scope.grouping, self._nominal_factors_of
+                )
+            ):
                 weight = density
             else:
                 self._fail(
                     step,
-                    f"observation {name!r} inside the marginalization over "
-                    f"{weight_scope.group.name!r} is plated over neither that "
-                    "axis nor an index map into it",
+                    identity_refusal(
+                        name,
+                        object_text(step.index)
+                        if step.index is not None
+                        else " * ".join(axis.name for axis in batch),
+                        weight_scope.grouping_text,
+                    ),
                     code="qiec-program",
                 )
         assert weight_scope.weight_instance_cell[0] is not None
@@ -6009,8 +7252,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if actual != REAL and actual != expected:
                 self._fail(
                     step,
-                    f"observation weights {option.value!r} must be Real or "
-                    f"{self._render(expected)}, got {self._render(actual)}",
+                    phrase(
+                        f"observation weights {option.value!r} must be Real or ",
+                        mention_type(expected),
+                        ", got ",
+                        mention_type(actual),
+                    ),
                     code="qiec-program",
                 )
             weight_shape = dimensions if actual != REAL else None
@@ -6231,7 +7478,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if operation is not None and expression is authored
             else self._arrow_orientation(authored, context)
         )
-        local = self._bind_step(scope, step.name, type_, Return(value=value), step)
+        held, held_type, reading = self._held_part(value, type_, type_)
+        local = self._bind_step(scope, step.name, held_type, Return(value=held), step)
+        self._read_as(local, reading)
         if arrow is not None:
             state.arrows[step.name] = (local, arrow)
         if operation is not None and operation.kind != "compose":
@@ -6636,9 +7885,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
                 self._fail(
                     node,
-                    f"{label} input {source!r} must be a rank-one "
-                    "String tensor with a checked extent "
-                    f"(found {render_static(tokens.type)})",
+                    phrase(
+                        f"{label} input {source!r} must be a rank-one "
+                        "String tensor with a checked extent "
+                        "(found ",
+                        mention_static(tokens.type),
+                        ")",
+                    ),
                     code=code,
                 )
             (extent,) = layout[1]
@@ -6740,11 +7993,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if type_ != tensor_type(REAL, (IndexLiteral(value=size, sort=NAT),)):
                 self._fail(
                     binding,
-                    f"parse binds {binding.label!r} to a value of type "
-                    f"{render_static(type_)}, but {binding.label!r} has {size} "
-                    f"productions ({', '.join(item.label for item in group.productions)}) "
-                    f"and takes a probability vector of type "
-                    f"{render_static(tensor_type(REAL, (IndexLiteral(value=size, sort=NAT),)))}",
+                    phrase(
+                        f"parse binds {binding.label!r} to a value of type ",
+                        mention_static(type_),
+                        f", but {binding.label!r} has {size} "
+                        f"productions ({', '.join(item.label for item in group.productions)}) "
+                        f"and takes a probability vector of type ",
+                        mention_static(
+                            tensor_type(REAL, (IndexLiteral(value=size, sort=NAT),))
+                        ),
+                    ),
                     code="qiec-program",
                 )
             support = _sampled_support(binding.value, state.declaration)
@@ -6882,7 +8140,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for index, value in enumerate(extra)
         )
         telescope = (IndexBinder(name=extent.name, sort=extent.sort),)
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         helper = ComputationSignature(
             id=identity,
             name=name,
@@ -7204,8 +8464,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if per_position != entry_type:
             self._fail(
                 node,
-                f"scan feeds {step_name!r} entries of {render_static(per_position)}, "
-                f"not the {render_static(entry_type)} it reads",
+                phrase(
+                    f"scan feeds {step_name!r} entries of ",
+                    mention_static(per_position),
+                    ", not the ",
+                    mention_static(entry_type),
+                    " it reads",
+                ),
                 code="qiec-program",
             )
         self._check_scan_site_labels(step_name, state, node, written)
@@ -7238,7 +8503,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         result_type = states_type if gathers else state_type
         initial = _helper_local(_SCAN, "initial", state_type)
         carried = tuple(_helper_input(_SCAN, item) for item in passed)
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         helper = ComputationSignature(
             id=identity,
             name=name,
@@ -7493,7 +8760,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         path = ("programs", state.declaration.name, "calls", step.name)
         signature = self.computation_signatures.get(step.call.callee)
-        extents: dict[str, IndexTerm] = {}
+        extents = self._explicit_extents(step, signature, state)
         step = self._with_passed_inputs(step, scope, state, extents)
         for position, argument in enumerate(step.call.arguments):
             for name in _free_let_names(argument):
@@ -7584,10 +8851,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else:
                 self._fail(
                     step,
-                    f"call to {callee!r} performs on instance "
-                    f"`{render_instance(entry.instance, self.registry.instance_names)}"
-                    f" : {render_static(entry.effect)}`, which the program's row "
-                    f"cannot carry{self._unhandled_reason(entry)}",
+                    phrase(
+                        f"call to {callee!r} performs on instance "
+                        f"`{render_instance(entry.instance, self.registry.instance_names)}"
+                        " : ",
+                        mention_static(entry.effect),
+                        "`, which the program's row "
+                        f"cannot carry{self._unhandled_reason(entry)}",
+                    ),
                     code="qiec-program",
                 )
 
@@ -7772,6 +9043,55 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         return LetExprVar(name=parameter.name)
 
+    def _explicit_extents(
+        self: _Elaborator,
+        step: CallStep,
+        signature: ComputationSignature | None,
+        state: _ProgramState,
+    ) -> dict[str, IndexTerm]:
+        """The callee's index binders a call's static arguments fix.
+
+        A call that writes its static arguments instantiates the callee's
+        telescope at them, so a name passed to a parameter that a binder
+        shapes has the parameter's type at that argument.
+
+        Parameters
+        ----------
+        step : CallStep
+            The step.
+        signature : ComputationSignature or None
+            The callee's signature, when it is a computation.
+        state : _ProgramState
+            The program's accumulating state, whose static binders and
+            extents the arguments may name.
+
+        Returns
+        -------
+        dict[str, IndexTerm]
+            Each index binder of the callee's telescope mapped to its
+            argument; empty when the call writes no static arguments.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an argument is malformed for its binder.
+        """
+        if signature is None or len(step.call.static_arguments) != len(
+            signature.telescope
+        ):
+            return {}
+        scope = (*state.static_binders, *state.extents.values())
+        extents: dict[str, IndexTerm] = {}
+        for argument, binder in zip(
+            step.call.static_arguments, signature.telescope, strict=True
+        ):
+            if isinstance(binder, IndexBinder):
+                # An index binder's argument lowers to an index term.
+                extents[binder.name] = cast(
+                    IndexTerm, self._lower_static_argument(argument, binder, scope)
+                )
+        return extents
+
     def _passed_input_type(
         self: _Elaborator,
         name: str,
@@ -7931,8 +9251,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if type_ != REAL:
             self._fail(
                 step,
-                f"score {step.name!r} has type {self._render(type_)}; a score is a "
-                "Real",
+                phrase(
+                    f"score {step.name!r} has type ",
+                    mention_type(type_),
+                    "; a score is a Real",
+                ),
                 code="qiec-program",
             )
         binder = self._bind_step(scope, step.name, REAL, Return(value=value), step)
@@ -7984,6 +9307,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The lowered value.
         """
         expr = self._hoist_function_calls(expr, scope, state, node)
+        expr = self._hoist_computation_calls(expr, scope, state, node)
         context = scope.context()
         has_local_trace = False
 
@@ -8025,10 +9349,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             expr,
             self._lambda_macros,
             self.distribution_families,
-            known=lambda call: (
-                self._intrinsic_fan(call, context)
-                or bool(self._constructor_candidates(call.func))
-            ),
+            known=lambda call: self._known_call(call, context),
         )
         if unknown is not None:
             local = scope.lookup(unknown)
@@ -8039,8 +9360,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ):
                 self._fail(
                     node,
-                    f"let-expression callee {unknown!r} has numeric type "
-                    f"{self._render(local.type)} and cannot be called",
+                    phrase(
+                        f"let-expression callee {unknown!r} has numeric type ",
+                        mention_type(local.type),
+                        " and cannot be called",
+                    ),
                     code="qiec-program",
                 )
             self._fail(
@@ -8097,10 +9421,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 if axis is not None and dimensions != (axis.size,):
                     self._fail(
                         node,
-                        f"host datum {name!r} is combined here with a value of "
-                        f"shape {self._render(tensor_type(REAL, dimensions))}, but "
-                        f"the plated step reading it ranges over "
-                        f"{axis.name!r}; the two uses disagree on its extent",
+                        phrase(
+                            f"host datum {name!r} is combined here with a value of "
+                            "shape ",
+                            mention_type(tensor_type(REAL, dimensions)),
+                            ", but "
+                            f"the plated step reading it ranges over "
+                            f"{axis.name!r}; the two uses disagree on its extent",
+                        ),
                         code="qiec-program",
                     )
                 element = inferred[0] if inferred is not None else REAL
@@ -8129,16 +9457,42 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if split is not None and name not in state.tables:
                 state.batch_shapes[name] = tuple(split[1])
         for base, indices in free_gathers(scanned):
+            named = self._position_reads_named_axis(base, indices, scope, state)
+            if named is not None:
+                self._fail(node, named, code="qiec-axis")
             mismatch = self._read_by_alphabets(base, indices, scope, state)
             if mismatch is not None:
                 self._fail(node, mismatch, code="qiec-program")
-        return self._lower_value(
-            expr,
-            (*state.static_binders, *state.extents.values()),
-            scope.context(),
-            None,
-            ("programs", state.declaration.name, "lets"),
+        statics = (*state.static_binders, *state.extents.values())
+        path = ("programs", state.declaration.name, "lets")
+        # A function value a collection operation applies is a traversal,
+        # bound as a step of its own before the expression reads it.
+        hoisted, expr = self._normal_expression(
+            expr, statics, scope.context(), (*path, getattr(node, "line", 0))
         )
+        for name, bound in hoisted:
+            context = scope.context()
+            if isinstance(bound, QiecComputation):
+                computation = self._lower_computation(
+                    bound, statics, context, path, None
+                )
+                try:
+                    type_ = infer_computation(
+                        computation, self.registry, context
+                    ).result
+                except (
+                    KernelError,
+                    TypeError,
+                    ValueError,
+                    dx.ValidationError,
+                ) as error:
+                    self._fail_kernel(bound, error)
+            else:
+                value = self._lower_value(bound, statics, context, None, path)
+                type_ = self._value_type(value, context, bound)
+                computation = Return(value=value)
+            self._bind_step(scope, name, type_, computation, node)
+        return self._lower_value(expr, statics, scope.context(), None, path)
 
     def _arrow_annotation(
         self: _Elaborator, written: QiecTypeExpr
@@ -8541,6 +9895,141 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         return map_let_expr(expr, hoist)
 
+    def _known_call(
+        self: _Elaborator, call: LetExprCall, context: CheckContext
+    ) -> bool:
+        """Whether a let-expression call is an intrinsic fan or a constructor.
+
+        Parameters
+        ----------
+        call : LetExprCall
+            The call.
+        context : CheckContext
+            The typing context it is read in.
+
+        Returns
+        -------
+        bool
+            Whether the call fans an intrinsic over its operand or names
+            a constructor.
+        """
+        return self._intrinsic_fan(call, context) or bool(
+            self._constructor_candidates(call.func)
+        )
+
+    def _hoist_computation_calls(
+        self: _Elaborator,
+        expr: LetExprNode,
+        scope: _Scope,
+        state: _ProgramState,
+        node: object,
+    ) -> LetExprNode:
+        """Bind every computation call in a let expression on its own.
+
+        A call ``f(a, b)`` of a computation that the pure layer does not
+        otherwise define (a builtin, family, macro or constructor of the
+        same name keeps its meaning) is elaborated, innermost first, as
+        the step ``let fresh <- f(a, b)`` would be, and the expression
+        reads ``fresh`` in its place. A call under a ``factor`` or lambda
+        binder may read the bound names, so no step can hold it, and the
+        expression is left as written.
+
+        Parameters
+        ----------
+        expr : LetExprNode
+            The expression.
+        scope : _Scope
+            The scope the calls bind in.
+        state : _ProgramState
+            The program's accumulating state.
+        node : object
+            The source node.
+
+        Returns
+        -------
+        LetExprNode
+            The expression with every computation call replaced.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a called computation performs effects, which only a call
+            step may perform, or the call does not fit its signature.
+        """
+        context = scope.context()
+
+        def computation_call(candidate: LetExprNode) -> bool:
+            return (
+                isinstance(candidate, LetExprCall)
+                and not candidate.arg_names
+                and candidate.func in self.computation_signatures
+                and not _pure_layer_call(
+                    candidate,
+                    self._lambda_macros,
+                    self.distribution_families,
+                    known=lambda call: self._known_call(call, context),
+                )
+            )
+
+        if not any(computation_call(item) for item in walk_let_expr(expr)):
+            return expr
+        if any(
+            computation_call(item)
+            for binder in walk_let_expr(expr)
+            if isinstance(binder, LetExprFactor | LetExprLambda)
+            for item in walk_let_expr(binder)
+        ):
+            return expr
+
+        def hoist(candidate: LetExprNode) -> LetExprNode:
+            """Bind one computation call before the enclosing expression.
+
+            Parameters
+            ----------
+            candidate : LetExprNode
+                Visited expression node.
+
+            Returns
+            -------
+            LetExprNode
+                Reference to the bound call, or the unchanged node.
+            """
+            if not computation_call(candidate):
+                return candidate
+            assert isinstance(candidate, LetExprCall)
+            signature = self.computation_signatures[candidate.func]
+            if signature.effects.entries or signature.effects.tail is not None:
+                self._fail(
+                    candidate,
+                    phrase(
+                        f"`{candidate.func}` performs effects (",
+                        mention_row(signature.effects, self.registry.instance_names),
+                        "); bind its result with `<-` in a statement of its own",
+                    ),
+                    code="qiec-program",
+                )
+            serial = state.function_calls_cell[0]
+            state.function_calls_cell[0] += 1
+            name = f"{candidate.func.replace('.', '_')}__call{serial}"
+            self._elaborate_call(
+                CallStep(
+                    name=name,
+                    call=QiecCallComputation(
+                        callee=candidate.func,
+                        arguments=candidate.args,
+                        line=candidate.line,
+                        col=candidate.col,
+                    ),
+                    line=candidate.line,
+                    col=candidate.col,
+                ),
+                scope,
+                state,
+            )
+            return LetExprVar(name=name, line=candidate.line, col=candidate.col)
+
+        return map_let_expr(expr, hoist)
+
     def _function_call(
         self: _Elaborator,
         morphism: MorphismDecl,
@@ -8682,9 +10171,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if given != width:
                 self._fail(
                     node,
-                    f"argument {position} of the learned function {name!r} has "
-                    f"type {self._render(type_)}, but its domain factor is a "
-                    f"{width}-wide real vector",
+                    phrase(
+                        f"argument {position} of the learned function {name!r} has "
+                        "type ",
+                        mention_type(type_),
+                        f", but its domain factor is a {width}-wide real vector",
+                    ),
                     code="qiec-program",
                 )
             sources.append(value)
@@ -9056,7 +10548,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             labels=step.bindings,
                         )
                         bindings, introduced = self._specialize_program_indices(
-                            template, bindings, "_".join(step.vars)
+                            template, bindings, step, "_".join(step.vars)
                         )
                         instantiated = instantiate_program(
                             template, step.vars, bindings
@@ -9135,15 +10627,33 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for name in set(elements) | set(axes)
         }
 
-    def _unify_result_extents(
+    def _compare_codomain(
         self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState
     ) -> None:
-        """Fix the open extents of a returned value to the program's codomain.
+        """Compare the returned values with the program's codomain.
 
-        A program declared ``p : A -> D`` with ``D`` a ``Real N`` object
-        returns a value of ``D``: each axis of a returned real vector, or
-        of a returned square matrix, whose extent only the data would fix,
-        such as a draw whose mean is a host vector, has ``N`` entries.
+        A program ``p : A -> D`` returns a table of values of ``D`` over
+        its plates, plates leading. A product codomain ``D1 * ... * Dk``
+        returning ``k`` names compares each name with its factor, and one
+        that returns several names at a codomain of one compared factor is
+        refused. A factor is compared by its value type:
+
+        - a coordinate space (``Real N``, ``Complex N``) holds vectors of
+          ``N`` numbers of its coordinate type: a returned value has that
+          number type, and when ``N`` exceeds one its trailing axis has
+          ``N`` entries. At width one the trailing axis may be written or
+          left out (``Real`` and ``Real[Fin 1]`` are both one value of
+          ``Real 1``). A returned vector, or a square matrix, whose axes
+          only data would size has those axes sized by ``N``: the square
+          matrix reading, so ``Covariance``-shaped draws at ``Real 3``
+          are three vectors of three;
+        - a declared type of values holds exactly that type's values, so
+          the returned type must equal it.
+
+        A finite codomain is not compared here. A returned value whose type
+        mentions a ``Type`` binder of the program is compared at each
+        instantiation instead (`_compare_instance_codomain`); the other
+        factors of its codomain are compared here.
 
         Parameters
         ----------
@@ -9153,28 +10663,747 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The body's scope.
         state : _ProgramState
             The program's accumulating state.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the program, if a returned value is not a value of its
+            codomain factor, or several names are returned at a codomain of
+            one compared factor.
         """
-        if len(declaration.return_vars) != 1:
-            return
-        local = scope.lookup(declaration.return_vars[0])
-        info = _object_expr_info(declaration.codomain, self._program_objects)
-        if local is None or info is None or info.real_width is None:
-            return
-        shape = tensor_shape(local.type)
-        if shape is None or shape[0] != REAL:
-            return
-        own = [self._resolved_extent(item, state) for item in shape[1]]
-        if len(own) > 2 or (len(own) == 2 and own[0] != own[1]):
-            # A ``Real N`` codomain sizes a vector, or a square matrix over
-            # it; it says nothing of a matrix of two shapes.
-            return
-        width = _extent(info.real_width)
-        open_sizes = [
-            size
-            for size in (self._resolved_extent(item, state) for item in shape[1])
-            if isinstance(size, IndexVariable) and size.name in state.open_extents
+        for paired in self._returned_factors(
+            declaration,
+            declaration.codomain,
+            declaration.return_vars,
+            self._program_objects,
+            scope,
+            declaration,
+        ):
+            info = _object_expr_info(paired.factor, self._program_objects)
+            if info is None:
+                continue
+            value = self._object_value(info, declaration)
+            if value is None:
+                self._refuse_other_cardinality(declaration, paired, info)
+                continue
+            if _mentions_type_binders(
+                paired.type_, declaration
+            ) and not names_static_parameter(paired.factor, declaration):
+                # A value of a type the program is generic in is compared
+                # where its binders are fixed (`_compare_instance_codomain`).
+                continue
+            fits = self._returns_into(paired.type_, info, value, scope, state)
+            self._observe_codomain(declaration, paired, info, fits)
+            if not fits:
+                self._fail(
+                    declaration,
+                    phrase(
+                        f"program {declaration.name!r} returns {paired.label} of type ",
+                        mention_static(paired.type_),
+                        " at its codomain ",
+                        *_codomain_text(paired.factor, value),
+                        ", whose values are ",
+                        *_codomain_values(info, value),
+                        "; return such a value, or "
+                        "declare the codomain as an object of the returned values",
+                    ),
+                    code="qiec-program",
+                )
+
+    def _returned_factors(
+        self: _Elaborator,
+        program: ProgramDecl,
+        codomain: ObjectExpr,
+        names: tuple[str, ...],
+        objects: Mapping[str, ObjectInfo],
+        scope: _Scope,
+        node: ProgramDecl | SampleStep | CallStep,
+    ) -> tuple[_ReturnedFactor, ...]:
+        """Pair each factor of a codomain with the value it receives.
+
+        A codomain of ``k`` factors receives ``k`` returned names, one per
+        factor, or one name whose type is a product of ``k`` components,
+        one per factor. Any other count is refused when a factor states a
+        value type to compare with.
+
+        Parameters
+        ----------
+        program : ProgramDecl
+            The program.
+        codomain : ObjectExpr
+            Its codomain.
+        names : tuple[str, ...]
+            The names that hold the returned values.
+        objects : Mapping[str, ObjectInfo]
+            The objects the codomain names.
+        scope : _Scope
+            The scope the names are bound in.
+        node : ProgramDecl | SampleStep | CallStep
+            Where a refusal is located: the program declaration itself
+            when it is compared there, otherwise the draw of an instance.
+
+        Returns
+        -------
+        tuple[_ReturnedFactor, ...]
+            Each factor with the value it receives.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the values cannot be paired with the factors and a factor is
+            compared.
+        """
+        factors = _factors(codomain)
+        locals_ = [scope.lookup(name) for name in names]
+        types = tuple(local.type for local in locals_ if local is not None)
+        if len(types) != len(names):
+            return ()
+        if len(factors) == len(names):
+            return tuple(
+                _ReturnedFactor(
+                    factor=factor, position=position, name=name, type_=type_
+                )
+                for position, (factor, name, type_) in enumerate(
+                    zip(factors, names, types, strict=True)
+                )
+            )
+        components = product_components(types[0]) if len(names) == 1 else None
+        if components is not None and len(components) == len(factors):
+            return tuple(
+                _ReturnedFactor(
+                    factor=factor,
+                    position=position,
+                    name=names[0],
+                    type_=type_,
+                    component=position,
+                )
+                for position, (factor, type_) in enumerate(
+                    zip(factors, components, strict=True)
+                )
+            )
+        compared = [
+            (position, factor, info, value)
+            for position, factor in enumerate(factors)
+            if (info := _object_expr_info(factor, objects)) is not None
+            and (value := self._object_value(info, node)) is not None
         ]
-        self._unify_extents([(size, width) for size in open_sizes], scope, state)
+        if not compared:
+            return ()
+        if any(_mentions_type_binders(type_, program) for type_ in types):
+            if node is program:
+                # The count is compared where the binders are fixed.
+                return ()
+        returned = ", ".join(names)
+        together = types[0] if len(types) == 1 else product_type(*types)
+        if node is program:
+            for position, factor, info, _value in compared:
+                self._observe_codomain(
+                    program,
+                    _ReturnedFactor(
+                        factor=factor, position=position, name=returned, type_=together
+                    ),
+                    info,
+                    False,
+                )
+        if len(factors) == 1:
+            _position, factor, _info, value = compared[0]
+            self._fail(
+                node,
+                phrase(
+                    f"program {program.name!r} returns {len(names)} values "
+                    f"({returned}) at its codomain ",
+                    *_codomain_text(factor, value),
+                    ", "
+                    "which holds one value; declare a product codomain with one "
+                    "factor per returned value",
+                ),
+                code="qiec-program",
+            )
+        self._fail(
+            node,
+            phrase(
+                f"program {program.name!r} returns {len(names)} value(s) ({returned}) "
+                "of type(s) ",
+                *joined([mention_static(item) for item in types], ", "),
+                " at a "
+                f"codomain of {len(factors)} factors; return one value per factor, "
+                "or one product with a component per factor",
+            ),
+            code="qiec-program",
+        )
+
+    def _record_draw(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        site: str,
+        kind: SiteKind,
+        distribution: DistributionValue,
+        state: _ProgramState,
+    ) -> None:
+        """Keep a site's type for the draw observer, if there is one.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        site : str
+            The site's label.
+        kind : SiteKind
+            Whether the step samples, observes, or marginalizes.
+        distribution : DistributionValue
+            The checked law at the site.
+        state : _ProgramState
+            The program's accumulating state.
+        """
+        if DRAW_OBSERVER.get() is None:
+            return
+        record = self.distribution_families.get(distribution.name)
+        state.draws.append(
+            _RecordedDraw(
+                site=site,
+                kind=kind,
+                family=distribution.name,
+                line=step.line,
+                col=step.col,
+                type_=self._sampled_type(distribution),
+                event_rank=0 if record is None else record.event_rank,
+            )
+        )
+
+    def _report_draws(self: _Elaborator, state: _ProgramState) -> None:
+        """Tell the draw observer, if any, each site at its type so far.
+
+        Parameters
+        ----------
+        state : _ProgramState
+            The program's accumulating state, whose fixed extents are read
+            into the types.
+        """
+        observer = DRAW_OBSERVER.get()
+        if observer is None:
+            return
+        substitution = self._extent_substitution(state)
+        for draw in state.draws:
+            type_ = substitute_type(draw.type_, substitution)
+            element, extents = tensor_shape(type_) or (type_, ())
+            observer(
+                ReportedDraw(
+                    program=state.declaration.name,
+                    site=draw.site,
+                    kind=draw.kind,
+                    family=draw.family,
+                    step_line=draw.line,
+                    step_col=draw.col,
+                    element=element,
+                    extents=extents,
+                    event_rank=draw.event_rank,
+                    codomain_length=state.codomain_lengths.get((draw.line, draw.col)),
+                )
+            )
+
+    def _observe_codomain(
+        self: _Elaborator,
+        program: ProgramDecl,
+        paired: _ReturnedFactor,
+        info: ObjectInfo,
+        fits: bool,
+    ) -> None:
+        """Tell the codomain observer, if any, about one compared factor.
+
+        Parameters
+        ----------
+        program : ProgramDecl
+            The program declaration compared.
+        paired : _ReturnedFactor
+            The factor and the value it receives.
+        info : ObjectInfo
+            The factor's shape.
+        fits : bool
+            Whether the value is a table of the factor's values.
+        """
+        observer = CODOMAIN_OBSERVER.get()
+        if observer is None:
+            return
+        components = product_components(paired.type_) or (paired.type_,)
+        elements = tuple(_element_type(item) for item in components)
+        declared = [item for item in elements if not _is_builtin_type(item)]
+        width = None if info.width is None else _fixed_extent(_extent(info.width))
+        observer(
+            CodomainFactor(
+                program=program.name,
+                program_line=program.line,
+                program_col=program.col,
+                position=paired.position,
+                factor_line=getattr(paired.factor, "line", 0),
+                factor_col=getattr(paired.factor, "col", 0),
+                object_name=(
+                    paired.factor.name if isinstance(paired.factor, TypeName) else None
+                ),
+                returned=paired.name,
+                returned_type=render_static(paired.type_),
+                returned_type_written=(
+                    self._written_type(declared[0]) if len(declared) == 1 else None
+                ),
+                element=tuple(
+                    item.constructor.name
+                    if isinstance(item, TypeApplication) and _is_builtin_type(item)
+                    else "declared"
+                    for item in elements
+                ),
+                element_tree=tuple(
+                    node
+                    for item in elements
+                    for node in self._codomain_element_nodes(item)
+                ),
+                coordinate=(
+                    None
+                    if info.coordinates is None
+                    else render_static(info.coordinates)
+                ),
+                number=width,
+                fits=fits,
+            )
+        )
+
+    def _codomain_element_nodes(
+        self: _Elaborator, type_: TypeExpr
+    ) -> tuple[CodomainElement, ...]:
+        """An element type's nodes in pre-order.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            An element type: a builtin, a declared type, or a product of
+            element types.
+
+        Returns
+        -------
+        tuple[CodomainElement, ...]
+            A product's node followed by each component's nodes, or the
+            single node of a builtin or declared type.
+        """
+        components = product_components(type_)
+        if components is not None:
+            return (
+                CodomainElement(kind="product", parts=len(components)),
+                *(
+                    node
+                    for component in components
+                    for node in self._codomain_element_nodes(_element_type(component))
+                ),
+            )
+        if isinstance(type_, TypeApplication) and _is_builtin_type(type_):
+            return (CodomainElement(kind=type_.constructor.name),)
+        return (CodomainElement(kind="declared", written=self._written_type(type_)),)
+
+    def _written_type(self: _Elaborator, type_: TypeExpr) -> str | None:
+        """A declared type as the root module writes it.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A declared type, without arguments.
+
+        Returns
+        -------
+        str | None
+            The root's own name for a type the root declares, the root's
+            spelling of an imported one, or ``None`` for a type the root
+            cannot name, such as one applied to arguments.
+        """
+        if not isinstance(type_, TypeApplication) or type_.arguments:
+            return None
+        flat = type_.constructor.name
+        if _declaring_module(flat) is None:
+            return flat
+        for spelling in self.source.spellings:
+            if spelling.flat == flat:
+                return spelling.written
+        return None
+
+    def _object_value(
+        self: _Elaborator,
+        info: ObjectInfo,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
+    ) -> TypeExpr | None:
+        """The value type of an object, where the object states one.
+
+        The same value type types a program's input at a domain factor
+        and is compared with what it returns at a codomain factor.
+
+        Parameters
+        ----------
+        info : ObjectInfo
+            The factor's shape.
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
+            The source node a diagnostic is located at.
+
+        Returns
+        -------
+        TypeExpr | None
+            ``Real[Fin N]`` or ``Complex[Fin N]`` for a coordinate space,
+            the declared type for an object of a declared type, and
+            ``None`` for any other object, such as a finite set.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an object of a declared type names no type.
+        """
+        if info.coordinates is not None and info.width is not None:
+            return tensor_type(info.coordinates, (_extent(info.width),))
+        if info.declared_type is not None:
+            state = self._program_state if info.in_header else None
+            return self._declared_object_type(
+                info.declared_type,
+                node,
+                ()
+                if state is None
+                else (*state.static_binders, *state.extents.values()),
+            )
+        return None
+
+    def _object_element(
+        self: _Elaborator,
+        info: ObjectInfo,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
+    ) -> TypeExpr | None:
+        """The type of one element of an object.
+
+        The element type is read from the object's shape, so a program's
+        object parameter has the element type of the object passed for it.
+
+        Parameters
+        ----------
+        info : ObjectInfo
+            The object's shape.
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
+            The source node a diagnostic is located at.
+
+        Returns
+        -------
+        TypeExpr | None
+            The object's value type where it states one (`_object_value`),
+            the type of its symbols for an enumerated object or an
+            alphabet, ``Fin n`` for any other finite set of ``n``
+            elements, and ``None`` for an object with no element type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an object of a declared type names no type, or an
+            enumerated object repeats a symbol.
+        """
+        value = self._object_value(info, node)
+        if value is not None:
+            return value
+        if info.elements is not None:
+            return self._declared_object_type(info.elements, node)
+        if info.finite and info.extent is not None:
+            return fin_type(_extent(info.extent))
+        return None
+
+    def _refuse_other_cardinality(
+        self: _Elaborator,
+        declaration: ProgramDecl,
+        paired: _ReturnedFactor,
+        info: ObjectInfo,
+    ) -> None:
+        """Refuse elements of ``Fin K`` returned at a finite set of another size.
+
+        A finite codomain is not compared with the returned values: such a
+        codomain also names the plate a program's draws range over, so a
+        table of reals, integers, or ``Bool`` observations returned there
+        is a table over that plate. One case is decided here: a value
+        whose elements are positions of ``Fin K``, such as a class kernel's
+        draws, returned at a finite set whose size is known and is not
+        ``K``, cannot be a table of the set's elements.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+        paired : _ReturnedFactor
+            The returned value and its factor.
+        info : ObjectInfo
+            The factor's object.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the program, if the two sizes are known and differ.
+        """
+        if not info.finite or not isinstance(info.extent, int):
+            return
+        element = _element_type(paired.type_)
+        extent = fin_extent(element)
+        if not isinstance(extent, IndexLiteral) or extent.value == info.extent:
+            return
+        size = extent.value
+        held = self._object_element(info, declaration)
+        assert held is not None
+        self._fail(
+            declaration,
+            phrase(
+                f"program {declaration.name!r} returns {paired.label} of type ",
+                mention_static(paired.type_),
+                f", whose elements are the {size} values of ",
+                mention_static(element),
+                ", at its codomain ",
+                *_codomain_text(paired.factor, held),
+                f", a finite set of {info.extent} elements",
+            ),
+            code="qiec-program",
+        )
+
+    def _returns_into(
+        self: _Elaborator,
+        returned: TypeExpr,
+        info: ObjectInfo,
+        value: TypeExpr,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> bool:
+        """Whether a returned type is a table of a codomain factor's values.
+
+        Sizing the data-sized axes of a returned coordinate vector is part
+        of the judgement, so a returned value that fits leaves them unified
+        with the factor's width.
+
+        Parameters
+        ----------
+        returned : TypeExpr
+            The returned name's type.
+        info : ObjectInfo
+            The factor's shape.
+        value : TypeExpr
+            The factor's value type, from `_object_value`.
+        scope : _Scope
+            The body's scope.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        bool
+            Whether the returned type fits the factor.
+        """
+        if info.coordinates is None or info.width is None:
+            return self._tabulates(returned, value, scope, state)
+        shape = tensor_shape(returned)
+        element, axes = shape if shape is not None else (returned, ())
+        if element != info.coordinates:
+            return False
+        width = _extent(info.width)
+        own = [self._resolved_extent(item, state) for item in axes]
+        if len(own) == 1 or (len(own) == 2 and own[0] == own[1]):
+            # A vector, or a square matrix over the width: every axis only
+            # data would size has the width's entries.
+            self._unify_extents(
+                [
+                    (size, width)
+                    for size in own
+                    if isinstance(size, IndexVariable)
+                    and size.name in state.open_extents
+                ],
+                scope,
+                state,
+            )
+            own = [self._resolved_extent(item, state) for item in axes]
+        if width == IndexLiteral(value=1, sort=NAT):
+            return True
+        trailing = own[-1] if own else None
+        if isinstance(trailing, IndexVariable) and trailing.name in state.open_extents:
+            self._unify_extents([(trailing, width)], scope, state)
+            return True
+        return trailing == width
+
+    def _tabulates(
+        self: _Elaborator,
+        returned: TypeExpr,
+        value: TypeExpr,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> bool:
+        """Whether a type is a table of a value type's values, plates leading.
+
+        Parameters
+        ----------
+        returned : TypeExpr
+            The returned name's type.
+        value : TypeExpr
+            The value type.
+        scope : _Scope
+            The body's scope.
+        state : _ProgramState
+            The program's accumulating state, whose data-sized extents an
+            axis of the value type fixes.
+
+        Returns
+        -------
+        bool
+            Whether the types agree once the returned type's leading axes
+            are read as plates.
+        """
+        shape = tensor_shape(returned)
+        element, axes = shape if shape is not None else (returned, ())
+        held = tensor_shape(value)
+        held_element, held_axes = held if held is not None else (value, ())
+        if element != held_element or len(axes) < len(held_axes):
+            return False
+        trailing = axes[len(axes) - len(held_axes) :]
+        self._unify_extents(
+            [
+                (size, wanted)
+                for item, wanted in zip(trailing, held_axes, strict=True)
+                if isinstance(size := self._resolved_extent(item, state), IndexVariable)
+                and size.name in state.open_extents
+            ],
+            scope,
+            state,
+        )
+        return tuple(self._resolved_extent(item, state) for item in trailing) == tuple(
+            self._resolved_extent(item, state) for item in held_axes
+        )
+
+    def _compare_instance_codomain(
+        self: _Elaborator,
+        template: ProgramDecl,
+        statics: Mapping[str, QiecStaticArgument],
+        binders: tuple[str, ...],
+        objects: Mapping[str, ObjectInfo],
+        node: SampleStep | CallStep,
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> None:
+        """Compare an instance's returned values with its program's codomain.
+
+        A program generic in a ``Type`` binder leaves the returned values
+        whose types mention the binder uncompared at its declaration. Each
+        draw fixes the binders, so the values the draw binds have the
+        instance's types, and each is compared with its codomain factor by
+        the judgement `_compare_codomain` applies. A top-level application
+        and a host application both elaborate such a draw.
+
+        Parameters
+        ----------
+        template : ProgramDecl
+            The program drawn from.
+        statics : Mapping[str, QiecStaticArgument]
+            The argument each static parameter of the program takes.
+        binders : tuple[str, ...]
+            The caller's names for the program's returned values.
+        objects : Mapping[str, ObjectInfo]
+            The objects the program's codomain names, its object parameters
+            bound to the draw's arguments.
+        node : SampleStep | CallStep
+            The draw.
+        scope : _Scope
+            The caller's scope after the draw.
+        state : _ProgramState
+            The caller's state.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the draw, if an instance's returned value is not a value of
+            its codomain factor.
+        """
+        if not any(isinstance(binder, QiecTypeBinder) for binder in template.binders):
+            return
+        for paired in self._returned_factors(
+            template,
+            instantiate_header(template.codomain, statics),
+            binders,
+            objects,
+            scope,
+            node,
+        ):
+            info = _object_expr_info(paired.factor, objects)
+            if info is None:
+                continue
+            value = self._object_value(info, node)
+            if value is None:
+                continue
+            if not self._returns_into(paired.type_, info, value, scope, state):
+                self._fail(
+                    node,
+                    phrase(
+                        f"program {template.name!r}, instantiated here, returns "
+                        f"{paired.label} of type ",
+                        mention_static(paired.type_),
+                        " at its codomain ",
+                        *_codomain_text(paired.factor, value),
+                        ", whose values are ",
+                        *_codomain_values(info, value),
+                        "; instantiate it at a "
+                        "type whose values its codomain holds, or declare the "
+                        "codomain as an object of the returned values",
+                    ),
+                    code="qiec-program",
+                )
+
+    def _declared_object_type(
+        self: _Elaborator,
+        written: QiecTypeExpr,
+        node: ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl,
+        telescope: tuple[TelescopeBinder, ...] = (),
+    ) -> TypeExpr:
+        """The value type of an object declared by a declared type.
+
+        Parameters
+        ----------
+        written : QiecTypeExpr
+            The type as the object declaration or the header writes it.
+        node : ObjectExpr | ProgramDecl | SampleStep | CallStep | MorphismDecl
+            The source node a diagnostic is located at.
+        telescope : tuple[TelescopeBinder, ...]
+            The static binders in scope where the type is written.
+
+        Returns
+        -------
+        TypeExpr
+            The declared type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the name is neither an object nor a type of the module.
+        """
+        if isinstance(written, QiecTypeName):
+            finite = finite_element_type(self, written.name)
+            if finite is not None:
+                return finite
+        try:
+            return self._lower_type(
+                written.with_(
+                    line=getattr(node, "line", 0), col=getattr(node, "col", 0)
+                ),
+                telescope,
+            )
+        except QiecDiagnosticError as error:
+            reason = error.message if error.phrase is None else error.phrase
+            if not isinstance(written, QiecTypeName):
+                self._fail(
+                    node,
+                    phrase(
+                        "`", *_mention_written(written), "` names no type: ", reason
+                    ),
+                    code="qiec-program",
+                )
+            offered = mention_name(written.name, quoted=True)
+            self._fail(
+                node,
+                phrase(
+                    "an object declared by ",
+                    offered,
+                    " denotes the values of a type, but ",
+                    offered,
+                    " names neither an object nor a type: ",
+                    reason,
+                ),
+                code="qiec-program",
+            )
 
     def _program_return(
         self: _Elaborator, declaration: ProgramDecl, scope: _Scope, state: _ProgramState
@@ -9270,12 +11499,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         collect_handler = handlers[COLLECT_HANDLER]
         group: PlateAxis | None = None
         factors: tuple[PlateAxis, ...] = ()
+        grouping: tuple[str, ...] | None = None
+        grouping_text = ""
         support: PlateAxis | None = None
         if step.over is not None:
             group = self._axis(step.over, step)
             factors = (group,)
+            grouping = grouping_factors((step.over,), self._nominal_factors_of)
+            grouping_text = step.over
         elif step.over_objs:
             factors = tuple(self._axis(name, step) for name in step.over_objs)
+            grouping = grouping_factors(step.over_objs, self._nominal_factors_of)
+            grouping_text = " * ".join(step.over_objs)
             group = factors[0] if len(factors) == 1 else _product_axis(factors)
             if len(factors) > 1:
                 assert isinstance(group.size, IndexLiteral)
@@ -9297,7 +11532,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             elif record is not None and record.event_rank == 0 and _enumerable(record):
                 group = axis
                 factors = (axis,)
-        inner = _Scope(outer=scope, group=group, factors=factors)
+                grouping = nominal_factors(step.index, self._nominal_factors_of)
+                grouping_text = object_text(step.index)
+        inner = _Scope(
+            outer=scope,
+            group=group,
+            factors=factors,
+            grouping=grouping,
+            grouping_text=grouping_text,
+        )
         remaining = self._hoist_draws(step, scope, state)
         latent_name = step.var
         weight_scope = _weight_scope(scope)
@@ -9393,6 +11636,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         request = self._sample_request(
             choice, latent_name, sampled, distribution, step, state
         )
+        self._record_draw(step, latent_name, "marginal", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=latent_name,
@@ -9402,8 +11646,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=distribution.plate.event,
             )
         )
-        latent = Local(name=latent_name, type=sampled)
-        inner.locals[latent_name] = latent
+        reading = self._draw_reading_of(step, scope)
+        if reading is None:
+            latent = Local(name=latent_name, type=sampled)
+            inner.locals[latent_name] = latent
+        else:
+            # The handler enumerates the family's values; each is read at
+            # the codomain before the scope's steps see it.
+            latent = self._shared_local("step", sampled, inner.context())
+            read, read_type = read_drawn(
+                self, reading, Var(local=latent), sampled, step, (*path, "reading")
+            )
+            self._bind_step(inner, latent_name, read_type, Return(value=read), step)
         self._elaborate_steps(remaining, inner, state)
         if not inner.weights_added_cell[0]:
             # A scope adding nothing still performs on its instance, so
@@ -9877,6 +12131,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         request = self._sample_request(
             state.random, latent_name, sampled, distribution, step, state
         )
+        self._record_draw(step, latent_name, "sample", distribution, state)
         state.sites.append(
             ProgramSite(
                 name=latent_name,
@@ -9886,7 +12141,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 event=distribution.plate.event,
             )
         )
-        self._bind_step(scope, latent_name, sampled, Perform(request=request), step)
+        self._read_draw(
+            scope,
+            latent_name,
+            sampled,
+            Perform(request=request),
+            step,
+            ("programs", state.declaration.name, "sites", latent_name, "reading"),
+        )
         self._elaborate_steps(step.scope, scope, state)
 
     def _local_instance(
@@ -10010,7 +12272,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         statics: tuple[StaticArgument, ...] = tuple(
             IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
         )
-        identity = ComputationId.derive(self.source.module_name, "computation", name)
+        identity = ComputationId.owned(
+            self.source.module_name, name, "computation", name
+        )
         signature = ComputationSignature(
             id=identity,
             name=name,
@@ -10032,8 +12296,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if actual.result != result_type or actual.effects.entries:
             self._fail(
                 step,
-                f"marginalization of {step.var!r} does not close to "
-                f"{render_static(result_type)}",
+                phrase(
+                    f"marginalization of {step.var!r} does not close to ",
+                    mention_static(result_type),
+                ),
                 code="qiec-program",
             )
         origin = _origin_at(
@@ -10117,10 +12383,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         if self._draws_law(step, scope):
             return self._law_distribution(step, scope, state, site, group)
-        if step.static_args:
+        if step.static_args and not self._binds_statics(step.morphism):
             self._fail(
                 step,
-                f"{step.morphism!r} is not a program template and accepts no static arguments",
+                f"{step.morphism!r} is neither a program template nor a declared "
+                "distribution with static binders and accepts no static arguments",
                 code="qiec-program",
             )
         if self._function_morphism(step.morphism) is not None:
@@ -10193,10 +12460,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         morphism = self._program_morphisms.get(step.morphism)
         plate = self._step_plate(step, record, morphism, group)
-        if record.name in MEASURE_FAMILIES:
-            # An operator form denotes a measure the step normalizes at its
-            # boundary: the construction itself is unplated, and the
-            # normalization carries the step's plate.
+        if record.measure:
+            # A measure family denotes a measure of any mass, which the
+            # step normalizes at its boundary: the construction itself is
+            # unplated, and the normalization carries the step's plate.
             positions = tuple(
                 (axis, Local(name=f"__measure_coordinate_{i}", type=INT))
                 for i, axis in enumerate(plate.batch)
@@ -10271,8 +12538,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 for name, value in arguments
             ]
         arguments = self._widen_alphabet(record, morphism, arguments, scope, step)
+        statics = self._step_statics(record, step)
         arguments, plate = self._unify_event_shape(
-            record, arguments, plate, scope, state, step
+            record, arguments, plate, scope, state, step, statics
         )
         path = ("programs", state.declaration.name, "sites", site, "distribution")
         value = DistributionValue(
@@ -10282,17 +12550,159 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             result_type=sampleable_type(REAL),
             origin=_origin_at(self, path, "distribution", step),
             plate=plate,
+            static_arguments=tuple(
+                self._resolved_extent(size, state) for size in statics
+            ),
         )
-        value = DistributionValue(
-            family=record.id,
-            name=record.name,
-            arguments=tuple(arguments),
-            result_type=self._plated_type(value, scope, step),
-            origin=value.origin,
-            plate=plate,
+        value = value.with_(
+            result_type=self._read_at_codomain(
+                self._plated_type(value, scope, step), morphism, step, site
+            )
         )
         self._value_type(value, scope.context(), step)
         return value
+
+    def _binds_statics(self: _Elaborator, name: str) -> bool:
+        """Whether a name is a declared distribution with static binders.
+
+        Parameters
+        ----------
+        name : str
+            The name a step draws from.
+
+        Returns
+        -------
+        bool
+            True when the module declares a distribution of the name whose
+            telescope binds a size.
+        """
+        return any(
+            item.name == name and item.telescope for item in self.declared_families
+        )
+
+    def _step_statics(
+        self: _Elaborator,
+        record: DistributionFamily,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> tuple[IndexTerm, ...]:
+        """The sizes a step writes for its declared distribution's binders.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family drawn from.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            One size per binder in the order of the telescope, or none when
+            the step writes none.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the step does not write one size per binder, or one is not a
+            size.
+        """
+        if not step.static_args:
+            return ()
+        telescope = record.effective_shape_signature.telescope
+        if len(step.static_args) != len(telescope):
+            self._fail(
+                step,
+                f"distribution {record.name!r} binds "
+                f"[{', '.join(binder.name for binder in telescope)}]; "
+                f"{len(step.static_args)} static argument(s) are written",
+                code="qiec-program",
+            )
+        sizes = tuple(self._static_extent(written) for written in step.static_args)
+        return tuple(
+            IndexLiteral(value=size, sort=NAT) if isinstance(size, int) else size
+            for size in sizes
+        )
+
+    def _read_at_codomain(
+        self: _Elaborator,
+        sample_type: TypeExpr,
+        morphism: MorphismDecl | None,
+        node: SampleStep | ObserveStep | MarginalizeStep,
+        site: str,
+    ) -> TypeExpr:
+        """A kernel draw's type, read at the kernel's codomain.
+
+        A kernel whose family names a class count and whose codomain is a
+        finite set of ``K`` elements draws elements of ``Fin K``
+        (`read_as_classes`). The draw claims that reading, and the checker
+        holds the construction to the count of classes its arguments state
+        (`class_reading`), so a claim at a codomain of another size is
+        refused there. The declaration was checked to have the reading
+        (`_refuse_unread_kernel_supports`): a literal class vector has one
+        entry per element, and a learned head has one logit per element.
+        Every other draw keeps its family's own sample type, and one whose
+        values a conversion reads at the codomain is converted where its
+        name is bound (`_read_draw`).
+
+        Parameters
+        ----------
+        sample_type : TypeExpr
+            The construction's ``Sampleable`` type in the family's own
+            element.
+        morphism : MorphismDecl | None
+            The declared morphism the step draws through, if any.
+        node : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        site : str
+            The name the step binds, reported to `CODOMAIN_DRAW_OBSERVER`
+            when the draw is read at another type.
+
+        Returns
+        -------
+        TypeExpr
+            The ``Sampleable`` type of the draw.
+
+        Raises
+        ------
+        ValueError
+            If a family whose record names a class count draws no integer
+            position, which the registry's validation refuses.
+        """
+        if morphism is None or not isinstance(morphism.codomain, TypeName):
+            return sample_type
+        record = self._kernel_family(morphism)
+        info = self._program_objects.get(morphism.codomain.name)
+        if record is None or info is None:
+            return sample_type
+        reading = sample_type
+        if (
+            record.class_count
+            and info.finite
+            and info.declared_type is None
+            and info.extent is not None
+        ):
+            reading = read_as_classes(sample_type, _extent(info.extent))
+        elif draw_reading(record, info) is None:
+            return sample_type
+        observer = CODOMAIN_DRAW_OBSERVER.get()
+        state = self._program_state
+        if observer is not None and state is not None:
+            observer(
+                CodomainDraw(
+                    program=state.declaration.name,
+                    binder=site,
+                    step_line=node.line,
+                    step_col=node.col,
+                    binder_line=None,
+                    binder_col=None,
+                    morphism=node.morphism,
+                    element=record.element,
+                    extent=info.extent
+                    if info.finite and isinstance(info.extent, int)
+                    else None,
+                )
+            )
+        return reading
 
     def _draws_law(
         self: _Elaborator,
@@ -10553,9 +12963,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._declare_parameter(
                     name, self._input_type(name, state), "data", scope, state, step
                 )
-        statics = tuple(
-            self._law_static(argument, step) for argument in step.static_args
-        )
+        statics = step.static_args
         context = scope.context()
         # The call reads the program's static binders and extents, as its
         # lets do.
@@ -10636,50 +13044,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             scope, f"{site}$law", call_type.result, computation, step
         )
         return Var(local=binder)
-
-    def _law_static(
-        self: _Elaborator,
-        argument: DrawArg,
-        step: SampleStep | ObserveStep | MarginalizeStep,
-    ) -> QiecTypeName | QiecIndexLiteral:
-        """A static argument of a law computation's call.
-
-        Parameters
-        ----------
-        argument : DrawArg
-            The argument: a natural number or a type's name.
-        step : SampleStep | ObserveStep | MarginalizeStep
-            The step, for diagnostics.
-
-        Returns
-        -------
-        QiecTypeName | QiecIndexLiteral
-            The static argument the call passes.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the argument is neither a natural number nor a name.
-        """
-        if (
-            isinstance(argument, DrawArgScalar)
-            and isinstance(argument.value, int)
-            and not isinstance(argument.value, bool)
-            and argument.value >= 0
-        ):
-            return QiecIndexLiteral(
-                value=argument.value, line=argument.line, col=argument.col
-            )
-        if isinstance(argument, DrawArgName):
-            return QiecTypeName(
-                name=argument.text, line=argument.line, col=argument.col
-            )
-        self._fail(
-            step,
-            f"a static argument of `{step.morphism}` is a natural number or a "
-            f"type's name",
-            code="qiec-program",
-        )
 
     def _lifted_argument(
         self: _Elaborator,
@@ -10768,17 +13132,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if sizes != dimensions:
                 self._fail(
                     step,
-                    f"`{step.morphism}` is a tensor of laws of type "
-                    f"{self._render(actual)}, whose axes are not the step's batch "
-                    f"axes {', '.join(axis.name for axis in plate.batch) or '(none)'}; "
-                    f"annotate the step with the axis the laws run over",
+                    phrase(
+                        f"`{step.morphism}` is a tensor of laws of type ",
+                        mention_type(actual),
+                        ", whose axes are not the step's batch "
+                        f"axes {', '.join(axis.name for axis in plate.batch) or '(none)'}; "
+                        f"annotate the step with the axis the laws run over",
+                    ),
                     code="qiec-program",
                 )
         else:
             self._fail(
                 step,
-                f"`{step.morphism}` has type {self._render(actual)}, which is not "
-                f"a law (a Sampleable) or a tensor of laws",
+                phrase(
+                    f"`{step.morphism}` has type ",
+                    mention_type(actual),
+                    ", which is not a law (a Sampleable) or a tensor of laws",
+                ),
                 code="qiec-program",
             )
         positions = tuple(
@@ -10811,6 +13181,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         scope: _Scope,
         state: _ProgramState,
         node: object,
+        statics: tuple[IndexTerm, ...],
     ) -> tuple[list[tuple[str, Value]], PlateShape]:
         """Fix the open extents of a draw's event source to its event axes.
 
@@ -10834,13 +13205,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The program's accumulating state.
         node : object
             The source node.
+        statics : tuple[IndexTerm, ...]
+            The sizes the step writes for the family's binders, if any.
 
         Returns
         -------
         tuple[list[tuple[str, Value]], PlateShape]
             The arguments and plate at every extent fixed so far.
         """
-        patterns, event = self._family_shape_patterns(record, state)
+        patterns, event = self._family_shape_patterns(record, state, statics=statics)
         actual = self._family_argument_shapes(record, arguments, scope, node)
         declared = (
             tuple(axis.size for axis in plate.event[-record.event_rank :])
@@ -11267,15 +13640,19 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     if isinstance(step, MarginalizeStep)
                     else ", ".join(step.vars)
                 )
-                first, second = (
-                    " x ".join(render_static(axis.size) for axis in extent)
+                first_pieces, second_pieces = (
+                    joined([mention_static(axis.size) for axis in extent], " x ")
                     for extent in (axes, found)
                 )
                 self._fail(
                     step,
-                    f"{record.name} draw of {draw!r} reads parameters of "
-                    f"{first} and {second} entries, which do not broadcast to "
-                    f"one extent",
+                    phrase(
+                        f"{record.name} draw of {draw!r} reads parameters of ",
+                        *first_pieces,
+                        " and ",
+                        *second_pieces,
+                        " entries, which do not broadcast to one extent",
+                    ),
                     code="qiec-program",
                 )
         if axes is None:
@@ -11300,12 +13677,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If the name is no object with a static extent.
+            If the name is no object with a static extent, or the object
+            of a type that is not finite (``qiec-axis``).
         """
         info = self._program_objects.get(name)
-        if info is None and self._names_finite_type(name):
+        written = None if info is None else info.declared_type
+        if written is None and self._names_value_type(name):
+            written = QiecTypeName(name=name)
+        if (info is None or info.extent is None) and written is not None:
             extent = self._axis_dimension(
-                QiecTypeName(name=name, line=getattr(node, "line", 0)), (), None
+                written.with_(
+                    line=getattr(node, "line", 0), col=getattr(node, "col", 0)
+                ),
+                (),
+                None,
             )
             return PlateAxis(name=axis_name(extent), size=extent)
         if info is None or info.extent is None:
@@ -11348,6 +13733,25 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 node, "an index annotation needs a static extent", code="qiec-program"
             )
         return PlateAxis(name=_axis_name(expr), size=_extent(info.extent))
+
+    def _nominal_factors_of(self: _Elaborator, name: str) -> tuple[str, ...]:
+        """The named objects a declared object is the product of.
+
+        Parameters
+        ----------
+        name : str
+            The object.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The factors of an object declared as a product of declared
+            finite sets, in order, and the object's own name for any other.
+        """
+        info = self._program_objects.get(name)
+        if info is None or info.arrow_factors is None:
+            return (name,)
+        return tuple(factor.name for factor in info.arrow_factors)
 
     def _object_info(self: _Elaborator, expr: ObjectExpr, node: object) -> ObjectInfo:
         """The shape an object expression denotes.
@@ -11548,6 +13952,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TypeError as error:
             self._fail(step, str(error), code="qiec-program")
+        self._refuse_literals_off_simplex(record, surface_family, tuple(raw), bound)
 
         pairs: list[tuple[FamilyParameter, DrawArg | str | float | _Spread]] = []
         for parameter_name, source_argument in bound:
@@ -11573,6 +13978,66 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         return self._lower_family_parameters(
             record, pairs, step, plate, scope, state, via, group
         )
+
+    def _refuse_literals_off_simplex(
+        self: _Elaborator,
+        record: DistributionFamily,
+        surface_family: str,
+        raw: tuple[DrawArg, ...],
+        bound: tuple[tuple[str, DrawArg], ...],
+    ) -> None:
+        """Refuse a written probability vector that is not on the simplex.
+
+        A parameter whose constraint is ``simplex`` takes a point of the
+        probability simplex, and a vector written as literals is judged
+        exactly (`quivers.dsl.literal_simplex`). A vector the program
+        computes is checked when it runs.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        surface_family : str
+            The family as written.
+        raw : tuple[DrawArg, ...]
+            The arguments as written, for their locations.
+        bound : tuple[tuple[str, DrawArg], ...]
+            The arguments bound to the family's parameters.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            ``qiec-simplex``, at the argument, if a literal vector has a
+            negative entry or a row whose sum is not one.
+        """
+        for parameter_name, value in bound:
+            if not isinstance(value, DrawArgList) or not is_literal(value):
+                continue
+            try:
+                parameter = _semantic_family_parameter(
+                    record, parameter_name, surface_family
+                )
+            except KeyError:
+                continue
+            if parameter.constraint != "simplex":
+                continue
+            rows = draw_literal_rows(value)
+            refusal = (
+                None
+                if rows is None
+                else off_simplex(surface_family, parameter_name, rows)
+            )
+            if refusal is not None:
+                written = next(
+                    (
+                        item
+                        for item in raw
+                        if isinstance(item, DrawArgNamed)
+                        and item.parameter == parameter_name
+                    ),
+                    value,
+                )
+                self._fail(written, refusal, code=SIMPLEX_CODE)
 
     def _lower_family_parameters(
         self: _Elaborator,
@@ -11634,7 +14099,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         else f"{name}_extent{axis}",
                     )
         known = set(state.extents) | set(hints.values())
-        patterns, event_shape = self._family_shape_patterns(record, state, hints)
+        statics = self._step_statics(record, step)
+        patterns, event_shape = self._family_shape_patterns(
+            record, state, hints, statics
+        )
         # The extents this draw opened that no free name carries: only the
         # other arguments and the step's axes can fix them.
         unanchored = set(state.extents) - known
@@ -11656,7 +14124,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if self._tied_free_name(parameter, argument, plate, scope) is not None:
                 tied.append(position)
                 continue
-            if self._spread_literal(record, parameter, argument, step):
+            try:
+                spreads = _spread_literal(record, parameter, argument)
+            except ValueError as error:
+                self._fail(step, str(error), code="qiec-program")
+            if spreads:
                 spread.append(position)
                 continue
             value = self._draw_argument(argument, parameter, plate, scope, state, step)
@@ -11685,6 +14157,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         equations = family_shape_equations(patterns, event_shape, actual, declared)
         if not self._unify_extents(equations, scope, state):
+            conflict = (
+                static_argument_conflict(signature, statics, actual, declared)
+                if statics
+                else None
+            )
+            if conflict is not None:
+                self._fail(
+                    step,
+                    f"distribution {record.name!r}: {conflict}",
+                    code="qiec-program",
+                )
             # Preserve both-use diagnostics after a conflicting joint solve.
             # The same Nat solver projects only declared event evidence here;
             # this projection explains the failure and does not change scope.
@@ -11739,13 +14222,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             source = names[0] if names else parameter.name
                             self._fail(
                                 step,
-                                f"{record.name} reads its {parameter.name!r} from {source!r}, an axis of extent "
-                                f"{render_static(found)}, but the sample's axis it spans has extent {render_static(wanted)}",
+                                phrase(
+                                    f"{record.name} reads its {parameter.name!r} from {source!r}, an axis of extent ",
+                                    mention_static(found),
+                                    ", but the sample's axis it spans has extent ",
+                                    mention_static(wanted),
+                                ),
                                 code="qiec-program",
                             )
+            reason = (
+                unsolved_extent(record.shape_signature, actual, declared)
+                if record.shape_signature is not None
+                else None
+            )
             self._fail(
                 step,
-                f"family {record.name!r} has incompatible or underdetermined parameter/event extents",
+                f"family {record.name!r} has incompatible or underdetermined "
+                "parameter/event extents" + (f": {reason}" if reason else ""),
                 code="qiec-program",
             )
         for position in tied:
@@ -11823,57 +14316,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ),
         )
 
-    def _spread_literal(
-        self: _Elaborator,
-        record: DistributionFamily,
-        parameter: FamilyParameter,
-        argument: DrawArg | str | float | _Spread,
-        step: SampleStep | ObserveStep | MarginalizeStep,
-    ) -> bool:
-        """Whether one number fills a tensor parameter at every entry.
-
-        Parameters
-        ----------
-        record : DistributionFamily
-            The family.
-        parameter : FamilyParameter
-            The parameter the argument fills.
-        argument : DrawArg | str | float | _Spread
-            The argument.
-        step : SampleStep | ObserveStep | MarginalizeStep
-            The step, for diagnostics.
-
-        Returns
-        -------
-        bool
-            True for a literal filling a parameter of positive rank whose
-            constraint holds entrywise; it is lowered once the draw fixes
-            the parameter's extents.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If a literal fills a tensor parameter whose constraint holds
-            only of the tensor as a whole.
-        """
-        if (
-            not parameter.rank
-            or parameter.constraint in ("sampleable", "bijection")
-            or _scalar_literal(argument) is None
-        ):
-            return False
-        if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
-            self._fail(
-                step,
-                f"family {record.name!r} takes its {parameter.name!r} as a "
-                f"tensor of {parameter.rank} axis(es) under the constraint "
-                f"{parameter.constraint!r}, which holds of the tensor as a "
-                f"whole, so no single number written for every entry meets "
-                f"it; write the {parameter.name} as a tensor",
-                code="qiec-program",
-            )
-        return True
-
     def _provisional_event(
         self: _Elaborator,
         record: DistributionFamily,
@@ -11915,6 +14357,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         record: DistributionFamily,
         state: _ProgramState,
         hints: Mapping[str, str] | None = None,
+        statics: tuple[IndexTerm, ...] = (),
     ) -> tuple[dict[str, tuple[IndexTerm, ...]], tuple[IndexTerm, ...]]:
         """Freshen one local shape telescope into the existing extent scope.
 
@@ -11926,14 +14369,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Existing program extent scope and solutions.
         hints : Mapping[str, str] or None
             Preferred names for dimensions inferred from free arguments.
+        statics : tuple[IndexTerm, ...]
+            The sizes the draw writes for the telescope, which stand for
+            its binders; when there are none every binder is an open extent.
 
         Returns
         -------
         tuple[dict[str, tuple[IndexTerm, ...]], tuple[IndexTerm, ...]]
-            Fresh parameter and sample-event patterns.
+            Parameter and sample-event patterns at those sizes.
         """
+        telescope = record.effective_shape_signature.telescope
+        if statics:
+            return instantiate_family_shapes(
+                record.effective_shape_signature,
+                {
+                    binder.name: size
+                    for binder, size in zip(telescope, statics, strict=True)
+                },
+            )
         indices = {}
-        for binder in record.effective_shape_signature.telescope:
+        for binder in telescope:
             name = (hints or {}).get(
                 binder.name, f"__family_shape_{len(state.extents)}_{binder.name}"
             )
@@ -12129,6 +14584,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     "program's codomain leaves open; write its entries",
                     code="qiec-program",
                 )
+            state.codomain_lengths[step.line, step.col] = dimension
         return [_Spread(value=items[0].value, dimension=dimension)]
 
     def _unit_trailing_axis(
@@ -12266,8 +14722,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 extents,
             )
         if isinstance(argument, DrawArgIndex):
+            if is_value_call(argument):
+                return self._let_value(
+                    argument_expression(argument), scope, state, node
+                )
             return self._indexed_argument(
-                argument.name, argument.indices, element, scope, state, node
+                argument.name, plain_indices(argument), element, scope, state, node
             )
         if isinstance(argument, DrawArgList) and constraint == "sampleable":
             return self._distribution_list(argument, scope, state, node)
@@ -12724,13 +15184,117 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     current.locals[name] = Local(name=local.name, type=fixed)
             current = current.outer
 
+    def _position_reads_named_axis(
+        self: _Elaborator,
+        base: str,
+        indices: tuple[str | None, ...],
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> Phrase | None:
+        """Refuse a class-valued name's position where no positional axis is left.
+
+        A class-valued name (a finite domain parameter, a class-valued
+        draw, a marginalized latent) holds its element as a position, an
+        ``Int``, which selects the first free positional axis, as every
+        ``Int`` index does; an index of another type selects the first
+        free axis over its type. When the axes left to such a name are all
+        named by finite types, as declared or as the program that scans
+        this one binds the tensor, the name selects none of them.
+
+        Parameters
+        ----------
+        base : str
+            The name read.
+        indices : tuple[str | None, ...]
+            The name of each index, outermost first, or ``None`` for an
+            index that is not a name in scope.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state, holding each class-valued
+            name's object.
+
+        Returns
+        -------
+        Phrase | None
+            The refusal at the first class-valued name left no positional
+            axis, for the caller to locate at its node; ``None`` when every
+            such name selects an axis, or an index's selection is not known
+            here (the selection itself then decides it).
+        """
+        local = scope.lookup(base)
+        shape = tensor_shape(local.type) if local is not None else None
+        if local is None or shape is None:
+            return None
+        dimensions = tuple(shape[1])
+        named = (AxisExtent, AbstractAxisExtent)
+        free = list(range(len(dimensions)))
+        for index in indices:
+            reader = scope.lookup(index) if index is not None else None
+            if reader is None:
+                return None
+            extent = fin_extent(reader.type)
+            if reader.type == INT:
+                chosen = next(
+                    (
+                        place
+                        for place in free
+                        if not isinstance(dimensions[place], named)
+                    ),
+                    None,
+                )
+            elif extent is not None:
+                chosen = next(
+                    (
+                        place
+                        for place in free
+                        if not isinstance(dimensions[place], named)
+                        and dimensions[place] == extent
+                    ),
+                    None,
+                )
+            else:
+                chosen = next(
+                    (
+                        place
+                        for place in free
+                        if isinstance(dimension := dimensions[place], named)
+                        and dimension.axis == reader.type
+                    ),
+                    None,
+                )
+            if chosen is not None:
+                free.remove(chosen)
+                continue
+            if reader.type != INT or index not in state.alphabets or not free:
+                return None
+            bound = base in self._pinned_types
+            return phrase(
+                f"{index!r} holds its element as a position, an Int, which "
+                f"selects a positional axis only, and the axes of {base!r} left "
+                f"for it are named: {base!r} is ",
+                mention_type(local.type),
+                *((", as the program that scans this one binds it",) if bound else ()),
+                f". A program reads {base!r} by position when {base!r} is a datum "
+                "of that program itself, written undeclared, so the axis "
+                f"{index!r} reads is positional, sized by the object {index!r} "
+                f"ranges over: run this program on its own and give it {base!r} "
+                "as its data",
+                *(
+                    (", rather than reading it through the program that scans it",)
+                    if bound
+                    else ()
+                ),
+            )
+        return None
+
     def _read_by_alphabets(
         self: _Elaborator,
         base: str,
         indices: tuple[str | None, ...],
         scope: _Scope,
         state: _ProgramState,
-    ) -> str | None:
+    ) -> Phrase | None:
         """Size each axis of a tensor that a class-valued name reads.
 
         A name whose values range over an object (a finite domain
@@ -12756,7 +15320,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        str | None
+        Phrase | None
             The refusal of the first axis read by an index of an object
             whose extent differs from the object's, for the caller to
             locate at its node; ``None`` when every axis agrees.
@@ -12789,10 +15353,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else:
                 continue
             if not agrees:
-                return (
+                return phrase(
                     f"{base!r} is read at axis {position} by {index!r}, an index "
-                    f"of {alphabet.name!r}, whose extent is {render_static(size)}, "
-                    f"but that axis of {base!r} has extent {render_static(extent)}"
+                    f"of {alphabet.name!r}, whose extent is ",
+                    mention_static(size),
+                    f", but that axis of {base!r} has extent ",
+                    mention_static(extent),
                 )
         return None
 
@@ -12863,7 +15429,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         node: object,
     ) -> Value:
-        """Lower ``base[i][j]`` to nested gathers.
+        """Lower ``base[i][j]`` as the let expression ``base[i][j]`` is lowered.
+
+        The base is declared as an input first when no step binds it, and
+        its indices are held to the alphabets of the steps that bind them;
+        the selection itself is the let expression's, so an index selects
+        the same axis in a draw argument as in a ``let``.
 
         Parameters
         ----------
@@ -12888,22 +15459,28 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If an index is unbound, or the base is unbound and its
-            alphabet cannot be read off the index.
+            If an index is unbound, the base is unbound and its alphabet
+            cannot be read off the index, the base is not a tensor, or the
+            selection is one a ``let`` refuses.
         """
-        index_values: list[Value] = []
+        line = int(getattr(node, "line", 0))
+        col = int(getattr(node, "col", 0))
+        written: list[LetExprNode] = []
         for index in indices:
-            local = scope.lookup(index)
-            if local is None:
-                if _is_number_text(index):
-                    index_values.append(LiteralValue(value=int(float(index)), type=INT))
-                    continue
+            if scope.lookup(index) is not None:
+                written.append(LetExprVar(name=index, line=line, col=col))
+            elif _is_number_text(index):
+                written.append(
+                    LetExprLiteral(
+                        value=int(float(index)), integral=True, line=line, col=col
+                    )
+                )
+            else:
                 self._fail(
                     node,
                     f"index {index!r} of {base!r} is not bound by a step",
                     code="qiec-program",
                 )
-            index_values.append(Var(local=local))
         source = scope.lookup(base)
         pinned = self._pinned_types.get(base) if source is None else None
         if pinned is not None:
@@ -12920,37 +15497,34 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             source = self._declare_parameter(
                 base, tensor_type(element, (alphabet.size,)), "data", scope, state, node
             )
+        named = self._position_reads_named_axis(base, tuple(indices), scope, state)
+        if named is not None:
+            self._fail(node, named, code="qiec-axis")
         mismatch = self._read_by_alphabets(base, tuple(indices), scope, state)
         if mismatch is not None:
             self._fail(node, mismatch, code="qiec-program")
         source = scope.lookup(base)
         assert source is not None
-        value: Value = Var(local=source)
-        context = scope.context()
-        for index_value in index_values:
-            source_type = self._value_type(value, context, node)
-            shape = tensor_shape(source_type)
-            if shape is None:
-                self._fail(
-                    node,
-                    f"{base!r} is indexed but is not a Tensor",
-                    code="qiec-program",
-                )
-            index_type = self._value_type(index_value, context, node)
-            rest = shape[1][1:]
-            if index_type == INT:
-                result: TypeExpr = shape[0] if not rest else tensor_type(shape[0], rest)
-            else:
-                index_shape = tensor_shape(index_type)
-                if index_shape is None or index_shape[0] != INT:
-                    self._fail(
-                        node,
-                        f"index into {base!r} is not an Int or a Tensor of them",
-                        code="qiec-program",
-                    )
-                result = tensor_type(shape[0], (*index_shape[1], *rest))
-            value = Gather(value=value, index=index_value, result_type=result)
-        return value
+        if tensor_shape(source.type) is None:
+            self._fail(
+                node,
+                f"{base!r} is indexed but is not a Tensor",
+                code="qiec-program",
+            )
+        selection = LetExprIndex(
+            array=LetExprVar(name=base, line=line, col=col),
+            indices=tuple(written),
+            line=line,
+            col=col,
+        )
+        statics = (*state.static_binders, *state.extents.values())
+        return self._lower_value(
+            selection,
+            statics,
+            scope.context(),
+            None,
+            ("programs", state.declaration.name, "arguments", line, col),
+        )
 
     def _list_argument(
         self: _Elaborator,
@@ -13393,6 +15967,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         except TypeError as error:
             self._fail(node, str(error), code="qiec-program")
+        self._refuse_literals_off_simplex(record, argument.family, argument.args, bound)
         reserve = reserved_batch_ndims
         if record.name == "Independent":
             from quivers._independent import independent_ndims
@@ -13409,7 +15984,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             except (TypeError, ValueError) as error:
                 self._fail(node, str(error), code="qiec-distribution")
             reserve = count + (reserved_batch_ndims or 0)
-        arguments = []
+        arguments: list[tuple[str, Value]] = []
+        spread: list[tuple[int, FamilyParameter, int | float]] = []
         intrinsic_batch: tuple[IndexTerm, ...] = ()
         for parameter_name, parameter_argument in bound:
             try:
@@ -13422,6 +15998,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"family {record.name!r} has no parameter {parameter_name!r}",
                     code="qiec-program",
                 )
+            try:
+                spreads = _spread_literal(record, parameter, parameter_argument)
+            except ValueError as error:
+                self._fail(node, str(error), code="qiec-program")
             if (
                 isinstance(parameter_argument, DrawArgDist)
                 and parameter.constraint == "sampleable"
@@ -13446,6 +16026,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     positions=positions,
                     reserved_batch_ndims=reserve,
                 )
+            elif spreads:
+                # The number fills every entry once the other arguments fix
+                # the parameter's extents, as at a step.
+                number = _scalar_literal(parameter_argument)
+                assert number is not None
+                spread.append((len(arguments) + len(spread), parameter, number))
+                continue
             elif parameter.constraint == "bijection":
                 lowered = self._bijection(
                     parameter_argument,
@@ -13494,6 +16081,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                             )
                         intrinsic_batch = longer
             arguments.append((parameter.name, lowered))
+        if spread:
+            arguments = self._nested_spread(
+                record, arguments, spread, positions, reserve, scope, state, node
+            )
         intrinsic_plate = PlateShape(
             batch=tuple(
                 PlateAxis(name=f"__independent_batch_{i}", size=extent)
@@ -13521,6 +16112,110 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             origin=provisional.origin,
             plate=intrinsic_plate,
         )
+
+    def _nested_spread(
+        self: _Elaborator,
+        record: DistributionFamily,
+        arguments: list[tuple[str, Value]],
+        spread: list[tuple[int, FamilyParameter, int | float]],
+        positions: tuple[tuple[PlateAxis, Local], ...],
+        reserve: int | None,
+        scope: _Scope,
+        state: _ProgramState,
+        node: object,
+    ) -> list[tuple[str, Value]]:
+        """Fill the parameters of a nested family written as one number.
+
+        The family's shape signature relates its parameters' extents, so
+        the other arguments fix the extents a number written for a tensor
+        parameter fills, exactly as at a step (`_family_arguments`).
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The nested family.
+        arguments : list[tuple[str, Value]]
+            The lowered arguments other than the spread numbers, in order.
+        spread : list[tuple[int, FamilyParameter, int | float]]
+            Each spread number's position among all the arguments, its
+            parameter and the number.
+        positions : tuple[tuple[PlateAxis, Local], ...]
+            The enclosing batch coordinates the other arguments are read at.
+        reserve : int or None
+            Trailing base batch dimensions an enclosing ``Independent``
+            reserves.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state.
+        node : object
+            The nested application, for diagnostics.
+
+        Returns
+        -------
+        list[tuple[str, Value]]
+            All the arguments, in order, each number spread over its
+            parameter's extents.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the arguments' extents disagree, or no other argument fixes
+            an extent a number fills.
+        """
+        patterns, _ = self._family_shape_patterns(record, state)
+        opened = _index_variables_in(
+            tuple(term for shape in patterns.values() for term in shape)
+        )
+        actual = self._family_argument_shapes(record, arguments, scope, node)
+        try:
+            equations = family_shape_equations(patterns, (), actual)
+        except ValueError as error:
+            self._fail(node, f"family {record.name!r}: {error}", code="qiec-program")
+        if not self._unify_extents(equations, scope, state):
+            self._fail(
+                node,
+                f"family {record.name!r} has incompatible or underdetermined "
+                "parameter/event extents",
+                code="qiec-program",
+            )
+        result = list(arguments)
+        for position, parameter, number in spread:
+            extents = tuple(
+                self._resolved_extent(term, state) for term in patterns[parameter.name]
+            )
+            if _index_variables_in(extents) & opened:
+                self._fail(
+                    node,
+                    f"family {record.name!r} reads the number written for its "
+                    f"{parameter.name!r} at every entry of a tensor whose "
+                    "extents no other argument fixes; write the "
+                    f"{parameter.name} as a tensor",
+                    code="qiec-program",
+                )
+            literal = _literal(number, _element_of(parameter) == INT)
+            value: Value = literal
+            for depth in reversed(range(len(extents))):
+                value = Comprehension(
+                    binder=Local(
+                        name=f"__spread_{record.name}_{parameter.name}_{depth}",
+                        type=INT,
+                    ),
+                    extent=extents[depth],
+                    body=value,
+                    result_type=tensor_type(literal.type, extents[depth:]),
+                )
+            value = self._at_positions(
+                value,
+                parameter.rank,
+                positions,
+                reserve,
+                scope,
+                node,
+                f"parameter {parameter.name!r} of {record.name!r}",
+            )
+            result.insert(position, (parameter.name, value))
+        return result
 
     def _morphism_distribution(
         self: _Elaborator,
@@ -13615,6 +16310,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             except TypeError as error:
                 self._fail(node, str(error), code="qiec-program")
+            self._refuse_literals_off_simplex(record, init.family, init.args, bound)
             arguments = []
             for parameter_name, parameter_argument in bound:
                 parameter = _semantic_family_parameter(
@@ -13834,8 +16530,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if bound is not None and bound.type != index_type:
                 self._fail(
                     node,
-                    f"index map {name!r} is bound by a step at "
-                    f"{self._render(bound.type)}, not an Int tensor over the rows",
+                    phrase(
+                        f"index map {name!r} is bound by a step at ",
+                        mention_type(bound.type),
+                        ", not an Int tensor over the rows",
+                    ),
                     code="qiec-program",
                 )
             if bound is not None:
@@ -13920,13 +16619,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The arguments, unchanged.
         """
         del step
-        alphabet = _CLASS_INDEX_FAMILIES.get(record.name)
-        if alphabet is None:
+        if not record.class_count:
             return arguments
         state = self._program_state
         assert state is not None
         for name, value in arguments:
-            if name != alphabet:
+            if name not in record.class_count:
                 continue
             shape = tensor_shape(self._value_type(value, scope.context(), None))
             if shape is not None and shape[1]:
@@ -14056,6 +16754,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 record.name,
                 coordinates=coordinates,
                 classes=classes,
+                single=info is not None and info.declared_type is not None,
                 event=event,
                 options=options,
             )
@@ -15306,6 +18005,36 @@ def _sampled_support(
     return None
 
 
+class _RecordedDraw(ValueModel):
+    """A site's law and type, as the step that makes it has them.
+
+    Parameters
+    ----------
+    site
+        The site's label.
+    kind
+        Whether the step samples, observes, or marginalizes.
+    family
+        The distribution family.
+    line
+        The step's line.
+    col
+        Its column.
+    type_
+        The value's type, whose open extents a later step may fix.
+    event_rank
+        How many axes one event of the family has.
+    """
+
+    site: str
+    kind: str
+    family: str
+    line: int
+    col: int
+    type_: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    event_rank: int
+
+
 class _ProgramState(QiecModel):
     """What accumulates while one program elaborates.
 
@@ -15376,6 +18105,11 @@ class _ProgramState(QiecModel):
         Owned one-element cell.
         For such a row, the parameter holding one position's entry,
         which an observation of that name scores in place.
+    draws
+        Each site's law and type, kept when a draw observer is set.
+    codomain_lengths
+        The length the program's codomain gave the event of each step, by
+        the step's line and column, that states none.
     extents
         The index binders of the computation's telescope: the object
         parameters of a template, then the open extents of its inputs.
@@ -15478,6 +18212,12 @@ class _ProgramState(QiecModel):
     )
     markov_entry_cell: list[str | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    draws: list[_RecordedDraw] = dx.field(
+        default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    codomain_lengths: dict[tuple[int, int], int] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     random: NamedEffectInstance = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     score: NamedEffectInstance = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -15704,6 +18444,210 @@ def _extent(size: int | IndexTerm) -> IndexTerm:
     return size
 
 
+def _mentions_type_binders(type_: TypeExpr, declaration: ProgramDecl) -> bool:
+    """Whether a type mentions a ``Type`` binder of a program.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+    declaration : ProgramDecl
+        The program whose binders are asked about.
+
+    Returns
+    -------
+    bool
+        Whether substituting the program's ``Type`` binders changes the
+        type, that is, whether one of them occurs in it.
+    """
+    names = tuple(
+        binder.name
+        for binder in declaration.binders
+        if isinstance(binder, QiecTypeBinder)
+    )
+    if not names:
+        return False
+    marker = TypeVariable(name="$instantiated")
+    substitution = StaticSubstitution(types=tuple((name, marker) for name in names))
+    return substitute_type(type_, substitution) != type_
+
+
+class _ReturnedFactor(QiecModel):
+    """A codomain factor and the returned value it receives.
+
+    Parameters
+    ----------
+    factor
+        The factor as written.
+    position
+        Its position in the codomain, from zero.
+    name
+        The name holding the value.
+    type_
+        The value's type.
+    component
+        For a factor paired with a component of one returned product, the
+        component's position; ``None`` when the name is the factor's own.
+    """
+
+    factor: ObjectExpr
+    position: int
+    name: str
+    type_: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    component: int | None = None
+
+    @property
+    def label(self) -> str:
+        """The returned value as a diagnostic quotes it.
+
+        Returns
+        -------
+        str
+            ``'x'``, or ``component i of 'x'`` for a product's component.
+        """
+        if self.component is None:
+            return repr(self.name)
+        return f"component {self.component} of {self.name!r}"
+
+
+def _element_type(type_: TypeExpr) -> TypeExpr:
+    """The element type of a table, or the type itself when it is no table.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    TypeExpr
+        ``T`` for ``T[...]``, ``type_`` otherwise.
+    """
+    shape = tensor_shape(type_)
+    return type_ if shape is None else shape[0]
+
+
+def _is_builtin_type(type_: TypeExpr) -> bool:
+    """Whether a type is a builtin's application.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    bool
+        Whether its constructor is in the ``builtin`` namespace.
+    """
+    return isinstance(type_, TypeApplication) and type_.constructor.id == (
+        TypeId.derive("builtin", type_.constructor.name)
+    )
+
+
+def _mention_written(
+    written: QiecStaticArgument,
+) -> tuple[str | Mention, ...]:
+    """A static argument as the source writes it, each name a mention.
+
+    Parameters
+    ----------
+    written : QiecStaticArgument
+        The argument: a type, an index literal, or an effect written as a
+        type.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The pieces of its source form. The name of a type and of an
+        applied constructor is mentioned, so a refusal spells it as its
+        scope reaches it; any other form is its text.
+    """
+    if isinstance(written, QiecTypeName):
+        return (mention_name(written.name),)
+    if isinstance(written, QiecTypeApplication) and not written.indices:
+        pieces: list[str | Mention] = [mention_name(written.constructor)]
+        for position, argument in enumerate(written.static_arguments):
+            pieces.append(", " if position else "[")
+            pieces.extend(_mention_written(argument))
+        return (*pieces, "]")
+    return (static_argument_to_source(written),)
+
+
+def _codomain_text(expr: ObjectExpr, value: TypeExpr) -> tuple[str | Mention, ...]:
+    """How a diagnostic names a compared codomain factor.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The factor as written.
+    value : TypeExpr
+        Its value type.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The pieces of ```D` (`T`)`` for a named object with value type
+        ``T`` and for an applied type that stands for another, of ```T```
+        otherwise.
+    """
+    if isinstance(expr, TypeName):
+        return ("`", mention_name(expr.name), "` (`", mention_type(value), "`)")
+    if isinstance(expr, ObjectOfType):
+        written = expr.type_expr
+        if not (
+            isinstance(written, QiecTypeApplication)
+            and isinstance(value, TypeApplication)
+            and value.constructor.name == written.constructor
+        ):
+            return (
+                "`",
+                *_mention_written(written),
+                "` (`",
+                mention_type(value),
+                "`)",
+            )
+    return ("`", mention_type(value), "`")
+
+
+def _codomain_values(info: ObjectInfo, value: TypeExpr) -> tuple[str | Mention, ...]:
+    """The values a compared codomain factor holds, for a diagnostic.
+
+    Parameters
+    ----------
+    info : ObjectInfo
+        The factor's shape.
+    value : TypeExpr
+        Its value type.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The pieces of: single numbers at width one, vectors whose trailing
+        axis has the width over any leading plates otherwise, and the
+        declared type's values for an object of a declared type.
+    """
+    if info.coordinates is None or info.width is None:
+        return ("values of `", mention_type(value), "`")
+    number = mention_type(info.coordinates)
+    width = _extent(info.width)
+    if width == IndexLiteral(value=1, sort=NAT):
+        return (
+            "single numbers (`",
+            number,
+            "`, or `",
+            number,
+            "[Fin 1]`, over any plates)",
+        )
+    return (
+        "vectors of ",
+        mention_size(width),
+        " entries (`",
+        mention_type(value),
+        "`, over any plates)",
+    )
+
+
 def _fixed_extent(size: int | IndexTerm) -> int | None:
     """An extent as a cardinality, when it has one.
 
@@ -15745,6 +18689,8 @@ def _axis_name(expr: ObjectExpr) -> str:
         return "x".join(_axis_name(item) for item in expr.components)
     if isinstance(expr, DiscreteConstructor | ContinuousConstructor):
         return f"{expr.constructor}{''.join(expr.args)}"
+    if isinstance(expr, ObjectOfType):
+        return static_argument_to_source(expr.type_expr)
     return expr.kind
 
 
@@ -15849,7 +18795,8 @@ def _draw_dependencies(step: SampleStep) -> set[str]:
                 names.add(argument.text)
         elif isinstance(argument, DrawArgIndex):
             names.add(argument.name)
-            names.update(argument.indices)
+            for index in argument.indices:
+                names.update(free_let_names(index))
         elif isinstance(argument, DrawArgDist | DrawArgList):
             for item in (
                 argument.args if isinstance(argument, DrawArgDist) else argument.items
@@ -16010,6 +18957,11 @@ def _object_expr_info(
         if expr.name.isdigit():
             return ObjectInfo(extent=int(expr.name), finite=True)
         return table.get(expr.name)
+    if isinstance(expr, ObjectOfType):
+        named = type_object(expr)
+        if isinstance(named, ObjectExpr):
+            return _object_expr_info(named, table)
+        return ObjectInfo(declared_type=named, in_header=True)
     if isinstance(expr, DiscreteConstructor):
         if not expr.args:
             return None
@@ -16021,19 +18973,26 @@ def _object_expr_info(
         sizes = [_size_argument(item, table) for item in expr.args]
         if any(size is None for size in sizes):
             return None
+        spec = space_spec(expr.constructor)
+        coordinates = (
+            None
+            if spec is None or spec.coordinates is None
+            else TypeApplication(
+                constructor=TypeConstructorRef.builtin(spec.coordinates)
+            )
+        )
         if len(sizes) == 1 and isinstance(sizes[0], IndexVariable):
             return ObjectInfo(
                 extent=sizes[0],
-                real_width=sizes[0] if expr.constructor == "Real" else None,
+                width=sizes[0] if coordinates is not None else None,
+                coordinates=coordinates,
             )
         if any(isinstance(size, IndexVariable) for size in sizes):
             return None
-        extents = [cast(int, size) for size in sizes]
-        if expr.constructor == "Real":
-            width = 1
-            for size in extents:
-                width *= size
-            return ObjectInfo(extent=width, real_width=width)
+        extents = tuple(cast(int, size) for size in sizes)
+        width = coordinate_width(expr.constructor, extents)
+        if width is not None:
+            return ObjectInfo(extent=width, width=width, coordinates=coordinates)
         return ObjectInfo(extent=extents[0])
     if isinstance(expr, ObjectProduct):
         factors = _factors(expr)
@@ -16108,13 +19067,23 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
             continue
         info: ObjectInfo | None = None
         if isinstance(statement.init, TypeEnumSet):
-            info = ObjectInfo(extent=len(statement.init.elements), finite=True)
+            for name in statement.names:
+                table[name] = ObjectInfo(
+                    extent=len(statement.init.elements),
+                    finite=True,
+                    elements=QiecTypeName(name=name),
+                )
+            continue
         elif isinstance(statement.init, TypeAbstractAlphabet):
             for name in statement.names:
                 table[name] = ObjectInfo(
-                    extent=IndexVariable(name=name, sort=NAT), finite=True
+                    extent=IndexVariable(name=name, sort=NAT),
+                    finite=True,
+                    elements=QiecTypeName(name=name),
                 )
             continue
+        elif isinstance(statement.init, TypeOfValues):
+            info = ObjectInfo(declared_type=statement.init.type_expr)
         elif isinstance(statement.init, TypeFromExpr):
             expr = statement.init.expr
             if isinstance(expr, DiscreteConstructor) and expr.args == ("_",):
@@ -16124,6 +19093,15 @@ def _object_table(statements: Sequence[object]) -> dict[str, ObjectInfo]:
                     )
                 continue
             info = _object_expr_info(expr, table)
+            if (
+                info is None
+                and isinstance(expr, TypeName)
+                and not expr.name.isdigit()
+                and expr.name not in table
+            ):
+                # A name that is no object declared before is a declared
+                # type of values, which the elaborator resolves on use.
+                info = ObjectInfo(declared_type=QiecTypeName(name=expr.name))
         if info is None:
             continue
         for name in statement.names:

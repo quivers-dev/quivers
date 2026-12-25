@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     ObserveStep,
     SampleStep,
 )
+from quivers.dsl.ast_nodes.program_steps import plain_index
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
 
 __all__: list[str] = []
@@ -48,7 +49,7 @@ class NotAValue(ValueError):
 
 
 def is_value_call(argument: DrawArg) -> bool:
-    """Whether a draw argument is the call of a pure builtin.
+    """Whether a draw argument is a value a let computes before the draw.
 
     Parameters
     ----------
@@ -58,8 +59,11 @@ def is_value_call(argument: DrawArg) -> bool:
     Returns
     -------
     bool
-        ``True`` for a call-shaped argument whose callee is a pure builtin.
+        ``True`` for a call-shaped argument whose callee is a pure builtin,
+        and for an indexed name one of whose indices is no name.
     """
+    if isinstance(argument, DrawArgIndex):
+        return any(plain_index(index) is None for index in argument.indices)
     return isinstance(argument, DrawArgDist) and argument.family in BUILTIN_REGISTRY
 
 
@@ -166,7 +170,7 @@ def argument_expression(argument: DrawArg) -> LetExprNode:
     if isinstance(argument, DrawArgIndex):
         return LetExprIndex(
             array=LetExprVar(name=argument.name),
-            indices=tuple(_index_expression(index) for index in argument.indices),
+            indices=argument.indices,
             line=argument.line,
             col=argument.col,
         )
@@ -197,7 +201,7 @@ def argument_expression(argument: DrawArg) -> LetExprNode:
     )
 
 
-def hoist_value_calls[Step: (SampleStep, ObserveStep, MarginalizeStep)](
+def hoist_value_calls[Step: SampleStep | ObserveStep | MarginalizeStep](
     step: Step, prefix: str
 ) -> tuple[tuple[LetStep, ...], Step]:
     """Bind each draw argument holding a value call to a let before the draw.

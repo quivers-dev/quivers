@@ -37,6 +37,16 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.let_expr_traversal import (
+        SelfTraversingExpression,
+    )
+    from quivers.dsl.spaces import (
+        CoordinateType,
+        SPACES,
+        SPACE_NAMES,
+        SpaceName,
+        SpaceSpec,
+    )
     from quivers.dsl.ast_nodes import Module
     from quivers.dsl.compiler import Compiler, CompileError
     from quivers.dsl.constraints import Violation, check_constraints
@@ -49,7 +59,6 @@ if TYPE_CHECKING:
         family_parameterizations,
     )
     from quivers.dsl.let_expr_traversal import (
-        LetExprExtension,
         free_let_callees,
         free_let_names,
         let_expr_children,
@@ -106,6 +115,7 @@ if TYPE_CHECKING:
     from quivers.dsl.program_theory import (
         QVR_DEDUCTION_PROTOCOL,
         QVR_PROGRAM_PROTOCOL,
+        diff_program_schemas,
         extract_deduction_schema,
         extract_program_schema,
     )
@@ -134,7 +144,9 @@ if TYPE_CHECKING:
         written_names,
     )
     from quivers.dsl.loading import (
+        CheckedFlatProgram,
         LawReport,
+        check_flat_program,
         check_module_language,
         check_signature_laws,
         load,
@@ -144,7 +156,12 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
-    "LetExprExtension",
+    "SelfTraversingExpression",
+    "CoordinateType",
+    "SPACES",
+    "SPACE_NAMES",
+    "SpaceName",
+    "SpaceSpec",
     "DISTRIBUTION_FAMILIES",
     "FAMILY_ALIASES",
     "PARAMETER_ALIASES",
@@ -156,7 +173,9 @@ __all__ = [
     "LoweringGap",
     "PlaceholderLowering",
     "CompileError",
+    "CheckedFlatProgram",
     "LawReport",
+    "check_flat_program",
     "check_module_language",
     "check_signature_laws",
     "lower_flat_to_qiec",
@@ -171,6 +190,7 @@ __all__ = [
     "QvrQiecSource",
     "Violation",
     "check_constraints",
+    "diff_program_schemas",
     "extract_deduction_schema",
     "extract_program_schema",
     "family_parameter_names",

@@ -30,8 +30,9 @@ from quivers.qiec.holes import type_hole_name
 from quivers.qiec.identifiers import FamilyId
 from quivers.qiec.names import MODULE_SEPARATOR, module_qualified, split_module
 from quivers.qiec.terms import HoleValue, Value
-from quivers.qiec.types import StaticArgument, TypeExpr, render_static
+from quivers.qiec.types import StaticArgument, TypeExpr
 from quivers.qiec.kinds import Telescope
+from quivers.qiec.phrases import mention_static, phrase
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -165,7 +166,7 @@ class _HoleElaboration:
                 if name in self.families:
                     continue
                 self.families[name] = FamilyDecl(
-                    id=FamilyId.derive(self.source.module_name, "family", name),
+                    id=FamilyId.owned(self.source.module_name, name, "family", name),
                     name=name,
                     parameters=(),
                     indices=(),
@@ -262,8 +263,12 @@ class _HoleElaboration:
         elif expected is not None and goal != expected:
             self._fail(
                 authored,
-                f"?{authored.name} is annotated {render_static(goal)}, but its "
-                f"position expects {render_static(expected)}",
+                phrase(
+                    f"?{authored.name} is annotated ",
+                    mention_static(goal),
+                    ", but its position expects ",
+                    mention_static(expected),
+                ),
                 code="qiec-hole-goal",
             )
         return HoleValue(

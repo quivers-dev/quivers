@@ -78,7 +78,6 @@ from quivers.transpile.renderers._base import (
     _ProgramReturnLayout,
     SchemaFragment,
     RenderContext,
-    assert_no_dangling_refs,
     assert_no_dropped_param_map,
     logit_weighted,
     mixture_component_count,
@@ -266,7 +265,6 @@ class WebPPLRenderer(RendererBase):
             The target program, in the target grammar's theory.
         """
         self._program_return_layout = None
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()
@@ -2504,66 +2502,6 @@ class WebPPLRenderer(RendererBase):
     # ------------------------------------------------------------------
 
 
-def _free_names_in_let_expr(expr: LetExprNode) -> tuple[str, ...]:
-    """Return the variable names referenced anywhere in ``expr``, in
-    left-to-right pre-order.
-
-    Reads bare-name `LetExprVar` nodes plus the function-name of
-    `LetExprCall`. Lambda parameters bound inside the expression do
-    not occur as free names by construction here (the renderer's
-    upstream let-binding semantics rebind every name through
-    `IRDeterministic`).
-    """
-    out: list[str] = []
-    _collect_free_names(expr, out)
-    return tuple(out)
-
-
-def _collect_free_names(expr: LetExprNode, out: list[str]) -> None:
-    """Walk ``expr`` adding each `LetExprVar` name to ``out``."""
-    if isinstance(expr, LetExprVar):
-        out.append(expr.name)
-        return
-    if isinstance(expr, LetExprLiteral):
-        return
-    if isinstance(expr, LetExprString):
-        return
-    if isinstance(expr, LetExprBinOp):
-        _collect_free_names(expr.left, out)
-        _collect_free_names(expr.right, out)
-        return
-    if isinstance(expr, LetExprUnaryOp):
-        _collect_free_names(expr.operand, out)
-        return
-    if isinstance(expr, LetExprCall):
-        for a in expr.args:
-            _collect_free_names(a, out)
-        return
-    if isinstance(expr, LetExprIndex):
-        _collect_free_names(expr.array, out)
-        for idx in expr.indices:
-            _collect_free_names(idx, out)
-        return
-    if isinstance(expr, LetExprList):
-        for item in expr.items:
-            _collect_free_names(item, out)
-        return
-    if isinstance(expr, LetExprLambda):
-        _collect_free_names(expr.body, out)
-        return
-    if isinstance(expr, LetExprMethodCall):
-        _collect_free_names(expr.receiver, out)
-        for a in expr.args:
-            _collect_free_names(a, out)
-        return
-    if isinstance(expr, LetExprFactor):
-        if expr.body is not None:
-            _collect_free_names(expr.body, out)
-        for case in expr.cases:
-            _collect_free_names(case.value, out)
-        return
-
-
 # ---------------------------------------------------------------------------
 # Vectorised arithmetic for array-valued deterministic bindings.
 #
@@ -2922,9 +2860,11 @@ def _emitted_let_expr(
 
     A binding with no axis, or with no plate, is its whole expression; a
     binding with a leading axis is built one row at a time, so it is the
-    row the loop variable reads through `take_row`. Either is vectorized,
-    so an operator over an array the expression still holds is a
-    `_qvr_bcast` call.
+    row the loop variable reads through `take_row`. The row is taken
+    before reductions become runtime-helper calls, so a reduction keeps
+    the whole of the axis it reduces: the row of ``w / sum(w)`` is
+    ``w[k] / sum(w)``. Either is vectorized, so an operator over an array
+    the expression still holds is a `_qvr_bcast` call.
 
     Parameters
     ----------
@@ -2943,12 +2883,12 @@ def _emitted_let_expr(
         The emitted expression, and whether it is a row of a
         ``mapIndexed`` over the leading axis.
     """
-    expr = _reduce_last_axis(node.expr, event_ranks, ranks)
     dims = (*node.plate.batch_dims, *node.plate.event_dims)
-    if let_expr_rank(expr, ranks) == 0 or not dims:
-        return _vectorize_let_expr(expr, ranks), False
-    row = take_row(expr, LetExprVar(name=loop_var), ranks, "webppl")
-    return _vectorize_let_expr(row, ranks), True
+    if let_expr_rank(node.expr, ranks) == 0 or not dims:
+        whole = _reduce_last_axis(node.expr, event_ranks, ranks)
+        return _vectorize_let_expr(whole, ranks), False
+    row = take_row(node.expr, LetExprVar(name=loop_var), ranks, "webppl")
+    return _vectorize_let_expr(_reduce_last_axis(row, event_ranks, ranks), ranks), True
 
 
 def _ir_emits_qvr_bcast(

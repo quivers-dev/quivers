@@ -497,7 +497,9 @@ object Taper : FinSet 3
 object Channel : FinSet 11
 object Sample : FinSet 4000
 object One : FinSet 1
-program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sample]) : One -> One
+object Values : Real 1
+
+program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sample]) : One -> Values
     let t = for k : Fin Taper, c : Fin Channel, n : Fin Sample. x[c, n] * h[k, n]
     let power = mean(mean(mean(t * t)))
     observe y : One <- Normal(loc=power, scale=1.0)
@@ -563,7 +565,9 @@ object Taper : FinSet 2
 object Channel : FinSet 5
 object Sample : FinSet 31
 object One : FinSet 1
-program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sample]) : One -> One
+object Values : Real 1
+
+program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sample]) : One -> Values
     let s <- sample HalfNormal(scale=1.0)
     let table = for k : Fin Taper, c : Fin Channel, n : Fin Sample. x[c, n] * h[k, n]
     let power = mean(mean(mean(table * table)))

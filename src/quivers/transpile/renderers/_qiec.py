@@ -19,7 +19,6 @@ import panproto
 
 from quivers.qiec.identifiers import SiteId
 from quivers.transpile._api import UnsupportedConstruct
-import didactic.api as dx
 
 from quivers.transpile._pipeline import parser_registry
 from quivers.transpile.family_spelling import (
@@ -44,6 +43,7 @@ from quivers.transpile._builtin_spellings import (
     native_path,
     spell_builtin,
 )
+from quivers.dsl.let_expr_traversal import free_let_names
 from quivers.transpile.ir import (
     CSPositive,
     CSUnitInterval,
@@ -549,7 +549,10 @@ _VALUE_HOSTS: dict[str, tuple[str, str, str]] = {
 
 
 def _value_locals(node: IRQiecValue) -> tuple[str, ...]:
-    """The locals a checked value reads, in first-occurrence order.
+    """The locals a checked value reads free, in first-occurrence order.
+
+    The value is read as the let expression it is bound by, so a name a
+    comprehension, let or fold inside it binds is not one of them.
 
     Parameters
     ----------
@@ -559,32 +562,9 @@ def _value_locals(node: IRQiecValue) -> tuple[str, ...]:
     Returns
     -------
     tuple[str, ...]
-        The names of every `IRQiecVar` inside it, each once.
+        The name of every local the value reads and does not bind, each once.
     """
-    found: list[str] = []
-
-    def walk(item: object) -> None:
-        """Visit one node of the value.
-
-        Parameters
-        ----------
-        item : object
-            A value, a container of values, or a scalar.
-        """
-        if isinstance(item, IRQiecVar):
-            if item.local.name not in found:
-                found.append(item.local.name)
-            return
-        if isinstance(item, dx.Model):
-            for field in type(item).__field_specs__:
-                walk(getattr(item, field))
-            return
-        if isinstance(item, (tuple, list)):
-            for member in item:
-                walk(member)
-
-    walk(node)
-    return tuple(found)
+    return free_let_names(IRQiecValueExpr(value=node))
 
 
 def value_argument_source(
@@ -1454,7 +1434,7 @@ def _handler(module: IRQiecModule, handler_id: str):
 
 def _address(request: object) -> tuple[object, ...]:
     origin = request.origin.origin  # type: ignore[attr-defined]
-    static = SiteId.derive(
+    static = SiteId.at(
         origin.source_protocol, origin.module, origin.structural_path, origin.role
     ).to_data()
     dynamic = tuple(

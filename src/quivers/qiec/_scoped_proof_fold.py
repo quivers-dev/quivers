@@ -228,7 +228,9 @@ def _scoped_entry(
     )
     call = _fold_call(fold, root, empty_type, Var(local=proof), empty, origin)
     return NamedComputation(
-        id=ComputationId.derive(origin.module, fold.name, "scoped-interpretation"),
+        id=ComputationId.owned(
+            origin.module, fold.name, fold.name, "scoped-interpretation"
+        ),
         name=fold.name,
         telescope=(),
         parameters=(proof,),
@@ -380,7 +382,7 @@ def _fold_id(module: str, name: str, family: FamilyId) -> ComputationId:
     ComputationId
         The identity of the generated fold.
     """
-    return ComputationId.derive(module, name, family, "scoped-fold")
+    return ComputationId.owned(module, name, name, family, "scoped-fold")
 
 
 def _fold_call(
@@ -462,8 +464,13 @@ def _application(
     origin = _origin(fold, "rule", rule.name, "premise", str(position))
     call = _fold_call(fold, family, extended, proof, environment, origin)
     return NamedComputation(
-        id=ComputationId.derive(
-            syntax.module.module, fold.name, rule.id, position, "scoped-apply"
+        id=ComputationId.owned(
+            syntax.module.module,
+            fold.name,
+            fold.name,
+            rule.id,
+            position,
+            "scoped-apply",
         ),
         name=member_name(fold.name, f"apply_{local_segment(rule.name)}_{position}"),
         telescope=(TypeBinder(name=ambient.name),),

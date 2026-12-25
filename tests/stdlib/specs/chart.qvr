@@ -1,0 +1,69 @@
+# In-language tests of std.grammar: chart vocabularies over one `Chart`.
+#
+# `Goals` is a chart vocabulary that knows nothing of slashes. A deduction
+# over it and the rules of std.grammar.ccg or std.grammar.lambek has one S
+# and one span, so the rules of either side read the items of the other.
+
+import std.grammar
+import std.grammar.ccg as C
+import std.grammar.lambek as L
+import std.semiring
+
+object Word : FinSet 4
+
+deduction signature Goals
+    extends std.grammar.Chart
+    atoms goal
+    rule finish : span(I, J, S) |- goal(I, J)
+
+deduction signature Shared
+    extends Goals, C.Application
+    atoms NP
+
+meta define shared_quote : Morph !{} =
+    let np <- C.atom("Shared.NP", "NP")
+    let kim <- C.atom("Applied.kim", "kim")
+    let sleeps <- C.atom("Applied.sleeps", "sleeps")
+    let done = MorphClause("Goals.goal", ValueCall("C.Atom", SeqCons(ValueString("goal"), SeqNil)))
+    return Morph(SeqCons(np, SeqCons(kim, SeqCons(sleeps, SeqCons(done, SeqNil)))))
+
+deduction Applied[W = std.semiring.Boolean] : Word -> Word [start=S] deriving (Quote[C.Category via shared_quote])
+    extends Shared, C.Reified
+    atoms kim, sleeps
+    lexicon
+        "kim" : NP = kim
+        "sleeps" : Bwd(S, NP) = sleeps
+
+deduction Products[W = std.semiring.Boolean] : Word -> Word [start=S]
+    extends Shared, L.Lambek
+    atoms kim, twice
+    lexicon
+        "kim" : NP = kim
+        "twice" : Bwd(S, Tns(NP, NP)) = twice
+
+define applied(words : String[Fin 2]) : Bool !{} =
+    let found <- Applied.Certificate.search(words, Applied.weighted_nil, Applied.goal(0, 2), 100, 10000)
+    case found
+        Applied.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+define products(words : String[Fin 3]) : Bool !{} =
+    let found <- Products.Certificate.search(words, Products.weighted_nil, Products.goal(0, 3), 100, 10000)
+    case found
+        Products.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "a rule over the chart alone reads what the application rules derive" =
+    expect applied(["kim", "sleeps"])
+    expect not applied(["sleeps", "kim"])
+
+test "a chart vocabulary and the Lambek rules share one chart" =
+    expect products(["kim", "kim", "twice"])
+    expect not products(["kim", "twice", "kim"])
+
+test "an item quotes as the category it spans" =
+    expect Applied.Item.quote(x=Applied.span(0, 2, Applied.Bwd(Applied.S, Applied.NP))) == C.Under(C.Atom("S"), C.Atom("NP"))

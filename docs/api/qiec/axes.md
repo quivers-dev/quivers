@@ -6,3 +6,10 @@ These operations give the corresponding layout to data readers and transpile tar
 the names are erased.
 
 ::: quivers.qiec.axes
+
+## Erasure
+
+[`erase_axes`][quivers.qiec.erasure.erase_axes] removes the names once checking has used them, and holds
+an element of a finite family or sum as its position in the canonical order.
+
+::: quivers.qiec.erasure

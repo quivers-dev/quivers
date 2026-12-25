@@ -32,10 +32,12 @@ can leave the row extent to be inferred from the given data:
 
 ```qvr
 object Coordinate : FinSet 3
+object Values : Real 1
+
 program vectors[n : Nat](
     location : Real[Fin n, Fin Coordinate],
     y : Real[Fin n, Fin Coordinate],
-) : n -> n
+) : n -> Values
     observe y : n <- Independent(base=Normal(loc=location, scale=1.0), reinterpreted_batch_ndims=1)
     return y
 export vectors
@@ -102,12 +104,14 @@ The typed source interface separates structural table dimensions from
 observation dimensions:
 
 ```qvr
+object Values : Real 1
+
 program event_times[n : Nat, s : Nat, k : Nat](
     breaks : Real[Fin nat_add(s, 1)],
     controls : Real[Fin s, Fin k],
     log_rate : Real[Fin n],
     time : Real[Fin n],
-) : n -> n
+) : n -> Values
     observe time : n <- BernsteinHazard(breaks=breaks, controls=controls, log_rate=log_rate) [iid_over=n]
     return time
 export event_times
@@ -184,11 +188,13 @@ Normal log ratios. Its `d` coordinates determine `d + 1` response components;
 the typed interface expresses that relationship with static Nat addition:
 
 ```qvr
+object Values : Real 1
+
 program compositions[n : Nat, d : Nat](
     location : Real[Fin n, Fin d],
     factor : Real[Fin n, Fin d, Fin d],
     y : Real[Fin n, Fin nat_add(d, 1)],
-) : n -> n
+) : n -> Values
     observe y : n <- AdditiveLogRatioNormal(loc=location, scale_tril=factor) [iid_over=n]
     return y
 export compositions
@@ -404,7 +410,9 @@ law is `loc + Exponential(rate=1/scale)`.
 
 ```qvr
 object Row : FinSet 4
-program tail(scale: Real) : Row -> Row
+object Values : Real 1
+
+program tail(scale: Real) : Row -> Values
     observe y : Row <- GeneralizedPareto(loc=0.0, scale=scale, concentration=-0.2)
     return y
 export tail
@@ -498,7 +506,9 @@ scale is a `let`:
 ```qvr
 object Item : FinSet 20
 
-program sticks : Item -> Item
+object Values : Real 1
+
+program sticks : Item -> Values
     let weight_logit : Item <- sample LogitBeta(concentration1=1.0, concentration0=0.01)
     let log_rate <- sample LogGamma(concentration=0.001, rate=1.0)
     let weight = sigmoid(weight_logit)
@@ -829,7 +839,9 @@ infinite for `1 < df <= 2` and undefined for `df <= 1`.
 ```qvr
 object Row : FinSet 3
 object Component : FinSet 2
-program student_response : Row -> Row
+object Values : Real 1
+
+program student_response : Row -> Values
     observe y : Row <- MultivariateStudentT(df=5.0, loc=[0.0,1.0], scale_tril=[[1.0,0.0],[0.5,1.0]]) [over=Component]
     return y
 export student_response
@@ -881,7 +893,9 @@ separate named event axes, including rectangular matrices.
 ```qvr
 object Row : FinSet 2
 object Col : FinSet 3
-program matrix_prior : Row -> Row
+object Values : Real 1
+
+program matrix_prior : Row -> Values
     let weights <- sample MatrixNormal(loc=[[0.0,0.0,0.0],[0.0,0.0,0.0]], row_scale_tril=[[1.2,0.0],[0.3,0.8]], col_scale_tril=[[0.7,0.0,0.0],[-0.2,1.1,0.0],[0.1,0.3,0.9]]) [over=[Row,Col]]
     return weights
 export matrix_prior
@@ -1026,7 +1040,9 @@ is read as one feature per location:
 ```qvr
 object K : FinSet 3
 
-program model(x : Real[Fin K]) : K -> K
+object Values : Real 1
+
+program model(x : Real[Fin K]) : K -> Values
     let ell <- sample LogNormal(loc=0.0, scale=1.0)
     let f <- sample GP(length_scale=ell, amplitude=1.0, inputs=x) [over=K]
     return f

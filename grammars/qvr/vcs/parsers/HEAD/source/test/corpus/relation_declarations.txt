@@ -9,12 +9,12 @@ relation perceive [algebra=logprob]
     output Sigma
     state q, s[x : Sigma, k : 0..3]
     initial q [weight=0.0]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, x), weight=copy[x]]
         arc q -> s[x, 0] [labels=(x, eps), weight=delete[x]]
-    for x in Sigma, y in Sigma when x != y && not (x in Vowels) || y == "tʃ"
+    for x : Sigma, y : Sigma when x != y && not (x in Vowels) || y == "tʃ"
         arc q -> q [labels=(x, y), weight=substitute[x, y]]
-        for k in 0..2 when k < 2
+        for k : 0..2 when k < 2
             arc s[x, k] -> s[x, k + 1] [labels=(eps, "á"), weight=-1.5]
     final q [weight=stop]
     final 2 [weight=1]

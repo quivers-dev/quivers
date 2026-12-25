@@ -98,7 +98,8 @@ export share
         (let_literal
           (float))))
     (return_step
-      (identifier)))
+      (let_var
+        (identifier))))
   (export_decl
     (expr_ident
       (identifier))))

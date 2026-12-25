@@ -23,8 +23,12 @@ from quivers.qiec._tensor_torch import emit as _emit
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.elimination import free_locals
 from quivers.qiec.evaluator import RuntimeRecord, _instantiate_computation
-from quivers.qiec.execution import parse_static_arguments
-from quivers.qiec.module import QiecModule, validate_module
+from quivers.qiec.execution import (
+    ExecutionFailure,
+    parse_static_arguments,
+    untensored_argument,
+)
+from quivers.qiec.module import QiecModule, declaration_registry, validate_module
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.terms import (
     Comprehension,
@@ -64,6 +68,9 @@ def compile_tensor(
     ------
     TensorCompileError
         The entry is outside the supported tensor fragment.
+    ExecutionFailure
+        With code ``qiec-run-argument``, at the computation's origin, if a
+        parameter holds an element of a sum, which has no tensor form.
     """
     validate_module(module)
     function = next((c for c in module.computations if c.name == name), None)
@@ -73,6 +80,13 @@ def compile_tensor(
         raise TensorCompileError("expected a closed pure computation")
     static = parse_static_arguments(module, name, static_arguments)
     ps, body = _instantiate_computation(function, static)
+    registry = declaration_registry(module)
+    for parameter in ps:
+        refusal = untensored_argument(
+            function, parameter.name, parameter.type, registry
+        )
+        if refusal is not None:
+            raise ExecutionFailure(refusal)
     if isinstance(function.type.result, RecordType):
         from quivers.qiec._tensor_records import prepare_record
 

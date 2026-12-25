@@ -43,8 +43,9 @@ from quivers.continuous.parameter_parts import (
     stack_parameters,
 )
 from quivers.continuous.program_steps import Observe
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.effects.base import RunContext, _handler_stack, fixed_site_values
+from quivers.effects.host_layout import ValueRanges, untensored_value
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
@@ -58,7 +59,7 @@ from quivers.effects.interpreter import (
     _site_carries,
     _site_morphism,
     _split_observations,
-    check_host_data,
+    checked_value_ranges,
     host_value,
     values_per_run,
 )
@@ -77,6 +78,7 @@ from quivers.effects.joint_plan import (
     _program_obstacle,
     _Sample,
     joint_signature,
+    recheck_host_data,
 )
 from quivers.effects.sites import TorchSampleable
 from quivers.effects.trace_handler import stacked_occurrences
@@ -93,6 +95,7 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
+from quivers.qiec.host_values import host_observations
 from quivers.qiec.types import TypeExpr
 
 type ForwardSignature = tuple[JointSignature, tuple[int, ...]]
@@ -499,6 +502,8 @@ class ForwardPlan:
         The names of the given values standing in for let bindings.
     axis : _RunAxis
         The classification of the run's bindings before it runs.
+    ranges : ValueRanges
+        The integers the host data of the layout may hold.
     """
 
     def __init__(
@@ -510,9 +515,11 @@ class ForwardPlan:
         sites: tuple[str, ...],
         supplied: tuple[str, ...],
         axis: _RunAxis,
+        ranges: ValueRanges,
     ) -> None:
         assert compiler.result is not None
         self._program = program
+        self.ranges = ranges
         self._kernel = kernel
         self._compiler = compiler
         self._instructions = tuple(compiler.instructions)
@@ -1083,14 +1090,16 @@ def prepare_forward(
     """
     if x.dim() and int(x.shape[0]) != 1:
         return f"the input has {int(x.shape[0])} runs"
-    for name, value in values.items():
-        if not isinstance(value, torch.Tensor):
-            return f"{name!r} is a {type(value).__name__}, not a tensor"
+    reason = untensored_value(program, values)
+    if reason is not None:
+        return reason
     reason = _machine_obstacle(program)
     if reason is not None:
         return reason
     sites, supplied, data = _split_observations(program, values)
-    per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
+    per_run_data, ranges = checked_value_ranges(
+        program, data, runs=1 if x.dim() else None
+    )
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, values)
     compiler = _ForwardCompiler(kernel)
@@ -1112,6 +1121,7 @@ def prepare_forward(
         tuple(sites),
         tuple(supplied),
         axis,
+        ranges,
     )
 
 
@@ -1157,17 +1167,9 @@ class _SingleRunReplay:
 
 
 def _shared_sample_layout(program: MonadicProgram) -> bool:
-    """Whether one shared row needs no data-dependent host validation."""
-    contract = program.input_contract
+    """Whether the compiled evaluator alone runs the program, unobserved."""
     return (
-        not _handler_stack()
-        and not evaluating()
-        and _program_obstacle(program) is None
-        and not program.host_index_bounds
-        and (
-            contract is None
-            or not any(p.constraint == "nonnegative" for p in contract.parameters)
-        )
+        not _handler_stack() and not evaluating() and _program_obstacle(program) is None
     )
 
 
@@ -1206,7 +1208,7 @@ class _SharedRunReplay(_SingleRunReplay):
         ):
             return None
         tensors = self.arguments(x, values)
-        if tensors is None:
+        if tensors is None or not self.plan.ranges.hold(values):
             return None
         return _GRAPHS.call_flat(
             self.plan, self.graph_key, self.mapped, tensors, physical=True
@@ -1268,9 +1270,9 @@ def compiled_forward(
     reason = _machine_obstacle(program) if handlers else _program_obstacle(program)
     if reason is not None:
         return reason
-    for name, value in values.items():
-        if not isinstance(value, torch.Tensor):
-            return f"{name!r} is a {type(value).__name__}, not a tensor"
+    reason = untensored_value(program, values)
+    if reason is not None:
+        return reason
     signature = (
         joint_signature(x, values) if handlers else _joint_signature(x, values, {})
     )
@@ -1287,6 +1289,8 @@ def compiled_forward(
         plan = prepare_forward(program, x, values)
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
             del prepared[next(iter(prepared))]
+    elif isinstance(plan, ForwardPlan):
+        recheck_host_data(program, x, values, plan.ranges)
     prepared[signature] = plan
     return plan
 
@@ -1295,7 +1299,7 @@ def sample_program(
     program: MonadicProgram,
     x: torch.Tensor,
     sample_shape: torch.Size,
-    observations: Mapping[str, torch.Tensor] | None,
+    observations: Mapping[str, GivenValue] | None,
 ) -> ForwardOutput:
     """Run a program forward by its layout's plan, or on the machine.
 
@@ -1307,15 +1311,26 @@ def sample_program(
         Program input.
     sample_shape : torch.Size
         Leading sample dimensions, each element one independent run.
-    observations : Mapping[str, torch.Tensor] or None
-        Values to clamp sites and let bindings to, and host data.
+    observations : Mapping[str, GivenValue] or None
+        Values to clamp sites and let bindings to, and host data. A call
+        given a structured datum, which has no tensor layout, runs on the
+        reference machine.
 
     Returns
     -------
     ForwardOutput
         The program's return value, with ``sample_shape`` in front.
     """
-    values = dict(observations or {})
+    given = host_observations(observations)
+    values = {
+        name: value for name, value in given.items() if isinstance(value, torch.Tensor)
+    }
+    if untensored_value(program, given) is not None:
+        # A plan lays every value out as a tensor; a structured datum is
+        # read by the machine.
+        return REFERENCE_EVALUATOR.sample_program(
+            program, x, sample_shape, observations
+        )
     runs = int(x.shape[0]) if x.dim() else 1
     if not sample_shape and runs == 1:
         prepared = _PREPARED.get(program)
@@ -1327,7 +1342,7 @@ def sample_program(
             and _program_obstacle(program) is None
         ):
             tensors = replay.arguments(x, values)
-            if tensors is not None:
+            if tensors is not None and replay.plan.ranges.hold(values):
                 return _GRAPHS.call_flat(
                     replay.plan, replay.key, replay.plan._flat, tensors
                 )[0]
@@ -1473,29 +1488,16 @@ def _mapped_layout(
     tuple[ForwardPlan, dict[str, bool]] or str
         The one-run plan and the names given per run, or a refusal.
     """
-    plain = type(x) is torch.Tensor
-    for name, value in values.items():
-        if type(value) is not torch.Tensor:
-            if not isinstance(value, torch.Tensor):
-                return f"{name!r} is a {type(value).__name__}, not a tensor"
-            plain = False
+    reason = untensored_value(program, values)
+    if reason is not None:
+        return reason
+    plain = all(type(value) is torch.Tensor for value in (x, *values.values()))
     handlers = _handler_stack()
     reason = _machine_obstacle(program) if handlers else _program_obstacle(program)
     if reason is not None:
         return reason
-    contract = program.input_contract
-    if (
-        evaluating()
-        or handlers
-        or program.host_index_bounds
-        or (
-            contract is not None
-            and any(p.constraint == "nonnegative" for p in contract.parameters)
-        )
-        or not plain
-    ):
-        # Host data with value-dependent guards still pass those guards
-        # on each call. Tensor subclasses can customize the host checks.
+    if evaluating() or handlers or not plain:
+        # Tensor subclasses can customize the host checks.
         return _prepare_mapped_layout(program, x, values)
     signature = (
         _joint_signature(x, values, {}),
@@ -1509,7 +1511,7 @@ def _mapped_layout(
     entry = cached.pop(signature, None)
     if entry is not None:
         plan = entry[0]()
-        if plan is not None:
+        if plan is not None and plan.ranges.hold(values):
             cached[signature] = entry
             return plan, entry[1]
     resolved = _prepare_mapped_layout(program, x, values)

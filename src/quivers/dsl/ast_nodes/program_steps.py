@@ -31,9 +31,9 @@ import didactic.api as dx
 from quivers._observation import ObservationEvent
 
 from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry
-from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.let_expressions import LetExprNode, LetExprVar
 from quivers.dsl.ast_nodes.objects import ObjectExpr
-from quivers.dsl.ast_nodes.qiec import QiecCallComputation
+from quivers.dsl.ast_nodes.qiec import QiecCallComputation, QiecStaticArgument
 
 
 class DrawArg(dx.TaggedUnion, discriminator="kind"):
@@ -78,18 +78,76 @@ class DrawArgName(DrawArg):
 
 
 class DrawArgIndex(DrawArg):
-    """Bracket-indexed reference in a draw step. `name` is the base
-    tensor identifier; `indices` is the tuple of index-tensor
-    identifiers referenced inside the brackets (typically length
-    one, e.g. ``theta[N]``). Both the base name and every index
-    identifier count as dependencies for plate-graph edge emission.
+    """Bracket-indexed reference in a draw step, such as ``theta[n]``.
+
+    An index is any expression a let-bound index may be, so
+    ``transition[int(previous)]`` and ``w[i, 0]`` are arguments. The base
+    name and every name an index reads count as dependencies for
+    plate-graph edge emission.
+
+    Parameters
+    ----------
+    name : str
+        The tensor indexed.
+    indices : tuple[LetExprNode, ...]
+        One expression per axis selected, at least one.
+    line : int
+        The one-based source line, or 0 for a synthesized argument.
+    col : int
+        The source column.
+    kind : str
+        The variant's discriminator; always ``"index"``.
     """
 
     name: str
-    indices: tuple[str, ...] = ()
+    indices: tuple[LetExprNode, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["index"] = "index"
+
+
+def plain_index(index: LetExprNode) -> str | None:
+    """The name a step gathers at, when an index is one.
+
+    Parameters
+    ----------
+    index : LetExprNode
+        The index.
+
+    Returns
+    -------
+    str | None
+        The name; ``None`` for any other expression, an integer and a
+        record's field included, whose value a let computes before the step.
+    """
+    if isinstance(index, LetExprVar) and "." not in index.name:
+        return index.name
+    return None
+
+
+def plain_indices(argument: DrawArgIndex) -> tuple[str, ...]:
+    """The indices of an argument whose computed indices are already bound.
+
+    Parameters
+    ----------
+    argument : DrawArgIndex
+        The argument.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each index's name.
+
+    Raises
+    ------
+    TypeError
+        If an index is an expression, which the compiler binds to a
+        let before the draw.
+    """
+    texts = tuple(plain_index(index) for index in argument.indices)
+    if any(text is None for text in texts):
+        raise TypeError(f"an index of {argument.name!r} is an expression, not a name")
+    return tuple(text for text in texts if text is not None)
 
 
 class DrawArgScalar(DrawArg):
@@ -227,7 +285,7 @@ class SampleStep(ProgramStep):
     morphism: str
     operation: Literal["sample", "program", "apply"] = "sample"
     args: tuple[DrawArg, ...] | None = None
-    static_args: tuple[DrawArg, ...] = ()
+    static_args: tuple[QiecStaticArgument, ...] = ()
     index: ObjectExpr | None = None
     axes: AxisSpec | None = None
     options: tuple[OptionEntry, ...] = ()
@@ -253,7 +311,7 @@ class ObserveStep(ProgramStep):
     vars: tuple[str, ...]
     morphism: str
     args: tuple[DrawArg, ...] | None = None
-    static_args: tuple[DrawArg, ...] = ()
+    static_args: tuple[QiecStaticArgument, ...] = ()
     index: ObjectExpr | None = None
     axes: AxisSpec | None = None
     via: str | None = None
@@ -280,7 +338,7 @@ class MarginalizeStep(ProgramStep):
     var: str
     morphism: str
     args: tuple[DrawArg, ...] | None = None
-    static_args: tuple[DrawArg, ...] = ()
+    static_args: tuple[QiecStaticArgument, ...] = ()
     index: ObjectExpr | None = None
     over: str | None = None
     over_objs: tuple[str, ...] | None = None
@@ -297,12 +355,28 @@ class LetStep(ProgramStep):
 
     The value is a let-arithmetic expression evaluated against the
     surrounding program env.
+
+    Attributes
+    ----------
+    name
+        The bound name.
+    value
+        The bound value. When the step states its type, ``let s : T = v``,
+        it is the ``QiecAnnotatedValue`` checking ``v`` against ``T``.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    annotated
+        Whether the binder states the type, ``let s : T = v``, rather than
+        the value carrying it, ``let s = (v : T)``; the two mean the same.
     """
 
     name: str
     value: LetExprNode
     line: int = 0
     col: int = 0
+    annotated: bool = False
     kind: Literal["let_step"] = "let_step"
 
 
@@ -380,14 +454,35 @@ class ScoreStep(ProgramStep):
 
 
 class ReturnStep(ProgramStep):
-    """``return v`` or ``return (a, b)`` or ``return (a: x, b: y)`` step.
+    """``return e``: the terminal step of a program body.
 
-    Always the terminal step of a program body. ``labels`` is
-    non-``None`` for the labelled-tuple form ``return (a: x, b: y)``.
+    A program returns a value as a definition does. A returned name, a
+    parenthesized name, or a tuple of names reads as the bound variables it
+    names, ``vars``; any other value, such as ``return 0`` or
+    ``return x + y``, is ``value``. The labelled form
+    ``return (a: x, b: y)`` names the program's outputs.
+
+    Parameters
+    ----------
+    vars
+        The returned variables, in order; empty when ``value`` is set.
+    labels
+        The output labels of the labelled form, parallel to ``vars``, or
+        ``None``.
+    value
+        The returned value when it is not a name or a tuple of names, or
+        ``None``.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"return_step"``.
     """
 
-    vars: tuple[str, ...]
+    vars: tuple[str, ...] = ()
     labels: tuple[str, ...] | None = None
+    value: LetExprNode | None = None
     line: int = 0
     col: int = 0
     kind: Literal["return_step"] = "return_step"
@@ -404,10 +499,12 @@ class GroupedObserveEntry(dx.Model):
 
     Pairs an env slot (where the captured observe writes its
     ``(N_m, K)`` log-likelihood) with the index map that carries
-    those rows into the shared grouping plate. An entry with no
-    index map is a nested grouped block: the slot holds the inner
+    those rows into the shared grouping plate. An entry with
+    ``inner_groups`` is a nested grouped block: the slot holds the inner
     block's per-position aggregates over ``inner_groups``, which the
-    enclosing block projects onto its own grouping plate.
+    enclosing block projects onto its own grouping plate. An entry with
+    neither an index map nor ``inner_groups`` is an observe plated over
+    the grouping object itself, whose rows the identity carries onto it.
     """
 
     ll_slot: str
@@ -456,11 +553,13 @@ class BindStep(ProgramStep):
 
     Synthesized from surface `SampleStep` / `ObserveStep`
     / `MarginalizeStep` during template instantiation. The
-    surface AST never carries this shape directly.
+    surface AST never carries this shape directly. A bind from a
+    program keeps its static arguments apart from its runtime ones.
     """
 
     vars: tuple[str, ...]
     morphism: str
+    static_args: tuple[QiecStaticArgument, ...] = ()
     args: tuple[DrawArg, ...] | None = None
     index: ObjectExpr | None = None
     mode: Literal["sample", "score", "marginal"] = "sample"
@@ -485,11 +584,13 @@ class DrawStep(ProgramStep):
     Synthesised from a `SampleStep`/`ObserveStep` with
     no index annotation; ``is_observed`` distinguishes sample
     (``False``) from score (``True``). A draw from a program keeps
-    its bindings of the program's input labels.
+    its static arguments apart from its runtime ones, and its bindings of
+    the program's input labels.
     """
 
     vars: tuple[str, ...]
     morphism: str
+    static_args: tuple[QiecStaticArgument, ...] = ()
     args: tuple[DrawArg, ...] | None = None
     is_observed: bool = False
     axes: AxisSpec | None = None

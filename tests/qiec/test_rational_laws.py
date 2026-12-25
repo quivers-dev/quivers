@@ -15,7 +15,7 @@ from quivers.qiec.rational_laws import (
 
 _SOURCE = """
 effect Choice
-    pick : Unit -> Bool
+    pick : Bool
 
 instance coin : Choice
 

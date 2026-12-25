@@ -1287,7 +1287,10 @@ def rule_joins(presentation: RulePresentation) -> tuple[RuleJoin, ...]:
                     algorithm="keyed premise at a time",
                     rho=Rational.of(m),
                     bound=f"N^{m}",
-                    reason="a pattern is a sum of two variables, which is not a "
+                    reason="the rule matches through a view, whose variables are "
+                    "in no premise's relation"
+                    if rule.views
+                    else "a pattern is a sum of two variables, which is not a "
                     "relation of its items alone",
                 )
             )
@@ -2608,6 +2611,7 @@ def _plan_elimination(
         if (
             rule.side_condition is not None
             or rule.scopes
+            or rule.views
             or not all(
                 _elimination_pattern(argument)
                 for judgment in judgments
@@ -2617,7 +2621,7 @@ def _plan_elimination(
             raise PlanRefused(
                 PlanRefusal.ELIMINATION_FRAGMENT,
                 f"variable elimination requires independent flat patterns and no "
-                f"side condition or scope in {rule.name!r}",
+                f"side condition, scope or view in {rule.name!r}",
             )
         body = body_query(rule)
         unbound = {binder.name for binder in rule.telescope} - set(body.variables)

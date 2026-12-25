@@ -57,8 +57,8 @@ object Weight : Real 4
 object Probability : Simplex 4
 ```
 
-`FinSet` and enumerations denote finite sets, and `Real`, `Simplex`, `Sphere`, `Ball`, and the matrix
-constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. [Coproducts](https://ncatlab.org/nlab/show/coproduct) and
+`FinSet` and enumerations denote finite sets, and `Real`, `Complex`, `Simplex`, `Sphere`, `Ball`, and
+the matrix constructors denote spaces ([Types and spaces](types-and-spaces.md)). Products use `*`. [Coproducts](https://ncatlab.org/nlab/show/coproduct) and
 categorial types are allowed in the contexts given on [Types and spaces](types-and-spaces.md) and
 [Schemas](schemas.md). There is no separate `space` declaration, and `atom`, `sort`, and `binder` do not
 declare objects: atomic syntactic categories come from `category` or a deduction, and sorts and binding
@@ -83,7 +83,9 @@ A program declaration fixes a domain and a codomain and introduces its body:
 ```qvr
 object Row : FinSet 8
 
-program regression(offset : Real, y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program regression(offset : Real, y : Real[Fin Row]) : Row -> Values
     let location <- sample Normal(loc=0.0, scale=2.0)
     let scale <- sample HalfNormal(scale=1.0)
     let mean = location + offset
@@ -299,7 +301,9 @@ batch axis of independent draws:
 ```qvr
 object Group : FinSet 8
 
-program hierarchical : Group -> Group
+object Values : Real 1
+
+program hierarchical : Group -> Values
     let tau <- sample HalfNormal(scale=1.0)
     let group_effect : Group <- sample Normal(loc=0.0, scale=tau)
     observe y : Group <- Normal(loc=group_effect, scale=sigma)
@@ -311,7 +315,9 @@ The step options `[over=Category, iid_over=Group]` separate the event axes of a 
 and records the result as a `PlateShape`, which a transpilation target receives as a typed value.
 
 Inside a grouped `marginalize`, `via=group_idx` requires one index map for each factor of the group set
-([Programs as kernels §2.7](programs.md#27-grouped-marginalize-with-multi-observe-fibration)). For a product of
+([Programs as kernels §2.7](programs.md#27-grouped-marginalize-with-multi-observe-fibration)). An
+observation without `via` is checked to be plated over the group set itself, the same factors in the
+same order, and its index map is the identity. For a product of
 groups the positions are flattened in row major order, the last factor varying fastest. The values of an
 index map are data inputs and must be valid integer indices when the program runs.
 
@@ -378,7 +384,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 ```
 
 `Nil` has length zero, and `Cons` of a head and a tail of length `m` has length `S(m)`, the successor of `m`.
@@ -400,7 +406,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
     case xs motive (m : Nat) => Int

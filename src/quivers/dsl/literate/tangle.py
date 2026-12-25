@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from quivers.dsl.literate.blocks import CUMULATIVE_MODES, FencedBlock, scan_blocks
+from quivers.dsl.source_files import read_source_text
 
 LITERATE_SUFFIX = ".qvr.md"
 """The file suffix of a literate module."""
@@ -108,6 +109,9 @@ def tangle(text: str) -> str:
 def read_module_text(path: str | Path) -> str:
     """The QVR source of a module file, tangling a literate one.
 
+    The file is read through `quivers.dsl.source_files`, so a scope that
+    stands in for it gives its bytes and a recording scope notes the read.
+
     Parameters
     ----------
     path : str | Path
@@ -123,7 +127,7 @@ def read_module_text(path: str | Path) -> str:
     OSError
         If the file cannot be read.
     """
-    text = Path(path).read_text(encoding="utf-8")
+    text = read_source_text(path)
     return tangle(text) if is_literate_path(path) else text
 
 

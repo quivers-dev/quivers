@@ -42,13 +42,13 @@ index Nat = Z | S(Nat)
 #! A length-indexed vector.
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 """
 
 
 EFFECTS = """\
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 instance cell : State[Int]
@@ -111,7 +111,7 @@ def test_parameterized_effect_instances_and_handler_signature() -> None:
     effect, instance, handler = module.statements
     assert isinstance(effect, QiecEffectDecl)
     assert [operation.name for operation in effect.operations] == ["get", "put"]
-    assert all(operation.arguments for operation in effect.operations)
+    assert [len(operation.arguments) for operation in effect.operations] == [0, 1]
 
     assert isinstance(instance, QiecEffectInstanceDecl)
     assert instance.effect.name == "State"

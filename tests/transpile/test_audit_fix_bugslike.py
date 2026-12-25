@@ -106,7 +106,9 @@ def test_jags_cauchy_stays_precision_df_one() -> None:
 
 _HALF_PRIORS = """object Coef : FinSet 4
 
-program half : Coef -> Coef
+object Values : Real 1
+
+program half : Coef -> Values
     let tau <- sample HalfCauchy(scale=1.0)
     let sigma <- sample HalfNormal(scale=2.0)
     let lam : Coef <- sample HalfCauchy(scale=1.0)
@@ -150,7 +152,7 @@ def test_bugs_latent_parent_half_normal_emits_renormalized_truncation() -> None:
     src = (
         "object Coef : FinSet 4\n"
         "\n"
-        "program hier : Coef -> Coef\n"
+        "object Values : Real 1\n\nprogram hier : Coef -> Values\n"
         "    let tau <- sample HalfCauchy(scale=1.0)\n"
         "    let sigma <- sample HalfNormal(scale=tau)\n"
         "    return sigma\n"
@@ -182,7 +184,7 @@ def test_bugs_observed_half_support_is_not_censored() -> None:
     src = (
         "object Obs : FinSet 8\n"
         "\n"
-        "program obs : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram obs : Obs -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    observe y : Obs <- HalfNormal(scale=sigma)\n"
         "    return sigma\n"
@@ -269,7 +271,9 @@ def test_webppl_negbinomial_grafts_runtime_helper() -> None:
 
 _CHANGEPOINT = """object Step : FinSet 64
 
-program cp : Step -> Step
+object Values : Real 1
+
+program cp : Step -> Values
     let tau <- sample Uniform(low=0.0, high=100.0)
     let rate_before <- sample Gamma(concentration=2.0, rate=1.0)
     let rate_after <- sample Gamma(concentration=2.0, rate=1.0)

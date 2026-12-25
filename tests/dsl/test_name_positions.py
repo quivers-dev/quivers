@@ -72,7 +72,10 @@ define helper(x : Real) : Real !{} =
 
 def _flat_text(root: str, modules: dict[str, str]) -> str:
     flat = interpret_source(root, loader=MappingLoader(modules))
-    return json.dumps(json.loads(flat.module.model_dump_json()), separators=(",", ":"))
+    # The statements alone: a module's record of how each scope writes a
+    # flat name mentions the names too.
+    program = flat.module.with_(spellings=None)
+    return json.dumps(json.loads(program.model_dump_json()), separators=(",", ":"))
 
 
 def test_local_binders_of_an_imported_module_keep_their_names() -> None:

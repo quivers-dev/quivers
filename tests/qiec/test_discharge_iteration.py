@@ -31,7 +31,7 @@ handler expectation for Chance : Real -> Real [coverage=total, forwards=none, im
         let no <- resume(false)
         return p * yes + (1.0 - p) * no
     pick[n : Nat](weights : Real[Fin n]) resumes omega =>
-        let answers <- traverse(for i : Fin n. i, i -> resume(i))
+        let answers <- traverse(for i : Fin n. int(i), i -> resume(i))
         return matmul(weights, answers)
 
 define picked() : Real !{chance} =
@@ -47,7 +47,7 @@ define heads(count : Int, step : Int) : Int !{chance} =
     return count + select(up, 1, 0)
 
 define flips() : Real !{chance} =
-    let total <- fold(for q : Fin 2. q, 0, count -> q -> heads(count, q))
+    let total <- fold(for q : Fin 2. int(q), 0, count -> q -> heads(count, q))
     return select(total == 2, 1.0, 0.0)
 
 define flip_mean() : Real !{} =
@@ -59,7 +59,9 @@ object Trial : FinSet 1
 define centre(shift : Real) : Real !{} =
     return shift + 1.0
 
-program constant(y : Real) : Trial -> Trial
+object Values : Real 1
+
+program constant(y : Real) : Trial -> Values
     let m <- centre(0.0)
     observe y <- Normal(loc=m, scale=1.0)
     return y

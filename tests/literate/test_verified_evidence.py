@@ -257,7 +257,9 @@ def test_a_fit_reports_split_rhat_ess_and_mcse_as_arviz_computes_them(tmp_path):
     source = tmp_path / "model.qvr"
     source.write_text("""\
 object Obs : FinSet 1
-export program model : Obs -> Obs
+object Values : Real 1
+
+export program model : Obs -> Values
     let value <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=value, scale=1.0)
     return value

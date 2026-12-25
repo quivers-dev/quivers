@@ -4,7 +4,9 @@ A [deduction](../../guides/deduction.md#qvr-syntax)'s lexicon can describe an en
 family of categories. A category set names that family, and a polymorphic entry can derive
 its meaning from each category's semantic type. Templates describe families of entries,
 lexical rules derive entries from other entries, and refinements add features to another
-deduction's atoms.
+deduction's atoms. A [deduction signature](composable-deductions.md#deduction-signatures-and-lexicon-modules)
+can declare category sets, semantics, templates, lexical rules, and featured atoms, and every
+deduction extending it takes them; entries and `refines` belong to a deduction.
 
 [`quivers.dsl.lexical.expand_lexical`][quivers.dsl.lexical.expand_lexical] turns these
 declarations into atoms, rules, and entries before the reference machine, compiled runtime,
@@ -256,7 +258,9 @@ forgetful images of its bindings, so training the refinement trains the base, an
 accept gets the same rule weights from either; under `normalize=lhs` its free log-weight is the base
 rule's. Its guard is the base guard transported to refined items: each branch on a base
 constructor becomes a branch on every refined constructor that forgets to it, generated as
-`__lexical_<R>_guard_<g>` (a guard may call no computation, so it cannot forget its items itself).
+`__lexical_<R>_guard_<g>` (a guard calls only computations that do not reach themselves, and
+the derived `R.Item.forget` recurses through the items it maps, so a guard cannot forget its items
+itself).
 Its computed weight is the base weight read on the forgotten items, generated as
 `__lexical_<R>_weight_<w>`, which applies `R.Item.forget` to each item and calls `w`. A restated
 rule keeps parameters of its own: restating is how a refinement opts out of sharing.

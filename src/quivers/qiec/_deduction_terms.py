@@ -21,15 +21,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from quivers._values import HeldValue
+from quivers.qiec._ground_values import MalformedTerm, ground_application
 from quivers.qiec.axes import constructor_field_types
-from quivers.qiec._boolean_chart import _application
 from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, TEXT, IndexBinder
+from quivers.qiec.kinds import TEXT, IndexBinder
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import NumberDomain, host_index
+from quivers.qiec.phrases import mention_static, phrase
 from quivers.qiec.rules import (
     Ground,
     Rule,
@@ -48,15 +49,12 @@ from quivers.qiec.types import (
     IndexVariable,
     TypeApplication,
     TypeExpr,
+    scalar_sort_type,
 )
 
 
 #: The judgment form a bare term of the item family is read as.
 TERM_FORM = "_term"
-
-
-class MalformedTerm(ValueError):
-    """A runtime value is not a term of the deduction at the type expected."""
 
 
 class DeductionTerms:
@@ -252,7 +250,10 @@ class DeductionTerms:
             )
             if identities != set(family.constructors):
                 raise KernelError(
-                    f"the deduction's data labels omit a constructor of {type_!r}"
+                    phrase(
+                        "the deduction's data labels omit a constructor of ",
+                        mention_static(type_),
+                    )
                 )
 
     def check_presentation(self, presentation: RulePresentation) -> None:
@@ -278,8 +279,8 @@ class DeductionTerms:
                 (self.item_type,) if form.name == TERM_FORM else self._known(form.name)
             )
             if len(fields) != len(binders) or any(
-                (binder.sort == NAT) != (field == INT)
-                or (binder.sort == TEXT) != (field == STRING)
+                scalar_sort_type(binder.sort)
+                != (field if field in (INT, STRING) else None)
                 or (field not in (INT, STRING) and not self.is_term_type(field))
                 for binder, field in zip(binders, fields, strict=True)
             ):
@@ -296,6 +297,10 @@ class DeductionTerms:
                     judgment.arguments, expected_of[judgment.family], strict=True
                 ):
                     self._check_term(argument, expected)
+            for view in rule.views:
+                self._check_term(
+                    view.pattern, presentation.view_computation(view).type.result
+                )
 
     def variable_types(
         self, presentation: RulePresentation, rule: Rule
@@ -358,6 +363,8 @@ class DeductionTerms:
             fields = (self.item_type,) if name == TERM_FORM else self._known(name)
             for argument, field in zip(judgment.arguments, fields, strict=True):
                 walk(argument, field)
+        for view in rule.views:
+            walk(view.pattern, presentation.view_computation(view).type.result)
         return found
 
     def _known(self, label: str) -> tuple[TypeExpr, ...]:
@@ -575,7 +582,7 @@ class DeductionTerms:
         RuntimeConstructor
             The value, at its label's type.
         """
-        label, arguments = _application(term)
+        label, arguments = ground_application(term)
         fields = self.fields(label)
         type_ = self.types[label]
         return RuntimeConstructor(

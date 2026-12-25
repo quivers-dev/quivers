@@ -701,9 +701,12 @@ class DeductionOutcomes(QiecModel):
                 _TermGuard,
                 _check_guard_body,
                 _matched_arguments,
+                check_total_callees,
             )
 
-            used = set()
+            used = {
+                view.computation for rule in presentation.rules for view in rule.views
+            }
             for rule in presentation.rules:
                 condition = rule.side_condition
                 if condition is None:
@@ -711,7 +714,7 @@ class DeductionOutcomes(QiecModel):
                 guard = presentation.conditions_by_id[condition.computation]
                 if condition.arguments != _matched_arguments(rule, guard):
                     fields = (
-                        "ordered matched Int and owned Item fields"
+                        "ordered matched values"
                         if isinstance(guard, _TermGuard)
                         else "ordered matched Int fields"
                     )
@@ -726,7 +729,10 @@ class DeductionOutcomes(QiecModel):
                             "deduction outcome guard must read the checked item family"
                         )
                 else:
-                    _check_guard_body(guard)
+                    abstract = {item.id: item for item in presentation.abstract}
+                    total = {item.id: item for item in presentation.total}
+                    _check_guard_body(guard, abstract=abstract, total=total)
+                    check_total_callees(guard, total, abstract=abstract)
         if len(presentation.judgments) != 1 or len(presentation.axioms) != 1:
             raise ValueError("deduction outcomes require one lexical span judgment")
         (form,) = presentation.judgments
@@ -975,15 +981,18 @@ def supports_boolean_chart(presentation: RulePresentation) -> bool:
     -------
     bool
         Whether every rule uses the unit weight and ordinary premises, and
-        has no side condition and no scope.
+        has no side condition, no scope and no view, and no item slot
+        reads its terms by normal form.
     """
     return not (
         presentation.conditions
         or presentation.equations
+        or presentation.normal_forms
         or any(
             rule.weight is not None
             or rule.side_condition is not None
             or rule.scopes
+            or rule.views
             or rule.values
             or any(premise.hypotheses for premise in rule.premises)
             for rule in presentation.rules
@@ -1062,6 +1071,10 @@ class DeductionWitness(QiecModel):
     data_types : tuple[tuple[str, TypeApplication], ...]
         The applied family each data label builds; a label not listed
         builds items.
+    budgets : tuple[tuple[str, tuple[str, ...]], ...]
+        Each rule that counts toward a bound on its uses per derivation
+        branch, by presentation name, with the names of the budgets it
+        spends one unit of. A query supplies one value per budget name.
     """
 
     mode: Literal["witness", "check_certificate", "check_step"]
@@ -1077,7 +1090,21 @@ class DeductionWitness(QiecModel):
     data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    budgets: tuple[tuple[str, tuple[str, ...]], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["deduction-witness"] = "deduction-witness"
+
+    @property
+    def budget_names(self) -> tuple[str, ...]:
+        """The budgets a query supplies, in the order of its arguments.
+
+        Returns
+        -------
+        tuple of str
+            Every budget a bounded rule spends, sorted by name.
+        """
+        return tuple(sorted({name for _, names in self.budgets for name in names}))
 
 
 class DeductionQuotient(QiecModel):

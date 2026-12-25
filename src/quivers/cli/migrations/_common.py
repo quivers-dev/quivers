@@ -569,7 +569,20 @@ def validate_decl(target_rev: str, text: str) -> None:
         schema,
         target_rev,
         role=f"converted decl text {text!r}",
+        source=text.encode("utf-8"),
     )
+
+
+def _located(source: bytes, start: str | None) -> str:
+    """The 1-based line and column of a vertex's start byte, as a phrase."""
+    if start is None:
+        return ""
+    offset = int(start)
+    line = source.count(b"\n", 0, offset) + 1
+    column = (
+        len(source[source.rfind(b"\n", 0, offset) + 1 : offset].decode("utf-8")) + 1
+    )
+    return f" at line {line}, column {column}"
 
 
 def validate_parsed_schema(
@@ -577,6 +590,7 @@ def validate_parsed_schema(
     revision: str,
     *,
     role: str,
+    source: bytes,
 ) -> None:
     """Reject explicit and zero-width tree-sitter recovery vertices.
 
@@ -584,21 +598,41 @@ def validate_parsed_schema(
     For a missing required token it may instead emit a zero-width vertex.  Both
     forms must fail closed or an identity migration can certify incomplete
     source as valid.
+
+    Parameters
+    ----------
+    schema : panproto.Schema
+        The parse to check.
+    revision : str
+        The revision that parsed it, as named in the refusal.
+    role : str
+        What was parsed, as named in the refusal.
+    source : bytes
+        The parsed bytes, by which each recovery vertex is located.
+
+    Raises
+    ------
+    MigrationError
+        If the parse holds a recovery vertex; the refusal locates the first
+        five.
     """
     recovery: list[str] = []
     for vertex in schema.vertices:
-        if vertex.kind == "ERROR":
-            recovery.append(f"ERROR vertex {vertex.id}")
-            continue
-        if vertex.id == _SOURCE_FILE_VID:
-            continue
         constraints = {
             constraint.sort: constraint.value
             for constraint in schema.constraints_for(vertex.id)
         }
         start = constraints.get("start-byte")
+        where = _located(source, start)
+        if vertex.kind == "ERROR":
+            recovery.append(f"ERROR vertex {vertex.id}{where}")
+            continue
+        if vertex.id == _SOURCE_FILE_VID:
+            continue
         if start is not None and start == constraints.get("end-byte"):
-            recovery.append(f"missing {vertex.kind!r} token at vertex {vertex.id}")
+            recovery.append(
+                f"missing {vertex.kind!r} token at vertex {vertex.id}{where}"
+            )
     if recovery:
         raise MigrationError(
             f"{role} does not parse under {revision}: " + "; ".join(recovery[:5])
@@ -618,7 +652,7 @@ def parse_validated_source(
         raise MigrationError(
             f"{role} does not parse under {revision}: {error}"
         ) from error
-    validate_parsed_schema(schema, revision, role=role)
+    validate_parsed_schema(schema, revision, role=role, source=source)
     return schema
 
 
@@ -708,5 +742,10 @@ def migrate_source(
     # complete source file through the target lens.
     tgt_lens = registry_for(target_rev).lens("qvr")
     final = tgt_lens.parse(result.encode("utf-8"))
-    validate_parsed_schema(final, target_rev, role="assembled migration output")
+    validate_parsed_schema(
+        final,
+        target_rev,
+        role="assembled migration output",
+        source=result.encode("utf-8"),
+    )
     return result.encode("utf-8")

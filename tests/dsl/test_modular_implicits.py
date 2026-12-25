@@ -108,7 +108,7 @@ define main(n : Int) : Bool !{} =
         )
     assert caught.value.code == "implicit-ambiguous"
     message = str(caught.value)
-    assert "main.IntEq" in message and "main.ModEq" in message
+    assert "both IntEq and ModEq match it" in message
     assert "Eq with family T = Int" in message
 
 
@@ -122,7 +122,7 @@ define main(x : Real) : Bool !{} =
 """
         )
     assert caught.value.code == "implicit-missing"
-    assert "main.Eq with family T = Real" in str(caught.value)
+    assert "the requirement Eq with family T = Real" in str(caught.value)
 
 
 def test_instances_are_scoped_by_import() -> None:

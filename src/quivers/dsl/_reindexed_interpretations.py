@@ -26,9 +26,9 @@ from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec._structural_obligations import check_index_map_laws
 from quivers.qiec.identifiers import ComputationId, ConstructorId
 from quivers.qiec.index_maps import IndexMap, IndexMapClause
-from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
+from quivers.qiec.kinds import IndexBinder, UserIndexSort
 from quivers.qiec.module import NamedComputation
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, declaration_of
 from quivers.qiec.rules import (
     AxiomSlot,
     Ground,
@@ -140,7 +140,7 @@ def declare_index_maps(elaborator: _Elaborator) -> dict[str, IndexMap]:
                     code=REINDEX_CODE,
                 )
             scope = tuple(
-                IndexBinder(name=name, sort=NAT if field == NAT else target)
+                IndexBinder(name=name, sort=target if field == source else field)
                 for name, field in zip(
                     clause.parameters,
                     source.argument_sorts(clause.constructor, arity),
@@ -387,8 +387,12 @@ def _adapter(
         taken.add(name)
         locals_.append(Local(name=name, type=type_))
     adapter = NamedComputation(
-        id=ComputationId.derive(
-            origin.module, "reindexed", declaration.name, constructor.id
+        id=ComputationId.owned(
+            origin.module,
+            declaration.name,
+            "reindexed",
+            declaration.name,
+            constructor.id,
         ),
         name=adapter_name,
         telescope=telescope,
@@ -512,8 +516,11 @@ def lower_reindexed_interpretation(
             code=REINDEX_CODE,
         )
     interpretation = InterpretationDecl(
-        id=InterpretationId.derive(
-            origin.module, *origin.structural_path, declaration.name
+        id=InterpretationId.owned(
+            origin.module,
+            declaration_of(origin.structural_path),
+            *origin.structural_path,
+            declaration.name,
         ),
         presentation=presentation.id,
         operations=tuple(operations),

@@ -41,22 +41,22 @@ object Domain : FinSet 1
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : Int -> Formula
-    constructor Over : Formula * Formula -> Formula
-    constructor Under : Formula * Formula -> Formula
-    constructor Times : Formula * Formula -> Formula
+    constructor Over : Formula, Formula -> Formula
+    constructor Under : Formula, Formula -> Formula
+    constructor Times : Formula, Formula -> Formula
 
 family Term : Type deriving (Eq, Show)
     constructor Var : Int -> Term
-    constructor App : Term * Term -> Term
-    constructor Lam : Formula * Term -> Term
-    constructor Pair : Term * Term -> Term
+    constructor App : Term, Term -> Term
+    constructor Lam : Formula, Term -> Term
+    constructor Pair : Term, Term -> Term
 
 family Shape : Type deriving (Eq, Show)
     constructor Leaf : Formula -> Shape
-    constructor Node : Shape * Shape -> Shape
+    constructor Node : Shape, Shape -> Shape
 
 family Meaning : Type deriving (Eq, Show)
-    constructor Proof : Term * Shape -> Meaning
+    constructor Proof : Term, Shape -> Meaning
     constructor Pending : Meaning
 
 theory NL
@@ -276,7 +276,7 @@ define unchanged(value : Meaning) : Meaning !{} =
 
 family Path : Type deriving (Eq, Show)
     constructor Here : Path
-    constructor Down : Int * Path -> Path
+    constructor Down : Int, Path -> Path
 
 # Exchange at a path below a fork: swap its sisters, and their blocks of
 # free variables, which begin at offset o.
@@ -570,9 +570,9 @@ test "products are pairs" =
 
 FAMILY = """family Formula : Type deriving (Eq, Show)
     constructor Atom : Int -> Formula
-    constructor Over : Formula * Formula -> Formula
-    constructor Under : Formula * Formula -> Formula
-    constructor Times : Formula * Formula -> Formula
+    constructor Over : Formula, Formula -> Formula
+    constructor Under : Formula, Formula -> Formula
+    constructor Times : Formula, Formula -> Formula
 """
 
 SYNTAX = """syntax Cat

@@ -14,7 +14,9 @@ observations, and scalar parameters.
 ```qvr
 object Row : FinSet 100
 
-program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Row [effects=[Sample, Score]]
+object Values : Real 1
+
+program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Values [effects=[Sample, Score]]
     let sigma <- sample HalfNormal(scale=1.0)
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let slope <- sample Normal(loc=0.0, scale=2.0)
@@ -25,7 +27,7 @@ program regression(x : Real[Fin Row], y : Real[Fin Row]) : Row -> Row [effects=[
 export regression
 ```
 
-The declared domain and codomain (`Row -> Row`) type the program as a morphism, and the elaborated
+The declared domain and codomain (`Row -> Values`) type the program as a morphism, and the elaborated
 computation also records each runtime input and its role. The option `[effects=[...]]` is a
 summary checked against the body, in a vocabulary of its own: `Sample` for draws, `Score` for
 observations, `Marginal` for `marginalize` blocks, and `Pure` for none of these. The body's effects
@@ -33,6 +35,94 @@ must be among those declared, and the summary does not replace the QIEC row. Run
 draws the latent sites from their priors and scores the observations under the drawn values. A
 posterior is computed by an [inference driver](../../guides/inference-foundations.md#conditioning-on-observations)
 [@gelman2013bayesian].
+
+### The returned value and the codomain
+
+A program `p : A -> D` returns a table of values of `D` over its plates, the plates leading. Each
+factor of a product codomain `D1 * ... * Dk` receives one returned name, so a program returning
+three names declares three factors; a single returned name whose value is a product of `k`
+components gives each factor its component instead. A factor is compared with the value it
+receives by the factor's value type:
+
+| Codomain factor | Its values | A returned name fits when |
+| --- | --- | --- |
+| `Real N`, `Complex N` | vectors of `N` real or complex numbers, `Real[Fin N]` or `Complex[Fin N]` | its numbers are of that type and, for `N > 1`, its trailing axis has `N` entries |
+| a value type `T`, or an object of it, `object P : T`, where `T` is declared (`Meaning.Proofs`), a record, or builtin (`Bool`, `Int`, `LogWeight`, `String`, `Unit`) | the values of `T` | its entries are of type `T` |
+
+At width one the trailing axis may be written or left out: `Real` and `Real[Fin 1]` are each one
+value of `Real 1`, and `Real[Fin G]` is `G` such values over a plate. An axis of a returned vector
+or square matrix that only the data would size takes the width, so a covariance draw returned at
+`Real 3` is three vectors of three entries. A returned value that does not fit is refused at the
+program, with `qiec-program`.
+
+A finite codomain holds the elements of a finite set: `object X : FinSet K` holds those of `Fin K`,
+and a type named where an object stands is the object of its values: `program p : Row -> Bool`
+returns a boolean, as it does at an `object Flags : Bool`. A name `family T : Type = U` is read as
+`U` is, so a program returns at a `Real[Fin 2]` under that name what it returns at `Real 2`. In a
+functor body, `program step : O.State -> O.State` over an abstract `family State : Type` is checked
+once, against the values of `O.State`, and each application reads the type its argument supplies. A
+finite set written `FinSet K` also names the plate a program's draws range over, as in `program m : Row -> Row` returning one
+observation per row, so it is not compared with the returned values. One case is refused: a value whose elements are
+positions of `Fin K`, such as a class kernel's draws, returned at a finite set whose size is known
+and is not `K`. Comparing a finite codomain with the values it holds is open work. It needs a separate object for
+each table a program returns over a plate, so that the plate and the values are no longer named by
+the same object. The refused form for other codomains:
+
+<!-- compile: refused "program 'p' returns 'z' of type" -->
+```qvr
+object Class : FinSet 3
+object Row : FinSet 4
+object Val : Real 1
+
+program p : Row -> Val
+    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])
+    return z
+
+export p
+```
+
+The class codes `z` are integers, not values of `Real 1`. An object of a value type takes values
+no coordinate space holds, such as flags (`object Flags : Bool`) or the proof rows of a
+deduction:
+
+```text
+object Proofs : Meaning.Proofs
+
+export program proof_rows : Token -> Proofs
+    let proofs = parse_proofs(Meaning, sentence, 64)
+    return proofs
+```
+
+The type `Meaning.Proofs` may be written in place of `Proofs` there;
+[Types and spaces §2.1](../../semantics/types-and-spaces.md#21-object-declarations) says what the
+object and the type may each be used for.
+
+A type with parameters is written at its arguments, in square brackets: a size, a type, or a static
+parameter of the program. The program below returns a table with one row per element of `Fin R` and
+three columns, and each program that draws from it reads `R` as the size it draws at:
+
+<!-- compile: qiec -->
+```qvr
+object Line : Real 1
+record Weights[r : Nat, n : Nat] {w : Real[Fin r, Fin n]}
+
+program constant[R : Nat](x : Real) : Line -> Weights[R, 3]
+    let table = for i : Fin R. for j : Fin 3. x
+    let out : Weights[R, 3] = {w = table}
+    return out
+
+program two_rows(x : Real) : Line -> Weights[2, 3]
+    let weights <- program constant[2](x)
+    return weights
+
+export two_rows
+```
+
+A codomain that names a static parameter is compared with the returned value where the program is
+declared, for every value of the parameter. The program's options follow the codomain in a bracket
+of their own, `Weights[R, 3] [effects=[Pure]]`: a bracket that holds `key=value` entries holds
+options, and any other holds arguments. A morphism's header takes bare options, so the bracket
+after its codomain holds options in either case, and its codomain is an object without arguments.
 
 ## Step reference
 
@@ -43,6 +133,7 @@ posterior is computed by an [inference driver](../../guides/inference-foundation
 | `observe y <- FAMILY(...)` | `Score.add(log_prob(FAMILY(...), y))` |
 | `score name = expression` | add the `LogWeight` `expression` |
 | `let x = expression` | pure binding |
+| `let x : T = expression` | the binding `let x = (expression : T)`, its value checked against `T` |
 | `report x = expression` | pure binding whose value a fit reports at each draw |
 | `let x <- program template[static](args)` | instantiate a program in the caller and bind its return |
 | `let x <- apply recipe` | apply a static morphism recipe or a morphism parameter |
@@ -56,6 +147,12 @@ qualified by an import's alias, as in `let xs = D.Cons(1, D.Nil)`, or a construc
 declares for its items, as in `let item = Mix.span(0, 2, Mix.S, Mix.same)`. A step the checked
 lowering does not elaborate is refused once with `qiec-program-gap`, located at the step and naming
 the program that holds it.
+
+A `let` states the type of what it binds after its name, as in
+`let s : Real + Int = inj[1](3)`, which means `let s = (inj[1](3) : Real + Int)`. An integer literal
+stated `Real` is a real number, and an injection or a constructor is read at the stated sum or
+family. The `:` of a draw, as in `let x : Item <- sample Normal(0, 1)`, names the plate the draw
+is indexed by.
 
 A program body is sequential, and a name is available to the steps after its binding. A name that
 an expression reads but no step binds is a data input of the program. A path `x.l.m` whose head `x`
@@ -181,10 +278,12 @@ object Factor : FinSet 2
 object Vowel : FinSet 3
 object Cell : FinSet 12
 
+object Flags : Bool
+
 export program vowel_factorization(
     inventory_idx : Int[Fin Cell],
     vowel_idx : Int[Fin Cell],
-) : Cell -> Cell
+) : Cell -> Flags
     let u : Inventory <- sample Normal(loc=0.0, scale=1.0) [iid_over=Inventory, over=Factor]
     let v : Factor <- sample Normal(loc=0.0, scale=1.0) [iid_over=Factor, over=Vowel]
     let logits = u >> v
@@ -292,7 +391,9 @@ An observation can also score a value bound earlier in the body:
 
 ```qvr
 object Row : FinSet 3
-program centered(raw : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program centered(raw : Real[Fin Row]) : Row -> Values
     let y = raw - 2.0
     observe y : Row <- Normal(loc=0.0, scale=1.0)
     return y
@@ -332,10 +433,12 @@ by the body. Later parameter types may refer to earlier static parameters, so a
 signature can express that two inputs have the same shape. A typed value
 parameter is not by itself a request to specialize a template.
 
-A static `Nat` is an index extent, not a runtime integer term. A family
-argument such as `Binomial(total_count=n, probs=p)` thus needs
-`n` as a runtime value, for instance `(n : Nat)`. The checker
-does not implicitly convert `[n : Nat]` into a scalar value for that call.
+A static `Nat` is an index extent, and read where a value belongs it is the
+`Int` it counts: `Binomial(total_count=n, probs=p)` in a program `[n : Nat]` draws
+`n` trials, and `2 * n + 1` is integer arithmetic on it. The value is the size the
+static argument gives at the call, so `trials[2 * 3](p)` reads `n` as `6`. A static
+binder of a user index sort has no value, since no type has an index sort's terms
+as its elements.
 
 For instance, `program model[Row : FinSet](x : Real[Fin Row]) : Row -> Out`
 abstracts over a finite row object and receives a tensor over that object.
@@ -536,6 +639,54 @@ A positional family argument in a program step is refused, even where only one p
 could match. A transpile target with native support for logits keeps the named parameter, and a
 target that takes only probabilities requires `Categorical(probs=softmax(scores))`.
 
+A parameter whose [registry](../../api/qiec/families.md) constraint is `simplex`, the `probs` of
+`Categorical`, `Multinomial`, `OneHotCategorical` and `RelaxedOneHotCategorical`, takes a point of
+the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability): finite nonnegative
+entries whose sum is one. A vector off the simplex is refused when the distribution is built, on
+the reference machine and on the compiled runtime, with a message that names its sum; it is never
+divided by its sum. Weights that are not normalized are given as `logits=log(w)`, or divided by
+their sum in the program. In exact numbers the sum must equal one. In floating numbers with unit
+roundoff $u$ ($2^{-53}$ for `float64`, $2^{-24}$ for `float32`) the sum of $n$ entries, taken in
+`float64`, must lie within $\gamma_{2n-1}(u) + \gamma_{n-1}(2^{-53})(1 + \gamma_{2n-1}(u))$ of one,
+where $\gamma_k(u) = ku/(1-ku)$. That is the largest error of a vector normalized in precision $u$,
+a softmax row included, plus the error of the check's own sum [@higham2002accuracy]: for three
+entries in `float64` it is about $7.8 \times 10^{-16}$, and for a `float32` softmax row of 280
+entries about $3.3 \times 10^{-5}$.
+
+<!-- compile: qiec -->
+```qvr
+define truncated() : Real !{} =
+    let weights = [0.25, 0.125, 0.125]
+    return exp(weight_value(log_prob(Categorical(probs=weights), 0)))
+
+define normalized() : Real !{} =
+    let weights = [0.25, 0.125, 0.125]
+    return exp(weight_value(log_prob(Categorical(probs=weights / sum(weights)), 0)))
+```
+
+Running `truncated` is refused: `Categorical probs must be a point of the probability simplex: its
+entries sum to 0.5`. `normalized` divides the weights by their sum and returns `0.5`.
+
+A vector written as literals in the argument itself is judged when the module is checked, and
+exactly: each decimal is the rational it writes, as in an exact run, so `[0.1, 0.2, 0.7]` is a
+point of the simplex though its `float64` entries do not add to one. A literal vector with a
+negative entry or a row whose sum is not one is refused at the argument, with `qiec-simplex`:
+
+<!-- compile: refused "Categorical probs must be a point of the probability simplex: its entries sum to 0.5 (exactly 1/2)" -->
+```qvr
+define truncated() : Real !{} =
+    return exp(weight_value(log_prob(Categorical(probs=[0.25, 0.125, 0.125]), 0)))
+```
+
+The `weights` of `Mixture` and `MixtureNormal` are finite nonnegative numbers, not all zero, and
+need not sum to one. A mixture is the measure $\sum_k w_k \mu_k$ of its components $\mu_k$: its
+density is the weighted sum of the components' densities, and `log_mass` gives the log of its mass
+$\sum_k w_k |\mu_k|$, which is $\log \sum_k w_k$ for `MixtureNormal`. A family whose
+[registry](../../api/qiec/families.md) record marks it a measure (`Mixture`, `MixtureNormal`,
+`Restrict`, `Transformed`, `Independent`) is divided by its mass at the boundary of a `sample` or
+`observe` step: a draw picks component $k$ with probability proportional to $w_k |\mu_k|$, and an
+observation scores the normalized density.
+
 A family whose value is a vector takes it in one named parameter.
 `Dirichlet(concentration=[1.0, 2.0, 3.0])` gives an explicit vector, and a single literal,
 `Dirichlet(concentration=1.0)`, is a symmetric concentration over a fixed output extent.
@@ -616,7 +767,9 @@ response law is the law conditioned on an interval. Four observe options record 
 ```qvr
 object Row : FinSet 4
 
-program censored(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program censored(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=2.0)
     observe y : Row <- Normal(loc=mu, scale=1.0) [cens=c, cens_upper=u, trunc_lower=-1.0, trunc_upper=2.0]
     return mu
@@ -663,9 +816,11 @@ and an invocation reads the extent from the data:
 ```qvr
 object Draw : FinSet 1
 
-program simplex : Draw -> Draw
+object Values : Real 1
+
+program simplex : Draw -> Values
     let probs <- sample Dirichlet(concentration=alpha)
-    return probs
+    return sum(probs * probs)
 
 export simplex
 ```
@@ -687,7 +842,9 @@ define standardize(x : Real[Fin 8], location : Real, scale : Real) : Real[Fin 8]
 
 object Row : FinSet 8
 
-program standardized : Row -> Row
+object Values : Real 1
+
+program standardized : Row -> Values
     let location <- sample Normal(loc=0.0, scale=1.0)
     let scale <- sample HalfNormal(scale=1.0)
     let z <- standardize(x, location, scale)
@@ -761,6 +918,7 @@ machine's:
 | a pure callee: no effect, no static arguments, pure bindings ending in a return | `let` steps, the callee's bindings under fresh names |
 | a pure callee that calls other pure computations | the same, with each nested call inlined in turn |
 | a pure callee whose body branches with `if c then e1 else e2` between pure branches | `select(c, e1, e2)`, which evaluates both branches, so a branch undefined where it is not selected (a `log` of a negative number) gives a NaN gradient |
+| a callee that takes apart with `case` a constructor or an element of a positional sum whose tag is known at the call: one a `let` of the program binds, an earlier call returns, the call's argument builds, or the callee builds | the branch at that tag, its fields read as the value's |
 | a callee that installs authored handlers, with or without [parameters](effects-and-handlers.md#handler-parameters), that can be [discharged](effects-and-handlers.md#discharged-handlers) | the callee's steps with each request replaced by its clause's answer |
 | the same with a grade `0` clause reached under an `if` between pure branches | `select` between the clause's answer and the rest of the computation |
 | the same with a grade `omega` clause that resumes once per entry of a tensor of statically known extent | the tensor of the answers, whose `logsumexp` is the marginal over the entries |
@@ -783,8 +941,8 @@ or by two calls, is `noise@0`, `noise@1`, and so on in run order.
 
 When a well-typed call cannot be expressed as a chain of steps, the program becomes a
 [`CheckedProgram`][quivers.effects.checked_program.CheckedProgram] and runs on tensors on the
-reference machine. This includes recursive calls, case analysis, and handlers that remain
-in the computation. A draw `let y <- program sub(...)` inlines `sub`'s body with its calls lowered
+reference machine. This includes recursive calls, a `case` on a tag chosen at run time, as of a
+parameter of the program, and handlers that remain in the computation. A draw `let y <- program sub(...)` inlines `sub`'s body with its calls lowered
 as they are when `sub` is compiled. When one of them has no chain of steps, the drawing program
 becomes a `CheckedProgram` too, keeping the reason located at the call in `sub`. Such a program loads, runs, and passes `qvr check`, which prints a `note[checked-program]` at the call it could not lower with the reason; the reason is also the program's [`refusal`][quivers.effects.checked_program.CheckedProgram.refusal]. A program that scans a program cell which runs as a `CheckedProgram` becomes one too, with the cell's reason, since the scan has no chain of steps to run at each position. MCMC and SVI read site types and addresses from a trace and use the
 program's differentiable log joint. A call scores or draws its runs in one pass when the runs
@@ -800,7 +958,9 @@ predictive sampling. Draw from a program with `let y <- program sub(...)`.
 Dynamic transpile targets emit every reachable call. The static targets state an inlined call as
 deterministic statements, Stan also accepts a callee that is a closed, monomorphic scalar
 computation with no effects as a user-defined function, and BUGS and JAGS refuse a call they cannot
-inline ([transpilation](execution-and-tooling.md#transpilation)).
+inline ([transpilation](execution-and-tooling.md#transpilation)). No target has an expression for a
+value of a declared family that a `let` of the program binds, so each refuses such a program at the
+`let`; build the value in the computation that takes it apart.
 
 ## Exact marginalization
 
@@ -813,7 +973,9 @@ object Item : FinSet 3
 object Row : FinSet 6
 object Component : FinSet 2
 
-program mixture(x : Real[Fin Item]) : Row -> Row
+object Values : Real 1
+
+program mixture(x : Real[Fin Item]) : Row -> Values
     let probs <- sample Dirichlet(concentration=2.0) [over=Component]
     let mean : Component <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Component <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
@@ -846,11 +1008,18 @@ An observation with `[via=item_idx]` gathers `center` at each row's item
 before scoring that row. For instance, the map
 `item_idx = [2, 0, 2, 1, 0, 1]` uses centers
 `[center[2], center[0], center[2], center[1], center[0], center[1]]`.
-Each observation uses its own map.
+Each observation uses its own map. An observation plated over the grouping
+object itself, `observe y : Item <- ...`, needs no `via`: each row is its
+own item, so the map is the identity. For `[over=[School, Subject]]` the
+plate is written `School * Subject`, or is an object declared as that
+product, and its rows are read in the same row-major order.
 
 `Row`, `Item`, and `Component` remain distinct even if two have the same
-number of elements. A `let` that combines unrelated row-indexed and
-item-indexed values requires an explicit index map. The `via` option applies
+number of elements. An observation plated over `Row` without `via` is
+refused even when `Row` has as many elements as `Item`, and so is one
+plated over `Subject * School` in a block over `[School, Subject]`. A `let`
+that combines unrelated row-indexed and item-indexed values requires an
+explicit index map. The `via` option applies
 at its observation; it does not implicitly reindex other expressions in the
 block ([grouped semantics](../../semantics/programs.md#27-grouped-marginalize-with-multi-observe-fibration)).
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pytest
 
+from quivers.cli.migrations import compose_migration
 from quivers.dsl import parse
 from quivers.dsl.ast_nodes import (
     LetExprMethodCall,
@@ -162,7 +163,7 @@ def test_a_decoder_method_call_walks_to_the_method_call_it_was() -> None:
         b"loss reconstruction [weight=1.0, on=decoder(D)]\n"
         b"    -D.log_prob(term, C(term))\n"
     )
-    migrated = migrate_release(source)
+    migrated = compose_migration("v0.73.0", "HEAD")(migrate_release(source))
     assert b"-D.log_prob(term, C(term))" in migrated
     (loss,) = (
         item for item in parse(migrated).statements if isinstance(item, LossDecl)

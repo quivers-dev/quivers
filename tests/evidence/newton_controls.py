@@ -344,6 +344,32 @@ def check_closed_form() -> None:
             _require(evaluation.newton[0].certified, f"p = {branch}: not certified")
 
 
+def check_update() -> None:
+    """Require one plan to give the least root before and after an update.
+
+    Raises
+    ------
+    Mismatch
+        If a value differs.
+    """
+    kept = _plan(QUADRATIC, LOG_PROB, _contract())
+    # Above one half the least root is ``(1 - p) / p``, another at each branch.
+    branches = (Fraction(2, 3), Fraction(4, 5))
+    held = _weights(branches[0], True)
+    for branch in branches:
+        for key, value in _weights(branch, True).items():
+            held[key].copy_(value)
+        evaluation = _evaluation(
+            kept.run(OCCURRENCES, held, like=LIKE), f"p = {branch}"
+        )
+        compare_number(
+            float(evaluation.value(GOAL)),
+            math.log(closed_forms.least_quadratic_root(branch)),
+            Accuracy(domain="log", operations=64),
+            f"least root after an update to p = {branch}",
+        )
+
+
 # -- three items in two components -----------------------------------------
 
 _SNAME = "decomposed"
@@ -1062,6 +1088,7 @@ CHECKS: dict[str, Check] = {
         ("newton/work", check_work),
         ("newton/idempotent", check_idempotent),
         ("newton/nullable", check_nullable),
+        ("newton/update", check_update),
     )
 }
 """Every check of monotone polynomial plans by name."""
@@ -1077,6 +1104,7 @@ COLUMNS: dict[str, str] = {
     "newton/work": "Q9",
     "newton/idempotent": "Q9",
     "newton/nullable": "Q9",
+    "newton/update": "Q24",
 }
 """The column of the grid each check of monotone polynomial plans answers."""
 

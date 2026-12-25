@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from fractions import Fraction
-from hashlib import sha256
 import json
 
 import pytest
@@ -20,6 +19,7 @@ from quivers.qiec import (
     loads,
 )
 from quivers.qiec import effect_plan
+from tests.qiec.content_digests import content_digest
 from tests.qiec.test_effect_output_jvp import (
     _DIRECTION,
     _POINT,
@@ -53,10 +53,7 @@ def test_ordinary_receipt_binds_nominal_body_and_independent_exact_request():
     restored = _roundtrip(owner.native_observation_evidence(request))
     assert restored.stage == "ordinary"
     assert restored.source_digest == restored.staged_digest
-    assert (
-        restored.source_digest
-        == sha256(dumps(owner.bundle.module).encode()).hexdigest()
-    )
+    assert restored.source_digest == content_digest(owner.bundle.module)
     independent = _owner()
     exactly_equal = EffectScalarObservationRequest((Fraction(2, 1),), (Fraction(3, 1),))
     assert (
@@ -123,7 +120,7 @@ def test_retained_omega_cannot_certify_ordinary_but_shared_fork_can(monkeypatch)
         plan.native_observation_evidence(replace(direct, fuel=1))
 
     # Rebuild the former byte binding for a same-graph successful comparison.
-    digest = sha256(dumps(plan.bundle.module).encode()).hexdigest()
+    digest = content_digest(plan.bundle.module)
     old_observation = EffectOutputJvpCheck(legacy, "ordinary", None, None)
     forged = _roundtrip(
         EffectNativeObservationEvidence(
@@ -149,10 +146,7 @@ def test_retained_omega_cannot_certify_ordinary_but_shared_fork_can(monkeypatch)
     observed = plan.check_native_observation(shared)
     assert observed.shared_fork is not None
     assert observed.comparison.source == observed.comparison.staged == legacy.source
-    assert (
-        receipt.staged_digest
-        == sha256(dumps(observed.shared_fork.module).encode()).hexdigest()
-    )
+    assert receipt.staged_digest == content_digest(observed.shared_fork.module)
     assert receipt.source_digest == digest
     assert receipt.staged_digest != digest
     assert (
@@ -251,10 +245,7 @@ def test_axis_receipt_binds_full_observed_actions_including_work_and_axis(monkey
     plan, request = _selected()
     receipt = _roundtrip(plan.native_observation_evidence(request))
     assert receipt.stage == "finite-bernoulli-batch"
-    assert (
-        receipt.staged_digest
-        == sha256(dumps(plan.discharge.module).encode()).hexdigest()
-    )
+    assert receipt.staged_digest == content_digest(plan.discharge.module)
     independent, equivalent = _selected()
     assert (
         independent.verify_native_observation_evidence(receipt, request=equivalent)

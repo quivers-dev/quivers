@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the HalfCauchy family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program halfcauchy_fixture : Obs -> Obs
+object Values : Real 1
+
+program halfcauchy_fixture : Obs -> Values
     let theta <- sample HalfCauchy(scale=1.0)
     return theta
 export halfcauchy_fixture

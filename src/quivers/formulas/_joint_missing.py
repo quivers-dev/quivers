@@ -68,6 +68,7 @@ from quivers.formulas._ast import (
     _index,
     _let,
     _mul,
+    _positional,
     _var,
 )
 from quivers.formulas._brms_priors import flat_prior_step
@@ -1398,10 +1399,13 @@ def apply_missing(
             new.append(
                 _let(
                     f"mi_{label}__values",
-                    _call(
-                        "concat",
-                        _var(f"mi_{label}__observed"),
-                        _var(f"mi_{label}__missing"),
+                    _positional(
+                        _call(
+                            "concat",
+                            _var(f"mi_{label}__observed"),
+                            _var(f"mi_{label}__missing"),
+                        ),
+                        len(spec.observed_positions) + len(spec.latent_positions),
                     ),
                 )
             )

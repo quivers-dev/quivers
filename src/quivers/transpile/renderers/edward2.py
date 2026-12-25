@@ -110,7 +110,6 @@ from quivers.transpile.renderers._base import (
     RendererBase,
     SchemaFragment,
     RenderContext,
-    assert_no_dangling_refs,
     assert_no_dropped_param_map,
     ir_uses_family,
     logit_weighted,
@@ -285,7 +284,6 @@ class Edward2Renderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()

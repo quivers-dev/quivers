@@ -72,7 +72,9 @@ def test_identifier_does_not_carry_python_injection(backend: str) -> None:
     """
     payload = "theta__import__os__system_rm_rf"
     src = f"""object Obs : FinSet 30
-program inject : Obs -> Obs
+object Values : Real 1
+
+program inject : Obs -> Values
     let {payload} <- sample Beta(concentration1=2.0, concentration0=5.0)
     observe y : Obs <- Bernoulli(probs={payload})
     return {payload}
@@ -113,7 +115,9 @@ def test_invalid_identifier_with_special_chars_rejected(
         "x\\x00null",
     ):
         src = f"""object Obs : FinSet 30
-program inject : Obs -> Obs
+object Values : Real 1
+
+program inject : Obs -> Values
     let {payload} <- sample Beta(concentration1=2.0, concentration0=5.0)
     return {payload}
 export inject
@@ -169,7 +173,9 @@ def test_numeric_literal_at_float_extremes(backend: str) -> None:
     """
     for literal in ("1e400", "-1e400", "1e-400", "0.0", "1e308"):
         src = f"""object Obs : FinSet 5
-program extreme : Obs -> Obs
+object Values : Real 1
+
+program extreme : Obs -> Values
     let theta <- sample Normal(loc={literal}, scale=1.0)
     observe y : Obs <- Normal(loc=theta, scale=1.0)
     return theta
@@ -190,7 +196,9 @@ def test_long_identifier_does_not_overflow_buffer(backend: str) -> None:
     """
     long_name = "x" * 10000
     src = f"""object Obs : FinSet 5
-program long : Obs -> Obs
+object Values : Real 1
+
+program long : Obs -> Values
     let {long_name} <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc={long_name}, scale=1.0)
     return {long_name}
@@ -215,7 +223,9 @@ def test_many_top_level_declarations(backend: str) -> None:
         f"let x_{i} <- sample Normal(loc={float(i)}, scale=1.0)" for i in range(n)
     )
     src = f"""object Obs : FinSet 5
-program many : Obs -> Obs
+object Values : Real 1
+
+program many : Obs -> Values
     {samples}
     observe y : Obs <- Normal(loc=x_0, scale=1.0)
     return x_0
@@ -288,7 +298,7 @@ def test_string_literal_does_not_escape_target_quotes(
     """
     qvr_source = (
         "object Obs : FinSet 5\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram p : Obs -> Values\n"
         '    let label = "abc\\"; os.system(\'rm -rf /\'); foo = \\"def"\n'
         "    let x <- sample Normal(loc=0.0, scale=1.0)\n"
         "    return x\n"
@@ -367,7 +377,9 @@ def test_axis_size_overflow_rejected(backend: str) -> None:
     """
     for size in ("2147483647", "9223372036854775807"):
         src = f"""object Obs : FinSet {size}
-program overflow : Obs -> Obs
+object Values : Real 1
+
+program overflow : Obs -> Values
     let theta <- sample Normal(loc=0.0, scale=1.0)
     return theta
 export overflow

@@ -82,8 +82,8 @@ prog = load("docs/examples/source/lda.qvr")
 model = prog.lda(alpha=1.0, beta=1.0).morphism
 
 generator = torch.Generator().manual_seed(2)
-true_phi = F.softmax(torch.randn(TOPICS, VOCAB, generator=generator) * 2.0, dim=-1)
-true_theta = F.softmax(torch.randn(DOCS, TOPICS, generator=generator) * 1.5, dim=-1)
+true_phi = F.softmax(torch.randn(TOPICS, VOCAB, generator=generator) * 2.0, dim=-1, dtype=torch.float64)
+true_theta = F.softmax(torch.randn(DOCS, TOPICS, generator=generator) * 1.5, dim=-1, dtype=torch.float64)
 
 
 def corpus(theta, phi, generator):

@@ -33,10 +33,12 @@ def test_every_probe_keeps_its_bytes_and_tree(probe: IdentityProbe) -> None:
 
 
 def test_the_feature_declares_the_new_names_as_contextual_keywords() -> None:
-    reshapes = {
-        name for name, spec in TENSOR_KERNELS.items() if spec.family == "reshape"
+    assert {keyword.word for keyword in _FEATURE.keywords} == {
+        "flatten",
+        "unflatten",
+        "nat_mul",
     }
-    assert {keyword.word for keyword in _FEATURE.keywords} == reshapes | {"nat_mul"}
+    assert {"flatten", "unflatten"} <= set(TENSOR_KERNELS)
     assert {keyword.policy for keyword in _FEATURE.keywords} == {"contextual"}
 
 

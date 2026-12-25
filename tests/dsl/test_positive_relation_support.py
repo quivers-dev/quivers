@@ -76,7 +76,7 @@ relation alternatives [algebra=markov]
     initial start [weight=1.0]
     arc start -> step [labels=(eps), weight=1.0]
     arc step -> start [labels=(eps), weight=1.0]
-    for token in Data.Gamma
+    for token : Data.Gamma
         arc step -> stop [labels=(token), weight=prefer]
     final stop [weight=1.0]
 
@@ -87,7 +87,7 @@ relation perceive [algebra=markov]
     output Data.Sigma
     state start, stop
     initial start [weight=1.0]
-    for x in Data.Sigma, y in Data.Sigma
+    for x : Data.Sigma, y : Data.Sigma
         arc start -> stop [labels=(x, y), weight=move]
     final stop [weight=1.0]
 

@@ -16,6 +16,7 @@ import torch
 
 from quivers._aten_graph import AtenGraph
 from quivers._traced import TracedGraph
+from quivers.continuous.declared_checks import check_declared_family
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads as load_qvr
 from quivers.dsl import lower_flat_to_qiec
@@ -25,8 +26,12 @@ from quivers.effects.joint_plan import _JOINT_GRAPHS, JointPlan, compiled_joint
 from quivers.inference.prior import PriorDraws
 from quivers.modeling import Model
 from quivers.qiec import KernelError, QiecModule
-from quivers.qiec.execution import ExecutionFailure
-from quivers.qiec.program_runtime import run_program, sample_program
+from quivers.qiec.execution import ExecutionFailure, run_named
+from quivers.qiec.program_runtime import (
+    computation_runtime,
+    run_program,
+    sample_program,
+)
 from quivers.qiec.serialization import dumps, loads
 
 HALF_LOG_TWO_PI = 0.5 * math.log(2.0 * math.pi)
@@ -137,7 +142,7 @@ def test_a_declared_family_crosses_the_wire() -> None:
                 "distribution Shifted(loc : Real, scale : Real)",
                 "distribution Shifted[n : Nat](loc : Real, scale : Real)",
             ),
-            "which no parameter's or value's shape fixes",
+            "no shape fixes 'n'; write the static arguments [n]",
         ),
     ],
     ids=[
@@ -262,6 +267,166 @@ def test_drawing_from_a_family_without_a_sampler_is_refused() -> None:
         sample_program(_lower(UNSAMPLED + PROGRAMS), "draw", data={})
 
 
+POINT = """instance random : Random
+
+distribution Point(value : Real) : Real
+    define log_density(y : Real) : Real !{} =
+        return log(select(y == value, 1.0, 0.0))
+    define sample() : Real !{random} =
+        return value
+
+object One : FinSet 1
+object Row : FinSet 3
+program one(at : Real) : One -> One
+    let w <- sample Point(value=at)
+    return w
+program many(at : Real[Fin Row]) : Row -> Row
+    let w : Row <- sample Point(value=at)
+    return w
+export one
+export many
+"""
+
+
+@pytest.mark.parametrize("row", ["!{random}", "!{}"])
+def test_a_sampler_that_draws_nothing_gives_a_point_mass(row: str) -> None:
+    """Every draw is the returned value, on both runtimes and over a plate."""
+    source = POINT.replace("!{random}", row)
+    module = _lower(source)
+    run = sample_program(module, "one", data={"at": 2.5})
+    assert float(torch.as_tensor(run.value)) == 2.5
+    assert float(run.log_joint) == 0.0
+    plate = sample_program(module, "many", data={"at": [0.5, -1.0, 4.0]})
+    assert torch.as_tensor(plate.value).tolist() == [0.5, -1.0, 4.0]
+    draws = (
+        Model(source, entry="one").bind({"at": 2.5}).prior_draws(num_samples=5, seed=0)
+    )
+    assert isinstance(draws, PriorDraws)
+    assert draws.samples["w"].reshape(-1).tolist() == [2.5] * 5
+
+
+def test_a_pure_sampler_keeps_its_row_across_the_wire() -> None:
+    """The module records what the sampler may perform and what it does."""
+    module = _lower(POINT)
+    sampler = next(item for item in module.computations if item.name == "Point.sample")
+    assert [entry.effect.name for entry in sampler.type.effects.entries] == ["Random"]
+    assert loads(dumps(module)) == module
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (
+            FAMILY.replace("!{random}", "!{}"),
+            r"body has effect row !\{random : Random\}, not declared row !\{\}",
+        ),
+        (
+            "instance random : Random\ndefine f(x : Real) : Real !{random} =\n"
+            "    return x\n",
+            r"body has effect row !\{\}, not declared row !\{random : Random\}",
+        ),
+    ],
+    ids=["a sampler exceeding its row", "a computation outside a declaration"],
+)
+def test_only_a_sampler_row_is_a_bound(source: str, message: str) -> None:
+    """A sampler may perform less than its row, and nothing may perform more."""
+    with pytest.raises(QiecDiagnosticError, match=message):
+        _lower(source)
+
+
+MARGINALIZED = """import std.weights as Weights
+
+instance random : Random
+
+object Trial : FinSet 1
+object Trials : FinSet 4
+object Side : FinSet 2
+
+program coin(bias : Real, y : Int) : Trial -> Trial
+    let prior = [0.5, 0.5]
+    marginalize z : Side <- Categorical(probs=prior)
+        let first = select(z == 0, 1.0 - bias, 0.5)
+        let second = select(z == 0, bias, 0.5)
+        let law = [first, second]
+        observe y <- Categorical(probs=law)
+    return y
+
+define weighed(bias : Real, y : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        coin(bias, y)
+
+define mass(bias : Real, y : Int) : Real !{} =
+    let run <- weighed(bias, y)
+    return exp(weight_value(run[1]))
+
+distribution Flip(bias : Real) [bias=unit_interval, support=boolean] : Int
+    define log_density(y : Int) : Real !{} =
+        let m <- mass(bias, y)
+        return log(m)
+
+program flipped(y : Int) : Trial -> Trial
+    observe y <- Flip(bias=0.25)
+    return y
+
+program many(y : Int[Fin Trials], bias : Real[Fin Trials]) : Trials -> Trials
+    observe y : Trials <- Flip(bias=bias)
+    return y
+
+define observed(y : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        flipped(y)
+
+define read(y : Int) : Real !{} =
+    let run <- observed(y)
+    return exp(weight_value(run[1]))
+
+export flipped
+export many
+export read
+"""
+
+
+def test_a_density_may_marginalize_a_latent() -> None:
+    """The handlers a density's own run installs are served wherever it runs."""
+    module = _lower(MARGINALIZED)
+    # Half the mass is the biased coin's and half the fair one's.
+    expected = {0: 0.5 * 0.75 + 0.25, 1: 0.5 * 0.25 + 0.25}
+    for y, mass in expected.items():
+        for name, arguments in (("mass", (0.25, y)), ("read", (y,))):
+            result = run_named(
+                module, name, arguments, runtime=computation_runtime(module, name)
+            )
+            value = float(torch.as_tensor(result.value))
+            assert value == pytest.approx(mass, abs=1e-15)
+        run = run_program(module, "flipped", data={"y": y}, sites={})
+        assert float(run.log_joint) == pytest.approx(math.log(mass), rel=1e-12)
+        trace = Model(MARGINALIZED, entry="flipped").bind({"y": y}).trace({})
+        assert trace.log_joint is not None
+        assert float(trace.log_joint.sum()) == pytest.approx(math.log(mass), rel=1e-6)
+
+
+def test_a_marginalizing_density_scores_a_plate() -> None:
+    """Each position is marginalized at its own parameter, on both runtimes."""
+    y, bias = [0, 1, 1, 0], [0.1, 0.2, 0.9, 0.6]
+    expected = sum(
+        math.log(0.5 * (b if v else 1.0 - b) + 0.25)
+        for v, b in zip(y, bias, strict=True)
+    )
+    data = {"y": y, "bias": bias}
+    run = run_program(_lower(MARGINALIZED), "many", data=data, sites={})
+    assert float(run.log_joint) == pytest.approx(expected, rel=1e-12)
+    trace = Model(MARGINALIZED, entry="many").bind(data).trace({})
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-6)
+
+
+def test_a_marginalizing_density_is_checked() -> None:
+    """The consistency checks run the density's handlers as a program does."""
+    check_declared_family(
+        _lower(MARGINALIZED), "Flip", {"bias": 0.25}
+    ).raise_for_failures()
+
+
 def test_a_declared_family_is_a_law_value_in_a_signature() -> None:
     """A ``define`` returning ``Sampleable[Real]`` builds one, and a step observes it."""
     source = (
@@ -309,11 +474,13 @@ distribution TwoSided(loc : Real, scale : Real) [scale=positive] : Real
 
 object Row : FinSet 3
 object Many : FinSet 2000
-program score(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program score(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- TwoSided(loc=mu, scale=2.0)
     return mu
-program draws() : Many -> Many
+program draws() : Many -> Values
     let t : Many <- sample TwoSided(loc=1.0, scale=2.0)
     return t
 export score

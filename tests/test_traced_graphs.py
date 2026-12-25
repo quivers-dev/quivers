@@ -124,7 +124,9 @@ def test_joint_replay_uses_the_layout_of_live_scale() -> None:
         """
 object Row : FinSet 4
 
-program model(scale : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program model(scale : Real[Fin Row]) : Row -> Values
     observe y : Row <- Normal(loc=0.0, scale=scale)
     return y
 
@@ -379,7 +381,9 @@ def test_program_joint_is_traced_and_exact() -> None:
         """
 object Resp : FinSet 4
 
-program model(v : Real[Fin 4]) : Resp -> Resp
+object Values : Real 1
+
+program model(v : Real[Fin 4]) : Resp -> Values
     let s <- sample HalfNormal(scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let m = v * b

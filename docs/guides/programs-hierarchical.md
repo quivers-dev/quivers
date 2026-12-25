@@ -22,12 +22,14 @@ object Subject : FinSet 200
 object Verb : FinSet 100
 object Resp : FinSet 5000
 
+object Values : Real 1
+
 program random_intercepts[G : FinSet](prior_scale : Real) : G -> Real 1
     let sigma <- sample HalfNormal(scale=prior_scale)
     let v : G <- sample Normal(loc=0.0, scale=sigma)
     return v
 
-program crossed : Resp -> Resp
+program crossed : Resp -> Values
     let intercept <- sample Normal(loc=0.0, scale=1.0)
 
     let by_subject <- program random_intercepts[Subject](1.0)

@@ -595,7 +595,7 @@ def test_chivi_sandwiches_the_evidence_of_a_conjugate_model() -> None:
     has finite variance."""
     model = loads(
         "object One : FinSet 1\n"
-        "program p : One -> One\n"
+        "object Values : Real 1\n\nprogram p : One -> Values\n"
         "    let z <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : One <- Normal(loc=z, scale=0.5)\n"
         "    return z\n"

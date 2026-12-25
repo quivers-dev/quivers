@@ -22,6 +22,7 @@ from quivers.packages.lenses import DependencyLens
 from quivers.packages.lockfile import Lockfile, read_lockfile
 from quivers.packages.migration import DependencyMigrator
 from quivers.packages.release import package_version_interface
+from quivers.packages.surface import running_surface
 from quivers.packages.versions import Version
 from quivers.packages.workspace import Workspace
 from quivers.qiec.content_hash import module_hashes
@@ -49,7 +50,9 @@ export define weight(w : World) : Real !{} =
 
 object Obs : FinSet 4
 
-export program model(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program model(scale : Real) : Obs -> Values
     let prior <- sample Normal(loc=0.0, scale=1.0)
     let theta <- sample Normal(loc=prior, scale=scale)
     return theta
@@ -112,6 +115,7 @@ def _worlds_manifest(version: str) -> str:
     return (
         '[package]\nname = "worlds"\n'
         f'version = "{version}"\nmodules = ["worlds.boolean"]\n'
+        f'language = "{running_surface()}"\n'
     )
 
 

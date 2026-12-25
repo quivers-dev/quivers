@@ -28,6 +28,9 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.patterns.structures import (
+        SumStructure,
+    )
     from quivers.dsl.patterns.coverage import (
         Clause,
         CoverageReport,
@@ -100,6 +103,7 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "SumStructure",
     "Clause",
     "CoverageReport",
     "Redundancy",

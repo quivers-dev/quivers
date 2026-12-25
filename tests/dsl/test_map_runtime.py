@@ -58,7 +58,7 @@ def test_map_returns_the_checked_tensor_on_both_paths(case: str) -> None:
     body, result, expected = CASES[case]
     program = loads(
         "object A : FinSet 2\n\n"
-        "program total : A -> A\n"
+        "object Values : Real 1\nprogram total : A -> Values\n"
         "    let w : A <- sample Normal(loc=0.0, scale=1.0)\n"
         f"{body}\n\nexport total\n"
     )

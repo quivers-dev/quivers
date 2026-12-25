@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the Exponential family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program exponential_fixture : Obs -> Obs
+object Values : Real 1
+
+program exponential_fixture : Obs -> Values
     let theta <- sample Exponential(rate=1.0)
     return theta
 export exponential_fixture

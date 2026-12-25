@@ -32,8 +32,8 @@ syntax Tiny
     sorts
         Term : object [dim=2]
     constructors
-        Red : -> Term
-        Blue : -> Term
+        Red : Term
+        Blue : Term
 
 decoder D : Tiny [depth=1, max_candidates=2]
     body |-> recursive
@@ -307,7 +307,7 @@ syntax Mixed
         Count : data [dim=2, vocab=[-1, 7]]
         Word : data [dim=2, vocab=["tag"]]
     constructors
-        Leaf : -> Atom
+        Leaf : Atom
         Tagged : Count, Atom, Word -> Term
 encoder E : Mixed
 decoder D : Mixed [depth=2, max_candidates=2]

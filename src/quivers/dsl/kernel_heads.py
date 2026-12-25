@@ -355,6 +355,7 @@ def kernel_layout(
     *,
     coordinates: int | None,
     classes: int | None,
+    single: bool,
     event: tuple[int, ...] | None,
     options: Mapping[str, int],
 ) -> KernelLayout:
@@ -368,6 +369,9 @@ def kernel_layout(
         The codomain's real width, or ``None`` when it has none.
     classes : int or None
         The number of elements of a finite codomain, or ``None``.
+    single : bool
+        Whether the codomain is an object of one value of a declared type,
+        which a family of rank-zero samples draws once.
     event : tuple[int, ...] or None
         The extents of the step's event axes, when it names them.
     options : Mapping[str, int]
@@ -398,7 +402,9 @@ def kernel_layout(
             f"the codomain has {classes} elements"
         )
     if record.event_rank == 0:
-        count = coordinates if coordinates is not None else 1 if classes else None
+        count = (
+            coordinates if coordinates is not None else 1 if classes or single else None
+        )
         if count is None:
             raise KernelLayoutError(
                 f"family {name!r} maps its parameters onto a codomain with no fixed "

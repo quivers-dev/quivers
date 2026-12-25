@@ -11,7 +11,9 @@
 # likelihood + known sigma the closed-form posterior is itself
 # Gaussian, so an AutoNormalGuide should be near-exact.
 object Obs : FinSet 30
-program normal_normal : Obs -> Obs
+object Values : Real 1
+
+program normal_normal : Obs -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=1.0)
     return mu

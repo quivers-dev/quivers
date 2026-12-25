@@ -30,6 +30,13 @@ dependency selected (``[[workspace]]``) with its member names, so a locked
 build replays from the lockfile alone after a succession is revoked or a
 later workspace release appears.
 
+A fetched package's ``language`` is the language surface its files are written
+at. When the running compiler's surface is a later one, the build reads the
+package migrated to it (`quivers.packages.surface`): ``surface`` names that
+surface, and the package's module hashes are those of the migrated modules.
+The commit and the record's CID pin the published files as before, and the
+migration is recomputed from them.
+
 A build checks every pin before compiling anything, so a dependency whose
 content moved under an unchanged version or commit is refused. The file is
 a function of the manifest and the index alone: packages are sorted, paths
@@ -50,16 +57,17 @@ from quivers.packages.atnames import GrantStatus, grant_status
 from quivers.packages.manifest import LOCKFILE_NAME, TomlValue
 from quivers.packages.versions import Version, VersionError
 
-LOCK_FORMAT = 4
+LOCK_FORMAT = 5
 """The newest lockfile layout this module reads and writes.
 
-Layout 4 records successions and workspace releases. Layout 3 records
+Layout 5 records the language surface of each fetched package. Layout 4
+records successions and workspace releases. Layout 3 records
 feature choices and selective resolution. Layout 2 records data and atproto
 pins. Lockfiles that need none of those fields use layout 1: a lockfile is
 written in the oldest layout that holds its content.
 """
 
-_READABLE_FORMATS = (1, 2, 3, LOCK_FORMAT)
+_READABLE_FORMATS = (1, 2, 3, 4, LOCK_FORMAT)
 
 type DataKind = Literal["file", "layers"]
 """How a locked data dependency was read."""
@@ -153,10 +161,16 @@ class LockedPackage(dx.Model):
         a commit), which resolved to ``commit``.
     record : str
         For ``atproto``, the CID of the version record.
+    language : str
+        For a fetched package, the language surface its files are written at.
+    surface : str
+        For a fetched package written before the surface of the compiler that
+        locked it, that compiler's surface: ``modules`` pins the package's
+        modules as migrated to it. Empty for a package read as written.
     dependencies : tuple[str, ...]
         The names of the packages it depends on, sorted.
     modules : tuple[LockedModule, ...]
-        Its modules' hashes, by path.
+        Its modules' hashes, by path, as the build reads them.
     data : tuple[LockedData, ...]
         Its data dependencies' pins, by name.
     """
@@ -168,6 +182,8 @@ class LockedPackage(dx.Model):
     commit: str = ""
     revision: str = ""
     record: str = ""
+    language: str = ""
+    surface: str = ""
     dependencies: tuple[str, ...] = ()
     modules: tuple[LockedModule, ...] = ()
     data: tuple[LockedData, ...] = ()
@@ -534,6 +550,8 @@ def render_lockfile(lock: Lockfile) -> str:
     if lock.features is not None or lock.selective:
         layout = 3
     if lock.successions or lock.workspaces:
+        layout = 4
+    if any(package.language for package in lock.packages):
         layout = LOCK_FORMAT
     lines = [
         "# Written by `qvr lock` from qvr.toml and the package indexes; do not edit.",
@@ -627,6 +645,10 @@ def render_lockfile(lock: Lockfile) -> str:
             lines.append(f"rev = {_string(package.revision)}")
         if package.record:
             lines.append(f"record = {_string(package.record)}")
+        if package.language:
+            lines.append(f"language = {_string(package.language)}")
+        if package.surface:
+            lines.append(f"surface = {_string(package.surface)}")
         lines.append(f"dependencies = {_strings(package.dependencies)}")
         for module in sorted(package.modules, key=lambda item: item.path):
             lines.extend(
@@ -749,11 +771,17 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
     assert isinstance(version, int)
     if version < 3 and any(key in document for key in ("features", "selective")):
         raise LockfileError(f"{where}: features and selective pins need lock-version 3")
+    if version < 4 and any(key in document for key in ("succession", "workspace")):
+        raise LockfileError(
+            f"{where}: successions and workspace releases need lock-version 4"
+        )
     if version < LOCK_FORMAT and any(
-        key in document for key in ("succession", "workspace")
+        key in table
+        for table in _tables(document, "package", where)
+        for key in ("language", "surface")
     ):
         raise LockfileError(
-            f"{where}: successions and workspace releases need lock-version "
+            f"{where}: the language surface of a package needs lock-version "
             f"{LOCK_FORMAT}"
         )
     if version == 1 and (
@@ -820,6 +848,8 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         commit = table.get("commit", "")
         revision = table.get("rev", "")
         record = table.get("record", "")
+        language = table.get("language", "")
+        surface = table.get("surface", "")
         if not isinstance(location, str):
             raise LockfileError(f"{here}: location must be a string")
         if not isinstance(commit, str):
@@ -828,6 +858,10 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
             raise LockfileError(f"{here}: rev must be a string")
         if not isinstance(record, str):
             raise LockfileError(f"{here}: record must be a string")
+        if not isinstance(language, str):
+            raise LockfileError(f"{here}: language must be a string")
+        if not isinstance(surface, str):
+            raise LockfileError(f"{here}: surface must be a string")
         if (source == "atproto") != bool(record):
             raise LockfileError(
                 f"{here}: an atproto package, and only one, records its version "
@@ -842,6 +876,8 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
                 commit=commit,
                 revision=revision,
                 record=record,
+                language=language,
+                surface=surface,
                 dependencies=_names(table, "dependencies", here),
                 modules=modules,
                 data=tuple(

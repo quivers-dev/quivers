@@ -100,7 +100,7 @@ so every instance that fires trains the shared weight.
 ## 5. Items of an extension
 
 The item family of a deduction has one constructor per atom, typed by the slots the rules give
-it: a chart position is `Int`, a slot a string literal fills is a string, a slot filled by an
+it: a chart position or an integer is `Int`, a slot a string literal fills is a string, a slot filled by an
 application of a constructor of a type a declared slot holds is that type, and anything else an
 item. For a signature $S$ extended by $G$, the
 constructors of $G.\mathrm{Item}$ are those of $S.\mathrm{Item}$, renamed into $G$, together with
@@ -109,7 +109,8 @@ a row $\rho$ of the constructors the other parts add: $G.\mathrm{Item} = \mathrm
 $\iota_G : S.\mathrm{Item} \to G.\mathrm{Item}$ sends each core constructor to its image.
 
 The sorts of the core's slots are those $S$'s own rules fix. A slot a numeral fills is a
-position, a slot an atom, an application, or a bound variable fills is an item, and the relation
+position, a slot an atom, an application, or a bound variable fills is an item, and so is one filled by a
+variable that is itself a premise or conclusion; the relation
 "a rule fills both with one variable" generates classes of slots that share a sort in every
 extension, because in each extension one variable fills them all. A class with a fixed slot has
 that slot's sort; every other class is *open*, and its sort is a parameter of the signature that
@@ -213,14 +214,16 @@ because equality on it is not reflexive, so it cannot decide which items are one
 whose equality identifies distinct trees (a syntax with equations) is excluded because the
 chart keys items by their trees.
 
-The key of an item is its rendering: the item constructor's name, then its arguments in
-parentheses separated by commas, each data constructor named `KEY::NAME` by its type's key and
-each string written between quotation marks with every quotation mark and backslash in it
-escaped. The rendering is injective. A name contains no parenthesis or quotation mark, a key is
-a type expression whose brackets balance, and a quoted string is a prefix-free code, since its
-first unescaped quotation mark after the opening one ends it. Reading a rendering from the left
+The generated chart decides this equality by recursion on the two trees: they must have one
+constructor at the root, equal integers and strings, and equal subtrees, each compared at its
+own type. The agenda engine instead keys an item by its rendering: the item constructor's name,
+then its arguments in parentheses separated by commas, each data constructor named `KEY::NAME`
+by its type's key and each string written between quotation marks with every quotation mark and
+backslash in it escaped. The rendering is injective. A name contains no parenthesis or quotation
+mark, a key is a type expression whose brackets balance, and a quoted string is a prefix-free
+code, since its first unescaped quotation mark after the opening one ends it. Reading a rendering from the left
 and splitting at the commas outside brackets, parentheses, and strings thus recovers each
-argument, and with it the tree.
+argument, and with it the tree, so the two engines identify the same items.
 
 ## 6. Folds and naturality
 
@@ -252,6 +255,35 @@ abstraction as its bound-variable item and its body. Each extension's law is
 generated as a property over $S.\mathrm{Item}$ and checked by `qvr test`; it fails exactly when
 the extension's own clause for a core constructor disagrees with the core's.
 
+*The fold with a signature's cases.* Write $F_S$ for the functor of the constructors of $S$ whose
+slots $S$ fixes, and $\mathrm{case}_S : G.\mathrm{Item} \to F_S(G.\mathrm{Item}) + G.\mathrm{Item}$
+for the map that reads an item built by one of them as its fields and sends any other item to the
+right. For $q : F_S(R) \to R$ and $o : G.\mathrm{Item} \to R$, `G.Item.fold.S` is the map
+$f : G.\mathrm{Item} \to R$ with
+
+$$f = [\, q \circ F_S(f),\; o \,] \circ \mathrm{case}_S,$$
+
+unique because each field is a smaller item. Neither its type nor its equation names $\rho$, so it is
+a member of the bound. It is $\mathrm{fold}_{q'}$ whenever some algebra $q'$ of $G$ agrees with $q$
+on $F_S$ and returns $o$ of the item on every other constructor.
+
+*Interpretations of a parameter's certificates.* Let $\mathrm{Slots}(G)$ be the rules, laws and
+leaves of $G$, and let an interpretation over $K : \texttt{Deduction[W = } I\texttt{] extends } S$
+give clauses $c$ on a set $C$ of names. It is well formed when $\mathrm{Slots}(S) \subseteq C$ and
+each $c_s$ with $s \in \mathrm{Slots}(S)$ has the type $s$ offers over abstract items. At an
+application it is restricted to the argument:
+
+$$
+\frac{K : B \vdash c : C \to T \qquad G : B \qquad \mathrm{Slots}(G) \subseteq C
+      \qquad c_s[G/K] : s \to T \text{ for each } s \in \mathrm{Slots}(G)}
+     {(\mathrm{interpret}\; c)[G/K] = \mathrm{interpret}\; c[G/K]|_{\mathrm{Slots}(G)}}
+$$
+
+The right side is the interpretation written over $G$ itself, so an application adds no meaning of
+its own. If $G$ extends $G'$ and both match the bound, the fold at $G$ of a certificate whose every
+step is by a rule or law of $G'$ is the fold at $G'$, because the two have the same clause at each
+of its nodes.
+
 ## 7. Conservativity of an extension
 
 A rule of $G$ may derive an item of $S$'s language that $S$'s rules do not derive from the same
@@ -279,7 +311,8 @@ extension that is not established conservative.
 
 A view $v : T \to S$ into a deduction signature sends each sort of $T$ to the item sort and each
 operation $f$ of $T$ to a linear template $\tau_f$, an application of an item constructor in which
-each argument variable of $f$ occurs once. Each equation $l = r$ of $T$ and of the theories $T$
+each argument variable of $f$ occurs once; the template of a constant is a ground item term. Each
+equation $l = r$ of $T$ and of the theories $T$
 includes gives the law $\tau(l) = \tau(r)$ between item terms, which keeps the equation's name and
 the theory declaring it, so two views reaching one theory along different paths contribute its
 laws once (section 2). Write $E$ for the laws of a deduction and $\approx_E$ for the congruence
@@ -288,11 +321,32 @@ both directions [@baader1998term]. The calculi NL, NLP, L, and LP of the Lambek 
 [@lambek1958mathematics; @moortgat1997categorial] are the item sort with a binary structure
 operation and no law, exchange, associativity, or both.
 
-Every law must be *permutative*: its sides contain the same multiset of operations and the same
-multiset of variables. Then members of one class have one size and one multiset of leaves, so
-every class is finite. A law without this property, such as a unit law, idempotence, or
-absorption, can make a class infinite or relate items of different sizes, and the checker refuses
-it with the property it lacks.
+The laws of a deduction are those of every view on its own `extends` line and on the `extends`
+line of each signature it includes, keyed by the view: a deduction $D$ including signatures
+$S_1, \dots, S_k$ has $E_D = E_{\mathrm{own}} \cup \bigcup_i E_{S_i}$, a union, so a view reached
+along several paths contributes once. A bound naming a signature $S$ admits only deductions
+including $S$, whose laws therefore contain $E_S$.
+
+Every law must be permutative or a unit law. The sides of a *permutative* law contain the same
+multiset of operations and the same multiset of variables. A *unit law* is $\tau_f(e, x) = x$ or
+$\tau_f(x, e) = x$, for a binary operation $f$ and the image $e$ of a constant, the *unit*. Any other
+law, such as idempotence or absorption, is refused with the property it lacks. Write $P$ for the
+permutative laws and $U$ for the unit laws, so that $E = P \cup U$. The members of one class of
+$\approx_P$ have one size and one multiset of leaves, so the class is finite; a class of
+$\approx_E$ is infinite when $U$ is not empty.
+
+*Units.* Orient each unit law toward its variable. Each rewriting step removes an application of an
+operation, so rewriting terminates. The checker requires that it also *respects* $P$: for every
+law $l = r$ of $P$ and every assignment $\sigma$ of units to some of its variables, the reduced forms
+of $l\sigma$ and $r\sigma$ are $\approx_P$-equal, the other variables read as distinct leaves; and that a
+left unit and a right unit of one operation are the same term, since $\tau_f(e, e')$ reduces to both.
+It also requires that no proper subterm of a template, and none of a unit, be reducible or an image
+that $P$ rewrites, so a reduction inside an operation's image leaves an image. The first condition
+then suffices for terms in general, since reduction reads an argument only to compare it with a
+unit. Rewriting is thus confluent up to $\approx_P$, every term $t$ has a reduced form
+$t{\downarrow}$ unique up to $\approx_P$, and $s \approx_E t$ exactly when
+$s{\downarrow} \approx_P t{\downarrow}$. The conditions are a finite test, and a failure is refused
+with the law and the reason.
 
 *Derivations.* Give each leaf occurrence of an item a distinct label, so that a labelled member
 of a class fixes which occurrence went where. A *match* of a premise $p$ against the class of an
@@ -313,8 +367,9 @@ keeps its rule, so two rules of weights 2 and 3 with one premise and one conclus
 derivations of total weight 5, as does an input fact of weight 2 beside one of weight 3 whose item
 is $\approx_E$-equal to it.
 
-*Chart.* The chart keeps one entry per class under a canonical member. When the laws that
-mention a binary operation are exactly its associativity, its commutativity, or both, and mention
+*Chart.* The chart keeps one entry per class under a canonical member, the canonical member modulo
+$P$ of its reduced form. When the laws that
+mention a binary operation, other than its unit laws, are exactly its associativity, its commutativity, or both, and mention
 no other operation, the canonical member is the standard normal form modulo those laws
 ([Baader and Nipkow 1998](https://doi.org/10.1017/CBO9781139172752)): the nested
 applications of the operation are flattened, their arguments sorted under the order comparing the
@@ -328,7 +383,13 @@ applied at the root in both directions. A premise is matched at each template no
 top decompositions it admits. For a recognized operation these are generated directly as the
 splits of the flattened arguments into two parts, and a pattern argument that cannot be an image
 of the operation admits only a single argument, so picking one hypothesis out of a context of $n$
-takes $n$ splits rather than $2^n - 2$. Matches are compared as labelled classes, so equal results
+takes $n$ splits rather than $2^n - 2$. Under unit laws a premise is matched once per *unit
+instance*: at each place where a unit law applies to $p$ under some assignment of units to its
+variables, either those variables take the units and $p$ is reduced, or the assignment is excluded.
+The instances partition the assignments of reduced terms to the variables of $p$, and the reduced
+form of $p$ under an assignment is the reduced instance under it. A premise with $k$ variables that
+may take a unit thus has at most $2^k$ instances for each unit, each matched modulo $P$ alone, and
+the infinite class is never enumerated. Matches are compared as labelled classes, so equal results
 are counted once. The number of decompositions enumerated per class is bounded by a fixed limit,
 and reaching it stops the run with the class and the limit. Every class member reached, law step
 tried and match attempted spends the fuel of the run that asks for it.
@@ -340,7 +401,9 @@ cyclic deduction in a semiring without a guaranteed fixed point thus compares a 
 premise up to the laws, reading each subterm headed by an operation the laws relate as a fresh
 variable. This is sound, since a law rewrites only inside such subterms, and it keeps the size
 measure that rules out shrinking cycles, since a permutative law preserves every operation and
-variable occurrence that the measure counts. In an idempotent semiring, or one declared closed
+variable occurrence that the measure counts. Under unit laws the size of a class is that of its
+reduced form, and each rule is replaced by its unit instances before the comparison:
+`s(fork(plain, X, Y)) |- s(X)` shrinks unless $Y$ is the unit, where it derives its own premise. In an idempotent semiring, or one declared closed
 or $\omega$-continuous, the cycle runs to its fixed point as in any chart.
 
 *Certificates.* A finite witness records, for each premise of a rule node, the conversion from
@@ -440,3 +503,65 @@ is exact for every instance: each metavariable in it has a scope at or below the
 variable, so no instance puts a named variable where the metavariable stands. Otherwise it lowers
 those scopes, which keeps a subset of the instances and so stays sound, and it reports a closure
 that finishes without the goal as incomplete, never refuted.
+
+## 11. Views in patterns
+
+Let $\tau$ be a type that the signature of a module parameter leaves abstract, and
+$v : \tau \to T$ a total pure operation the signature states, with $T$ an application of a
+declared family. A pattern $p$ of $T$ written in a rule where a value of $\tau$ is expected is an
+abbreviation: the rule holds a fresh variable $x : \tau$ in its place, one for each distinct $p$,
+and the equation $v(x) = p$ among its premises. A rule with premises $P_1, \dots, P_n$, equations
+$v_1(x_1) = p_1, \dots, v_m(x_m) = p_m$ and conclusion $C$ thus derives $\beta(C)$ exactly for the
+ground substitutions $\beta$ of all its variables under which every $\beta(P_i)$ is derived and
+$v_j(\beta(x_j)) = \beta(p_j)$ for each $j$.
+
+The elaborator orders the equations so that $x_j$ occurs in a premise or in some $p_i$ with
+$i < j$, and refuses a rule for which no such order exists. Given the premises' matches, each
+$\beta(x_j)$ is then ground when $v_j$ is applied to it, and matching the ground value
+$v_j(\beta(x_j))$ against $p_j$ has at most one solution, which extends $\beta$ or contradicts
+it. It follows that
+
+1. the equations leave a rule at most one instance per match of its premises, so a weight counts
+   each derivation as the rule over the concrete constructors would;
+2. the immediate consequence operator of the rules is monotone and the least fixed point is the
+   meaning of the deduction, as with rule guards, since $v_j$ is a function of matched values
+   alone; and
+3. a certificate records $\beta$ on every variable, the $x_j$ included, and its replay evaluates
+   each $v_j$ again, so that a certificate whose values contradict an equation is refused.
+
+Let $h$ be an instance of the functor at a type with constructors, whose view sends each
+constructor application $c(\vec{y})$ to a constructor application of $T$ over the same variables,
+with distinct constructors sent to patterns that do not unify. The rule at $h$ derives what the
+rules obtained by replacing each $p$ by every $c(\vec{y})$ whose image it matches derive, in every
+semiring. For a view that is not injective a pattern has several such preimages, and the
+equations read it as their disjunction; this is why no pattern stands in a conclusion alone.
+
+In a schematic search (section 9) a view's argument must be ground, so the groundness analysis
+refuses a rule whose view may read an open term. No premise relation contains the variables an
+equation binds, so a rule with one is matched premise by premise, and a planner refuses it a
+multiway join.
+
+## 12. Computed conclusions
+
+An expression $e$ written in a conclusion, at a slot of type $T$, is likewise an abbreviation.
+Its variables $\vec{x}$ are matched by the premises, and it denotes a pure total computation
+$f_e : \tau_1 \times \dots \times \tau_k \to T$ of their values. The rule holds a fresh variable
+$z : T$ in its place, one for each distinct $e$ and $T$, with the equation $f_e(\vec{x}) = z$. This
+is an equation of section 11 whose pattern is a variable no premise contains, so it always has
+the one solution $\beta(z) = f_e(\beta(\vec{x}))$. The three consequences above hold with it: a rule
+has one instance per match of its premises, the consequence operator is monotone, and a
+certificate records $\beta(z)$ and its replay computes it again.
+
+Two instances that differ on the premises may agree on the conclusion, since $f_e$ need not be
+injective. They are two derivations of one item, and its weight is their sum in the semiring.
+
+At a slot of positions, $T$ is the natural numbers and $f_e$ takes values in the integers. The
+equation has no solution when the value is negative, so the instance is absent from the
+deduction, in the chart and in certificate checking alike.
+
+Under structural laws (section 8) the items of a deduction are classes of $\equiv_E$. A rule's
+instances are closed under the laws only if $f_e$ gives equal values at equivalent arguments.
+Numbers, strings and data values are equivalent only to themselves, so an expression of them
+satisfies this. An item variable need not, and an expression that reads one is refused. The
+matched items are ground at each evaluation in a schematic search too: the groundness analysis
+refuses a rule whose expression may read an open term.

@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Set
 from pathlib import Path
 
 THIS_DIR = Path(__file__).resolve().parent
@@ -38,6 +39,7 @@ from quivers.dsl._grammar_introspection import (  # noqa: E402
 )
 from quivers.dsl.family_schemas import DISTRIBUTION_FAMILIES  # noqa: E402
 from quivers.dsl.pure_builtins import PURE_BUILTINS  # noqa: E402
+from quivers.qiec.types import SCALAR_TYPES  # noqa: E402
 
 
 HEADER = """; QVR syntax highlighting queries.
@@ -223,6 +225,7 @@ NODE_PATTERNS = """\
 ; Object atoms in expression position.
 (object_atom (identifier) @type)
 (object_effect_apply effect: (identifier) @type)
+(option_type constructor: (identifier) @type)
 
 ; Latent / kernel morphism families (initializer).
 (morphism_init_family family: (identifier) @type)
@@ -237,6 +240,7 @@ NODE_PATTERNS = """\
 ; Structural-compression declarations.
 (syntax_decl      name: (identifier) @type)
 (syntax_decl      params: (identifier) @type.parameter)
+(syntax_decl      extends: (identifier) @type)
 (sort_decl        name: (identifier) @type)
 (constructor_decl name: (identifier) @constructor)
 (constructor_decl codomain: (identifier) @type)
@@ -245,6 +249,7 @@ NODE_PATTERNS = """\
 (argument_variable sort: (identifier) @type)
 (argument_variable annotation: (identifier) @variable.parameter)
 (equation_decl    name: (identifier) @function)
+(law_decl         name: (identifier) @function)
 (object_term_application head: (identifier) @constructor)
 (object_term_instantiation head: (identifier) @variable)
 (object_term_abstraction names: (identifier) @variable.parameter)
@@ -350,7 +355,7 @@ def _identifier_predicate(capture: str, items: set[str]) -> str:
     return f"((identifier) @{capture}\n  (#any-of? @{capture}\n{rendered}))"
 
 
-def _queryable_literals(items: set[str]) -> list[str]:
+def _queryable_literals(items: Set[str]) -> list[str]:
     """Keep literals Tree-sitter exposes as anonymous queryable nodes.
 
     A grammar literal wrapped by a named rule (for instance ``Type`` inside
@@ -411,9 +416,10 @@ def render() -> str:
 def sync_textmate() -> None:
     """Generate checked identifier vocabularies in the existing TextMate template.
 
-    The structural TextMate patterns remain curated. Distribution families
-    and checked pure builtins use the same registries as Tree-sitter, the
-    language server, and the REPL. Legacy combinators keep their existing
+    The structural TextMate patterns remain curated. Distribution families,
+    checked pure builtins, and the builtin types (the grammar's object-space
+    constructors and sort words with the scalar types) use the same
+    registries as Tree-sitter, the language server, and the REPL. Legacy combinators keep their existing
     TextMate classification when their grammar rule is not an expression head.
     """
     path = REPO_ROOT / "editors/vscode-qvr/syntaxes/qvr.tmLanguage.json"
@@ -435,11 +441,14 @@ def sync_textmate() -> None:
     for name, vocabulary in (
         ("distribution-family", set(DISTRIBUTION_FAMILIES)),
         ("builtin-function", set(BUILTIN_FUNCTIONS) | set(PURE_BUILTINS) | combinators),
+        ("builtin-type", set(BUILTIN_TYPES) | set(SCALAR_TYPES)),
     ):
         repository[name]["match"] = (
             r"\b(?:" + "|".join(re.escape(word) for word in sorted(vocabulary)) + r")\b"
         )
-    path.write_text(json.dumps(grammar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(grammar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 
 def main() -> int:

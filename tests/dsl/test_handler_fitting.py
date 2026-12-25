@@ -33,7 +33,7 @@ _Y4 = (0.4, -0.3, 0.9, 0.2)
 
 STORE = """
 effect Store
-    recall : Unit -> Real
+    recall : Real
     remember : Real -> Unit
 
 instance store : Store
@@ -206,7 +206,9 @@ def test_svi_optimizes_one_objective_for_both_encodings() -> None:
 _HEAD = """
 object Row : FinSet 4
 
-program fitted : Row -> Row
+object Values : Real 1
+
+program fitted : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
 """
@@ -346,7 +348,9 @@ define mixture(y : Real, logits : Real[Fin 3], mean : Real[Fin 3]) : Real !{} =
 object Component : FinSet 3
 object Row : FinSet 1
 
-program mixed : Row -> Component
+object Values : Real 1
+
+program mixed : Row -> Values
     let logits : Component <- sample Normal(loc=0.0, scale=1.0)
     let mean : Component <- sample Normal(loc=0.0, scale=2.0)
     let l <- mixture(1.25, logits, mean)
@@ -400,7 +404,9 @@ define scored(x : Real, a : Real) : Real !{} =
 
 object Row : FinSet 4
 
-program fitted(t : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fitted(t : Real[Fin Row]) : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- traverse(t, x -> scored(x, a))
     observe y : Row <- Normal(loc=m, scale=1.5)
@@ -412,7 +418,9 @@ export fitted
     by_hand = """
 object Row : FinSet 4
 
-program fitted(t : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program fitted(t : Real[Fin Row]) : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m = (a + t) * t + 0.5 * (a + t)
     observe y : Row <- Normal(loc=m, scale=1.5)
@@ -448,7 +456,9 @@ define drawn(a : Real) : Real !{random} =
 
 object Row : FinSet 4
 
-program fitted : Row -> Row
+object Values : Real 1
+
+program fitted : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- drawn(a)
     observe y : Row <- Normal(loc=m, scale=1.5)
@@ -492,14 +502,14 @@ export fitted
 #: choice between two values that a listener averages.
 DISCOURSE = """
 effect Store
-    latest : Unit -> Real
+    latest : Real
     introduce : Real -> Unit
 
 effect Failure
-    undefined : Unit -> Real
+    undefined : Real
 
 effect Choice
-    either : Real * Real -> Real
+    either : Real, Real -> Real
 
 instance referents : Store
 instance presupposition : Failure
@@ -554,7 +564,9 @@ define judged(a : Real, b : Real, w : Real) : Real !{} =
 
 object Row : FinSet 4
 
-program judgments : Row -> Row
+object Values : Real 1
+
+program judgments : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let w <- sample Beta(concentration1=2.0, concentration0=2.0)
@@ -568,7 +580,9 @@ export judgments
 DISCOURSE_ELIMINATED = """
 object Row : FinSet 4
 
-program judgments : Row -> Row
+object Values : Real 1
+
+program judgments : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let w <- sample Beta(concentration1=2.0, concentration0=2.0)
@@ -630,7 +644,9 @@ def test_a_random_handler_program_compiles_to_its_reference_joint(seed: int) -> 
         + """
 object Row : FinSet 4
 
-program fitted : Row -> Row
+object Values : Real 1
+
+program fitted : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- handled(a, b)

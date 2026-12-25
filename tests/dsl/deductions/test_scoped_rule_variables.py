@@ -55,9 +55,9 @@ LOGIC = """syntax Logic
 #: universal and the right rule for an existential pick a term whose free
 #: variables are eigenvariables already introduced, which the scope states.
 CALCULUS = """
-    constructor need : Int * Logic.Formula * Logic.Formula -> Item
-    constructor done : Int * Logic.Formula * Logic.Formula -> Item
-    constructor pick : Int * Logic.Formula * Logic.Term * Logic.Formula -> Item
+    constructor need : Nat, Logic.Formula, Logic.Formula -> Item
+    constructor done : Nat, Logic.Formula, Logic.Formula -> Item
+    constructor pick : Nat, Logic.Formula, Logic.Term, Logic.Formula -> Item
     rule identity : need(N, A, A) |- done(N, A, A)
     rule all_right : need(N, B, All(x. M[x])) |- need(N + 1, B, M[Logic.Term.var(N)])
     rule all_right_done : need(N, B, All(x. M[x])), done(N + 1, B, M[Logic.Term.var(N)]) |- done(N, B, All(x. M[x]))
@@ -199,13 +199,23 @@ def _pred(left: Ground, right: Ground) -> Ground:
     return (PRED, text_ground("p"), left, right)
 
 
+def _unallocated(count: int) -> int:
+    """Refuse a fresh metavariable: nothing here is pruned."""
+    raise AssertionError(f"asked for {count} fresh metavariables")
+
+
+def _unreported() -> None:
+    """Refuse a binding given up: every unifier here is decided."""
+    raise AssertionError("gave a binding up")
+
+
 def test_a_scope_is_lowered_onto_the_metavariables_a_binding_holds():
     """Binding a metavariable scoped below one bounds the metavariables of
     its value below one too, including one under a binder, whose own free
     variables are counted outside it."""
     binders = _binders()
     assert binders.counts[ALL] == (1,)
-    unifier = Unifier(binders, {})
+    unifier = Unifier(binders, {}, _unallocated, _unreported)
     unifier.scopes[0] = 1
     assert unifier.unify(metavariable(0), _pred(metavariable(1), metavariable(2)))
     assert unifier.scopes == {0: 1, 1: 1, 2: 1}
@@ -227,7 +237,7 @@ def test_a_metavariable_below_its_occurrence_sees_no_variable_bound_between():
     lowered; a metavariable of level one may mention it, and met under a
     second binder its variable is one further out."""
     binders = _binders()
-    unifier = Unifier(binders, {5: 1})
+    unifier = Unifier(binders, {5: 1}, _unallocated, _unreported)
     assert not unifier.copy().unify(metavariable(4), (VAR, 0), 1)
     lowered = unifier.copy()
     assert lowered.unify(metavariable(4), (VAR, 1), 1)
@@ -243,9 +253,9 @@ def test_a_metavariable_below_its_occurrence_sees_no_variable_bound_between():
 GROUND = (
     HEADER
     + """    atoms done
-    constructor hyp : Int * Logic.Formula -> Item
+    constructor hyp : Nat, Logic.Formula -> Item
     constructor term : Logic.Term -> Item
-    constructor back : Int -> Item
+    constructor back : Nat -> Item
     rule all_elim[T : Logic.Term[N]] : hyp(N, All(x. M[x])), term(T) |- hyp(N, M[T])
     rule down : back(N + 1) |- back(N)
 
@@ -368,7 +378,7 @@ def test_the_agenda_engine_agrees():
 SCHEMA = (
     "import std.semiring\n\nobject Domain : FinSet 1\n\n"
     "deduction G[W = std.semiring.Boolean] : Domain -> Domain\n"
-    "    constructor back : Int -> Item\n"
+    "    constructor back : Nat -> Item\n"
     "    rule grow[n : Nat] : back(n) |- back(n + 1)\n"
     "    rules grow[n <= 2]\n"
     """
@@ -412,7 +422,8 @@ BASE = HEADER + CALCULUS
             "    rule bad[T : Logic.Term[A]] : need(N, A, C) |- pick(N, A, T, C)\n",
             CompileError,
             "rule 'bad' declares `T : Logic.Term[A]`, and its patterns write 'A' "
-            "where a value of Logic.Formula is expected; the bound is a number",
+            "where a value of Logic.Formula is expected; the bound is a natural number, "
+            "which an item constructor's slot written `Nat` holds",
         ),
         (
             "    rule bad[M : Logic.Formula[N]] : need(N, All(x. M[x]), C) |- "
@@ -441,7 +452,7 @@ BASE = HEADER + CALCULUS
             "it before the rule fires",
         ),
         (
-            "    constructor num : Int -> Item\n"
+            "    constructor num : Nat -> Item\n"
             "    constructor box : Item -> Item\n"
             "    rule loose : need(N, A, C) |- box(K)\n"
             '    rule bad[T : Logic.Term[K]] : box(num(K)) |- pick(0, Pred("q", T, T), '
@@ -494,7 +505,7 @@ def test_a_sort_whose_terms_hold_no_variable_is_refused():
         "\ndeduction G",
         "\nfamily Color : Type\n    constructor Red : Color\n\ndeduction G",
     ) + (
-        "    constructor paint : Int * Color -> Item\n"
+        "    constructor paint : Nat, Color -> Item\n"
         "    rule bad[T : Color[N]] : paint(N, T) |- paint(N, T)\n"
     )
     with pytest.raises(CompileError) as raised:

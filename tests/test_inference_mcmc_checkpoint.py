@@ -69,7 +69,7 @@ from tests.test_inference_mcmc_compose import _label_program, _switch_program
 def _location_scale_model(scale: float = 1.0) -> MonadicProgram:
     model = loads(
         "object Obs : FinSet 20\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\nprogram p : Obs -> Values\n"
         f"    let mu <- sample Normal(loc=0.0, scale={scale})\n"
         "    let tau <- sample HalfNormal(scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"

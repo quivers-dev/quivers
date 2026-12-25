@@ -1,6 +1,10 @@
 # Finite transducers for two inflections over two possible lemma strings.
 object Symbols : FinSet 3
 object Token : FinSet 3
+object Table : FinSet 3
+object Seat : FinSet 2
+object Cell : FinSet 6
+object Logits : Real 6
 object Result : Real 1
 
 relation present [algebra=markov, states=3]
@@ -90,7 +94,7 @@ define retained_weights(channel : Real[Fin 2, Fin 2, Fin 2], hist : Int[Fin 3, F
     let proposal = map(positions, table -> map(bits, seat -> table_log_mass[table] + seat_prior[table, seat] + slot_likelihood[table, seat]))
     return map([0, 1, 2, 3, 4, 5], cell -> select(available[joint_index[cell]], proposal[joint_index[cell], slot_index[cell]], minus_inf))
 
-program reassign(words : Int[Fin Token], tables : Int[Fin Token], seats : Int[Fin Token], held : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
+program reassign(words : Int[Fin Token], tables : Int[Fin Token], seats : Int[Fin Token], held : Int, table_concentration : Real, seat_concentration : Real) : Token -> Table * Seat * Logits * Result * Cell
     let channel <- spellings()
     let candidates <- placement_weights(channel, words, tables, seats, held, table_concentration, seat_concentration)
     let marginal = logsumexp(candidates)
@@ -111,7 +115,7 @@ export reassign
 
 # The retained histogram and spelling define this conditional on their own.
 # The host snapshot owns their relation to the token assignment.
-program reassign_retained(hist : Int[Fin 3, Fin 2, Fin 2], next_word : Int, table_concentration : Real, seat_concentration : Real) : Token -> Result
+program reassign_retained(hist : Int[Fin 3, Fin 2, Fin 2], next_word : Int, table_concentration : Real, seat_concentration : Real) : Token -> Logits * Result * Cell
     let positions = [0, 1, 2]
     let bits = [0, 1]
     let count_bounds = map(positions, table -> map(bits, seat -> int(min(hist[table, seat]) >= 0 && max(hist[table, seat]) <= 2)))

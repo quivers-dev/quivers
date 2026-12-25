@@ -41,7 +41,11 @@ never published.
 
     [checks]
     workflow = "check.yml"
-    systems = ["ubuntu-latest", "macos-15"]
+    systems = ["ubuntu-latest"]
+
+The source checks run on ``ubuntu-latest`` alone unless ``systems`` says
+otherwise. Listing ``macos-15`` as well makes every release wait on a
+passing source check on macOS runners.
 
 The modes, one function each:
 
@@ -129,6 +133,9 @@ SOURCE_ROOT_VARIABLE = "QVR_CI_SOURCE_ROOT"
 
 PACKAGES_VARIABLE = "QVR_CI_PACKAGES"
 """The variable through which a source check's commands find every staged package."""
+
+DEFAULT_SYSTEMS: tuple[str, ...] = ("ubuntu-latest",)
+"""The runners the source checks run on when ``[checks]`` names none."""
 
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -298,7 +305,8 @@ class CheckSettings(dx.Model):
     workflow : str
         The workflow file whose push run must have passed.
     systems : tuple[str, ...]
-        The runners every source check runs on.
+        The runners every source check runs on, ``DEFAULT_SYSTEMS`` unless
+        the table names others.
     layout_job, layout_step : str
         The workspace layout job and its step; empty for a single package.
     source_job : str
@@ -309,7 +317,7 @@ class CheckSettings(dx.Model):
     """
 
     workflow: str = "check.yml"
-    systems: tuple[str, ...] = ("ubuntu-latest", "macos-15")
+    systems: tuple[str, ...] = DEFAULT_SYSTEMS
     layout_job: str = ""
     layout_step: str = ""
     source_job: str = ""
@@ -647,7 +655,7 @@ def read_config(root: Path) -> CiConfig:
     )
     checks = CheckSettings(
         workflow=_text(checks_row, "workflow", "[checks]", default="check.yml"),
-        systems=systems if systems is not None else ("ubuntu-latest", "macos-15"),
+        systems=systems if systems is not None else DEFAULT_SYSTEMS,
         layout_job=_text(checks_row, "layout_job", "[checks]", default=defaults[0]),
         layout_step=_text(checks_row, "layout_step", "[checks]", default=defaults[1]),
         source_job=_text(checks_row, "source_job", "[checks]", default=defaults[2]),

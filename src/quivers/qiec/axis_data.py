@@ -23,9 +23,10 @@ position for ``Fin n``.
 
 Alignment checks the dimension names and the coordinate set of every axis
 and refuses a missing, an unknown, or a repeated coordinate with the
-coordinate named; it reorders labeled data into the canonical order the type
-fixes, and never reorders positional data. The aligned value is the nested
-tuple of the entries in canonical order, so two inputs that state the same
+coordinate named; it reorders labeled data into the layout the type fixes,
+its axes in the order written and each axis's elements in their order, and
+never reorders positional data. The aligned value is the nested tuple of the
+entries in that layout, so two inputs that state the same
 entries (in any row order, as an array or a table) align to equal values and
 equal data digests. Positional data (nested lists or a tensor) is accepted
 for a tensor whose axes are all positional.
@@ -47,6 +48,7 @@ from quivers.qiec.axes import (
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
+from quivers.qiec.index_sort_types import index_sort_families
 from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
@@ -124,6 +126,9 @@ class ColumnarTable(Protocol):
 class ModuleDeclarations:
     """The family and constructor declarations of a checked module.
 
+    They include the family of each finite index sort's elements
+    (`index_sort_family`).
+
     Parameters
     ----------
     module : QiecModule
@@ -135,6 +140,12 @@ class ModuleDeclarations:
         self._constructors = {
             constructor.id: constructor for constructor in module.constructors
         }
+        # a finite index sort is the type of its elements wherever the
+        # module names it, whether or not its code has used it as one
+        for item in index_sort_families(module.index_sorts):
+            self._families.setdefault(item.family.id, item.family)
+            for constructor in item.constructors:
+                self._constructors.setdefault(constructor.id, constructor)
 
     @property
     def families(self) -> Mapping[FamilyId, FamilyDecl]:
@@ -271,7 +282,7 @@ def coordinate_label(item: Scalar) -> str:
 
 
 def _check_coordinates(axis: TensorAxis, given: Sequence[str]) -> dict[str, int]:
-    """Check one axis's coordinates and map each to its canonical position.
+    """Check one axis's coordinates and map each to its position.
 
     Parameters
     ----------
@@ -283,7 +294,7 @@ def _check_coordinates(axis: TensorAxis, given: Sequence[str]) -> dict[str, int]
     Returns
     -------
     dict[str, int]
-        Each label's canonical position.
+        Each label's position in its axis's element order.
 
     Raises
     ------
@@ -314,7 +325,7 @@ def _check_coordinates(axis: TensorAxis, given: Sequence[str]) -> dict[str, int]
 def _from_cells(
     cells: Mapping[tuple[int, ...], Scalar], extents: tuple[int, ...]
 ) -> Entries:
-    """Nest entries addressed by canonical positions.
+    """Nest entries addressed by their positions in the type's layout.
 
     Parameters
     ----------
@@ -335,7 +346,7 @@ def _from_cells(
         Parameters
         ----------
         prefix : tuple[int, ...]
-            The canonical positions selected so far.
+            The positions selected so far.
 
         Returns
         -------
@@ -356,14 +367,14 @@ def _align_array(
     coords: Mapping[str, Sequence[Scalar]],
     data: Entries,
 ) -> Entries:
-    """Align a labeled array to the canonical layout.
+    """Align a labeled array to its type's layout.
 
     Parameters
     ----------
     name : str
         The datum's name, for the diagnostics.
     axes : tuple[TensorAxis, ...]
-        The tensor's axes, in canonical order.
+        The tensor's axes, in the order its type writes them.
     dims : Sequence[str]
         The array's dimension names, in its layout order.
     coords : Mapping[str, Sequence[Scalar]]
@@ -375,7 +386,7 @@ def _align_array(
     Returns
     -------
     Entries
-        The entries in canonical order.
+        The entries in the type's layout.
 
     Raises
     ------
@@ -420,10 +431,10 @@ def _align_array(
             raise AxisDataError(
                 f"{name}: the data's entries have more axes than its dimensions"
             )
-        canonical = [0] * len(axes)
+        placed = [0] * len(axes)
         for layout, step in enumerate(index):
-            canonical[order[layout]] = positions[layout][labels[layout][step]]
-        cells[tuple(canonical)] = entry
+            placed[order[layout]] = positions[layout][labels[layout][step]]
+        cells[tuple(placed)] = entry
     return _from_cells(cells, tuple(len(axis.coordinates) for axis in axes))
 
 
@@ -465,14 +476,14 @@ def _align_columns(
     dimensions: tuple[IndexTerm, ...],
     columns: Mapping[str, list[Scalar]],
 ) -> Entries:
-    """Align a columnar table to the canonical layout.
+    """Align a columnar table to its type's layout.
 
     Parameters
     ----------
     name : str
         The datum's name, for the diagnostics.
     axes : tuple[TensorAxis, ...]
-        The tensor's axes, in canonical order.
+        The tensor's axes, in the order its type writes them.
     dimensions : tuple[IndexTerm, ...]
         Their dimensions, for record axes given by field columns.
     columns : Mapping[str, list[Scalar]]
@@ -481,7 +492,7 @@ def _align_columns(
     Returns
     -------
     Entries
-        The entries in canonical order.
+        The entries in the type's layout.
 
     Raises
     ------
@@ -575,7 +586,7 @@ def labeled(value: object) -> bool:
 def align_value(
     value: object, type_: TypeExpr, declarations: Declarations, *, name: str
 ) -> object:
-    """Align one datum to the canonical layout of its tensor type.
+    """Align one datum to the layout of its tensor type.
 
     Parameters
     ----------
@@ -592,7 +603,7 @@ def align_value(
     Returns
     -------
     object
-        The entries in canonical order as nested tuples, for labeled data;
+        The entries in the type's layout as nested tuples, for labeled data;
         a tensor of them, for labeled data whose entries are a tensor, so
         a gradient reaches the given tensor; the datum itself for
         positional data of a tensor with positional axes only, or of a
@@ -725,8 +736,8 @@ def axis_coordinates(
     Returns
     -------
     tuple[TensorAxis, ...]
-        Its axes in canonical order, with names and coordinates; empty for
-        a type that is not a tensor.
+        Its axes in the order its type writes them, with names and
+        coordinates; empty for a type that is not a tensor.
     """
     split = tensor_shape(type_)
     return () if split is None else tensor_axes(tuple(split[1]), declarations)

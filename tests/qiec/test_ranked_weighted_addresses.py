@@ -1,7 +1,6 @@
 """Static address evidence for ordinary checked ranked weighted source."""
 
 from dataclasses import replace
-from hashlib import sha256
 
 import pytest
 
@@ -23,6 +22,7 @@ from quivers.qiec import (
 )
 from quivers.qiec import finite_elimination as elimination
 from quivers.qiec.serialization import SerializationError
+from tests.qiec.content_digests import content_digest
 
 _SOURCE = """
 define either(a : Bool, b : Bool) : Bool !{} =
@@ -53,7 +53,7 @@ define product(a : Bool, b : Bool) : Bool !{} =
         return false
 
 effect WeightedThree
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 instance branches : WeightedThree
 
@@ -152,7 +152,7 @@ def test_ranked_address_evidence_agrees_with_projected_native_order():
     evidence = plan.check_ranked_weighted_addresses(algebra)
     assert isinstance(evidence, RankedWeightedAddressEvidence)
     assert plan.verify_ranked_weighted_address_evidence(evidence, algebra) == evidence
-    assert evidence.source_digest == sha256(wire.encode()).hexdigest()
+    assert evidence.source_digest == content_digest(module)
     assert evidence.computation == plan.computation
     root = next(owner for owner in module.computations if owner.id == plan.computation)
     (handler,) = module.handlers

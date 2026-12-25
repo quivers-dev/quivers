@@ -33,7 +33,9 @@ PLAN_REFUSAL = """\
 object Item : FinSet 3
 object Resp : FinSet 6
 object Class : FinSet 4
-program demo : Resp -> Resp
+object Values : Real 1
+
+program demo : Resp -> Values
     let probs : Class <- sample HalfNormal(scale=1.0)
     marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=sum]
         observe r : Resp <- HalfNormal(scale=1.0) [via=idx]

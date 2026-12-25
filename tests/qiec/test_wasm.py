@@ -14,7 +14,7 @@ import pytest
 import torch
 
 from quivers.cli import main
-from quivers.dsl import loads
+from quivers.dsl import load, loads
 from quivers.targets.wasm import Export
 from tests.qiec.tensor_example import SOURCE, case, reference
 from tests.qiec.test_tensor_plan import EMBEDDINGS
@@ -162,6 +162,31 @@ class Engine(Instance):
                 dest = dest.setdefault(k, {})
             dest[leaf["path"][-1]] = value
         return result
+
+
+def test_realized_functor_preserves_written_axes():
+    fixture = Path(__file__).parents[1] / "fixtures/axes/functor_axis_order/single.qvr"
+    program = load(fixture)
+    (name,) = [
+        item.name
+        for item in program.qiec.computations
+        if item.name.endswith("Reader(single.Small):apply")
+    ]
+    engine = Engine(program.compile_wasm(Export(name, alias="first_column")))
+    matrix = torch.arange(1, 7, dtype=torch.float64).reshape(3, 2)
+    for x in (matrix, matrix.flip(0)):
+        result = engine.call("first_column", dict(m=x))
+        torch.testing.assert_close(result, x[:, 0])
+        torch.testing.assert_close(result, program.compile_tensor(name)(x))
+
+
+def test_checked_axis_round_trip():
+    from tests.qiec.test_tensor_compile import POSITIONS
+
+    program = loads(POSITIONS)
+    engine = Engine(program.compile_wasm("gather"))
+    x = torch.tensor([2.0, 5.0, 7.0], dtype=torch.float64)
+    torch.testing.assert_close(engine.call("gather", dict(x=x)), x)
 
 
 def test_grouped_attention_and_dynamic_indices():

@@ -7,8 +7,7 @@ plus four dispatch points (`declare`, `sample`, `marginalize`,
 [`RenderContext`][quivers.transpile.renderers.RenderContext]. The IR-walk
 dispatch, index-substitution helpers, the atom enumeration a marginalize
 block is scored under, and the structural invariants
-(`assert_no_dangling_refs`, `assert_no_dropped_param_map`,
-`assert_no_lists`) live on
+(`assert_no_dropped_param_map`, `assert_no_lists`) live on
 [`RendererBase`][quivers.transpile.renderers.RendererBase], which every
 in-tree renderer subclasses.
 """
@@ -23,7 +22,6 @@ from quivers.transpile.renderers._base import (
     Renderer,
     RendererBase,
     SchemaFragment,
-    assert_no_dangling_refs,
     assert_no_dropped_param_map,
     assert_no_lists,
 )
@@ -59,7 +57,6 @@ __all__ = [
     "StanRenderer",
     "TuringRenderer",
     "WebPPLRenderer",
-    "assert_no_dangling_refs",
     "assert_no_dropped_param_map",
     "assert_no_lists",
 ]

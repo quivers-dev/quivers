@@ -24,8 +24,8 @@ from quivers.inference.guides import AutoNormalGuide, AutoDeltaGuide
 from quivers.inference.objectives import ELBO
 from quivers.inference.svi import SVI
 from quivers.inference.predictive import Predictive
+from quivers.dsl import loads
 from quivers.dsl.parser import parse
-from quivers.dsl.compiler import Compiler
 from quivers.dsl.ast_nodes import (
     LetStep,
     LetExprBinOp,
@@ -106,12 +106,6 @@ def _create_program_with_observe() -> MonadicProgram:
 def parse_dsl(src: str):
     """Parse DSL source code and return the AST."""
     return parse(textwrap.dedent(src))
-
-
-def compile_dsl(src: str) -> dict:
-    """Compile DSL source code and return the compiled environment."""
-    ast = parse(textwrap.dedent(src))
-    return Compiler(ast).compile_env()
 
 
 # ============================================================================
@@ -671,26 +665,21 @@ class TestDSLObserveExecution(unittest.TestCase):
     """Tests for compilation and execution of observe keyword."""
 
     def test_compiled_program_has_observed_names(self):
-        """Compiled program with observe has observed_names set."""
-        src = """
-space Unit : 1
-space R1 : Euclidean(1)
-
-morphism prior : Unit -> R1 [role=parameter]
-morphism likelihood : R1 -> R1 [role=parameter]
+        """A compiled program names the variables its observe steps bind."""
+        program = loads("""
+object Unit : FinSet 1
+object R1 : Real 1
 
 program test : Unit -> R1
-    let x <- sample prior
-    observe y <- likelihood(x)
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    observe y <- Normal(loc=x, scale=1.0)
     return y
-"""
-        try:
-            compile_dsl(src)
-            # if compilation succeeds, the program was built
-            assert True
-        except Exception:
-            # some compilation failures are expected without full environment
-            pass
+
+export test
+""").morphism
+
+        assert isinstance(program, MonadicProgram)
+        assert program.observed_names == {"y"}
 
     def test_observe_with_observation_clamping(self):
         """MonadicProgram with observe flag can be traced with observations."""

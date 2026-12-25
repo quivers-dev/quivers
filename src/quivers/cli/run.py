@@ -28,7 +28,8 @@ from quivers.cli._targets import (
     parse_target,
     search_roots,
 )
-from quivers.dsl import Compiler, ParseError
+from quivers.dsl import ParseError, check_flat_program
+from quivers.dsl.loading import refuse_unfilled
 from quivers.dsl.modules import ModuleError, module_display
 from quivers.dsl.modules.sites import (
     SiteError,
@@ -49,6 +50,7 @@ from quivers.qiec import (
 )
 from quivers.incremental.fits import FitCache
 from quivers.incremental.store import StoreError
+from quivers.qiec.content_hash import CoreJson, tagged_digest
 from quivers.qiec.entries import HostValue, json_value
 from quivers.qiec.module import QiecModule
 from quivers.qiec.holes import HoleError, refuse_holes
@@ -239,8 +241,37 @@ def _program_sites(
     return table, resolved
 
 
+def _data_identity(items: list[str]) -> str | None:
+    """The content identity of a run's ``--data`` bindings.
+
+    Parameters
+    ----------
+    items : list[str]
+        The ``NAME=JSON`` bindings as typed, which `parse_bindings` has
+        read.
+
+    Returns
+    -------
+    str or None
+        The digest of each name with its parsed JSON value, or None when
+        the run has no data.
+    """
+    if not items:
+        return None
+    form: dict[str, CoreJson] = {}
+    for item in items:
+        name, _, text = item.partition("=")
+        form[name.strip()] = cast(CoreJson, json.loads(text))
+    return tagged_digest("run-data", form)
+
+
 def _checked(
-    target: ProgramTarget, path: Path, roots: tuple[Path, ...] | None, entry: str
+    target: ProgramTarget,
+    path: Path,
+    roots: tuple[Path, ...] | None,
+    entry: str,
+    data: dict[str, HostValue],
+    data_identity: str | None,
 ) -> CheckedTarget | None:
     """The checked module a run of a target uses, from the project cache when kept.
 
@@ -255,17 +286,32 @@ def _checked(
     entry : str
         The entry the run names, or ``""``. A generated relation or
         string-graph member the module never writes is declared for it.
+    data : dict[str, HostValue]
+        The data the run binds, which the module is checked on.
+    data_identity : str or None
+        Their content identity (`_data_identity`), which keys the kept
+        check.
 
     Returns
     -------
     CheckedTarget or None
         The checked module, its root's display path, and its site ties;
         ``None`` when the module has no checked entry points.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` if the module needs a hole no link
+        fills, or a module-layer code from the check.
+    CompileError
+        If the module is not accepted by `quivers.dsl.check_flat_program`.
+    QiecDiagnosticError
+        If its QIEC core does not check.
     """
     members = (entry,) if entry else ()
     current = current_store()
     key = (
-        module_key(path, roots, current[1], "run", members)
+        module_key(path, roots, current[1], "run", members, data_identity)
         if current is not None and target.is_file
         else None
     )
@@ -274,10 +320,16 @@ def _checked(
         if kept is not None:
             return kept
     flat = interpret_target(target, roots)
-    compiler = Compiler(
-        flat.module, module_name=path.stem, file_path=str(path), members=members
-    )
-    module = compiler.qiec_module
+    # a module runs only if it is accepted as every entry point accepts it
+    refuse_unfilled(flat, str(path))
+    module = check_flat_program(
+        flat,
+        module_name=flat.root_name,
+        file_path=str(path),
+        data=dict(data) if data else None,
+        data_identity=data_identity,
+        members=members,
+    ).runtime
     if module is None:
         return None
     checked = CheckedTarget(
@@ -315,8 +367,15 @@ def main(args: object) -> int:
         computation = target.entry
     name = str(computation) if computation is not None else ""
     try:
+        data_items = [str(item) for item in getattr(args, "data", ()) or ()]
+        data = parse_bindings(tuple(data_items))
         checked = _checked(
-            target, path, search_roots(getattr(args, "root", None)), name
+            target,
+            path,
+            search_roots(getattr(args, "root", None)),
+            name,
+            data,
+            _data_identity(data_items),
         )
         module = checked.module if checked is not None else None
         if module is None:
@@ -377,7 +436,6 @@ def main(args: object) -> int:
         arguments = cast(
             tuple[HostValue, ...], tuple(_argument(item) for item in positional)
         )
-        data = parse_bindings(tuple(getattr(args, "data", ()) or ()))
         table, site_json = _program_sites(
             module,
             name,

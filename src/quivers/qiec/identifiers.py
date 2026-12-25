@@ -10,12 +10,13 @@ from __future__ import annotations
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.digests import digest_text
+from quivers.qiec.names import declaration_of, split_module, within_module
 
 import json
 import re
 from enum import Enum
 from functools import cached_property, total_ordering
-from typing import Literal, Self
+from typing import Literal, Self, cast
 
 import didactic.api as dx
 
@@ -103,6 +104,55 @@ def _canonical_bytes(parts: tuple[object, ...]) -> bytes:
     ).encode("utf-8")
 
 
+def _within[T](module: str, part: T) -> T:
+    """Write the names in an identity's part as a module writes them.
+
+    Parameters
+    ----------
+    module : str
+        The module.
+    part : T
+        A part given to `StableId.owned`: a text, a tuple of parts, or a
+        value that spells no name.
+
+    Returns
+    -------
+    T
+        The part with the module's own names bare.
+    """
+    if type(part) is str:
+        return cast(T, within_module(module, part))
+    if type(part) is tuple:
+        return cast(T, tuple(_within(module, item) for item in part))
+    return part
+
+
+def owning_module[*Parts](
+    module: str, declaration: str, parts: tuple[*Parts]
+) -> tuple[str, tuple[*Parts]]:
+    """The module a declaration belongs to, with names as that module writes them.
+
+    Parameters
+    ----------
+    module : str
+        The program's root module, which declares every bare name.
+    declaration : str
+        The declaration's flat name; the empty string stands for one of the
+        root's.
+    parts : tuple[*Parts]
+        Values that may spell flat names.
+
+    Returns
+    -------
+    tuple[str, tuple[*Parts]]
+        The declaring module, and the parts with its own names bare.
+    """
+    owner, _ = split_module(declaration)
+    if owner is None:
+        return module, parts
+    return owner, _within(owner, parts)
+
+
 @total_ordering
 class StableId(dx.Model):
     """A namespaced, SHA-256-derived kernel identifier.
@@ -166,6 +216,40 @@ class StableId(dx.Model):
         """
         payload = (QIEC_ABI, cls.namespace, *parts)
         return cls(digest=digest_text(_canonical_bytes(payload).decode("utf-8")))
+
+    @classmethod
+    def owned(cls, module: str, declaration: str, *parts: object) -> Self:
+        """Derive the identifier of an entity that belongs to a declaration.
+
+        A flat program names the declarations of the modules it imports by
+        their module and its own by their bare names. The identity derives
+        from the module that declares the entity and from the names as that
+        module writes them, so it is the same in every program the
+        declaration is part of.
+
+        Parameters
+        ----------
+        module : str
+            The program's root module, which declares every bare name.
+        declaration : str
+            The flat name of the module-level declaration the entity is, or
+            lies under. The empty string stands for one of the root's.
+        parts : object
+            The values that determine the entity within its module, in order.
+
+        Returns
+        -------
+        Self
+            ``derive`` of the declaring module and the parts, with the
+            declaring module's own names bare.
+
+        Raises
+        ------
+        TypeError
+            If a part has no canonical encoding.
+        """
+        owner, own = owning_module(module, declaration, parts)
+        return cls.derive(owner, *own)
 
     @classmethod
     def parse(cls, text: str) -> Self:
@@ -253,6 +337,24 @@ class ConstructorId(StableId):
 
     namespace = "constructor"
 
+    @classmethod
+    def declared(cls, family: FamilyId, name: str) -> Self:
+        """Derive the identifier of a constructor a family declares.
+
+        Parameters
+        ----------
+        family : FamilyId
+            The family's identity.
+        name : str
+            The constructor's flat name, declared in the family's module.
+
+        Returns
+        -------
+        Self
+            The identity, from the family's and the name in its module.
+        """
+        return cls.derive(family, "constructor", split_module(name)[1])
+
 
 class EffectId(StableId):
     """Stable identity of an effect interface."""
@@ -294,6 +396,38 @@ class SiteId(StableId):
     """Stable identity of a source site."""
 
     namespace = "site"
+
+    @classmethod
+    def at(
+        cls,
+        source_protocol: str,
+        module: str,
+        structural_path: tuple[str | int, ...],
+        role: str,
+    ) -> Self:
+        """Derive the identifier of the site at a structural path.
+
+        Parameters
+        ----------
+        source_protocol : str
+            The source language or protocol the path is expressed in.
+        module : str
+            The program's root module.
+        structural_path : tuple[str | int, ...]
+            The path from the module root to the site.
+        role : str
+            What the site is.
+
+        Returns
+        -------
+        Self
+            The identity, derived in the module that declares what the path
+            lies under.
+        """
+        owner, path = owning_module(
+            module, declaration_of(structural_path), structural_path
+        )
+        return cls.derive(source_protocol, owner, path, role)
 
 
 class EqualityId(StableId):
@@ -389,11 +523,8 @@ class SourceOrigin(QiecModel):
         SiteId
             The identity.
         """
-        return SiteId.derive(
-            self.source_protocol,
-            self.module,
-            self.structural_path,
-            self.role,
+        return SiteId.at(
+            self.source_protocol, self.module, self.structural_path, self.role
         )
 
     def to_data(self) -> dict[str, object]:

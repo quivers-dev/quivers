@@ -178,7 +178,7 @@ def _source(fixture: str) -> str:
 
 
 def _tensor(name: str, value: object) -> torch.Tensor:
-    """A host value as a tensor of its dtype.
+    """A host value as a tensor that holds it exactly.
 
     Parameters
     ----------
@@ -192,7 +192,7 @@ def _tensor(name: str, value: object) -> torch.Tensor:
     torch.Tensor
         The tensor.
     """
-    dtype = torch.long if name in _INTEGERS else torch.float32
+    dtype = torch.long if name in _INTEGERS else torch.float64
     return torch.as_tensor(value, dtype=dtype)
 
 

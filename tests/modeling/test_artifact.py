@@ -190,7 +190,9 @@ def test_prior_draws_keep_boolean_and_integer_carriers_without_float_conversion(
     tmp_path, monkeypatch
 ):
     source = """object One:FinSet 1
-program prior(y:Real,n:Int):One->One
+object Values : Real 1
+
+program prior(y:Real,n:Int):One->Values
     let flag <- sample Bernoulli(probs=0.3)
     let count <- sample Poisson(rate=2.0)
     observe y <- Normal(loc=0.0,scale=1.0)
@@ -559,7 +561,9 @@ def test_zero_shape_only_extent_preserves_empty_data_without_inventing_an_axis(
     tmp_path,
 ):
     source = """object One:FinSet 1
-program fixed[n:Nat](x:Real[Fin n],y:Real):One->One
+object Values : Real 1
+
+program fixed[n:Nat](x:Real[Fin n],y:Real):One->Values
     observe y <- Normal(loc=0.0,scale=1.0)
     return y
 export fixed

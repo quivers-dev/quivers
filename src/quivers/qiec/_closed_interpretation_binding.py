@@ -30,6 +30,7 @@ from quivers.qiec.module import (
 from quivers.qiec.rules import ORDERED, InterpretationDecl, RuleError, RulePresentation
 from quivers.qiec.terms import Call, Handle, LiteralValue, Resume, Return, Var
 from quivers.qiec.types import TypeApplication, TypeExpr
+from quivers.qiec.names import declaration_of
 
 
 def _matches_lexical_chart(
@@ -195,8 +196,11 @@ class ClosedInterpretationBinding(QiecModel):
         if root is None or root.id != self.computation:
             raise RuleError("unknown closed interpretation root")
         origin = root.origin.with_(structural_path=("proof_interpretations",))
-        if interpretation.id != InterpretationId.derive(
-            module_name, *origin.structural_path, root.name
+        if interpretation.id != InterpretationId.owned(
+            module_name,
+            declaration_of(origin.structural_path),
+            *origin.structural_path,
+            root.name,
         ):
             raise RuleError("nominal closed interpretation identity is stale")
         if root.type.effects != self.effects:

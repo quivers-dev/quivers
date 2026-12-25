@@ -27,7 +27,7 @@ from quivers.transpile import available_targets, transpile
 
 _HEAD = (
     "object A : FinSet 3\nobject B : FinSet 2\nobject Row : FinSet 6\n"
-    "program p : Row -> Row\n"
+    "object Values : Real 1\nprogram p : Row -> Values\n"
     "    let a : A <- sample Normal(loc=0.0, scale=1.0)\n"
     "    let b : B <- sample Normal(loc=0.0, scale=1.0)\n"
 )
@@ -179,7 +179,7 @@ def test_index_vectors_of_different_shapes_are_refused_at_the_subscript() -> Non
     )
     with pytest.raises(QiecDiagnosticError, match="share one shape") as raised:
         loads(source)
-    assert ":10:" in str(raised.value)
+    assert ":11:" in str(raised.value)
 
 
 @pytest.mark.parametrize("target", sorted(available_targets()))

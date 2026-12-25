@@ -28,12 +28,15 @@ from quivers.qiec.kernel_application import (
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import KernelTypeError, SingularSystem
+from quivers.qiec.axes import named_extent
 from quivers.qiec.types import (
     INT,
     REAL,
     IndexLiteral,
     RecordType,
     TypeExpr,
+    fin_type,
+    product_type,
 )
 
 _ATOL = 1e-10
@@ -622,7 +625,13 @@ def test_rules_assign_batched_result_types():
     assert _typed("diagonal", _real(2, 3)) == _real(2)
     assert _typed("trace", _real(4, 3, 3)) == _real(4)
     assert _typed("logdet_pd", _real(3, 3)) == REAL
-    assert _typed("kron", _real(2, 3), _real(4, 5)) == _real(8, 15)
+    assert _typed("kron", _real(2, 3), _real(4, 5)) == tensor_type(
+        REAL,
+        (
+            named_extent(product_type(fin_type(_n(2)), fin_type(_n(4))), _n(8)),
+            named_extent(product_type(fin_type(_n(3)), fin_type(_n(5))), _n(15)),
+        ),
+    )
     assert _typed("lstsq", _real(6, 3), _real(6, 2), REAL) == _real(3, 2)
     assert _typed("pinv", _real(2, 6, 3), _real(2)) == _real(2, 3, 6)
     assert _typed("matrix_rank", _real(6, 3), REAL) == INT

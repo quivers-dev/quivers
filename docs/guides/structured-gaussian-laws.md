@@ -110,12 +110,14 @@ positive-definite matrix at its density over the lower triangle.
 ```qvr
 object D : FinSet 3
 
-program frame(y : Real[Fin 3, Fin 2], m : Real[Fin D]) : D -> D
+object Values : Real 1
+
+program frame(y : Real[Fin 3, Fin 2], m : Real[Fin D]) : D -> Values
     let s <- sample Normal(loc=0.0, scale=1.0)
     observe y <- Transformed(base=MultivariateNormal(loc=m, scale_tril=[[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.2, 0.1, 1.0]]), transforms=Cayley(n=3, k=2))
     return s
 
-program spd(m : Real[Fin D]) : D -> D
+program spd(m : Real[Fin D]) : D -> Values
     let sigma <- sample Transformed(base=MultivariateNormal(loc=m, scale_tril=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]), transforms=SymmetricExp(n=2))
     return sigma
 ```
@@ -157,7 +159,9 @@ over a static nonzero axis: `rows : Int[Fin K]`, `cols : Int[Fin K]` and values
 ```qvr
 object Time : FinSet 4
 
-program model(rows : Int[Fin 10], cols : Int[Fin 10], vals : Real[Fin 10], r : Real[Fin 4], obs : Bool[Fin 4], fst : Bool[Fin 4]) : Time -> Time
+object Values : Real 1
+
+program model(rows : Int[Fin 10], cols : Int[Fin 10], vals : Real[Fin 10], r : Real[Fin 4], obs : Bool[Fin 4], fst : Bool[Fin 4]) : Time -> Values
     let s <- sample HalfNormal(scale=1.0)
     let pacf <- sample Uniform(low=-1.0, high=1.0)
     let ar = pacf_to_ar([pacf])
@@ -201,7 +205,9 @@ as coordinate triples and the masks as `Bool` data:
 ```qvr
 object Resp : FinSet 1
 
-program model(x : Real[Fin 4], obs : Bool[Fin 4], a : Real[Fin 1]) : Resp -> Resp
+object Values : Real 1
+
+program model(x : Real[Fin 4], obs : Bool[Fin 4], a : Real[Fin 1]) : Resp -> Values
     let s <- sample HalfNormal(scale=1.0)
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let m = mu * x

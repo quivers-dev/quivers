@@ -8,6 +8,7 @@ from typing import Literal, cast
 
 from quivers.dsl.ast_nodes.qiec import (
     DerivingClass,
+    OptionType,
     QiecBindComputation,
     QiecBinder,
     QiecCaseBranch,
@@ -93,6 +94,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecLiteralPattern,
     QiecLocalBinding,
     QiecModuleBinder,
+    QiecModuleAlphabetSharing,
+    QiecModuleConstraint,
     QiecModuleSharing,
     QiecNamePattern,
     QiecNatSort,
@@ -108,6 +111,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecOperationDecl,
     QiecPerformComputation,
     QiecProductType,
+    QiecSumType,
     QiecResumptionGrade,
     QiecReturnComputation,
     QiecRowEntry,
@@ -118,6 +122,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecTypeApplication,
     QiecTypeBinder,
     QiecTypeExpr,
+    QiecFiniteKind,
     QiecTypeKind,
     QiecTypeName,
     QiecUserIndexSort,
@@ -127,6 +132,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.ast_nodes._shared import (
     OptionEntry,
+    OptionFlag,
     OptionList,
     OptionName,
     OptionNumber,
@@ -148,11 +154,13 @@ from quivers.dsl.ast_nodes.rows import (
 )
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser.expressions import (
+    _QIEC_STATIC_WALKERS,
     _QIEC_VALUE_WALKERS,
+    _walk_let_arguments,
     _walk_let_arith,
     _symbol_reference,
 )
-from quivers.dsl.parser.options import _walk_option_block
+from quivers.dsl.parser.options import OPTION_VALUE_WALKERS, _walk_option_block
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_request_target
 from quivers.dsl.parser.notation import walk_quotation_pattern
@@ -643,6 +651,7 @@ def _walk_effect_law(
             *completion_keys,
             "handlers",
             "method",
+            "assumed",
             "interchange",
             "residual",
             "checkpoint",
@@ -657,6 +666,21 @@ def _walk_effect_law(
                 f"{entry.line}, col {entry.col}"
             )
         options[entry.key] = entry
+    assumed = options.pop("assumed", None)
+    if assumed is not None:
+        if not isinstance(assumed.value, OptionFlag):
+            raise ParseError(
+                f"effect law option 'assumed' takes no value at line "
+                f"{assumed.line}, col {assumed.col}"
+            )
+        if not (
+            set(options) <= {*keys, "handlers", "method"}
+            or set(options) == {"interchange"}
+        ):
+            raise ParseError(
+                "only an equation between two computations or an interchange "
+                f"may be assumed, at line {assumed.line}, col {assumed.col}"
+            )
 
     def name(key: str) -> str:
         """Read one identifier-valued law option."""
@@ -796,6 +820,7 @@ def _walk_effect_law(
             docs=docs,
             line=line,
             col=col,
+            assumed=assumed is not None,
         )
 
     missing = tuple(key for key in keys if key not in options)
@@ -822,6 +847,7 @@ def _walk_effect_law(
         line=line,
         col=col,
         method=cast(Literal["finite", "polynomial", "rational"], method),
+        assumed=assumed is not None,
     )
 
 
@@ -1127,6 +1153,8 @@ def _walk_kind(t: _Tree, vid: str):
     kind = t.kind(vid)
     if kind == "qiec_type_kind":
         return QiecTypeKind(line=line, col=col)
+    if kind == "qiec_finite_kind":
+        return QiecFiniteKind(line=line, col=col)
     if kind == "qiec_row_kind":
         return QiecRowKind()
     raise ParseError(f"unexpected QIEC kind {kind!r} at {vid}")
@@ -1160,10 +1188,9 @@ def _walk_index_sort(t: _Tree, vid: str) -> QiecIndexSort:
 
 def _walk_user_index_sort(t: _Tree, vid: str) -> QiecUserIndexSort:
     line, col = t.line_col(vid)
-    scope = t.field(vid, "scope")
     return QiecUserIndexSort(
         name=_field_text(t, vid, "name"),
-        scope=None if scope is None else t.text(scope),
+        scopes=tuple(t.text(bound) for bound in t.fields(vid, "scope")),
         line=line,
         col=col,
     )
@@ -1180,7 +1207,35 @@ def _walk_index_map_clause(t: _Tree, vid: str) -> QiecIndexMapClause:
     )
 
 
+_INDEX_OPERATORS: dict[str, str] = {"+": "nat_add", "*": "nat_mul"}
+"""The size function each infix operator of an index term applies."""
+
+
 def _walk_index(t: _Tree, vid: str) -> QiecIndexExpr:
+    """Walk an index term.
+
+    Infix size arithmetic is the application of the size function it
+    spells: ``n + 1`` is ``nat_add(n, 1)`` and ``2 * n`` is
+    ``nat_mul(2, n)``, grouped as written, and a parenthesized term is the
+    term itself.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        An index-term vertex.
+
+    Returns
+    -------
+    QiecIndexExpr
+        The index expression.
+
+    Raises
+    ------
+    ParseError
+        If the vertex is not an index term.
+    """
     line, col = t.line_col(vid)
     kind = t.kind(vid)
     if kind == "qiec_index_name":
@@ -1202,6 +1257,21 @@ def _walk_index(t: _Tree, vid: str) -> QiecIndexExpr:
         return QiecShapeIndex(
             dimensions=tuple(
                 _walk_index(t, child) for child in t.fields(vid, "dimensions")
+            ),
+            line=line,
+            col=col,
+        )
+    if kind == "qiec_index_paren":
+        return _walk_index(t, _required_field(t, vid, "term"))
+    if kind == "qiec_index_binary":
+        operator = t.consts(vid).get("field:op")
+        if operator not in _INDEX_OPERATORS:
+            raise ParseError(f"unexpected index operator {operator!r} at {vid}")
+        return QiecIndexApplication(
+            constructor=_INDEX_OPERATORS[operator],
+            arguments=(
+                _walk_index(t, _required_field(t, vid, "left")),
+                _walk_index(t, _required_field(t, vid, "right")),
             ),
             line=line,
             col=col,
@@ -1308,16 +1378,35 @@ def _walk_static_arguments(
     ParseError
         If a child under the field is not a static argument wrapper.
     """
-    result: list[QiecStaticArgument] = []
-    for wrapper in t.fields(parent, field):
-        if t.kind(wrapper) != "qiec_static_argument":
-            raise ParseError(f"unexpected static argument wrapper at {wrapper}")
-        value = _required_field(t, wrapper, "value")
-        if t.kind(value) == "qiec_index_literal":
-            result.append(cast(QiecIndexLiteral, _walk_index(t, value)))
-        else:
-            result.append(_walk_type(t, value))
-    return tuple(result)
+    return tuple(
+        _walk_static_argument(t, wrapper) for wrapper in t.fields(parent, field)
+    )
+
+
+def _walk_static_argument(t: _Tree, vid: str) -> QiecStaticArgument:
+    """Walk one static argument.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A ``qiec_static_argument`` vertex.
+
+    Returns
+    -------
+    QiecStaticArgument
+        Its type syntax, which may be a product or sum with index-literal
+        operands, or its index literal.
+
+    Raises
+    ------
+    ParseError
+        If the vertex is not a static argument wrapper.
+    """
+    if t.kind(vid) != "qiec_static_argument":
+        raise ParseError(f"unexpected static argument wrapper at {vid}")
+    return _walk_static_operand(t, _required_field(t, vid, "value"), True)
 
 
 def _hole_name(t: _Tree, vid: str) -> str:
@@ -1380,7 +1469,129 @@ _QIEC_TYPE_WALKERS: dict[str, Callable[[_Tree, str], QiecTypeExpr]] = {}
 such as the tensor axis forms of `quivers.dsl.parser.axes`."""
 
 
-def _walk_type(t: _Tree, vid: str) -> QiecTypeExpr:
+def _walk_option_type(t: _Tree, vid: str) -> OptionType:
+    """Walk an option value that is an applied type.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        An ``option_type`` vertex.
+
+    Returns
+    -------
+    OptionType
+        The type application, located at its head.
+    """
+    line, col = t.line_col(vid)
+    return OptionType(
+        type=QiecTypeApplication(
+            constructor=_field_text(t, vid, "constructor"),
+            static_arguments=_walk_static_arguments(t, vid, "arguments"),
+            indices=tuple(_walk_index(t, child) for child in t.fields(vid, "indices")),
+            line=line,
+            col=col,
+        )
+    )
+
+
+OPTION_VALUE_WALKERS["option_type"] = _walk_option_type
+
+
+def _walk_static_operand(t: _Tree, vid: str, static: bool) -> QiecStaticArgument:
+    """Walk a static argument, or an operand of a product or sum.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The operand vertex: type syntax or an index literal.
+    static : bool
+        Whether the operand is part of a static argument, where an index
+        literal is the size it denotes.
+
+    Returns
+    -------
+    QiecStaticArgument
+        The type, or the index literal.
+
+    Raises
+    ------
+    ParseError
+        If the operand is an index literal outside a static argument,
+        where a type is expected.
+    """
+    if t.kind(vid) != "qiec_index_literal":
+        return _walk_type(t, vid, static=static)
+    if not static:
+        line, col = t.line_col(vid)
+        raise ParseError(
+            f"line {line}, col {col}: the integer {t.text(vid)} is a size, but "
+            "a type is expected here; a size is an operand of '*' or '+' only "
+            "in a static argument such as f[2 * n]"
+        )
+    return cast(QiecIndexLiteral, _walk_index(t, vid))
+
+
+def _chain_operands(t: _Tree, vid: str, static: bool) -> tuple[QiecStaticArgument, ...]:
+    """Collect the operands of an unparenthesized chain of one former.
+
+    ``A * B * C`` parses as ``(A * B) * C`` with no parenthesis node, and
+    has three components; a written parenthesis is a ``qiec_type_paren``
+    node, so ``(A * B) * C`` has two, the first a product. The same holds
+    for ``+``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A ``qiec_product_type`` or ``qiec_sum_type`` vertex.
+    static : bool
+        Whether the chain is part of a static argument.
+
+    Returns
+    -------
+    tuple[QiecStaticArgument, ...]
+        The operands, in written order.
+    """
+    kind = t.kind(vid)
+    operands: list[QiecStaticArgument] = []
+    for side in ("left", "right"):
+        operand = _required_field(t, vid, side)
+        if t.kind(operand) == kind:
+            operands.extend(_chain_operands(t, operand, static))
+        else:
+            operands.append(_walk_static_operand(t, operand, static))
+    return tuple(operands)
+
+
+def _walk_type(t: _Tree, vid: str, *, static: bool = False) -> QiecTypeExpr:
+    """Walk type syntax.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A type vertex.
+    static : bool
+        Whether the type is part of a static argument, where an operand of
+        a product or sum may be an index literal.
+
+    Returns
+    -------
+    QiecTypeExpr
+        The type expression.
+
+    Raises
+    ------
+    ParseError
+        If the vertex is not type syntax, or an index literal stands where
+        a type is expected.
+    """
     line, col = t.line_col(vid)
     kind = t.kind(vid)
     registered = _QIEC_TYPE_WALKERS.get(kind)
@@ -1389,7 +1600,7 @@ def _walk_type(t: _Tree, vid: str) -> QiecTypeExpr:
     if kind == "qiec_type_hole":
         return QiecTypeHole(name=_hole_name(t, vid), line=line, col=col)
     if kind == "qiec_type_paren":
-        return _walk_type(t, _required_field(t, vid, "type"))
+        return _walk_type(t, _required_field(t, vid, "type"), static=static)
     if kind == "qiec_type_name":
         return QiecTypeName(name=_field_text(t, vid, "name"), line=line, col=col)
     if kind == "qiec_type_application":
@@ -1401,16 +1612,11 @@ def _walk_type(t: _Tree, vid: str) -> QiecTypeExpr:
             col=col,
         )
     if kind == "qiec_product_type":
-        left = _walk_type(t, _required_field(t, vid, "left"))
-        right = _walk_type(t, _required_field(t, vid, "right"))
-        components: list[QiecTypeExpr] = []
-        components.extend(
-            left.components if isinstance(left, QiecProductType) else (left,)
+        return QiecProductType(
+            components=_chain_operands(t, vid, static), line=line, col=col
         )
-        components.extend(
-            right.components if isinstance(right, QiecProductType) else (right,)
-        )
-        return QiecProductType(components=tuple(components), line=line, col=col)
+    if kind == "qiec_sum_type":
+        return QiecSumType(summands=_chain_operands(t, vid, static), line=line, col=col)
     if kind == "qiec_function_type":
         return QiecFunctionType(
             parameter=_walk_type(t, _required_field(t, vid, "parameter")),
@@ -1681,6 +1887,44 @@ _MODULE_PARAMETER_KINDS = frozenset(
 )
 
 
+def _walk_module_constraint(t: _Tree, vid: str) -> QiecModuleConstraint:
+    """Walk one sharing constraint of a module parameter's signature.
+
+    Parameters
+    ----------
+    t : _Tree
+        The tree.
+    vid : str
+        A ``sharing_constraint`` vertex.
+
+    Returns
+    -------
+    QiecModuleConstraint
+        A ``with alphabet`` constraint when the vertex has an ``alphabet``
+        field, else a ``with family`` constraint.
+
+    Raises
+    ------
+    ParseError
+        If a ``with family`` constraint lacks its type.
+    """
+    line, col = t.line_col(vid)
+    alphabet = t.field(vid, "alphabet")
+    if alphabet is not None:
+        return QiecModuleAlphabetSharing(
+            name=_field_text(t, vid, "name"),
+            alphabet=t.text(alphabet),
+            line=line,
+            col=col,
+        )
+    return QiecModuleSharing(
+        name=_field_text(t, vid, "name"),
+        type_expr=_walk_type(t, _required_field(t, vid, "type")),
+        line=line,
+        col=col,
+    )
+
+
 def walk_module_binders(t: _Tree, vid: str) -> tuple[QiecModuleBinder, ...]:
     """Walk the module parameters among a declaration's parameters.
 
@@ -1715,12 +1959,7 @@ def walk_module_binders(t: _Tree, vid: str) -> tuple[QiecModuleBinder, ...]:
                 core=t.text(core) if core is not None else "",
                 semiring=walk_deduction_semiring(t, t.field(signature, "semiring")),
                 constraints=tuple(
-                    QiecModuleSharing(
-                        name=_field_text(t, item, "name"),
-                        type_expr=_walk_type(t, _required_field(t, item, "type")),
-                        line=t.line_col(item)[0],
-                        col=t.line_col(item)[1],
-                    )
+                    _walk_module_constraint(t, item)
                     for item in t.fields(signature, "constraints")
                 ),
                 implicit=t.kind(child) == "qiec_implicit_module_parameter",
@@ -1811,7 +2050,7 @@ def _walk_value(t: _Tree, vid: str) -> QiecValue:
 
 
 def _walk_constructor_value(t: _Tree, vid: str) -> QiecConstructorValue:
-    """Walk a constructor applied to explicit static arguments.
+    """Walk a constructor or function applied to explicit static arguments.
 
     Parameters
     ----------
@@ -1823,13 +2062,15 @@ def _walk_constructor_value(t: _Tree, vid: str) -> QiecConstructorValue:
     Returns
     -------
     QiecConstructorValue
-        The application.
+        The application, its arguments positional or named as written.
     """
     line, col = t.line_col(vid)
+    fields, names = _walk_let_arguments(t, vid, "fields")
     return QiecConstructorValue(
         constructor=_field_text(t, vid, "constructor"),
         static_arguments=_walk_static_arguments(t, vid, "static_arguments"),
-        fields=tuple(_walk_value(t, child) for child in t.fields(vid, "fields")),
+        fields=fields,
+        field_names=names,
         line=line,
         col=col,
     )
@@ -1917,6 +2158,28 @@ def _walk_injection_value(t: _Tree, vid: str) -> LetExprInjection:
     )
 
 
+def _walk_positions(t: _Tree, vid: str) -> tuple[int, ...]:
+    """Read the static positions written in brackets, as in ``inj[1]``.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        A ``qiec_constructor_pattern`` or ``let_case_branch`` vertex.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The positions under its ``positions`` field, in order; empty when
+        there are none.
+    """
+    return tuple(
+        cast(QiecIndexLiteral, _walk_index(t, child)).value
+        for child in t.fields(vid, "positions")
+    )
+
+
 def _walk_case_value(t: _Tree, vid: str) -> LetExprCaseValue:
     """Walk a first-class ``case { l(x) => e, ... }``.
 
@@ -1940,6 +2203,7 @@ def _walk_case_value(t: _Tree, vid: str) -> LetExprCaseValue:
         branches.append(
             LetExprCaseBranch(
                 label=_field_text(t, child, "label"),
+                positions=_walk_positions(t, child),
                 binder=None if binder is None else t.text(binder),
                 body=_walk_value(t, _required_field(t, child, "body")),
                 line=branch_line,
@@ -1949,6 +2213,7 @@ def _walk_case_value(t: _Tree, vid: str) -> LetExprCaseValue:
     return LetExprCaseValue(branches=tuple(branches), line=line, col=col)
 
 
+_QIEC_STATIC_WALKERS["qiec_static_argument"] = _walk_static_argument
 _QIEC_VALUE_WALKERS["qiec_constructor_value"] = _walk_constructor_value
 _QIEC_VALUE_WALKERS["qiec_annotated_value"] = _walk_annotated_value
 _QIEC_VALUE_WALKERS["let_hole"] = _walk_hole_value
@@ -2029,6 +2294,7 @@ def _walk_pattern(t: _Tree, vid: str) -> QiecPattern:
         return QiecConstructorPattern(
             constructor=_field_text(t, vid, "constructor"),
             static_binders=_walk_static_binders(t, vid),
+            positions=_walk_positions(t, vid),
             arguments=tuple(
                 _walk_pattern(t, child) for child in t.fields(vid, "arguments")
             ),

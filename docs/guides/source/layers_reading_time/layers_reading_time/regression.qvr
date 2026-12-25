@@ -1,6 +1,8 @@
 object Observation : FinSet 2
 
-export program fit_reading_time(tenure : Real[Fin 2], ready : Bool) : Observation -> Observation
+object Values : Real 1
+
+export program fit_reading_time(tenure : Real[Fin 2], ready : Bool) : Observation -> Values
     let intercept <- sample Normal(loc=0.0, scale=1.0)
     let slope <- sample Normal(loc=0.0, scale=1.0)
     let mean = intercept + slope * tenure

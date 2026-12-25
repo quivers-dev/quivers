@@ -11,6 +11,12 @@ A problem an executor has no input for is handed to the executor's entry
 point as the plain data of the oracles. The entry point has to raise, so
 no executor answers a question it was not asked.
 
+A Python function that takes a tensor is not such an entry point: handed
+something else it raises the error Python or a library raises, which is
+no diagnostic of the system. Those cells are ``host type error``, declared
+in `HOST_TYPE_ERRORS`, and are not refusals. They are run like the
+refusing cells and recorded by the line that failed.
+
 The roadmap block declares the pairs exercised on typed input. Each
 accepted pair names an executable check. Each refused pair runs an
 operation with an invalid input or an unavailable capability.
@@ -28,6 +34,7 @@ from pathlib import Path
 import didactic.api as dx
 import torch
 
+import quivers
 from quivers._values import HeldValue
 from quivers.categorical.traced import KleeneStarTrace
 from quivers.continuous.families import ConditionalNormal
@@ -114,7 +121,7 @@ class Cell(dx.Model):
     Parameters
     ----------
     status : str
-        ``"pass"``, ``"refuses"``, or ``"ledger"``.
+        ``"pass"``, ``"refuses"``, ``"host type error"``, or ``"ledger"``.
     entries : tuple of str
         The ledger entries of a ``ledger`` cell.
     """
@@ -156,6 +163,30 @@ LEDGERED: dict[str, dict[str, tuple[str, ...]]] = {
 }
 """The cells with known defects."""
 
+HOST_TYPE_ERROR = "host type error"
+"""The status of a cell whose question no diagnostic answers."""
+
+HOST_TYPE_ERRORS: dict[str, tuple[str, ...]] = {
+    **{
+        name: tuple(COLUMNS)
+        for name in (
+            "chart-parser",
+            "inside",
+            "kleene-star",
+            "kleene-star-trace",
+            "marginalize-chain",
+            "marginalize-ungrouped",
+            "scan",
+        )
+    },
+    "contraction-plan": ("Q1", "Q5", "Q8", "Q10"),
+    "marginalize-grouped": ("Q5", "Q8", "Q10", "Q19"),
+}
+"""The columns in which a function of tensors is handed something else.
+
+A cell of these that has a check passes, whatever is declared here.
+"""
+
 ROWS: tuple[str, ...] = tuple(RUNS)
 """The executors."""
 
@@ -182,6 +213,8 @@ def cells(passing: Mapping[tuple[str, str], int]) -> dict[tuple[str, str], Cell]
                     grid[(row, column)] = Cell(status="ledger", entries=entries)
                 elif passing.get((row, column), 0):
                     grid[(row, column)] = Cell(status="pass")
+                elif column in HOST_TYPE_ERRORS.get(row, ()):
+                    grid[(row, column)] = Cell(status=HOST_TYPE_ERROR)
                 else:
                     grid[(row, column)] = Cell(status="refuses")
     for case in roadmap.CASES:
@@ -477,37 +510,79 @@ def refusal(row: str, column: str) -> str | None:
     Returns
     -------
     str or None
-        The exception's class and the place it was raised, and the message
-        of an exception raised by a ``raise`` statement, on one line
-        without memory addresses; ``None`` when the question is answered.
-        An exception that a compiled function raised while called from a
-        line is named by that line, because the wording of such messages
-        is not part of any interface.
+        The text of `diagnostic`; ``None`` when the question is answered.
     """
     try:
         ask(row, column)
     except Exception as failure:
-        last = traceback.extract_tb(failure.__traceback__)[-1]
-        place = f"{Path(last.filename).name}:{last.name}"
-        line = (last.line or "").strip()
-        if line.startswith("raise"):
-            text = f"{type(failure).__name__} at {place}: {failure}"
-        else:
-            text = f"{type(failure).__name__} at {place} in `{line}`"
-        return re.sub(r"0x[0-9a-f]+", "0x", " ".join(text.split()))[:160]
+        return diagnostic(failure)
     return None
 
 
+OWNED = (Path(quivers.__file__).parent, Path(__file__).parent)
+"""The directories whose ``raise`` statements state a refusal."""
+
+
+def _owned(file: Path) -> bool:
+    """Whether a file is part of the package or of the harness.
+
+    Parameters
+    ----------
+    file : Path
+        The file.
+
+    Returns
+    -------
+    bool
+        Whether it is under a directory of `OWNED`.
+    """
+    return any(file.is_relative_to(directory) for directory in OWNED)
+
+
+def diagnostic(failure: Exception) -> str:
+    """What a refusal says, without where the implementation says it.
+
+    Parameters
+    ----------
+    failure : Exception
+        The exception the refused question raised.
+
+    Returns
+    -------
+    str
+        For an exception raised by a ``raise`` statement of the package or
+        of the harness, or for a value a model's own constraints reject,
+        its class and its whole message, which holds the source location
+        and the code of a diagnostic, so moving the statement changes
+        nothing. For one that Python or a library raised
+        while called from a line of either, `HOST_TYPE_ERROR`, its class,
+        the function and the line, because the wording of such messages is
+        not part of any interface and nothing else tells them apart. The
+        text is on one line, without memory addresses.
+    """
+    frames = traceback.extract_tb(failure.__traceback__)
+    owned = [frame for frame in frames if _owned(Path(frame.filename))]
+    last = owned[-1]
+    line = (last.line or "").strip()
+    states = last is frames[-1] and line.startswith("raise")
+    if states or isinstance(failure, dx.ValidationError):
+        text = f"{type(failure).__name__}: {failure}"
+    else:
+        place = f"{Path(last.filename).name}:{last.name}"
+        text = f"{HOST_TYPE_ERROR}: {type(failure).__name__} at {place} in `{line}`"
+    return re.sub(r"0x[0-9a-f]+", "0x", " ".join(text.split()))
+
+
 REFUSALS_FILE = Path(__file__).with_name("refusals.json")
-"""The recorded diagnostics."""
+"""The recorded diagnostics and host type errors."""
 
 
 def recorded_refusals() -> dict[str, str]:
-    """The recorded diagnostic of every refusing cell.
+    """The recorded text of every refusing or host type error cell.
 
     Returns
     -------
     dict of str to str
-        The diagnostics by ``"row/column"``.
+        The text of `diagnostic` by ``"row/column"``.
     """
     return json.loads(REFUSALS_FILE.read_text())

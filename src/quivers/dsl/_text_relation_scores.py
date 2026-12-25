@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field as dataclass_field
-from graphlib import CycleError, TopologicalSorter
+from graphlib import CycleError
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
@@ -32,6 +32,7 @@ from quivers.dsl._relation_specs import (
     _register_weight_origin,
     _scoped_field,
     _weight_namespace,
+    dependencies_first,
     relation_declarations,
     text_relations,
 )
@@ -41,8 +42,8 @@ from quivers.dsl._symbol_families import (
     enumerated_root,
     symbol_family,
 )
-from quivers.dsl.program_elaboration import RANDOM_INSTANCE
-from quivers.dsl.modules.elaborate import ABSTRACT_CONSTRUCTOR
+from quivers.dsl.program_elaboration import RANDOM_INSTANCE, _own_instance_name
+from quivers.qiec.abstract_families import hides_constructors
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes import (
     Module,
@@ -74,7 +75,6 @@ from quivers.qiec._text_relation_contract import (
     tape_symbols_types,
     weight_fields,
 )
-from quivers.qiec.axes import canonical_axis_order, canonical_dimensions
 from quivers.qiec.builtins import COMPUTE_APPLY, COMPUTE_EFFECT
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
@@ -105,7 +105,8 @@ from quivers.qiec.foreign import (
 from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, HandlerId
 from quivers.qiec.kinds import DATA_ROW, NAT, TypeBinder
 from quivers.qiec.module import NamedComputation, NamedEffectInstance
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, declaration_of
+from quivers.qiec.phrases import mention_type, phrase
 from quivers.qiec.relations import RationalRelationSpec
 from quivers.qiec.rows import RowContainment, RowOptional, RowPredicate
 from quivers.qiec.terms import (
@@ -385,8 +386,40 @@ def _shared_opaque_weights(
     return family
 
 
+def _concrete_relations(
+    elaborator: _Elaborator,
+) -> tuple[dict[str, TextRelation], dict[str, QiecDiagnosticError]]:
+    """Read the module's concrete text relations once per elaboration.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+
+    Returns
+    -------
+    tuple
+        Each text relation built, with its specification, alphabets, and
+        weights layout; and each refused relation's diagnostic, in
+        declaration order.
+    """
+    cached = getattr(elaborator, "_text_relations", None)
+    if cached is None:
+        source = elaborator.source
+        concrete, _ = _split_relations(source.syntax)
+        refused: dict[str, QiecDiagnosticError] = {}
+        cached = (
+            text_relations(
+                concrete, source.module_name, source.file_path, refused=refused
+            ),
+            refused,
+        )
+        elaborator._text_relations = cached  # type: ignore[attr-defined]
+    return cached
+
+
 def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
-    """Read the module's text relations once per elaboration.
+    """The module's text relations, once every relation is accepted.
 
     Parameters
     ----------
@@ -398,25 +431,76 @@ def _relations(elaborator: _Elaborator) -> dict[str, TextRelation]:
     dict
         Each text relation with its specification, alphabets, and weights
         layout.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        The refusal of the earliest relation refused, concrete or abstract
+        (see `_abstract_relations`).
     """
-    cached = getattr(elaborator, "_text_relations", None)
-    if cached is None:
-        source = elaborator.source
-        concrete, _ = _split_relations(source.syntax)
-        cached = text_relations(concrete, source.module_name, source.file_path)
-        elaborator._text_relations = cached  # type: ignore[attr-defined]
-    return cached
+    relations, refused = _concrete_relations(elaborator)
+    if refused:
+        _abstract_relations(elaborator)
+        raise next(iter(refused.values()))
+    return relations
+
+
+def _written_relations(statements: tuple[object, ...]) -> list[str]:
+    """Every relation a module declares, in the order it is written.
+
+    Parameters
+    ----------
+    statements : tuple[object, ...]
+        The module's statements.
+
+    Returns
+    -------
+    list[str]
+        Each relation signature, primitive, and recipe, a recipe's lifted
+        operands before it.
+    """
+    written: list[str] = []
+    for statement in statements:
+        if isinstance(statement, RelationSpec):
+            written.append(statement.name)
+        else:
+            written.extend(relation_declarations((statement,)))
+    return written
 
 
 def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]:
-    """Check relation interfaces without realizing their sparse topologies."""
+    """Check relation interfaces without realizing their sparse topologies.
+
+    Every relation is judged in the order it is written, each after the
+    relations it reaches, so the first refusal is the earliest declaration
+    whose own check fails: a concrete relation refused when it was built,
+    or an abstract one, such as a functor body's recipe at its parameters'
+    signatures, which comes before the instances built from it.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+
+    Returns
+    -------
+    dict
+        Each abstract relation's interface, weights, and weight origins.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        The earliest relation's refusal.
+    """
     cached = getattr(elaborator, "_abstract_text_relations", None)
     if cached is not None:
         return cached
     _, declarations = _split_relations(elaborator.source.syntax)
+    concrete, refused = _concrete_relations(elaborator)
     if not declarations:
+        if refused:
+            raise next(iter(refused.values()))
         return {}
-    concrete = _relations(elaborator)
     origins = {
         label: origin
         for relation in concrete.values()
@@ -429,8 +513,16 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
         for name, decl in declarations.items()
     }
     facts: dict[str, _AbstractRelation] = {}
+    used = {operand for operands in dependencies.values() for operand in operands}
+    graph = {
+        name: dependencies.get(name, ())
+        for name in _written_relations(elaborator.source.syntax.statements)
+        if name in declarations or name in refused or name in used
+    }
+    for operand in used:
+        graph.setdefault(operand, ())
     try:
-        order = tuple(TopologicalSorter(dependencies).static_order())
+        order = dependencies_first(graph)
     except CycleError as error:
         names = error.args[1]
         elaborator._fail(
@@ -439,6 +531,10 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
             code="qiec-relation-signature",
         )
     for name in order:
+        if name in refused:
+            raise refused[name]
+        if name not in declarations and name not in used:
+            continue
         if name not in declarations:
             if name not in concrete:
                 dependent = next(d for d, used in dependencies.items() if name in used)
@@ -544,7 +640,7 @@ def _abstract_weights(
     family = elaborator.families.get(name)
     if family is None or len(family.constructors) != 1:
         return None
-    if name + ABSTRACT_CONSTRUCTOR not in elaborator.constructors:
+    if not hides_constructors(family):
         return None
     return weights
 
@@ -581,9 +677,12 @@ def _signature_records(
         if relation.layout.algebra is not MARKOV:
             elaborator._fail(
                 relation.declaration,
-                f"abstract weights {elaborator._render(relation.opaque)} need the "
-                "markov algebra, whose counts have the weights' own type; state "
-                "the weights record of a logprob relation",
+                phrase(
+                    "abstract weights ",
+                    mention_type(relation.opaque),
+                    " need the markov algebra, whose counts have the weights' own "
+                    "type; state the weights record of a logprob relation",
+                ),
                 code="qiec-relation-signature",
             )
         return (
@@ -602,8 +701,11 @@ def _signature_records(
         else:
             elaborator._fail(
                 relation.declaration,
-                f"relation weights field {field.label!r} must have scalar or "
-                f"tensor entries of type {elaborator._render(carrier)}",
+                phrase(
+                    f"relation weights field {field.label!r} must have scalar or "
+                    "tensor entries of type ",
+                    mention_type(carrier),
+                ),
                 code="qiec-relation-signature",
             )
         fields.append(RowField(label=field.label, type=type_))
@@ -741,10 +843,59 @@ def check_relation_contracts(elaborator: _Elaborator) -> None:
         if weights != actual_weights:
             elaborator._fail(
                 spec,
-                f"expected weights {elaborator._render(weights)}, "
-                f"got {elaborator._render(actual_weights)}",
+                phrase(
+                    "expected weights ",
+                    mention_type(weights),
+                    ", got ",
+                    mention_type(actual_weights),
+                ),
                 code="qiec-relation-signature",
+                expected=weights,
+                actual=actual_weights,
             )
+
+
+def _tape_alphabets(relation: TextRelation | _AbstractRelation) -> tuple[str, ...]:
+    """The alphabet of each tape of a text relation.
+
+    Parameters
+    ----------
+    relation : TextRelation | _AbstractRelation
+        The relation.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One alphabet's name per tape, in order.
+    """
+    if isinstance(relation, _AbstractRelation):
+        return relation.layout.tapes
+    return tuple(tape.alphabet.name for tape in relation_layout(relation.spec).tapes)
+
+
+def refuse_ambiguous_tape_text(elaborator: _Elaborator) -> None:
+    """Refuse each tape's text constructor its alphabet gives no one reading.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        An elaborator whose module's tape constructors are declared.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a relation is refused.
+    """
+    relations = {**_relations(elaborator), **_abstract_relations(elaborator)}
+    for name, relation in relations.items():
+        for index, alphabet in enumerate(_tape_alphabets(relation)):
+            read = member_name(name, f"tape{index}")
+            refusal = _raw_text_refusal(
+                elaborator, alphabet, read, member_name(name, f"tape{index}_split")
+            )
+            if refusal is not None:
+                constructor = elaborator.constructors[read]
+                elaborator.refused_constructors[constructor.id] = refusal
 
 
 def declare_text_relation_words(elaborator: _Elaborator) -> None:
@@ -761,14 +912,8 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
         elaborator._program_instance(RANDOM_INSTANCE, "Random")
     sequence = std_list(elaborator)
     for name, relation in relations.items():
-        if isinstance(relation, _AbstractRelation):
-            declaration = relation.declaration
-            alphabet_names = relation.layout.tapes
-        else:
-            declaration = relation.declaration
-            alphabet_names = tuple(
-                tape.alphabet.name for tape in relation_layout(relation.spec).tapes
-            )
+        declaration = relation.declaration
+        alphabet_names = _tape_alphabets(relation)
         if sequence is None:
             for index in range(len(alphabet_names)):
                 reads = member_name(name, f"tape{index}_symbols")
@@ -795,8 +940,8 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
                     f"relation tape {index} conflicts with a declaration",
                     code="qiec-relation-declaration",
                 )
-            family_id = FamilyId.derive(
-                elaborator.source.module_name, "family", family_name
+            family_id = FamilyId.owned(
+                elaborator.source.module_name, family_name, "family", family_name
             )
             constructors = tuple(
                 ConstructorDecl(
@@ -827,11 +972,6 @@ def declare_text_relation_words(elaborator: _Elaborator) -> None:
             )
             elaborator.families[family_name] = family
             elaborator.registry.register_family(family)
-            refusal = _raw_text_refusal(
-                elaborator, alphabet, constructor_names[0], constructor_names[1]
-            )
-            if refusal is not None:
-                elaborator.refused_constructors[constructors[0].id] = refusal
             for constructor in constructors:
                 elaborator.constructors[constructor.name] = constructor
                 elaborator.registry.register_constructor(constructor)
@@ -974,14 +1114,16 @@ def _field_type(
     scalar : TypeExpr
         The type of one entry.
     selected : int
-        The number of leading axes, in canonical order, already selected.
+        The number of leading axes, in the weight's index order, already
+        selected.
 
     Returns
     -------
     TypeExpr
-        The scalar, or a tensor over the remaining axes in canonical order.
+        The scalar, or a tensor over the remaining axes in the weight's
+        index order.
     """
-    dimensions = canonical_dimensions(field_dimensions(elaborator, field))[selected:]
+    dimensions = field_dimensions(elaborator, field)[selected:]
     if not dimensions:
         return scalar
     return tensor_type(scalar, dimensions)
@@ -1106,12 +1248,11 @@ def _slot_record(
                 label=slot.field,
                 result_type=_field_type(elaborator, field, carrier),
             )
-            # the field's axes are laid out in canonical order
-            order = canonical_axis_order(field_dimensions(elaborator, field))
-            for depth, axis in enumerate(order):
+            # the field's axes are laid out in the weight's index order
+            for depth, position in enumerate(slot.position):
                 value = Gather(
                     value=value,
-                    index=LiteralValue(value=slot.position[axis], type=INT),
+                    index=LiteralValue(value=position, type=INT),
                     result_type=_field_type(elaborator, field, carrier, depth + 1),
                 )
         entries.append(RecordFieldValue(label=row_field.label, value=value))
@@ -1147,19 +1288,14 @@ def _user_counts(
     }
 
     def entry(name: str, prefix: tuple[int, ...]) -> Value:
-        """The counts of one field below a prefix of canonical positions."""
+        """The counts of one field below a prefix of its positions."""
         field = relation.fields[name]
-        order = canonical_axis_order(field_dimensions(elaborator, field))
-        if len(prefix) == len(order):
-            # the slot is named by its positions in written axis order
-            written = [0] * len(prefix)
-            for canonical, axis in enumerate(order):
-                written[axis] = prefix[canonical]
-            slot = by_entry.get((name, tuple(written)))
+        if len(prefix) == len(field.shape):
+            slot = by_entry.get((name, prefix))
             if slot is None:
                 return LiteralValue(value=0.0, type=REAL)
             return FieldProjection(record=counts, label=slot, result_type=REAL)
-        size = field.shape[order[len(prefix)]]
+        size = field.shape[len(prefix)]
         return TensorValue(
             items=tuple(entry(name, (*prefix, index)) for index in range(size)),
             result_type=_field_type(elaborator, field, REAL, len(prefix)),
@@ -1274,7 +1410,9 @@ def _slots_helper(
             code="qiec-relation-declaration",
         )
     signature = ComputationSignature(
-        id=ComputationId.derive(source.module_name, "computation", computation_name),
+        id=ComputationId.owned(
+            source.module_name, computation_name, "computation", computation_name
+        ),
         name=computation_name,
         telescope=(),
         parameters=(user_weights,),
@@ -1371,10 +1509,14 @@ def member_weights(
         ):
             elaborator._fail(
                 declaration,
-                f"weight {shown!r} names a member whose value is the arc weight, "
-                f"so it is a pure computation of no arguments returning "
-                f"{elaborator._render(carrier)}, `() : "
-                f"{elaborator._render(carrier)} !{{}}`",
+                phrase(
+                    f"weight {shown!r} names a member whose value is the arc weight, "
+                    "so it is a pure computation of no arguments returning ",
+                    mention_type(carrier),
+                    ", `() : ",
+                    mention_type(carrier),
+                    " !{}`",
+                ),
                 code="qiec-relation-declaration",
             )
         local = Local(name=f"member{position}", type=carrier)
@@ -1410,14 +1552,20 @@ def _uniform_seed(
     path : tuple
         The structural path of the computation.
     site : str
-        The site label of the draw.
+        The site label of the draw, the generated computation's flat name.
 
     Returns
     -------
     tuple
         The `random.sample` request and the row naming its instance.
     """
-    instance = elaborator.instances[RANDOM_INSTANCE]
+    # the seed is drawn on the instance the declaring module makes its own
+    instance = elaborator._program_instance(
+        _own_instance_name(
+            elaborator.instances, site, RANDOM_INSTANCE, elaborator._source_modules
+        ),
+        "Random",
+    )
     random = elaborator._effect("Random")
     assert random is not None
     operation = next(item for item in random.operations if item.name == "sample")
@@ -1790,7 +1938,9 @@ def declare_query(
         slots = Local(name="slots", type=inputs[count])
         arguments[count] = Var(local=slots)
     signature = ComputationSignature(
-        id=ComputationId.derive(source.module_name, "computation", computation_name),
+        id=ComputationId.owned(
+            source.module_name, computation_name, "computation", computation_name
+        ),
         name=computation_name,
         telescope=telescope,
         parameters=tuple(local.type for local in parameters),
@@ -1829,7 +1979,7 @@ def declare_query(
     argument_type = product_type(*inputs)
     handler = HandlerDef(
         name=member_name(computation_name, "handler"),
-        id=HandlerId.derive(source.module_name, *path, "handler"),
+        id=HandlerId.owned(source.module_name, declaration_of(path), *path, "handler"),
         effect=effect,
         clauses=(
             HandlerClauseDef(

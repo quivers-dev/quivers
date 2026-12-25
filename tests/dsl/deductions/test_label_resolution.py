@@ -42,7 +42,7 @@ CORE = """
 export deduction signature Core
     atoms a, b, goal
     constructor leaf : Item -> Item
-    constructor node : {mode} * Item * Item -> Item
+    constructor node : {mode}, Item, Item -> Item
 """
 
 VIEW = """

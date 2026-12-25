@@ -30,7 +30,7 @@ from quivers.testing.runner import TestReport, discover, run_paths
 
 
 def _print_tests(report: TestReport) -> None:
-    """Print one line per signature law and per test, and a summary.
+    """Print one line per signature law, per assumption and per test, and a summary.
 
     Parameters
     ----------
@@ -47,6 +47,7 @@ def _print_tests(report: TestReport) -> None:
                 if law.status == "checked"
                 else f"tested at {law.cases} "
                 f"{'exhaustive' if law.exhaustive else 'drawn'} cases, seed {law.seed}"
+                + (f", within {law.within}" if law.within else "")
                 + (
                     f", {len(law.instantiations)} instantiations"
                     if law.instantiations
@@ -57,6 +58,15 @@ def _print_tests(report: TestReport) -> None:
                 f"law   {module.path} {law.instance} : {law.signature} "
                 f"{law.law!r} {how}\n"
             )
+        assumptions = sorted(
+            (*module.assumed_effect_laws, *module.assumed_effect_interchanges),
+            key=lambda record: (record.file, record.line, record.column),
+        )
+        for record in assumptions:
+            sys.stdout.write(
+                f"assumed {record.file}:{record.line}:{record.column} "
+                f"{record.statement()}\n"
+            )
         for result in module.results:
             mark = {"passed": "ok", "failed": "FAIL", "error": "ERROR"}[result.status]
             cached = " (cached)" if result.cached else ""
@@ -66,7 +76,7 @@ def _print_tests(report: TestReport) -> None:
                 else ""
             )
             sys.stdout.write(
-                f"{mark:5} {module.path}:{result.line} {result.kind} "
+                f"{mark:5} {result.file or module.path}:{result.line} {result.kind} "
                 f"{result.name!r}{cases}{cached}\n"
             )
             if result.status != "passed":

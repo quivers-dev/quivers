@@ -28,7 +28,9 @@ object Row : FinSet 1
 object In : FinSet 3
 object Out : FinSet 2
 object Seq : FinSet 4
-program p : Row -> Row
+object Values : Real 1
+
+program p : Row -> Values
     let W : Out <- sample Normal(loc=0.0, scale=1.0) [over=In]
     let x : In <- sample Normal(loc=0.0, scale=1.0)
     let X : Seq <- sample Normal(loc=0.0, scale=1.0) [over=In]

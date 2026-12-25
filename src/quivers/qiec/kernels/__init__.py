@@ -61,11 +61,19 @@ def _merge(
     Raises
     ------
     ValueError
-        If two kernels share a name.
+        If two kernels share a name, or a kernel's static arguments fill
+        an option that is not one of its ``index`` options.
     """
     merged: dict[str, TensorKernelSpec] = {}
     for catalogue in catalogues:
         for spec in catalogue:
+            kinds = {option.name: option.kind for option in spec.options}
+            for name in spec.statics:
+                if kinds.get(name) != "index":
+                    raise ValueError(
+                        f"the tensor kernel {spec.name!r} fills {name!r} from a "
+                        "static argument, which is not one of its index options"
+                    )
             if spec.name in merged:
                 raise ValueError(
                     f"the tensor kernel {spec.name!r} is declared by both the "

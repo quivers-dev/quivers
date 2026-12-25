@@ -1,0 +1,7 @@
+{
+ "package": "quivers 0.97.0",
+ "tables": {
+  "source": "signature Table\n    family Rows : Type\n    family Cols[n : Nat] : Type\n\nmodule Sums(T : Table)\n    export define col_sums(m : Real[T.Rows, T.Cols[2]]) : Real[T.Cols[2]] !{} =\n        return for c : T.Cols[2]. sum over r : T.Rows. m[r, c]\n\nmodule Twice(T : Table)\n    module Inner = Sums(T)\n    export define twice(m : Real[T.Rows, T.Cols[2]]) : Real[T.Cols[2]] !{} =\n        let once <- Inner.col_sums(m)\n        return for c : T.Cols[2]. once[c] + once[c]\n\nmodule Small\n    export family Rows : Type = Fin 3\n    export family Cols[n : Nat] : Type = Fin n\n\nmodule S = Twice(Small)\n\ndefine main() : Real !{} =\n    let m = for r : Fin 3, c : Fin 2. real(int(r)) + 10.0 * real(int(c))\n    let sums <- S.twice(m)\n    return sums[0] + 100.0 * sums[1]\n",
+  "value": 6606.0
+ }
+}

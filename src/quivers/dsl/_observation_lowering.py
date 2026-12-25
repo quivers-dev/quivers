@@ -17,6 +17,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.families import FAMILIES, DistributionFamily
+from quivers.qiec.phrases import mention_type, phrase
 from quivers.qiec.terms import (
     Comprehension,
     ConditionalValue,
@@ -157,8 +158,17 @@ def recorded_density(
             if local.type not in (carrier, expected):
                 e._fail(
                     step,
-                    f"{key} requires {e._render(carrier)} or {e._render(expected)}, got {e._render(local.type)}",
+                    phrase(
+                        f"{key} requires ",
+                        mention_type(carrier),
+                        " or ",
+                        mention_type(expected),
+                        ", got ",
+                        mention_type(local.type),
+                    ),
                     code="qiec-program",
+                    expected=expected,
+                    actual=local.type,
                 )
             values[key] = Var(local=local)
         else:

@@ -211,7 +211,7 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
     from itertools import product
 
     from quivers.qiec import reference_families as rf
-    from quivers.qiec.distributions import HostLaw
+    from quivers.qiec.distributions import HostLaw, unfolded
 
     if type(lower_closed) is not bool or type(upper_closed) is not bool:
         raise DistributionError("interval endpoint membership must be Boolean")
@@ -245,6 +245,9 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
         return log_atom_mass(base, lower)
     family = getattr(base, "family", None)
     arguments = getattr(base, "arguments", {})
+    if isinstance(base, HostLaw):
+        # A family defined as another's application has that law's mass.
+        family, arguments = unfolded(base.family, base.arguments)
     if family == "PointMass":
         atom = arguments["value"]
         inside = rf._within(
@@ -294,7 +297,7 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
         return event_log_mass - log_mass
     if family == "Mixture":
         weights, components = (
-            rf._mixture_weights(arguments),
+            rf._mixture_weights(arguments, "Mixture"),
             rf._components(arguments, "Mixture"),
         )
         if len(weights) != len(components):

@@ -115,15 +115,17 @@ class OperationDecl(dx.Model):
     output: str = UNIVERSE
 
     def signature(self) -> str:
-        """Render as ``name : (p : S, ...) -> T``.
+        """Render as ``name : (p : S), ... -> T``, or ``name : T`` with no inputs.
 
         Returns
         -------
         str
-            The signature.
+            The signature, in the surface form of a theory operation.
         """
-        inputs = ", ".join(f"{p.name} : {p.sort}" for p in self.inputs)
-        return f"{self.name} : ({inputs}) -> {self.output}"
+        if not self.inputs:
+            return f"{self.name} : {self.output}"
+        inputs = ", ".join(f"({p.name} : {p.sort})" for p in self.inputs)
+        return f"{self.name} : {inputs} -> {self.output}"
 
 
 class LawDecl(dx.Model):

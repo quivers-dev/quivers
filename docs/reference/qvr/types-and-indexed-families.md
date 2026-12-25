@@ -39,7 +39,10 @@ program inputs to constructors, effects, handlers, and family indices.
 The built-in value types are `Unit`, `Bool`, `Int`, `Real`, [`Complex`](complex-numbers.md), `String`, `LogWeight`,
 `A[Fin d1, Fin ...]`, `Sampleable[A]`, and `Site[A]`. A
 [product type](../../guides/core.md#productset-and-coproductset) is written `A * B`. A tuple value
-is written `(a, b)`, and `pair[0]` and `pair[1]` project its components.
+is written `(a, b)`, and `pair[0]` and `pair[1]` project its components. The
+[sum](finite-axes.md#sum-axes) `A + B` of finite types is their coproduct, its elements laid out
+summand by summand in the written order. An unparenthesized chain is one sum, so `A + B + C` and
+`(A + B) + C` are isomorphic but different types, and `reindex_axis` converts between them.
 Record types `{l : A, m : B}`, variant types `<l : A, m>`, and function types `A -> B !{e}` are
 described in [Records, variants, and function values](records-variants-and-functions.qvr.md).
 
@@ -78,6 +81,8 @@ define keep_padded[n : Nat](
 The checker folds closed additions, flattens nested sums, and preserves
 nominal variable identities. Thus the two types above agree before `n`
 is specialized. A static `n=2` gives a vector of length three.
+Read where a value belongs, a `Nat` binder is the `Int` it counts, so
+`return 2 * n + 1` in a computation `[n : Nat]` returns five at `n=2`.
 A program header may use the same shape relation; binding can infer `n`
 from exact tensor-length evidence. Coupled equations such as
 `n + m = 5` and `n + 2m = 8` determine both extents, while one equation
@@ -151,7 +156,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 ```
 
 A case branch cannot change `A`. It can learn `n`: matching `Nil` proves that the index is `Z`, and
@@ -177,7 +182,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define triple(a : Real, b : Real, c : Real) : Vec[Real](S(S(S(Z)))) !{} =
     return Cons(a, Cons(b, Cons(c, Nil)))
@@ -193,7 +198,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define single(c : Real) : Real !{} =
     let last = (Cons[Real, Z](c, Nil) : Vec[Real](S(Z)))
@@ -230,7 +235,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
     case xs
@@ -271,7 +276,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
     case xs motive (m : Nat) => A
@@ -310,7 +315,7 @@ family Term : Type
     constructor Var : Int -> Term
     constructor Name : String -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 define classify(t : Term, k : Int) : Int !{} =
     case t
@@ -393,7 +398,7 @@ stands for, so a synonym loses no exhaustiveness information:
 family Term : Type
     constructor Var : Int -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 pattern Redex(body, arg) = App(Lam(body), arg)
 
@@ -433,7 +438,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define second(xs : Vec[Real](S(S(Z)))) : Real !{} =
     let Cons(_, Cons(b, _)) = xs
@@ -477,8 +482,9 @@ Operators associate to the left within each precedence level:
 For a closed family without parameters or indices, `==` compares constructor
 identities and their fields recursively. Fields must be `Bool`, `Int`,
 `String`, `Unit`, or another such family. Use `!=` for the negation of
-this comparison. A rule guard can use these operators on two matched
-`Item` values, including recursive categories or object terms.
+this comparison. A rule guard can use these operators on any two values
+its rule matched: items, including recursive categories or object terms,
+strings, and values of the families a deduction's slots hold.
 
 The registry holds typed scalar primitives, reductions, rowwise operations, and the collection forms
 of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
@@ -489,7 +495,8 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 | `softmax`, `log_softmax`, `cumsum`, `sort`, `normalize` | act along the last axis, or the one `axis=k` names, and keep the shape |
 | `median`, `quantile`, `var`, `std`, `argsort`, `topk`, `cummax`, ... | the [axis and order-statistic builtins](axes-and-order-statistics.md), along any axis |
 | `gather`, `scatter_add`, `segment_sum`, `interpolate`, `compact`, `runs` | the [indexing, segment, interpolation, and compaction builtins](axes-and-order-statistics.md#catalogue) |
-| `concat(a, b, ...)` | join tensors along the last axis, or the one `axis=k` names, whose extents add, with the other axes equal |
+| `concat(a, b, ...)` | join tensors along the last axis, or the one `axis=k` names, into the axis over the sum of their types, `A + B + ...`, with the other axes equal |
+| `reindex_axis[U](x)` | move the last axis, or the one `axis=k` names, to the [type `U` of the same size](finite-axes.md#sum-axes), keeping every entry |
 | `slice(v, start, length)` | keep `length` entries of the last axis, or the one `axis=k` names, from `start`, an `Int` literal or one computed at run time and checked before any entry is read |
 | `select(c, a, b)` | `a` where the `Bool` `c` holds and `b` elsewhere, entry by entry, with both evaluated |
 | `real(c)`, `int(c)` | read a `Bool` as one or zero |

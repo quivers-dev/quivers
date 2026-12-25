@@ -183,7 +183,7 @@ def test_term_guard_requires_exact_body_and_constructor_capture_after_cache(chec
         body=Return(value=LiteralValue(value=False, type=BOOL))
     )
     for bad, diagnostic in (
-        (different_capture, "exact outer item declarations"),
+        (different_capture, "exact outer declarations"),
         (different_body, "outer module's checked computation"),
     ):
         assert bad.id == guard.id and bad.item_type == guard.item_type
@@ -218,7 +218,10 @@ def test_same_shape_type_from_another_deduction_is_not_a_guard_argument():
     source = (
         source[:start] + source[start:stop].replace("Forms.", "Other.") + source[stop:]
     )
-    with pytest.raises(QiecDiagnosticError, match="own deduction's Item type"):
+    with pytest.raises(
+        QiecDiagnosticError,
+        match="takes 'f' at Other.Item, and the rule matches 'F' at Forms.Item",
+    ):
         load_source(source + "\nexport scalar\n")
 
 
@@ -241,7 +244,10 @@ def test_term_guard_schema_keeps_the_ordered_argument_and_body_requirements(chec
 
 def test_term_guard_may_not_recurse_through_a_named_call():
     source = SOURCE.replace("return k == 1", "select(i, k, f, j)", 1)
-    with pytest.raises(QiecDiagnosticError, match="without named calls or handlers"):
+    with pytest.raises(
+        QiecDiagnosticError,
+        match=r"calls 'select' in a cycle with no decrease \(select -> select\)",
+    ):
         load_source(source + "\nexport scalar\n")
 
 

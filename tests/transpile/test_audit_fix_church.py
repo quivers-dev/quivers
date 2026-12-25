@@ -344,7 +344,7 @@ def test_bernoulli_observe_scores_numeric_data() -> None:
     against `flip`, whose numeric coding matches the 0/1 data."""
     src = (
         "object Obs : FinSet 4\n"
-        "program bern_fixture : Obs -> Obs\n"
+        "object Flags : Bool\n\nprogram bern_fixture : Obs -> Flags\n"
         "    observe y : Obs <- Bernoulli(probs=0.5)\n"
         "    return y\n"
         "export bern_fixture\n"

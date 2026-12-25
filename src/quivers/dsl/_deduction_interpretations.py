@@ -14,7 +14,9 @@ from quivers.dsl.ast_nodes import (
     QiecHandlerDecl,
     QiecInterpretationDecl,
 )
+from quivers.dsl._bound_certificates import bound_slots
 from quivers.dsl._certificate_interpretations import (
+    check_bound_interpretation,
     lower_certificate_interpretation,
 )
 from quivers.dsl._schema_prefix import _schema_prefix_option
@@ -39,6 +41,7 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.module import NamedComputation, NamedEffectInstance, QiecModule
 from quivers.qiec.rules import InterpretationDecl, RuleError
+from quivers.qiec.names import declaration_of
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -83,6 +86,7 @@ def declare_interpretations(
     instances = {
         instance.entry.instance: instance for instance in elaborator.instances.values()
     }
+    bounds = {bound.name: bound for bound in elaborator.source.syntax.bounds}
     for declaration in elaborator.source.syntax.statements:
         if not isinstance(declaration, QiecInterpretationDecl):
             continue
@@ -97,7 +101,12 @@ def declare_interpretations(
             )
         source = scoped.get(declaration.deduction)
         reindexed = elaborator._reindexed_sources.get(declaration.name)
-        if declaration.deduction in elaborator._certificate_interpretations:
+        if (bound := bounds.get(declaration.deduction)) is not None:
+            slots, certificate = bound_slots(elaborator, bound)
+            definitions = check_bound_interpretation(
+                elaborator, declaration, slots, certificate
+            )
+        elif declaration.name in elaborator._certificate_folds:
             definitions = lower_certificate_interpretation(elaborator, declaration)
         elif reindexed is not None:
             definitions = lower_reindexed_interpretation(
@@ -174,7 +183,9 @@ def _prefold_installation(
             "pre_fold needs a named lexical instance and authored handler",
             code="qiec-interpretation",
         )
-    return instance.entry.instance, HandlerId.derive(module, "handler", handler_name)
+    return instance.entry.instance, HandlerId.owned(
+        module, handler_name, "handler", handler_name
+    )
 
 
 def _interpretation(
@@ -256,8 +267,11 @@ def _interpretation(
 
     (judgment,) = presentation.judgments
     origin = elaborator._origin(declaration, ("proof_interpretations",), "computation")
-    identity = InterpretationId.derive(
-        origin.module, *origin.structural_path, declaration.name
+    identity = InterpretationId.owned(
+        origin.module,
+        declaration_of(origin.structural_path),
+        *origin.structural_path,
+        declaration.name,
     )
     if opted_in and prefix is not None:
         application = slots.get(("rule", prefix.application), ())

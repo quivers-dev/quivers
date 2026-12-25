@@ -532,6 +532,8 @@ def test_an_indexed_latent_reads_the_rows_of_its_element() -> None:
 CHAIN = """object State : FinSet 2
 object Symbol : FinSet 3
 
+object Values : Real 1
+
 program cell(symbol, z_prev) : Symbol * State -> State
     marginalize z : State <- Categorical(probs=transition[z_prev])
         observe symbol <- Categorical(probs=emission[z])
@@ -539,7 +541,7 @@ program cell(symbol, z_prev) : Symbol * State -> State
 
 define chain = scan(cell, init=start)
 
-program prog : Symbol -> State
+program prog : Symbol -> Values
     let start <- sample Dirichlet(concentration=1.0) [over=State]
     let transition : State <- sample Dirichlet(concentration=1.0) [over=State, iid_over=State]
     let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]

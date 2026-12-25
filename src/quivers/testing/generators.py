@@ -1209,19 +1209,15 @@ class _Reshaped:
         tuple[TestValue, ...]
             The entries.
         """
-        if len(self.shape) <= 1:
-            return value if isinstance(value, tuple) else (value,)
-        entries: list[TestValue] = []
-        pending = [value]
-        while pending:
-            item = pending.pop(0)
-            if isinstance(item, tuple) and item and isinstance(item[0], tuple):
-                pending = list(item) + pending
-            elif isinstance(item, tuple):
-                entries.extend(item)
-            else:
-                entries.append(item)
-        return tuple(entries)
+        entries: tuple[TestValue, ...] = (value,)
+        for _ in self.shape:
+            level: list[TestValue] = []
+            for item in entries:
+                if not isinstance(item, tuple):
+                    raise GenerationError("a tensor's entries are nested tuples")
+                level.extend(item)
+            entries = tuple(level)
+        return entries
 
     def finite(self) -> int | None:
         """The number of tensors, when the element type is finite.

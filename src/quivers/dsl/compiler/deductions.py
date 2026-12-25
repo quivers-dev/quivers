@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Hashable, Mapping
+from types import MappingProxyType
 from functools import partial
 from typing import cast
 
@@ -14,6 +15,8 @@ import torch.nn as nn
 from quivers._values import HeldValue
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl.ast_nodes import (
+    NAT_FIELD,
+    SCALAR_FIELDS,
     DeductionDecl,
     LetExprNode,
     LexiconCategoryFixed,
@@ -45,8 +48,10 @@ from quivers.dsl.ast_nodes import (
     LexiconEntry as _LexiconEntryAst,
 )
 from quivers.dsl.ast_nodes._shared import OptionName as _OptionName
+from quivers.dsl._deduction_normal_forms import reads_normal_forms
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
+    USES_OPTION,
     family_parameter_key,
     shared_weight_key,
 )
@@ -116,12 +121,15 @@ from quivers.dsl.compiler._deduction_operations import (
     ItemValues,
     rule_computed_weight,
     rule_guard,
+    rule_views,
     with_fixed,
 )
 from quivers.dsl.ast_nodes.plans import AgendaPlan
+from quivers.qiec._deduction_guards import GuardScope
+from quivers.qiec.axes import constructor_field_types
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.qiec.identifiers import FamilyId
+from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.rules import (
@@ -131,7 +139,13 @@ from quivers.qiec.rules import (
     is_schematic,
     schematic_variables,
 )
-from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
+from quivers.qiec.types import (
+    IndexConstructor,
+    IndexLiteral,
+    IndexTerm,
+    IndexVariable,
+    TypeApplication,
+)
 from quivers.dsl.compiler._deduction_presentation import (
     TERM_ITEM,
     DeductionPresentation,
@@ -140,6 +154,7 @@ from quivers.dsl.compiler._deduction_presentation import (
     category_term,
     chart_category,
     deduction_guard_names,
+    deduction_view_names,
     deduction_presentation,
 )
 from quivers.qiec.names import member_name
@@ -201,7 +216,7 @@ _DEDUCTION_OPTION_KEYS: frozenset[str] = frozenset(
     }
 )
 _SEQUENT_RULE_OPTION_KEYS: frozenset[str] = frozenset(
-    {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION}
+    {"learnable", "parent", "bounded", "weight", "guard", SHARED_OPTION, USES_OPTION}
 )
 _LEXICON_ENTRY_OPTION_KEYS: frozenset[str] = frozenset({"entry", "learnable"})
 
@@ -582,11 +597,10 @@ BASE_WEIGHT_KEY = "BASE"
 def _bindings_key(bindings: dict) -> str:
     """Stable string key over a binding map.
 
-    `nn.ParameterDict` keys must be valid Python identifiers (no
-    dots, no spaces) under PyTorch's parameter-name validator; we
-    thus canonicalise the binding map to a sorted, JSON-flavoured
-    string and replace structural punctuation with underscore
-    sequences. The function is total over any hashable, JSON-stable
+    PyTorch refuses a dot in the name of a parameter, so a binding map
+    is written as a sorted sequence of tagged values joined by
+    underscores, in which a text's own underscore is doubled and its dot
+    is ``_d``. The function is total over any hashable, JSON-stable
     binding values the runtime emits (atoms as `("atom", "S")`,
     slashed categories as nested tuples, integers, …). The caller
     passes only the non-position bindings; the empty map keys as
@@ -607,7 +621,7 @@ def _bindings_key(bindings: dict) -> str:
         if isinstance(v, tuple):
             return "T" + "_".join(encode(x) for x in v) + "E"
         if isinstance(v, str):
-            return "S" + v.replace("_", "__")
+            return "S" + v.replace("_", "__").replace(".", "_d")
         if isinstance(v, int):
             return f"I{v}"
         if isinstance(v, float):
@@ -763,6 +777,43 @@ def _deferred_premises(
     binds = tuple(dict.fromkeys(name for item in abstractions for name in item.binds))
     return cast(tuple[Pattern, ...], rewritten), Completion(
         binds=binds, complete=complete
+    )
+
+
+def _in_turn(first: Completion | None, second: Completion | None) -> Completion | None:
+    """Two completions of a rule's bindings, the second on what the first binds.
+
+    Parameters
+    ----------
+    first, second : Completion or None
+        The completions; ``None`` owes nothing.
+
+    Returns
+    -------
+    Completion or None
+        Their composite, ``None`` when neither owes anything.
+    """
+    if first is None or second is None:
+        return first or second
+
+    def complete(bindings: Bindings) -> Bindings | None:
+        """Run both completions, stopping where one fails.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The join's bindings.
+
+        Returns
+        -------
+        Bindings or None
+            The bindings both extend, or ``None``.
+        """
+        extended = first.complete(bindings)
+        return None if extended is None else second.complete(extended)
+
+    return Completion(
+        binds=tuple(dict.fromkeys((*first.binds, *second.binds))), complete=complete
     )
 
 
@@ -1333,12 +1384,106 @@ def _item_declarations(
         The family ``<D>.Item`` and its constructors in family order, or
         ``None`` when the module declares none.
     """
-    family_id = FamilyId.derive(module.module, "family", member_name(deduction, "Item"))
+    family_id = FamilyId.owned(
+        module.module,
+        member_name(deduction, "Item"),
+        "family",
+        member_name(deduction, "Item"),
+    )
     family = next((item for item in module.families if item.id == family_id), None)
     if family is None:
         return None
     constructors = {item.id: item for item in module.constructors}
     return family, tuple(constructors[identity] for identity in family.constructors)
+
+
+def _guard_scope(module: QiecModule, decl: DeductionDecl) -> GuardScope | None:
+    """What a deduction's guards may read, from its checked module.
+
+    The labels of the deduction's terms are read off the checked
+    declarations: an item constructor by its name below the deduction, and
+    a data constructor by its type's key and name. Each data type's
+    applied family is the type of the item field that holds it or the
+    result of the view that reads it, and a data type reached only
+    through another one is the type of that constructor's field.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    decl : DeductionDecl
+        The deduction, with its data described.
+
+    Returns
+    -------
+    GuardScope or None
+        The scope, or ``None`` when the module declares no item family for
+        the deduction.
+    """
+    declarations = _item_declarations(module, decl.name)
+    if declarations is None:
+        return None
+    family, item_constructors = declarations
+    prefix = family.name.removesuffix("Item")
+    by_symbol = {
+        constructor.name.removeprefix(prefix): constructor
+        for constructor in item_constructors
+    }
+    families = {item.id: item for item in module.families}
+    named = {(item.family, item.name): item for item in module.constructors}
+    types: dict[str, TypeApplication] = {}
+    for slot in decl.data_slots:
+        field = by_symbol[slot.symbol].fields[slot.slot].type
+        if slot.key not in SCALAR_FIELDS and isinstance(field, TypeApplication):
+            types[slot.key] = field
+    results = {item.name: item.type.result for item in module.computations}
+    for rule in decl.rules:
+        for item in rule.views:
+            # A rule specialized to a lexical entry has its source rule's
+            # views, which name the computations.
+            if item.view is None or not item.computation:
+                continue
+            result = results[item.computation]
+            if isinstance(result, TypeApplication):
+                types.setdefault(item.codomain, result)
+    labels: list[tuple[str, ConstructorId]] = [
+        (symbol, constructor.id) for symbol, constructor in by_symbol.items()
+    ]
+    data_types: list[tuple[str, TypeApplication]] = []
+    pending = [data for data in decl.data if data.key in types]
+    seen: set[str] = set()
+    while pending:
+        data = pending.pop(0)
+        if data.key in seen:
+            continue
+        seen.add(data.key)
+        applied = types[data.key]
+        owner = next(
+            item
+            for item in families.values()
+            if item.type_constructor == applied.constructor
+        )
+        for constructor in data.constructors:
+            declared = named[(owner.id, constructor.name)]
+            labels.append((data.label(constructor.name), declared.id))
+            data_types.append((data.label(constructor.name), applied))
+            for key, field in zip(
+                constructor.fields,
+                constructor_field_types(owner, declared, applied),
+                strict=True,
+            ):
+                if key not in (NAT_FIELD, *SCALAR_FIELDS) and key not in types:
+                    assert isinstance(field, TypeApplication)
+                    types[key] = field
+                    pending.extend(item for item in decl.data if item.key == key)
+    return GuardScope(
+        item_family=family,
+        item_constructors=item_constructors,
+        term_labels=tuple(labels),
+        data_label_types=tuple(data_types),
+        families=module.families,
+        constructors=module.constructors,
+    )
 
 
 def _chart_item_value(
@@ -1498,7 +1643,7 @@ class _DeductionsMixin:
         # (the Prolog and Datalog convention), and a span pattern gains
         # a logical form slot when any rule or the ``binders`` block
         # uses one.
-        guard_names = deduction_guard_names(decl)
+        guard_names = deduction_guard_names(decl) | deduction_view_names(decl)
         module = cast(_ProgramsMixin, self).qiec_module if guard_names else None
         guards = (
             {
@@ -1514,7 +1659,19 @@ class _DeductionsMixin:
         )
         try:
             presented = deduction_presentation(
-                decl, guards, item_declarations=item_declarations
+                decl,
+                guards,
+                guard_scope=_guard_scope(module, decl) if module is not None else None,
+                abstract=(
+                    module.abstract_computations
+                    if module is not None
+                    else MappingProxyType({})
+                ),
+                callees=(
+                    {item.id: item for item in module.computations}
+                    if module is not None
+                    else MappingProxyType({})
+                ),
             )
         except DeductionPresentationError as refusal:
             raise CompileError(str(refusal), refusal.line, refusal.col) from refusal
@@ -1779,6 +1936,17 @@ class _DeductionsMixin:
             ),
             None,
         )
+        budget_reason = presented.budget_reason()
+        if run_refusal is None and budget_reason is not None:
+            run_refusal = (
+                f"{budget_reason}; a chart run supplies no budget, so only its "
+                "certificate queries, which take one, run it"
+            )
+        if run_refusal is None and reads_normal_forms(decl):
+            run_refusal = (
+                "its item slots read terms by normal form, which the module's "
+                "generated normalizers compute, so its queries run it"
+            )
         for presented_rule in (
             () if is_schematic(presented.presentation) else presented.rules
         ):
@@ -1824,6 +1992,10 @@ class _DeductionsMixin:
                 for binder in presented_rule.rule.telescope
                 if isinstance(binder, IndexBinder) and binder.sort == NAT
             )
+            # Neither a position, nor a value the rule reads only through a
+            # view, nor one it computes for its conclusion distinguishes the
+            # applications a learned weight rates.
+            positions |= {view.hidden for view in sr.views}
             rule_positions[sr.name] = (
                 rule_positions.get(sr.name, frozenset()) | positions
             )
@@ -1847,6 +2019,10 @@ class _DeductionsMixin:
                 if sr.weight_source is not None
                 else {}
             )
+            if operated.rule.views:
+                completion = _in_turn(
+                    completion, rule_views(presented, operated.rule, fixed_values)
+                )
             if isinstance(operated.rule.weight, ComputedRuleWeight):
                 assert module is not None and item_values is not None
                 weight_fn = rule_computed_weight(
@@ -1977,6 +2153,8 @@ class _DeductionsMixin:
                 for pattern in (*rule.premises, rule.conclusion)
                 for name in _pattern_wildcards(pattern)
             }
+            if rule.completion is not None:
+                variables.update(rule.completion.binds)
             if variables - rule_positions[rule.name]:
                 continue
             current: str | None = rule.name

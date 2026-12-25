@@ -31,7 +31,7 @@ def _hierarchical_model():
     return loads(
         "object Subj : FinSet 4\n"
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = sigmoid(by_subj[subj_idx])\n"

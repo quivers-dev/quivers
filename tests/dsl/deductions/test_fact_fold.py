@@ -204,7 +204,7 @@ def test_one_reader_through_the_bound_at_two_semirings():
             "    K.WeightedItems.fold[Int](u -> 0, p -> p[1] + p[2], xs)\n",
             ModuleError,
             ("<source>", "p[1] + p[2]"),
-            "operands of `+` have types main.bad#K:W and Int",
+            "operands of `+` have types K.W and Int",
             id="abstract weight under the bound",
         ),
     ],

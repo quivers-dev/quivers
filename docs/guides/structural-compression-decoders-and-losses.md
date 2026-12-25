@@ -238,8 +238,8 @@ syntax Colors
     sorts
         Term : object [dim=2]
     constructors
-        Red : -> Term
-        Blue : -> Term
+        Red : Term
+        Blue : Term
 
 decoder D : Colors [depth=1, max_candidates=2]
     body |-> recursive

@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from fractions import Fraction
-from hashlib import sha256
 from itertools import product
 
 import pytest
@@ -16,9 +15,9 @@ from quivers.qiec import (
     JvpUnsupported,
     Perform,
     SiteEstimator,
-    dumps,
     plan_bernoulli_batch,
 )
+from tests.qiec.content_digests import content_digest
 
 _SOURCE = """\
 effect Gate
@@ -114,11 +113,8 @@ def test_effect_plan_checks_actual_discharged_axis_and_expected_jvp():
     )
     assert check.stage == "finite-bernoulli-batch"
     assert check.batch.computation == plan.computation
-    assert check.source_digest == sha256(dumps(plan.bundle.module).encode()).hexdigest()
-    assert (
-        check.discharged_digest
-        == sha256(dumps(plan.discharge.module).encode()).hexdigest()
-    )
+    assert check.source_digest == content_digest(plan.bundle.module)
+    assert check.discharged_digest == content_digest(plan.discharge.module)
     assert check.source_digest != check.discharged_digest
     assert check.discharged_digest != wrong.discharged_digest
     assert check.shared_direction == (_DP,) and check.row_directions == _DROWS

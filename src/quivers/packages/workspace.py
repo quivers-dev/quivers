@@ -25,14 +25,15 @@ build its manifest resolves to. It provides:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextvars import ContextVar
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 
-from quivers.dsl.compiler import Compiler
 from quivers.dsl.literate.tangle import module_stem
 from quivers.dsl.modules.loader import MODULE_SUFFIXES
 from quivers.dsl.modules import (
@@ -54,7 +55,7 @@ from quivers.dsl.modules import (
 )
 from quivers._atomic import atomic_output, exclusive_file_lock
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
-from quivers.dsl import check_module_language, check_signature_laws
+from quivers.dsl import check_flat_program
 from quivers.packages.data import (
     DataError,
     check_data,
@@ -101,6 +102,13 @@ from quivers.packages.release_cache import (
     store_cached_versions,
     store_cached_successions,
     store_cached_workspaces,
+)
+from quivers.packages.surface import (
+    FETCHED_SOURCES,
+    crosses_hop,
+    read_copy,
+    running_surface,
+    written_surface,
 )
 from quivers.packages.versions import Version
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
@@ -165,14 +173,17 @@ class PackageLoader:
     ----------
     packages : Iterable[Package]
         Every package of the build.
+    read : Callable[[Package], Package]
+        Gives a package at the directory its modules are read from, called
+        when a module of the package is first found.
     """
 
-    def __init__(self, packages: Iterable[Package]) -> None:
+    def __init__(
+        self, packages: Iterable[Package], read: Callable[[Package], Package]
+    ) -> None:
         self.packages = {package.name: package for package in packages}
-        self._loaders = {
-            name: FileSystemLoader((package.module_root(),))
-            for name, package in self.packages.items()
-        }
+        self._read = read
+        self._loaders: dict[str, FileSystemLoader] = {}
 
     def find(self, path: tuple[str, ...]) -> tuple[ModuleSource, ...]:
         """The source of a module path, from its package.
@@ -187,11 +198,21 @@ class PackageLoader:
         tuple[ModuleSource, ...]
             The module's source, or nothing when no package of the build
             provides it.
+
+        Raises
+        ------
+        SurfaceError
+            If the package is fetched and cannot be read at the running
+            compiler's language surface.
         """
         package = self.package_of(path)
         if package is None or not package.contains_module(path):
             return ()
-        return self._loaders[package.name].find(path)
+        loader = self._loaders.get(package.name)
+        if loader is None:
+            loader = FileSystemLoader((self._read(package).module_root(),))
+            self._loaders[package.name] = loader
+        return loader.find(path)
 
     def available(self) -> tuple[str, ...]:
         """Every module the build's packages provide.
@@ -368,6 +389,7 @@ class Workspace:
         locked: Lockfile | None = None,
         features: tuple[str, ...] | None = None,
         prior: Lockfile | None = None,
+        members: Mapping[str, Path] | None = None,
     ) -> Resolution:
         """Resolve the root manifest.
 
@@ -381,6 +403,9 @@ class Workspace:
         prior : Lockfile | None
             The lockfile being replaced, whose release of a within-version
             pair a fresh resolution keeps.
+        members : Mapping[str, Path] | None
+            Package directories, by name, that supply a published dependency
+            they satisfy in place of its release (`Resolver`).
 
         Returns
         -------
@@ -397,6 +422,7 @@ class Workspace:
             locked=locked,
             prior=prior,
             features=features,
+            members=members,
             standard_library_root=self.standard_library_root,
         ).resolve()
 
@@ -483,6 +509,7 @@ class Workspace:
                     location=pinned.location,
                     published=entry.modules,
                     published_data=entry.data,
+                    language=entry.language or package.language,
                 )
             if package.version != pinned.version:
                 raise PackageError(
@@ -550,6 +577,7 @@ class Workspace:
             published=entry.modules,
             published_data=entry.data,
             record=published.cid,
+            language=entry.language or package.language,
         )
 
     def loader(self, resolution: Resolution) -> PackageLoader:
@@ -565,7 +593,46 @@ class Workspace:
         PackageLoader
             Finds every module of every package.
         """
-        return PackageLoader(resolution.all_packages())
+        return PackageLoader(
+            resolution.all_packages(),
+            lambda package: self.read_package(package, resolution),
+        )
+
+    def read_package(self, package: Package, resolution: Resolution) -> Package:
+        """A package at the directory its modules are read from.
+
+        Parameters
+        ----------
+        package : Package
+            A package of the build.
+        resolution : Resolution
+            The build.
+
+        Returns
+        -------
+        Package
+            The package itself when its modules are read as written, or the
+            package at its copy migrated to the running compiler's language
+            surface (`quivers.packages.surface`).
+
+        Raises
+        ------
+        SurfaceError
+            If the package is fetched and cannot be read at that surface.
+        """
+        copy = read_copy(package, resolution, self._exposed_pins)
+        return package if copy is None else package.with_(directory=copy.directory)
+
+    def _exposed_pins(self, build: Resolution) -> tuple[LockedModule, ...]:
+        """The hashes of the exposed modules of a build's root."""
+        root = Workspace(
+            Path(build.root.directory),
+            cache=self.cache,
+            standard_library_root=self.standard_library_root,
+        )
+        return tuple(
+            root.build_module(path, build).pin() for path in build.root.manifest.modules
+        )
 
     def links(self, resolution: Resolution) -> dict[str, str]:
         """The links of a build: default links, then the root's own.
@@ -615,6 +682,7 @@ class Workspace:
         *,
         extra_links: Mapping[str, str] | None = None,
         overlay: Mapping[str, str] | None = None,
+        overlay_labels: Mapping[str, str] | None = None,
     ) -> ModuleGraph:
         """Load the module graph rooted at one module of the build.
 
@@ -629,6 +697,9 @@ class Workspace:
         overlay : Mapping[str, str] | None
             Module texts, by path, read instead of the packages' files (an
             editor's buffers, a migration's output).
+        overlay_labels : Mapping[str, str] | None
+            The label of an overlaid module, by path: the file its places
+            are reported in. A module without one is labelled by its path.
 
         Returns
         -------
@@ -646,7 +717,14 @@ class Workspace:
         """
         loader = self.loader(resolution)
         finder: ModuleLoader = (
-            ChainLoader((MappingLoader(dict(overlay), label="<overlay>"), loader))
+            ChainLoader(
+                (
+                    MappingLoader(
+                        dict(overlay), label="<overlay>", labels=overlay_labels
+                    ),
+                    loader,
+                )
+            )
             if overlay
             else loader
         )
@@ -782,17 +860,9 @@ class Workspace:
         graph = self.load(module, resolution, extra_links=extra_links, overlay=overlay)
         flat = interpret(graph)
         label = graph.loaded[graph.root].source.label
-        checking = check_module_language(flat, module_name=module, file_path=label)
-        if flat.unfilled:
-            # A module that needs holes no link fills checks against the
-            # holes' signatures alone; its checking program is its core.
-            checked = checking
-        else:
-            compiler = Compiler(flat.module, module_name=module, file_path=label)
-            compiler.check()
-            checked = compiler.qiec_module
-            if checked is not None and flat.laws:
-                check_signature_laws(flat, checked)
+        # A module that needs holes no link fills checks against the holes'
+        # signatures alone; its checking program is its core.
+        checked = check_flat_program(flat, module_name=module, file_path=label).core
         loader = self.loader(resolution)
         provider = loader.package_of(parse_module_path(module))
         name = provider.name if provider is not None else ""
@@ -927,12 +997,21 @@ class Workspace:
         check: bool = True,
         jobs: int = 1,
     ) -> Lockfile:
-        """Resolve the manifest afresh and pin its packages and data.
+        """Resolve the manifest afresh, check the packages, and pin them and their data.
+
+        Every module of the root package and every module a dependency
+        exposes is checked as `quivers.dsl.check_flat_program` checks it,
+        so a package whose own source does not load does not lock.
 
         Parameters
         ----------
         features : tuple[str, ...] | None
             The enabled features, or `None` to use the package defaults.
+        check : bool
+            Also check the modules of registered releases against the pins
+            their version records publish, instead of taking those pins.
+        jobs : int
+            The most worker processes that check modules at once.
 
         Returns
         -------
@@ -1211,20 +1290,29 @@ class Workspace:
             raise ValueError("jobs must be at least one")
         root = resolution.root
         # Link overrides can change the checked core of a published module.
-        linked = not check and bool(self.links(resolution))
+        linked_defaults = bool(self.links(resolution))
+        linked = not check and linked_defaults
         published = {
             package.name
             for package in resolution.packages
             if package.source in ("index", "atproto")
         }
+        migrated = {
+            package.name: copy
+            for package in resolution.packages
+            if (copy := read_copy(package, resolution, self._exposed_pins)) is not None
+        }
         reuse = published if not (check or linked) else set()
+        # A migrated copy's hashes were taken with no hole linked.
+        settled = set(migrated) if not linked_defaults else set()
         work = tuple(
             module
             for package in resolution.packages
-            if package.source != "builtin" and package.name not in reuse
+            if package.source != "builtin"
+            and package.name not in (settled if package.name in migrated else reuse)
             for module in package.manifest.modules
         )
-        if check and jobs > 1:
+        if jobs > 1:
             work += root.module_paths()
         workers: AbstractContextManager[Callable[[str], LockCheck] | None] = (
             nullcontext()
@@ -1241,14 +1329,23 @@ class Workspace:
                     if package.source == "index"
                     else f"{package.location} publishes"
                 )
-                if package.name in reuse:
+                if package.name in migrated:
+                    # The published hashes are of the modules as written, which
+                    # the record's CID and the commit pin; the lock pins the
+                    # modules as the build reads them.
+                    pins = (
+                        migrated[package.name].modules
+                        if package.name in settled
+                        else self._checked_pins(package, resolution, read)
+                    )
+                elif package.name in reuse:
                     modules = self._package_modules(package, resolution)
                     pins = _published_pins(package, modules, authority)
                 else:
                     pins = self._checked_pins(package, resolution, read)
                 data = _pin_package_data(package)
                 if package.name in published:
-                    if package.name not in reuse:
+                    if package.name not in reuse and package.name not in migrated:
                         _compare_pins(package, package.published, pins, authority)
                     _compare_data_pins(package, package.published_data, data, authority)
                 packages.append(
@@ -1260,19 +1357,24 @@ class Workspace:
                         commit=package.commit,
                         revision=package.revision,
                         record=package.record,
+                        language=(
+                            written_surface(package)
+                            if package.source in FETCHED_SOURCES
+                            else ""
+                        ),
+                        surface=(running_surface() if package.name in migrated else ""),
                         dependencies=resolution.dependencies_of(package.name),
                         modules=pins,
                         data=data,
                     )
                 )
             data = _pin_package_data(root)
-            if check:
-                if read is None:
-                    self.build_package(root, resolution)
-                else:
-                    self._checked_pins(root, resolution, read)
+            # the root package's own modules are checked by every lock, as
+            # its dependencies' are, so a package locks only if it loads
+            if read is None:
+                self.build_package(root, resolution)
             else:
-                self._package_modules(root, resolution)
+                self._checked_pins(root, resolution, read)
         return Lockfile(
             root=resolution.root.name,
             dependencies=resolution.dependencies_of(resolution.root.name),
@@ -1318,7 +1420,25 @@ class Workspace:
         return locked
 
     def fetch(self) -> Lockfile:
-        """Cache the source commits and release records needed to replay a lock."""
+        """Cache the sources and release records needed to replay a lock.
+
+        A package written before the running compiler's language surface is
+        migrated here, so a later build reads its cached copy.
+
+        Returns
+        -------
+        Lockfile
+            The lockfile.
+
+        Raises
+        ------
+        PackageError
+            If the package has no lockfile or the manifest has moved away
+            from it.
+        ResolutionError
+            If a pinned release cannot be read, or a fetched package cannot
+            be read at the running compiler's surface.
+        """
         locked = self.require_lock()
         resolver = Resolver(
             self.sources,
@@ -1328,6 +1448,8 @@ class Workspace:
         )
         resolution = resolver.resolve()
         self._check_against(locked, resolution)
+        for package in resolution.packages:
+            self.read_package(package, resolution)
         store_cached_versions(self.cache.directory, locked, resolver.versions_read)
         store_cached_workspaces(self.cache.directory, locked, resolver.workspaces_read)
         store_cached_successions(
@@ -1541,6 +1663,8 @@ class Workspace:
                 )
                 continue
             stale.extend(stale_data(package.manifest.data, pinned.data, package.name))
+            if package.source in FETCHED_SOURCES:
+                stale.extend(_stale_surface(package, pinned))
         if stale:
             raise PackageError(
                 "package-lock-stale",
@@ -1548,6 +1672,33 @@ class Workspace:
                 + "; ".join(stale)
                 + "; run `qvr lock` to resolve again",
             )
+
+
+def _stale_surface(package: Package, pinned: LockedPackage) -> tuple[str, ...]:
+    """How the surface a lockfile pins a package's modules at is out of date.
+
+    Parameters
+    ----------
+    package : Package
+        A fetched package of the build.
+    pinned : LockedPackage
+        Its entry in the lockfile.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One line when the running compiler reads the package's modules at
+        another surface than the entry pins them at; else nothing.
+    """
+    written = written_surface(package)
+    surface = running_surface() if crosses_hop(written) else ""
+    if pinned.surface == surface and pinned.language in ("", written):
+        return ()
+    return (
+        f"the modules of {package.name} are pinned as read at the QVR surface "
+        f"{pinned.surface or pinned.language or written}, and this Quivers reads them "
+        f"at {surface or written}",
+    )
 
 
 def _pin_package_data(package: Package) -> tuple[LockedData, ...]:
@@ -1796,19 +1947,56 @@ def _offline_resolution(
     return resolution
 
 
-def package_build(workspace: Workspace) -> Resolution:
+_STANDING_BUILDS: ContextVar[Mapping[Path, Resolution]] = ContextVar(
+    "quivers_standing_builds", default=MappingProxyType({})
+)
+"""The builds that stand for the ones `package_build` resolves, by root."""
+
+
+@contextmanager
+def standing_build(build: Resolution) -> Iterator[None]:
+    """Read a package's modules in a given build within the scope.
+
+    Parameters
+    ----------
+    build : Resolution
+        The build `package_build` gives for its root's directory.
+
+    Yields
+    ------
+    None
+        Control, with the build standing.
+    """
+    root = Path(build.root.directory).resolve()
+    token = _STANDING_BUILDS.set(
+        MappingProxyType({**_STANDING_BUILDS.get(), root: build})
+    )
+    try:
+        yield
+    finally:
+        _STANDING_BUILDS.reset(token)
+
+
+def package_build(
+    workspace: Workspace, *, members: Mapping[str, Path] | None = None
+) -> Resolution:
     """The build a package's modules are read in.
 
     Parameters
     ----------
     workspace : Workspace
         The package's workspace.
+    members : Mapping[str, Path] | None
+        Package directories, by name, that supply a published dependency
+        they satisfy when the manifest is resolved. A lockfile already
+        records where each package comes from, so it is read as written.
 
     Returns
     -------
     Resolution
-        The build its ``qvr.lock`` records, or the one its manifest resolves
-        to when it has no lockfile.
+        The build a `standing_build` scope gives its root; else the one its
+        ``qvr.lock`` records, or the one its manifest resolves to when it
+        has no lockfile.
 
     Raises
     ------
@@ -1819,9 +2007,12 @@ def package_build(workspace: Workspace) -> Resolution:
     ResolutionError
         If no build satisfies the manifest's requirements.
     """
+    standing = _STANDING_BUILDS.get().get(workspace.root)
+    if standing is not None:
+        return standing
     locked = read_lockfile(workspace.root)
     if locked is None:
-        return workspace.resolve()
+        return workspace.resolve(members=members)
     if any(package.source == "atproto" for package in locked.packages):
         versions = load_cached_versions(workspace.cache.directory, locked)
         if versions:

@@ -1,7 +1,9 @@
 # A Dirichlet whose concentration is a sampled vector.
 object Dim : FinSet 3
 object One : FinSet 1
-program dirichlet_sampled_concentration : One -> One
+object Values : Real 1
+
+program dirichlet_sampled_concentration : One -> Values
     let a <- sample Gamma(concentration=2.0, rate=1.0) [over=Dim]
     let v <- sample Dirichlet(concentration=a) [over=Dim]
     return v

@@ -39,7 +39,7 @@ RUNNER_PREFIX = "__test_binders_"
 """The name prefix of the computations the runner adds to a checked module
 to type a property's variables."""
 
-CACHE_REVISION = "1"
+CACHE_REVISION = "2"
 """The revision of the runner's semantics; a cached pass from another is
 not trusted."""
 

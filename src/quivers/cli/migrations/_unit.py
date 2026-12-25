@@ -1,0 +1,1662 @@
+"""The files a migration rewrites together, and what their source means.
+
+Most rewrites of a release hop read one file's parse: a renamed keyword, a
+moved token, a cut construct. Some cannot, because what the source means
+at the source revision depends on declarations elsewhere: the type an axis
+name denotes, the module a functor is applied to, the instances a generic
+declaration has. A `MigrationUnit` is the set of files migrated together
+(the modules of a workspace, the files named on one command line, or one
+fenced documentation block), and a `FileContext` gives a feature's
+collector the unit, the file it is migrating, and the meaning of its
+source, resolved by the compiler's own front end over the unit as it
+stands before the hop: every file of the unit is read from the unit, never
+from disk, so a hop later in a chain sees what the earlier hops wrote.
+
+A unit is migrated whole. Every file's edits are computed before any file
+is written, and a refusal in any file refuses the unit, so a partly
+migrated workspace never exists. A feature may also attach a `MigrationNote`
+to a position: a site the hop leaves unchanged that the author should
+review, such as a generic declaration no instance in the unit fixes.
+
+Resolution is lazy: a unit whose files need no meaning is never resolved.
+A file is resolved as the root of its own module graph. A module of a
+package is read in its package's build, resolved from its manifest, with
+every module of the unit read from the unit; a loose file resolves its
+imports among the unit's files and then beside itself.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Iterable, Sequence
+from pathlib import Path
+
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.cli.migrations._common import MigrationError
+from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.dsl._axis_elaboration import (
+    AXIS_OBSERVER,
+    TABULATION_OBSERVER,
+    KernelCallObservation,
+    SelectionObservation,
+)
+from quivers.dsl.ast_nodes import QiecFamilyDecl
+from quivers.dsl.compiler import CompileError
+from quivers.dsl.compiler._checked_verdicts import (
+    DirectVerdicts,
+    using_checked_verdicts,
+)
+from quivers.dsl.loading import check_flat_program
+from quivers.dsl.modules import (
+    ChainLoader,
+    MappingLoader,
+    ModuleGraph,
+    load_source_graph,
+)
+from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
+from quivers.dsl.modules.errors import ModuleError
+from quivers.dsl.modules.identity import HoleModule, parse_module_path
+from quivers.dsl.program_elaboration import (
+    CODOMAIN_DRAW_OBSERVER,
+    CODOMAIN_OBSERVER,
+    DRAW_OBSERVER,
+    CodomainDraw,
+    CodomainElement,
+    CodomainFactor,
+    ReportedDraw,
+)
+from quivers.dsl.modules.interpret import FlatProgram, interpret
+from quivers.dsl.modules.resolve import Resolution
+from quivers.dsl.parser import ParseError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import PreparedSources, keeping_prepared_sources
+from quivers.dsl.source_files import sources_loaded
+from quivers.dsl.step_resolution import StepResolutionError
+from quivers.dsl.tensor_sites import TensorSite, tensor_sites
+from quivers.qiec.abstract_families import representative_name
+from quivers.qiec.axes import FAMILY_ITEM_AXIS_OBSERVER
+from quivers.qiec.types import IndexTerm, TypeExpr, render_static
+from quivers.packages.lockfile import LockfileError
+from quivers.packages.manifest import ManifestError, find_package_root
+from quivers.packages.projects import sibling_directories
+from quivers.packages.resolve import ResolutionError
+from quivers.packages.workspace import (
+    PackageError,
+    Workspace,
+    package_build,
+    package_module_of,
+)
+from quivers.packages.workspace import Resolution as WorkspaceResolution
+
+
+COMPILER_REFUSALS: tuple[type[Exception], ...] = (
+    CompileError,
+    ModuleError,
+    PackageError,
+    ParseError,
+    QiecDiagnosticError,
+    StepResolutionError,
+)
+"""The errors by which the target compiler refuses a program it loads,
+interprets, elaborates or checks: a program that raises one does not
+check, and the hop reports the compiler's message."""
+
+
+def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]:
+    """The code and place of the first coded diagnostic along an error's causes.
+
+    Parameters
+    ----------
+    error : BaseException
+        The error a check raised; an entry point may wrap the compiler's
+        diagnostic in an error of its own.
+
+    Returns
+    -------
+    tuple[str | None, str | None, int, int]
+        The code, file, 1-based line and 0-based column of the first
+        `ModuleError` or `QiecDiagnosticError` in the chain of ``error`` and
+        its causes; ``(None, None, 0, 0)`` when there is none, and a file of
+        None with line 0 when the diagnostic is not located.
+    """
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, QiecDiagnosticError):
+            return str(current.code), current.file or None, current.line, current.column
+        if isinstance(current, ModuleError):
+            location = current.diagnostic.location
+            return str(current.code), location.file, location.line, location.column
+        current = current.__cause__
+    return None, None, 0, 0
+
+
+def _distinct_directories(directories: Iterable[Path]) -> tuple[Path, ...]:
+    """Each directory once, in the order given, however it is spelled.
+
+    A file's own directory may also be named as an import root, relatively
+    in one place and absolutely in the other; it is one provider of its
+    modules, not two.
+
+    Parameters
+    ----------
+    directories : Iterable[Path]
+        The directories, possibly repeated.
+
+    Returns
+    -------
+    tuple[Path, ...]
+        The first spelling of each directory, by resolved path.
+    """
+    seen: set[Path] = set()
+    distinct: list[Path] = []
+    for directory in directories:
+        resolved = directory.resolve(strict=False)
+        if resolved not in seen:
+            seen.add(resolved)
+            distinct.append(directory)
+    return tuple(distinct)
+
+
+def _same_file(label: str, path: str) -> bool:
+    """Whether a compiler's file label names a unit's file."""
+    if label == path:
+        return True
+    left, right = Path(label), Path(path)
+    return left.exists() and right.exists() and left.resolve() == right.resolve()
+
+
+class FileMigrationError(MigrationError):
+    """A refusal of a unit's migration, located in one of its files.
+
+    Parameters
+    ----------
+    path : str
+        The file whose source the hop refused.
+    message : str
+        The refusal, as the hop gave it.
+    others : tuple[FileMigrationError, ...]
+        The refusals of the other files of the run, in the order they were
+        read.
+    """
+
+    def __init__(
+        self,
+        path: str,
+        message: str,
+        others: tuple[FileMigrationError, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.path = path
+        self.others = others
+
+    def each(self) -> tuple[FileMigrationError, ...]:
+        """This refusal and the ones it carries, once each.
+
+        Returns
+        -------
+        tuple[FileMigrationError, ...]
+            The refusals, the first with this file and message first.
+        """
+        found: dict[tuple[str, str], FileMigrationError] = {
+            (self.path, str(self)): self
+        }
+        for other in self.others:
+            for error in other.each():
+                found.setdefault((error.path, str(error)), error)
+        return tuple(found.values())
+
+    @classmethod
+    def joined(cls, errors: Sequence[FileMigrationError]) -> FileMigrationError:
+        """One refusal carrying every refusal of a run.
+
+        Parameters
+        ----------
+        errors : Sequence[FileMigrationError]
+            The refusals, in the order they were read; at least one.
+
+        Returns
+        -------
+        FileMigrationError
+            The first refusal, the rest in its ``others``.
+        """
+        if len(errors) == 1:
+            return errors[0]
+        first = errors[0]
+        joined = cls(first.path, str(first), (*first.others, *errors[1:]))
+        joined.__cause__ = first
+        return joined
+
+    @classmethod
+    def located(cls, path: str, error: MigrationError) -> FileMigrationError:
+        """Locate a refusal in a file, keeping a location it already has.
+
+        Parameters
+        ----------
+        path : str
+            The file being migrated when the refusal was raised.
+        error : MigrationError
+            The refusal.
+
+        Returns
+        -------
+        FileMigrationError
+            ``error`` itself when it already names a file, else the same
+            message located in ``path``.
+        """
+        if isinstance(error, FileMigrationError):
+            return error
+        located = cls(path, str(error))
+        located.__cause__ = error
+        return located
+
+
+def compiler_fault(path: str, error: Exception, reached: int = 0) -> str:
+    """The refusal of a file the target compiler fails on.
+
+    A fault is an error the compiler does not raise to refuse a program, so
+    it says nothing about the source, and the hop cannot read there what
+    the file's sites mean.
+
+    Parameters
+    ----------
+    path : str
+        The file read.
+    error : Exception
+        What the compiler raised.
+    reached : int
+        The last 1-based line of the file at which the compiler reported a
+        site before it failed, or 0 when it reported none.
+
+    Returns
+    -------
+    str
+        The refusal, opening with the place a located diagnostic among the
+        error's causes gives in the file, else with the line reached.
+    """
+    _code, file, line, column = _diagnostic(error)
+    place = ""
+    if line and file is not None and _same_file(file, path):
+        place = f"line {line}, column {column + 1}: "
+    elif reached:
+        place = f"after line {reached}: "
+    return (
+        f"{place}the target compiler fails on this file, so the hop cannot read "
+        f"what its sites mean: {type(error).__name__}: {error}"
+    )
+
+
+class UnitFile(dx.Model):
+    """One file of a migration unit.
+
+    Parameters
+    ----------
+    path : str
+        The file's path, as the unit names it; a documentation block is
+        named by its page and line.
+    source : bytes
+        The file's source at the hop's source revision.
+    """
+
+    path: str
+    source: bytes
+
+
+class MigrationNote(dx.Model):
+    """A site a hop leaves unchanged that the author should review.
+
+    Parameters
+    ----------
+    path : str
+        The file.
+    line : int
+        The 1-based line.
+    column : int
+        The 1-based character column.
+    message : str
+        What the site is, and why the hop left it.
+    """
+
+    path: str
+    line: int
+    column: int
+    message: str
+
+    def format(self) -> str:
+        """The note as one line of command output.
+
+        Returns
+        -------
+        str
+            ``path:line:column: note: message``.
+        """
+        return f"{self.path}:{self.line}:{self.column}: note: {self.message}"
+
+
+class Referent(dx.Model):
+    """The module-level declaration a name token resolves to.
+
+    Parameters
+    ----------
+    file : str
+        The file of the declaring module: its path, or for a module
+        given as text, the label the unit names it by.
+    name : str
+        The declared name.
+    """
+
+    file: str
+    name: str
+
+
+class LocatedObservation(ValueModel):
+    """A reshaping call or a selection the compiler elaborated in a file.
+
+    Parameters
+    ----------
+    line : int
+        The 1-based line in the file.
+    column : int
+        The 0-based character column: a call's function name, or the
+        first character of the selected value.
+    observation : KernelCallObservation | SelectionObservation
+        What the compiler was told: the operands' dimensions and written
+        options of a call, or the dimensions and chosen axes of a
+        selection.
+    """
+
+    line: int
+    column: int
+    observation: KernelCallObservation | SelectionObservation = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class LocatedTabulation(ValueModel):
+    """A tabulation the compiler elaborated in a file, and its value's axes.
+
+    Parameters
+    ----------
+    line : int
+        The 1-based line in the file.
+    column : int
+        The 0-based character column of its ``for``.
+    binders : int
+        Its number of binders, whose axes lead its value's.
+    dimensions : tuple[IndexTerm, ...]
+        The axes of its value in layout order: the binders' in written
+        order, then the body's.
+    """
+
+    line: int
+    column: int
+    binders: int
+    dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class LocatedCodomain(dx.Model):
+    """A program codomain factor the compiler compared with the program's return.
+
+    Parameters
+    ----------
+    program_line : int
+        The 1-based line of the program declaration in the file.
+    position : int
+        The factor's 0-based position in the codomain.
+    factor_line : int
+        The 1-based line of the factor as written.
+    factor_column : int
+        The 0-based character column of the factor as written.
+    object_name : str or None
+        The factor's written name, or None for a space written in the
+        arrow itself.
+    elements : tuple[CodomainElement, ...]
+        The element type of each component of the returned value, in order
+        and in pre-order: a builtin's node, a declared type's node with the
+        path the file writes for it, or a product's node followed by its
+        components' subtrees.
+    coordinate : bool
+        Whether the factor is a coordinate space (``Real N``, ``Complex N``)
+        rather than an object of a declared type.
+    fits : bool
+        Whether the comparison accepts the return at the factor.
+    """
+
+    program_line: int
+    position: int
+    factor_line: int
+    factor_column: int
+    object_name: str | None
+    elements: tuple[CodomainElement, ...]
+    coordinate: bool
+    fits: bool
+
+
+class LocatedCodomainDraw(ValueModel):
+    """A kernel draw the compiler reads at the kernel's codomain.
+
+    A kernel whose family's samples are values of another type than its
+    codomain's binds the codomain's: an element of ``Fin K`` for a class
+    position at ``FinSet K`` or a truth value at a set of two elements, and
+    a ``Real`` or ``Complex`` number for a count at a coordinate space.
+
+    Parameters
+    ----------
+    program : str
+        The name of the program the check elaborated the draw in: the
+        drawing program, for a step of a program drawn in place.
+    line : int
+        The 1-based line of the drawing step in the file, or 0 for a step
+        of another file, as a program drawn in place has.
+    column : int
+        The step's 0-based character column.
+    binder : str
+        The name the draw has in that program. A program drawn as ``z``
+        has its ``x`` named ``z$x``, and the name it returns named ``z``.
+    element : TypeExpr
+        The family's own element type, which the binder's values had at
+        v0.97.0.
+    extent : int or None
+        ``K`` when the codomain is finite and it is static, else None.
+    """
+
+    program: str
+    line: int
+    column: int
+    binder: str
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    extent: int | None
+
+
+class LocatedDraw(dx.Model):
+    """One draw of a program, at the type the compiler gives it.
+
+    Parameters
+    ----------
+    program : str
+        The program's name in the flat program.
+    site : str
+        The site's label.
+    kind : str
+        Whether the step samples, observes, or marginalizes.
+    family : str
+        The distribution family.
+    element : str
+        The element type of the value.
+    extents : tuple[str, ...]
+        The value's axes, outermost first, plates before the event.
+    event_rank : int
+        How many of the axes, from the last, are one event's.
+    codomain_length : int or None
+        The length the program's codomain gave the draw's event, where the
+        step states none, else None.
+    line : int
+        The step's 1-based line in the checked file, or 0 for a step of
+        another file, as a program drawn in place has.
+    column : int
+        Its 0-based character column.
+    """
+
+    program: str
+    site: str
+    kind: str
+    family: str
+    element: str
+    extents: tuple[str, ...]
+    event_rank: int
+    codomain_length: int | None
+    line: int
+    column: int
+
+    @property
+    def law(self) -> tuple[str, str, str, tuple[str, ...], int]:
+        """What a rewrite of the program must keep of the draw.
+
+        Returns
+        -------
+        tuple[str, str, str, tuple[str, ...], int]
+            Its kind, family, element type, axes and event rank.
+        """
+        return self.kind, self.family, self.element, self.extents, self.event_rank
+
+    def written(self) -> str:
+        """The draw's law as a diagnostic names it.
+
+        Returns
+        -------
+        str
+            ``Dirichlet over [3]``, say, with its element type.
+        """
+        plates = len(self.extents) - self.event_rank
+        shape = ", ".join(self.extents[:plates])
+        event = ", ".join(self.extents[plates:])
+        return (
+            f"{self.kind} {self.family} of {self.element} with plate [{shape}] "
+            f"and event [{event}]"
+        )
+
+
+class FamilyItem(dx.Model):
+    """A signature's abstract ``family`` item, as one parameter provides it.
+
+    Parameters
+    ----------
+    name : str
+        The family's name in the flat program: the functor and parameter,
+        or the sealed module, then the item (``main.F#S:Rows``).
+    finite : bool
+        Whether the item states that the family is finite.
+    axis : bool
+        Whether generic code uses the family as a tensor axis, including
+        an application that needs it to be one.
+    file : str or None
+        The file that declares the item, or ``None`` when the family has no
+        declaration in the program's sources.
+    line : int
+        The item's 1-based line in it, or 0.
+    """
+
+    name: str
+    finite: bool
+    axis: bool
+    file: str | None = None
+    line: int = 0
+
+
+class CheckedFile(ValueModel):
+    """What the target compiler finds when it checks one file of a unit.
+
+    Parameters
+    ----------
+    observations : tuple[LocatedObservation, ...]
+        Every reshaping call and selection of the file, as each program
+        that elaborates it (the checking program, the run-time program,
+        each instance of a functor) observed it; a site may occur more
+        than once.
+    tabulations : tuple[LocatedTabulation, ...]
+        Every tabulation of the file, as each program that elaborates it
+        observed it; a site may occur more than once.
+    codomains : tuple[LocatedCodomain, ...]
+        Every program codomain factor of the file the compiler compared
+        with its program's return, accepted or not.
+    codomain_draws : tuple[LocatedCodomainDraw, ...]
+        Every kernel draw of the file the compiler reads at its kernel's
+        codomain as values of another type than the family's own.
+    draws : tuple[LocatedDraw, ...]
+        Every draw of every program the check elaborated, each site at its
+        final type.
+    family_items : tuple[FamilyItem, ...]
+        Every abstract ``family`` item of the program's functor parameters
+        and sealed modules, in whichever file declares it. The check reads
+        an axis over one as an abstract alphabet, as v0.97.0 did, whether
+        or not the item states that it is finite.
+    failure : str or None
+        The compiler's diagnostic when the file's program does not check;
+        the observations then cover what was elaborated before it.
+    failure_code : str or None
+        The diagnostic's code when it carries one (``qiec-effect-interchange``,
+        for instance); None when the program checks or the error has no code.
+    failure_file : str or None
+        The file the coded diagnostic is located in, when it is located.
+    failure_line : int
+        Its 1-based line, or 0 when it is not located.
+    failure_column : int
+        Its 0-based character column, or 0 when it is not located.
+    fault : str or None
+        The refusal of a file the compiler failed on with an error that is
+        no refusal of a program (`compiler_fault`); such a check is never
+        handed to a feature.
+    """
+
+    observations: tuple[LocatedObservation, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tabulations: tuple[LocatedTabulation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    codomains: tuple[LocatedCodomain, ...] = ()
+    codomain_draws: tuple[LocatedCodomainDraw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    draws: tuple[LocatedDraw, ...] = ()
+    family_items: tuple[FamilyItem, ...] = ()
+    failure: str | None = None
+    failure_code: str | None = None
+    failure_file: str | None = None
+    failure_line: int = 0
+    failure_column: int = 0
+    fault: str | None = None
+
+
+class UnitReading(ValueModel):
+    """What one hop feature reads from a whole unit, once per unit.
+
+    A feature subclasses it with the fields it needs
+    (`MigrationUnit.reading`).
+    """
+
+
+class MigrationUnit(ValueModel):
+    """The files a hop migrates together, and their resolved meaning.
+
+    Parameters
+    ----------
+    files : tuple[UnitFile, ...]
+        The unit's files, in the order given.
+    memo : dict[str, tuple[TensorSite, ...]]
+        The resolved sites of each file already asked for, by path; filled
+        on demand.
+    builds : dict[Path, WorkspaceResolution]
+        The build of each workspace a file was resolved in, by root;
+        filled on demand.
+    graphs : dict[str, ModuleGraph]
+        The loaded module graph rooted at each file already asked for, by
+        path; filled on demand.
+    reads : dict[str, CheckedFile]
+        How the compiler reads each file's axes, by path; filled on demand.
+    flats : dict[str, FlatProgram]
+        The flat program rooted at each file already asked for, by path;
+        filled on demand, so every reading of a file is of one program.
+    prepared : PreparedSources
+        The sources the unit's checks prepared, which the reading of a
+        file's tensor sites takes; filled by each check.
+    readings : dict[type[UnitReading], UnitReading]
+        What each feature read from the unit as a whole, by the class it
+        reads it into; filled on demand.
+    roots : tuple[str, ...]
+        Further import roots of the unit's loose files, searched after a
+        file's own directory, as ``qvr check --root`` searches them.
+    context : tuple[UnitFile, ...]
+        Files of the unit already written at the target surface: their
+        modules are read with the unit's, and they are not migrated.
+    build : str | None
+        The root of the package workspace whose build reads the unit's
+        files, in place of the package each file lies in: a dependency's
+        files are read in the build of the package that depends on it.
+    """
+
+    files: tuple[UnitFile, ...]
+    roots: tuple[str, ...] = ()
+    context: tuple[UnitFile, ...] = ()
+    build: str | None = None
+    memo: dict[str, tuple[TensorSite, ...]] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    builds: dict[Path, WorkspaceResolution] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    graphs: dict[str, ModuleGraph] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    reads: dict[str, CheckedFile] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    flats: dict[str, FlatProgram] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    prepared: PreparedSources = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    readings: dict[type[UnitReading], UnitReading] = dx.field(
+        default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    @dx.model_validator()
+    def _validate_unit(self) -> None:
+        """Require distinct paths.
+
+        Raises
+        ------
+        ValueError
+            If two files share a path.
+        """
+        paths = [item.path for item in (*self.files, *self.context)]
+        repeated = sorted({path for path in paths if paths.count(path) > 1})
+        if repeated:
+            raise ValueError(f"a migration unit names {repeated!r} more than once")
+
+    @classmethod
+    def of(
+        cls,
+        files: Iterable[tuple[str, bytes]],
+        *,
+        roots: tuple[str, ...] = (),
+        context: Iterable[tuple[str, bytes]] = (),
+        build: str | None = None,
+    ) -> MigrationUnit:
+        """Build a unit from paths and sources.
+
+        Parameters
+        ----------
+        files : Iterable[tuple[str, bytes]]
+            Each file's path and source.
+        roots : tuple[str, ...]
+            Further import roots of its loose files.
+        context : Iterable[tuple[str, bytes]]
+            Each path and source of a file already at the target surface,
+            read with the unit and not migrated.
+        build : str | None
+            The root of the workspace whose build reads its files, when not
+            each file's own package.
+
+        Returns
+        -------
+        MigrationUnit
+            The unit, with nothing resolved yet.
+        """
+        return cls(
+            files=tuple(UnitFile(path=path, source=source) for path, source in files),
+            roots=roots,
+            context=tuple(
+                UnitFile(path=path, source=source) for path, source in context
+            ),
+            build=build,
+            memo={},
+            builds={},
+            graphs={},
+            reads={},
+            flats={},
+            prepared={},
+            readings={},
+        )
+
+    def reading[R: UnitReading](self, kind: type[R], read: Callable[[], R]) -> R:
+        """What a feature reads from the whole unit, read once.
+
+        Parameters
+        ----------
+        kind : type[R]
+            The feature's reading.
+        read : Callable[[], R]
+            Reads it, when the unit has not been read into ``kind`` yet.
+
+        Returns
+        -------
+        R
+            The reading.
+        """
+        found = self.readings.get(kind)
+        if isinstance(found, kind):
+            return found
+        reading = read()
+        self.readings[kind] = reading
+        return reading
+
+    def with_sources(self, files: Iterable[tuple[str, bytes]]) -> MigrationUnit:
+        """A unit of new sources under this unit's import roots and context.
+
+        Parameters
+        ----------
+        files : Iterable[tuple[str, bytes]]
+            Each file's path and source.
+
+        Returns
+        -------
+        MigrationUnit
+            The unit, with nothing resolved yet.
+        """
+        return MigrationUnit.of(
+            files,
+            roots=self.roots,
+            context=((item.path, item.source) for item in self.context),
+            build=self.build,
+        )
+
+    def source(self, path: str) -> bytes:
+        """The source of one file of the unit.
+
+        Parameters
+        ----------
+        path : str
+            The file.
+
+        Returns
+        -------
+        bytes
+            Its source.
+
+        Raises
+        ------
+        MigrationError
+            If the unit has no such file.
+        """
+        for item in (*self.files, *self.context):
+            if item.path == path:
+                return item.source
+        raise MigrationError(f"{path} is not a file of the migration unit")
+
+    def tensor_sites(self, path: str) -> tuple[TensorSite, ...]:
+        """The tensor sites the program rooted at one file writes.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        tuple[TensorSite, ...]
+            Every written tensor type and tabulation of the file's module
+            graph with two or more axes
+            (`quivers.dsl.tensor_sites.tensor_sites`): a functor body's
+            sites once at its parameters' abstract types (the checking
+            program) and once per instance (the run-time program); a
+            program without functor parameters is read once.
+
+        Raises
+        ------
+        MigrationError
+            If the file's module graph does not load, or its data layer or
+            an axis does not elaborate; the message names the file and the
+            compiler's diagnostic.
+        """
+        found = self.memo.get(path)
+        if found is None:
+            try:
+                flat = self.flat_program(path)
+                programs = (True, False) if flat.checking is not None else (False,)
+                with keeping_prepared_sources(self.prepared):
+                    found = tuple(
+                        site
+                        for checking in programs
+                        for site in tensor_sites(
+                            flat,
+                            module_name=flat.root_name,
+                            file_path=path,
+                            checking=checking,
+                        )
+                    )
+            except COMPILER_REFUSALS as error:
+                raise MigrationError(
+                    f"{path}: the hop reads what the source's types denote, and the "
+                    f"source does not resolve: {error}"
+                ) from error
+            self.memo[path] = found
+        return found
+
+    def _overlay(self, workspace: Workspace) -> tuple[dict[str, str], dict[str, str]]:
+        """The unit's modules read in one workspace's build, by module path.
+
+        Without a `build`, those are the modules of the workspace's own
+        package; with one, every package module of the unit is read there.
+
+        Parameters
+        ----------
+        workspace : Workspace
+            The workspace.
+
+        Returns
+        -------
+        tuple[dict[str, str], dict[str, str]]
+            Each module's source, and its file's path in the unit, which
+            labels it, so that a declaration, an observation or a diagnostic
+            of it is placed in that file.
+        """
+        overlay: dict[str, str] = {}
+        labels: dict[str, str] = {}
+        for item in (*self.files, *self.context):
+            found = _package_module(item.path)
+            if found is not None and (
+                self.build is not None or found[0].root == workspace.root
+            ):
+                overlay[found[1]] = item.source.decode("utf-8")
+                labels[found[1]] = item.path
+        return overlay, labels
+
+    def _loose_loader(self, directories: tuple[Path, ...]) -> MappingLoader:
+        """The unit's loose files below each directory, by module path.
+
+        A module path is taken from the first directory a file lies below,
+        in the order given; a file whose relative path is not a module
+        path, such as ``lexical-uncertainty.qvr``, is a root that no module
+        imports, so it is not listed. Each module is labelled with its file's path in
+        the unit, so that a declaration read from it is placed in that file.
+        """
+        modules: dict[str, str] = {}
+        labels: dict[str, str] = {}
+        for directory in directories:
+            for item in (*self.files, *self.context):
+                candidate = Path(item.path)
+                if candidate.suffix != ".qvr" or not candidate.is_relative_to(
+                    directory
+                ):
+                    continue
+                relative = ".".join(
+                    candidate.relative_to(directory).with_suffix("").parts
+                )
+                if relative in modules:
+                    continue
+                try:
+                    parse_module_path(relative)
+                except ValueError:
+                    # A file named by no module path is a root no module
+                    # imports, as the file system's loader lists it.
+                    continue
+                modules[relative] = item.source.decode("utf-8")
+                labels[relative] = item.path
+        return MappingLoader(modules, label="<migration unit>", labels=labels)
+
+    def graph(self, path: str) -> ModuleGraph:
+        """The loaded module graph rooted at one file of the unit.
+
+        The first load of each graph is announced to the run
+        (`quivers.dsl.source_files.sources_loaded`), which may abandon the
+        unit there to migrate a file the graph loads first.
+
+        A unit given no import roots reads a file of a package in its
+        package's build, every module of the unit read from the unit; any
+        other file, and every file of a unit given roots, resolves its
+        imports among the unit's files, then beside itself and below the
+        roots.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        ModuleGraph
+            The graph, its names resolved.
+
+        Raises
+        ------
+        MigrationError
+            If the graph does not load, a package's build does not resolve,
+            or a name does not resolve; the message names the file and the
+            diagnostic.
+        """
+        found = self.graphs.get(path)
+        if found is None:
+            try:
+                found = self._load_graph(path)
+            except (
+                LockfileError,
+                ManifestError,
+                ModuleError,
+                PackageError,
+                ParseError,
+                ResolutionError,
+            ) as error:
+                raise MigrationError(
+                    f"{path}: the hop reads what the source's names refer to, and "
+                    f"the source does not resolve: {error}"
+                ) from error
+            self.graphs[path] = found
+            sources_loaded()
+        return found
+
+    def _build(self, workspace: Workspace) -> WorkspaceResolution:
+        """The build a package's files are read in, once per unit.
+
+        It is the build every command reads (`package_build`), except that
+        without a lockfile the other members of the package's workspace
+        supply the dependencies they satisfy. A migration rewrites sources,
+        so it reads the members' sources beside the package, which need no
+        release yet.
+
+        Parameters
+        ----------
+        workspace : Workspace
+            The package's workspace.
+
+        Returns
+        -------
+        WorkspaceResolution
+            The build.
+        """
+        resolution = self.builds.get(workspace.root)
+        if resolution is None:
+            resolution = package_build(
+                workspace, members=sibling_directories(workspace.root)
+            )
+            self.builds[workspace.root] = resolution
+        return resolution
+
+    def _load_graph(self, path: str) -> ModuleGraph:
+        """Load the module graph rooted at one file of the unit.
+
+        As every command reads a file, a unit given import roots reads each
+        file loosely below them, and a unit given none reads a file of a
+        package in its package's build (`package_build`). There a module of
+        the package is loaded as that module. Any other file, or a block of
+        a Markdown file, is a root: its imports resolve among the unit's
+        loose files, then, when it lies in a package's directory, among the
+        modules of that package's build (with the build's links to the holes
+        the graph imports), and then beside it. A source that is no file on
+        disk lies beside nothing, so its imports resolve among the unit's
+        files and import roots alone, whatever directory the process runs in.
+        """
+        text = self.source(path).decode("utf-8")
+        found = None if self.roots else _package_module(path)
+        if found is not None:
+            workspace, module = found
+            if self.build is not None:
+                workspace = Workspace(Path(self.build))
+            overlay, labels = self._overlay(workspace)
+            overlay[module] = text
+            labels[module] = path
+            return workspace.load(
+                module,
+                self._build(workspace),
+                overlay=overlay,
+                overlay_labels=labels,
+            )
+        directories = _distinct_directories(
+            (Path(path).parent, *(Path(root) for root in self.roots))
+        )
+        loose = self._loose_loader(directories)
+        if not _file_of(path).is_file():
+            directories = tuple(Path(root) for root in self.roots)
+        host = None if self.roots else _host_workspace(path)
+        if host is not None and self.build is not None:
+            host = Workspace(Path(self.build))
+        if host is None:
+            return load_source_graph(text, label=path, loader=loose, roots=directories)
+        resolution = self._build(host)
+        overlay, labels = self._overlay(host)
+        loader = ChainLoader(
+            (
+                loose,
+                MappingLoader(overlay, label="<migration unit>", labels=labels),
+                host.loader(resolution),
+            )
+        )
+        graph = load_source_graph(text, label=path, loader=loader, roots=directories)
+        imported = {
+            ".".join(resolved.module.path)
+            for checked in graph.checked.values()
+            for resolved in checked.imports
+            if isinstance(resolved.module, HoleModule)
+        }
+        links = {
+            hole: filler
+            for hole, filler in host.links(resolution).items()
+            if hole in imported
+        }
+        if not links:
+            return graph
+        return load_source_graph(
+            text, label=path, loader=loader, roots=directories, links=links
+        )
+
+    def flat_program(self, path: str) -> FlatProgram:
+        """The flat program rooted at one file of the unit, interpreted once.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        FlatProgram
+            The program of the file's module graph (`graph`).
+
+        Raises
+        ------
+        MigrationError
+            If the graph does not load or a name does not resolve.
+        """
+        found = self.flats.get(path)
+        if found is None:
+            found = interpret(self.graph(path))
+            self.flats[path] = found
+        return found
+
+    def checked(self, path: str) -> CheckedFile:
+        """Check one file of the unit with the target compiler.
+
+        The program rooted at the file is checked as every entry point
+        checks it (`quivers.dsl.loading.check_flat_program`, each verdict
+        made afresh), with the axis, tabulation, codomain, draw and
+        class-draw observers set; each reshaping call, selection, tabulation, compared
+        codomain factor and class draw elaborated in the file is kept with
+        its place in it, and a refusal is kept with its code. A hop reads from this what only
+        the compiler decides: how an axis is selected, whether a claim
+        holds.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        CheckedFile
+            The file's observations, and the check's diagnostic and its
+            code when the program does not check; a module graph that does
+            not load or resolve is a program that does not check, with no
+            observations.
+
+        Raises
+        ------
+        FileMigrationError
+            If the compiler fails on the file with an error that is no
+            refusal of a program, on every read of the file.
+        """
+        found = self.reads.get(path)
+        if found is None:
+            found = self._check(path)
+            self.reads[path] = found
+        if found.fault is not None:
+            raise FileMigrationError(path, found.fault)
+        return found
+
+    def _check(self, path: str) -> CheckedFile:
+        """Check one file afresh, as `checked` describes.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        CheckedFile
+            What the check found, a compiler fault included.
+        """
+        try:
+            flat = self.flat_program(path)
+        except COMPILER_REFUSALS as error:
+            code, failed_in, failed_at, failed_column = _diagnostic(error)
+            return CheckedFile(
+                observations=(),
+                failure=str(error),
+                failure_code=code,
+                failure_file=failed_in,
+                failure_line=failed_at,
+                failure_column=failed_column,
+            )
+        except MigrationError, HistoricalGrammarUnavailable:
+            raise
+        except Exception as error:
+            return CheckedFile(observations=(), fault=compiler_fault(path, error))
+        seen: list[KernelCallObservation | SelectionObservation] = []
+        failure: str | None = None
+        code: str | None = None
+        failed_in: str | None = None
+        failed_at = 0
+        failed_column = 0
+        tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
+        compared: list[CodomainFactor] = []
+        drawn: list[CodomainDraw] = []
+        reported: list[ReportedDraw] = []
+        ranged: set[str] = set()
+        item_token = FAMILY_ITEM_AXIS_OBSERVER.set(
+            lambda family: ranged.add(family.name)
+        )
+        token = AXIS_OBSERVER.set(seen.append)
+        codomain_token = CODOMAIN_OBSERVER.set(compared.append)
+        draw_token = CODOMAIN_DRAW_OBSERVER.set(drawn.append)
+        site_token = DRAW_OBSERVER.set(reported.append)
+        tabulation_token = TABULATION_OBSERVER.set(
+            lambda line, col, binders, dimensions: tabulated.append(
+                (line, col, binders, dimensions)
+            )
+        )
+        try:
+            with (
+                using_checked_verdicts(DirectVerdicts()),
+                keeping_prepared_sources(self.prepared),
+            ):
+                check_flat_program(flat, module_name=flat.root_name, file_path=path)
+        except COMPILER_REFUSALS as error:
+            failure = str(error)
+            code, failed_in, failed_at, failed_column = _diagnostic(error)
+        except MigrationError, HistoricalGrammarUnavailable:
+            raise
+        except Exception as error:
+            places = [
+                flat.source_map.locate(line, col)
+                for line, col in (
+                    *((item.line, item.col) for item in seen),
+                    *((draw.step_line, draw.step_col) for draw in drawn),
+                    *((line, col) for line, col, _binders, _dimensions in tabulated),
+                )
+            ]
+            reached = max(
+                (
+                    place.line
+                    for place in places
+                    if place is not None and _same_file(place.file, path)
+                ),
+                default=0,
+            )
+            return CheckedFile(
+                observations=(), fault=compiler_fault(path, error, reached)
+            )
+        finally:
+            DRAW_OBSERVER.reset(site_token)
+            CODOMAIN_DRAW_OBSERVER.reset(draw_token)
+            CODOMAIN_OBSERVER.reset(codomain_token)
+            TABULATION_OBSERVER.reset(tabulation_token)
+            AXIS_OBSERVER.reset(token)
+            FAMILY_ITEM_AXIS_OBSERVER.reset(item_token)
+        codomains: list[LocatedCodomain] = []
+        for factor in compared:
+            program_place = flat.source_map.locate(
+                factor.program_line, factor.program_col
+            )
+            factor_place = flat.source_map.locate(factor.factor_line, factor.factor_col)
+            if (
+                program_place is None
+                or factor_place is None
+                or not _same_file(program_place.file, path)
+                or not _same_file(factor_place.file, path)
+            ):
+                continue
+            codomains.append(
+                LocatedCodomain(
+                    program_line=program_place.line,
+                    position=factor.position,
+                    factor_line=factor_place.line,
+                    factor_column=factor.factor_col,
+                    object_name=factor.object_name,
+                    elements=factor.element_tree,
+                    coordinate=factor.coordinate is not None,
+                    fits=factor.fits,
+                )
+            )
+        codomain_draws: list[LocatedCodomainDraw] = []
+        for draw in drawn:
+            place = flat.source_map.locate(draw.step_line, draw.step_col)
+            here = place is not None and _same_file(place.file, path)
+            codomain_draws.append(
+                LocatedCodomainDraw(
+                    program=draw.program,
+                    line=place.line if place is not None and here else 0,
+                    column=draw.step_col,
+                    binder=draw.binder,
+                    element=draw.element,
+                    extent=draw.extent,
+                )
+            )
+        tabulations: list[LocatedTabulation] = []
+        for line, col, binders, dimensions in tabulated:
+            place = flat.source_map.locate(line, col)
+            if place is None or not _same_file(place.file, path):
+                continue
+            tabulations.append(
+                LocatedTabulation(
+                    line=place.line, column=col, binders=binders, dimensions=dimensions
+                )
+            )
+        located: list[LocatedObservation] = []
+        for item in seen:
+            place = flat.source_map.locate(item.line, item.col)
+            if place is None or not _same_file(place.file, path):
+                continue
+            located.append(
+                LocatedObservation(line=place.line, column=item.col, observation=item)
+            )
+        return CheckedFile(
+            observations=tuple(located),
+            tabulations=tuple(tabulations),
+            codomains=tuple(codomains),
+            codomain_draws=tuple(codomain_draws),
+            draws=_located_draws(flat, path, reported),
+            family_items=_family_items(flat, ranged),
+            failure=failure,
+            failure_code=code,
+            failure_file=failed_in,
+            failure_line=failed_at,
+            failure_column=failed_column,
+        )
+
+    def referent(self, path: str, offset: int) -> Referent | None:
+        """The module-level declaration the name token at an offset names.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        offset : int
+            A byte offset in the file's source, inside the token.
+
+        Returns
+        -------
+        Referent | None
+            The declaration, or ``None`` when the module system resolves no
+            module-level name at the offset: a local value, or a name of
+            the meta-phase library, which no module declares.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph does not resolve, or a module body
+            declared in the file does not.
+        """
+        graph = self.graph(path)
+        for resolution in self._file_resolutions(path, graph):
+            if resolution.symbol is None:
+                continue
+            if not resolution.start <= offset < resolution.end:
+                continue
+            checked = graph.checked.get(resolution.symbol.module)
+            if checked is None:
+                raise MigrationError(
+                    f"{path}: the name at byte {offset} refers to "
+                    f"{resolution.symbol.name!r} of a module the hop cannot "
+                    "place in a file"
+                )
+            source = checked.source
+            return Referent(
+                file=source.file if source.file is not None else source.label,
+                name=resolution.symbol.name,
+            )
+        return None
+
+    def _file_resolutions(
+        self, path: str, graph: ModuleGraph
+    ) -> tuple[Resolution, ...]:
+        """Every resolution of a file's names, its module bodies included."""
+        found = list(graph.checked[graph.root].resolutions)
+        names = graph.loaded[graph.root].names
+        if names.regions:
+            system = ModuleSystem(graph, {})
+            for region in names.regions:
+                try:
+                    checked = system.checked(RegionRef(file=graph.root, vid=region.vid))
+                except COMPILER_REFUSALS as error:
+                    raise MigrationError(
+                        f"{path}: a module body does not resolve: {error}"
+                    ) from error
+                found.extend(checked.resolutions)
+        return tuple(found)
+
+    def holds(self, file: str) -> bool:
+        """Whether a file, as a referent names it, is a file of the unit.
+
+        Parameters
+        ----------
+        file : str
+            A path or a label.
+
+        Returns
+        -------
+        bool
+            Whether the unit names the same file.
+        """
+        target = Path(file).resolve(strict=False)
+        return any(
+            item.path == file or Path(item.path).resolve(strict=False) == target
+            for item in self.files
+        )
+
+
+def _located_draws(
+    flat: FlatProgram, path: str, reported: Iterable[ReportedDraw]
+) -> tuple[LocatedDraw, ...]:
+    """Each site's last report, with its place in the checked file.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The checked program.
+    path : str
+        The checked file.
+    reported : Iterable[ReportedDraw]
+        The elaborator's reports, in order.
+
+    Returns
+    -------
+    tuple[LocatedDraw, ...]
+        One draw per program and site label and occurrence. A program
+        reports its sites once before its codomain is compared and once at
+        their final types, so a report replaces the one it repeats.
+    """
+    latest: dict[tuple[str, str, int, int], ReportedDraw] = {}
+    for draw in reported:
+        latest[draw.program, draw.site, draw.step_line, draw.step_col] = draw
+    found: list[LocatedDraw] = []
+    for draw in latest.values():
+        place = flat.source_map.locate(draw.step_line, draw.step_col)
+        here = place is not None and _same_file(place.file, path)
+        found.append(
+            LocatedDraw(
+                program=draw.program,
+                site=draw.site,
+                kind=draw.kind,
+                family=draw.family,
+                element=render_static(draw.element),
+                extents=tuple(render_static(extent) for extent in draw.extents),
+                event_rank=draw.event_rank,
+                codomain_length=draw.codomain_length,
+                line=place.line if place is not None and here else 0,
+                column=draw.step_col,
+            )
+        )
+    return tuple(found)
+
+
+def changed_draws(
+    before: CheckedFile, after: CheckedFile
+) -> tuple[tuple[LocatedDraw, LocatedDraw | None], ...]:
+    """The draws of a file that a rewrite of it did not keep.
+
+    Parameters
+    ----------
+    before : CheckedFile
+        The check of the file as it was.
+    after : CheckedFile
+        The check of the rewritten file.
+
+    Returns
+    -------
+    tuple[tuple[LocatedDraw, LocatedDraw | None], ...]
+        Each draw whose law differs, with the rewritten draw, or None for a
+        site the rewritten program no longer has. Only a program both checks
+        elaborated is compared, and a site is missing only from a program
+        that checks.
+    """
+
+    def by_site(checked: CheckedFile) -> dict[tuple[str, str], list[LocatedDraw]]:
+        sites: dict[tuple[str, str], list[LocatedDraw]] = {}
+        for draw in checked.draws:
+            sites.setdefault((draw.program, draw.site), []).append(draw)
+        return sites
+
+    old, new = by_site(before), by_site(after)
+    programs = {program for program, _ in new}
+    found: list[tuple[LocatedDraw, LocatedDraw | None]] = []
+    for key, draws in old.items():
+        if key[0] not in programs:
+            continue
+        kept = new.get(key, [])
+        for position, draw in enumerate(draws):
+            if position < len(kept):
+                if kept[position].law != draw.law:
+                    found.append((draw, kept[position]))
+            elif after.failure is None:
+                found.append((draw, None))
+    return tuple(found)
+
+
+def _family_items(flat: FlatProgram, ranged: Collection[str]) -> tuple[FamilyItem, ...]:
+    """The abstract ``family`` items a program's generic code is checked at.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The program.
+    ranged : Collection[str]
+        The names of the families its check used as axes.
+
+    Returns
+    -------
+    tuple[FamilyItem, ...]
+        One per family item of a functor parameter or a sealed module, at
+        the line of the signature item it comes from.
+    """
+    if flat.checking is None:
+        return ()
+    found: list[FamilyItem] = []
+    for statement in flat.checking.statements:
+        if not isinstance(statement, QiecFamilyDecl):
+            continue
+        finite = representative_name(statement.name, finite=True)
+        written = [constructor.name for constructor in statement.constructors]
+        if written not in ([finite], [representative_name(statement.name)]):
+            continue
+        place = flat.source_map.locate(statement.line)
+        found.append(
+            FamilyItem(
+                name=statement.name,
+                finite=written == [finite],
+                axis=statement.name in ranged,
+                file=None if place is None else place.file,
+                line=0 if place is None else place.line,
+            )
+        )
+    return tuple(found)
+
+
+def _package_module(path: str) -> tuple[Workspace, str] | None:
+    """The package and module path of a file, if it lies in a package."""
+    candidate = Path(path)
+    if not candidate.is_file():
+        return None
+    return package_module_of(candidate)
+
+
+def _file_of(path: str) -> Path:
+    """The file a unit's path names, or the Markdown file a block is of.
+
+    Parameters
+    ----------
+    path : str
+        A path of the unit; a block is labelled ``FILE#block``.
+
+    Returns
+    -------
+    Path
+        The file, which need not exist.
+    """
+    return Path(path.split("#", 1)[0])
+
+
+def _host_workspace(path: str) -> Workspace | None:
+    """The package whose directory holds a file, or the file a block is of.
+
+    A block of a Markdown file is labelled ``FILE#block`` (or below
+    ``FILE#files``); it lies where its file does.
+    """
+    candidate = _file_of(path)
+    if not candidate.is_file():
+        return None
+    directory = find_package_root(candidate.resolve())
+    return Workspace(directory) if directory is not None else None
+
+
+class FileContext(ValueModel):
+    """What a feature's unit collector knows about the file it migrates.
+
+    Parameters
+    ----------
+    unit : MigrationUnit
+        The unit the file belongs to.
+    path : str
+        The file.
+    notes : list[MigrationNote]
+        The notes the hop's features attach to the file, in the order
+        attached.
+    """
+
+    unit: MigrationUnit = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    path: str
+    notes: list[MigrationNote] = dx.field(
+        default=[], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def tensor_sites(self) -> tuple[TensorSite, ...]:
+        """The tensor sites of the file's module graph that the file writes.
+
+        Returns
+        -------
+        tuple[TensorSite, ...]
+            The sites located in this file; a site of an imported module
+            is left to that module's own file.
+
+        Raises
+        ------
+        MigrationError
+            If the file's module graph does not resolve.
+        """
+        here = Path(self.path).resolve(strict=False)
+        return tuple(
+            site
+            for site in self.unit.tensor_sites(self.path)
+            if site.file == self.path or Path(site.file).resolve(strict=False) == here
+        )
+
+    def note(self, line: int, column: int, message: str) -> None:
+        """Attach a note to a position of the file.
+
+        Parameters
+        ----------
+        line : int
+            The 1-based line.
+        column : int
+            The 1-based character column.
+        message : str
+            What the site is, and why the hop left it.
+        """
+        self.notes.append(
+            MigrationNote(path=self.path, line=line, column=column, message=message)
+        )
+
+
+def single_file_context(source: bytes, *, path: str = "<source>") -> FileContext:
+    """The context of a file migrated alone, as its own unit.
+
+    Parameters
+    ----------
+    source : bytes
+        The file's source.
+    path : str
+        The name its notes and diagnostics carry.
+
+    Returns
+    -------
+    FileContext
+        A context whose unit holds only this file.
+    """
+    return FileContext(unit=MigrationUnit.of(((path, source),)), path=path, notes=[])
+
+
+class UnitMigration(dx.Model):
+    """The result of migrating a unit through one or more hops.
+
+    Parameters
+    ----------
+    files : tuple[UnitFile, ...]
+        Every file of the unit at the target revision, in the unit's
+        order.
+    notes : tuple[MigrationNote, ...]
+        Every note the hops attached, in hop order and then file order.
+    """
+
+    files: tuple[UnitFile, ...]
+    notes: tuple[MigrationNote, ...] = ()
+
+
+UnitMigrator = Callable[[MigrationUnit], UnitMigration]
+"""A hop, or a chain of hops, over a whole unit."""
+
+
+__all__ = [
+    "CheckedFile",
+    "LocatedObservation",
+    "LocatedCodomain",
+    "LocatedTabulation",
+    "FileContext",
+    "FileMigrationError",
+    "Referent",
+    "MigrationNote",
+    "MigrationUnit",
+    "UnitFile",
+    "UnitMigration",
+    "UnitMigrator",
+    "single_file_context",
+]

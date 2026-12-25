@@ -52,10 +52,14 @@ def test_a_tensor_over_a_record_or_family_axis_reads_back(axis: str, name: str) 
     assert [alpha_hash(field.type) for field in copied.fields] == [
         alpha_hash(field.type) for field in original.fields
     ]
+    # ``Grid`` holds ``Int[Fin 2, World]``, laid out in written order: two
+    # positions of four worlds for the record, two of two for the family.
+    # The record's entries are the (world, position) table transposed, so a
+    # layout with the world axis first is refused as not inhabiting the type.
     grid = (
         torch.tensor([[1, 2], [3, 4]])
         if axis == "nullary family"
-        else torch.arange(8).reshape(4, 2)
+        else torch.arange(8).reshape(4, 2).T.contiguous()
     )
     assert bool(run(module, "same_grids", grid, grid.clone()))
     assert not bool(run(module, "same_grids", grid, grid + 1))

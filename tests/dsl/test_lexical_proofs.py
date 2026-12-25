@@ -256,7 +256,9 @@ deduction Spine : Token -> Token [start=S]
     lexicon
         "x" : A = word #[learnable]
 
-program listed : Token -> Result
+object Proofs : Spine.Proofs
+
+program listed : Token -> Proofs
     let proofs = parse_proofs(Spine, sentence, 1)
     return proofs
 
@@ -363,7 +365,9 @@ deduction Forks : Token -> Token [start=S{cap_option}]
         "x" : A = lex #[learnable]
         "x" : B = lex #[learnable]
 
-program listed : Token -> Result
+object Proofs : Forks.Proofs
+
+program listed : Token -> Proofs
     let proofs = parse_normalized_proofs(Forks, sentence, 2)
     return proofs
 

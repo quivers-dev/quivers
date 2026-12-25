@@ -21,17 +21,17 @@ from quivers.cli.check import check_file
 from quivers.dsl import loads, parse
 from quivers.dsl.ast_nodes import (
     CallStep,
-    DrawArgName,
     DrawArgScalar,
+    DrawStep,
     LetExprCall,
     LetExprFactor,
     LetExprLambda,
     LetExprNode,
-    LetExprUnit,
     LetExprVar,
     LetStep,
     ProgramDecl,
     ProgramStep,
+    QiecTypeName,
 )
 from quivers.dsl.compiler import Compiler, CompileError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -60,7 +60,7 @@ SCORED_LETS = """
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let arith = row_effect - doubled[0] / 2.0 + both[1, 2] + cases[1] + called[0] + permuted[0]
 """
@@ -71,7 +71,7 @@ DRAWN_LETS = """
     let w : G <- sample Normal(loc=0.0, scale=1.0) [over=K]
     let doubled = factor g : G in effect[g] * tau
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let arith = 0.5 - doubled[0] / 2.0 + both[1, 2] + cases[1] + called[0]
 """
@@ -85,7 +85,7 @@ EVERY_FORM_LETS = """
     let doubled = factor g : G in effect[g] * tau
     let permuted = factor g : G in effect[int(perm[g])]
     let both = factor g : G, k : K in w[g, k] * tau
-    let cases = factor g : Group in { 0 -> effect[0], 1 -> -effect[1] }
+    let cases = factor g : Group in { 0 => effect[0], 1 => -effect[1] }
     let called = exp(effect)
     let method = effect.sum()
     let listed = [effect[0], tau, method]
@@ -229,12 +229,19 @@ def test_instantiation_substitutes_through_every_let_expression_form() -> None:
     compiler = Compiler(parse(_template(EVERY_FORM_LETS)), module_name="t")
     compiler.compile()
     template = compiler._program_templates["full"]
-    call_site = LetStep(name="a", value=LetExprUnit())
+    # the draw `let a <- program full[Group](TAU)` as the compiler gives it
+    call_site = DrawStep(
+        vars=("a",),
+        morphism="full",
+        static_args=(QiecTypeName(name="Group"),),
+        args=(DrawArgScalar(value=TAU),),
+    )
     steps = compiler._instantiate_template(
         template,
         "a",
-        (DrawArgName(text="Group"), DrawArgScalar(value=TAU)),
+        call_site.args or (),
         call_site,
+        static_args=call_site.static_args,
     )
     actual = _bound_values(steps)
 

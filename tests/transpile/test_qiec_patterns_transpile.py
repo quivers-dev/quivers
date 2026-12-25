@@ -34,7 +34,7 @@ family Term : Type
     constructor Var : Int -> Term
     constructor Name : String -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 instance score : Score
 """

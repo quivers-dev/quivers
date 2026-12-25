@@ -715,7 +715,7 @@ def _subterms(term: Computation) -> tuple[Computation, ...]:
         elif isinstance(item, If):
             pending.extend((item.otherwise, item.then))
         elif isinstance(item, Case):
-            pending.extend(branch.body for branch in item.branches)
+            pending.extend(item.bodies)
         elif isinstance(item, NewInstance | WithTraceAddresses | Mask):
             pending.append(item.body)
     return tuple(found)
@@ -2707,9 +2707,10 @@ class _Discharger:
             The environment extended by the branch's fields, and the
             branch's body at the application's static arguments.
         """
-        branch = next(
-            item for item in term.branches if item.constructor == scrutinee.constructor
-        )
+        branch = term.branch(scrutinee.constructor)
+        if branch is None:
+            assert term.otherwise is not None
+            return environment, term.otherwise
         local = scrutinee.static_arguments[
             len(scrutinee.static_arguments) - len(branch.static_arguments) :
         ]
@@ -2802,6 +2803,8 @@ class _Discharger:
                     "discharged-case", str(self.owner.id), str(scope), self.ordinal()
                 )
             patterns.append(branch.with_(fields=fields, scope=scope))
+        if term.otherwise is not None:
+            branches.append((term.otherwise, environment))
         self.scopes.update(branch.scope for branch in patterns)
 
         def rebuild(bodies: tuple[Computation, ...], type_: TypeExpr) -> Computation:
@@ -2819,13 +2822,15 @@ class _Discharger:
             Computation
                 The case analysis.
             """
+            named = bodies if term.otherwise is None else bodies[:-1]
             return Case(
                 scrutinee=scrutinee,
                 motive=CaseMotive(indices=term.motive.indices, result_type=type_),
                 branches=tuple(
                     pattern.with_(body=body)
-                    for pattern, body in zip(patterns, bodies, strict=True)
+                    for pattern, body in zip(patterns, named, strict=True)
                 ),
+                otherwise=None if term.otherwise is None else bodies[-1],
             )
 
         path = self.branch(
@@ -3528,7 +3533,7 @@ def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> b
 
 
 def discharge_module(
-    module: QiecModule, *, evidence_passing: bool = True
+    module: QiecModule, *, evidence_passing: bool = True, elements: bool = True
 ) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
@@ -3548,6 +3553,9 @@ def discharge_module(
         Whether tail-resumptive handlers are compiled by evidence passing.
         Without it every handler goes through the steps that follow, which
         is how the two compilations are compared.
+    elements : bool
+        Whether an element of a finite family or sum becomes its position,
+        as `quivers.qiec.erasure.erase_axes` states.
 
     Returns
     -------
@@ -3557,7 +3565,10 @@ def discharge_module(
         obstacle per computation left as it is.
     """
     return _discharge_module(
-        module, share_pure_transitions=True, evidence_passing=evidence_passing
+        module,
+        share_pure_transitions=True,
+        evidence_passing=evidence_passing,
+        elements=elements,
     )
 
 
@@ -3566,6 +3577,7 @@ def _discharge_module(
     *,
     share_pure_transitions: bool,
     evidence_passing: bool = True,
+    elements: bool = True,
 ) -> DischargedModule:
     """Select shared native transitions or the existing bounded target projection.
 
@@ -3578,13 +3590,16 @@ def _discharge_module(
     evidence_passing : bool
         Whether tail-resumptive handlers are compiled by evidence passing
         first.
+    elements : bool
+        Whether an element of a finite family or sum becomes its position,
+        as `quivers.qiec.erasure.erase_axes` states.
 
     Returns
     -------
     DischargedModule
         The actual projection with its completed rewrites and refusals.
     """
-    module = first_order_module(module)
+    module = first_order_module(module, elements=elements)
     evidence = (
         pass_evidence(module) if evidence_passing else EvidencePassing(module=module)
     )

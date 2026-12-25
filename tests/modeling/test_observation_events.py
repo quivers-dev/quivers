@@ -6,6 +6,8 @@ import pytest
 import torch
 
 from quivers.continuous._observation_events import event_log_prob
+from quivers.dsl import QiecDiagnosticError, parse
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.effects import subsample
 from quivers.modeling import Model
 
@@ -35,7 +37,9 @@ def _normal(value):
 
 def test_source_literal_event_endpoints_keep_double_precision_through_plate_layout():
     source = """object Row : FinSet 2
-program p(y:Real[Fin Row],c:Int[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y:Real[Fin Row],c:Int[Fin Row]) : Row -> Values
     observe y:Row <- Normal(loc=0.0,scale=1.0) [cens=c,cens_upper=1.3,trunc_lower=-0.7,trunc_upper=1.7]
     return y
 export p
@@ -184,3 +188,17 @@ def test_independent_array_event_metadata_follows_values_and_selected_rows():
     torch.testing.assert_close(
         wrapped.log_prob_pointwise_rows(x, y, kept, torch.arange(2)), expected[kept]
     )
+
+
+def test_a_censoring_endpoint_of_another_type_is_refused_by_its_type():
+    source = """object Row : FinSet 4
+object One : FinSet 1
+program p : One -> Row
+    observe y : Row <- Normal(loc=0.0, scale=1.0) [cens=c, cens_upper=c]
+    return y
+"""
+    with pytest.raises(
+        QiecDiagnosticError,
+        match=r"cens_upper requires Real or Real\[Fin 4\], got Int\[Fin 4\]",
+    ):
+        lower_qvr_to_qiec(parse(source))

@@ -66,11 +66,14 @@ from quivers.dsl.constraints import check_constraints
 from quivers.dsl.deduction_conservativity import extension_notes
 from quivers.dsl.modules import FlatProgram, ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
+)
 from quivers.effects.checked_program import CheckedProgram
 from quivers.dsl.qiec_tooling import (
     analyze_module,
     compile_error_code,
-    qiec_module_name,
     target_diagnostics,
 )
 from quivers.qiec.goals import hole_goals, type_hole_names
@@ -203,6 +206,55 @@ def hole_notes(
             )
         )
     return notes
+
+
+def assumption_notes(
+    laws: tuple[AssumedEffectLaw, ...],
+    interchanges: tuple[AssumedEffectInterchange, ...],
+    file: str,
+) -> list[CheckDiagnostic]:
+    """Report every effect law and interchange the source takes as assumed.
+
+    An assumption is accepted on trust and never checked, so each is shown
+    where it is declared, with the reason its method cannot decide it.
+
+    Parameters
+    ----------
+    laws : tuple[AssumedEffectLaw, ...]
+        The assumed laws, one per law and handler.
+    interchanges : tuple[AssumedEffectInterchange, ...]
+        The assumed interchanges.
+    file : str
+        The checked file, named in each note.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``assumed-effect-law`` or ``assumed-effect-interchange`` note
+        per record, in source order.
+    """
+    notes = [
+        CheckDiagnostic(
+            file=file,
+            line=record.line,
+            col=record.column,
+            severity="note",
+            code="assumed-effect-law",
+            message=record.statement(),
+        )
+        for record in laws
+    ] + [
+        CheckDiagnostic(
+            file=file,
+            line=record.line,
+            col=record.column,
+            severity="note",
+            code="assumed-effect-interchange",
+            message=record.statement(),
+        )
+        for record in interchanges
+    ]
+    return sorted(notes, key=lambda note: (note.line, note.col))
 
 
 def _generic_hole_notes(
@@ -449,7 +501,7 @@ def check_file(
         ]
     try:
         checking = check_module_language(
-            flat, module_name=qiec_module_name(path), file_path=str(path)
+            flat, module_name=flat.root_name, file_path=str(path)
         )
     except ModuleError as e:
         location = e.diagnostic.location
@@ -463,20 +515,27 @@ def check_file(
                 message=e.diagnostic.message,
             )
         ]
-    except (CompileError, QiecDiagnosticError) as e:
-        line = e.line
-        col = e.column if isinstance(e, QiecDiagnosticError) else e.col
+    except QiecDiagnosticError as e:
+        # The check has already moved the refusal to its module's file.
         return [
-            _located(
-                flat,
-                CheckDiagnostic(
-                    file=str(path),
-                    line=line,
-                    col=col,
-                    severity="error",
-                    code="compile" if isinstance(e, CompileError) else e.code,
-                    message=str(e),
-                ),
+            CheckDiagnostic(
+                file=e.file,
+                line=e.line,
+                col=e.column,
+                severity="error",
+                code=e.code,
+                message=e.message,
+            )
+        ]
+    except CompileError as e:
+        return [
+            CheckDiagnostic(
+                file=str(path),
+                line=e.line,
+                col=e.col,
+                severity="error",
+                code=compile_error_code(e),
+                message=e.message,
             )
         ]
     module = flat.module
@@ -518,7 +577,7 @@ def check_file(
     try:
         analysis = analyze_module(
             module,
-            module_name=qiec_module_name(path),
+            module_name=flat.root_name,
             file_path=str(path),
             compile_categorical=not has_family_shape_error,
         )
@@ -534,7 +593,7 @@ def check_file(
                     col=error.col,
                     severity="error",
                     code=compile_error_code(error),
-                    message=str(error),
+                    message=error.message,
                 ),
             )
         )
@@ -557,16 +616,25 @@ def check_file(
 
     if analysis.compile_error is not None:
         error = analysis.compile_error
-        diags.append(
-            CheckDiagnostic(
-                file=str(path),
-                line=getattr(error, "line", 0),
-                col=getattr(error, "col", 0),
-                severity="error",
-                code=compile_error_code(error),
-                message=str(error),
+        # The QIEC core and the statement pass check some causes alike, a
+        # judgment or a lexicon among them; one cause is reported once.
+        cause = error.message
+        if not any(
+            diagnostic.severity == "error"
+            and (diagnostic.line, diagnostic.col) == (error.line, error.col)
+            and diagnostic.message == cause
+            for diagnostic in diags
+        ):
+            diags.append(
+                CheckDiagnostic(
+                    file=str(path),
+                    line=error.line,
+                    col=error.col,
+                    severity="error",
+                    code=compile_error_code(error),
+                    message=error.message,
+                )
             )
-        )
 
     law_diags: list[CheckDiagnostic] = []
     if analysis.qiec_module is not None:
@@ -593,6 +661,13 @@ def check_file(
                     )
                 )
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
+        diags.extend(
+            assumption_notes(
+                analysis.assumed_effect_laws,
+                analysis.assumed_effect_interchanges,
+                str(path),
+            )
+        )
         # A law's refusal is located at the match in its module's own file.
         law_diags = _law_diagnostics(flat, analysis.qiec_module)
     diags.extend(_generic_hole_notes(flat, checking, path, diags))
@@ -695,4 +770,9 @@ def main(
     return 1 if has_error else 0
 
 
-__all__ = ["CheckDiagnostic", "CheckSeverity", "check_file", "hole_notes"]
+__all__ = [
+    "CheckDiagnostic",
+    "CheckSeverity",
+    "check_file",
+    "hole_notes",
+]

@@ -25,7 +25,9 @@ _SOURCE = """
 object Row : FinSet 1
 object H : FinSet 4
 object Pos : FinSet 3
-program p : Row -> Row
+object Values : Real 1
+
+program p : Row -> Values
     let v : H <- sample Normal(loc=0.0, scale=1.0)
     let s <- sample Normal(loc=0.0, scale=1.0)
     let clipped = select(v > 0.0, v, 0.1 * v)
@@ -162,7 +164,9 @@ def test_the_gradient_is_finite_where_the_untaken_branch_is_finite() -> None:
     source = """
 object Row : FinSet 1
 object H : FinSet 3
-program p : Row -> Row
+object Values : Real 1
+
+program p : Row -> Values
     let v : H <- sample Normal(loc=2.0, scale=1.0)
     let g = select(v > 2.0, log(v), v * v)
     let total = sum(g)
@@ -203,7 +207,9 @@ def test_swapped_branches_miss_the_pinned_joint() -> None:
 def test_select_promotes_an_integer_branch_to_real() -> None:
     """An integer branch broadcasts into the selected Real vector."""
     source = """object Row : FinSet 1
-program p(v : Real[Fin 3]) : Row -> Row
+object Values : Real 1
+
+program p(v : Real[Fin 3]) : Row -> Values
     let selected = select(v > 0.0, v, 0)
     return selected
 export p

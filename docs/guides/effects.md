@@ -209,7 +209,7 @@ sentence is true.
 export family Sentence : Type
     constructor Fact : Int -> Sentence
     constructor Not : Sentence -> Sentence
-    constructor And : Sentence * Sentence -> Sentence
+    constructor And : Sentence, Sentence -> Sentence
 
 export effect World
     holds : Int -> Bool

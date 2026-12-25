@@ -254,6 +254,7 @@ from quivers.qiec.rules import (
     Rule,
     RulePresentation,
     RuleScope,
+    RuleView,
     SideCondition,
 )
 from quivers.qiec.chain_messages import (
@@ -288,6 +289,7 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.evidence import BranchGiven, Reflexivity
 from quivers.qiec._deduction_guards import _TermGuard
+from quivers.qiec._slot_normal_forms import SlotNormalForms
 from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
@@ -340,6 +342,7 @@ from quivers.qiec.kinds import (
     EffectBinder,
     EffectKind,
     IndexBinder,
+    IntSort,
     NatSort,
     RowKind,
     ShapeSort,
@@ -457,12 +460,18 @@ from quivers.qiec.terms import (
     RecordRestriction,
     RecordValue,
     RecursiveBinding,
+    SumBranch,
+    SumCase,
+    SumInjection,
     VariantBranch,
     VariantCase,
     VariantEmbed,
     VariantInjection,
     VariantRest,
     VariantSplit,
+    Ordinal,
+    FromOrdinal,
+    StaticElement,
 )
 from quivers.qiec.types import RecordType, RowField, TypeRow, VariantType
 from quivers.qiec.structures import (
@@ -618,6 +627,7 @@ _NODE_CLASSES = (
     ArrowKind,
     NatSort,
     TextSort,
+    IntSort,
     ShapeSort,
     ContextSort,
     UserIndexSort,
@@ -804,6 +814,9 @@ _NODE_CLASSES = (
     RecordDefaults,
     VariantInjection,
     VariantEmbed,
+    Ordinal,
+    FromOrdinal,
+    StaticElement,
     Lambda,
     HoleValue,
     Apply,
@@ -811,6 +824,9 @@ _NODE_CLASSES = (
     VariantRest,
     VariantCase,
     VariantSplit,
+    SumInjection,
+    SumBranch,
+    SumCase,
     RecursiveBinding,
     LetRec,
     Traverse,
@@ -908,9 +924,11 @@ _NODE_CLASSES = (
     Premise,
     SideCondition,
     RuleScope,
+    RuleView,
     Rule,
     AxiomSlot,
     RulePresentation,
+    SlotNormalForms,
     Item,
     AxiomOccurrence,
     Hole,
@@ -952,15 +970,22 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
         {
             "nat_fields",
             "text_fields",
+            "int_fields",
             "binding_fields",
             "variable_constructors",
             "reference_fields",
         }
     ),
     RationalRelationSpec: frozenset({"constants"}),
-    QiecModule: frozenset({"declared_families", "declared_bijectors"}),
-    RulePresentation: frozenset({"laws"}),
-    Rule: frozenset({"scopes"}),
+    QiecModule: frozenset(
+        {"declared_families", "declared_bijectors", "checking", "abstract"}
+    ),
+    RulePresentation: frozenset({"laws", "abstract", "total", "normal_forms"}),
+    _TermGuard: frozenset({"abstract", "total"}),
+    Rule: frozenset({"scopes", "views"}),
+    IndexVariable: frozenset({"size_of"}),
+    Case: frozenset({"otherwise"}),
+    DistributionValue: frozenset({"static_arguments"}),
 }
 """Default-empty additions that do not change older records' wire identities."""
 
@@ -1225,6 +1250,36 @@ def _decode(
     raise SerializationError("unknown object in QIEC wire data")
 
 
+def _envelope(
+    value: HeldValue, encode: Callable[[HeldValue], JsonValue]
+) -> dict[str, JsonValue]:
+    """Encode a graph without typed holes in the versioned wire envelope.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The graph to encode.
+    encode : Callable[[HeldValue], JsonValue]
+        How the graph is written.
+
+    Returns
+    -------
+    dict[str, JsonValue]
+        The envelope.
+
+    Raises
+    ------
+    SerializationError
+        If the graph contains a value that may not cross the boundary, or a
+        typed hole.
+    """
+    try:
+        refuse_holes(value, action="serialization to stable QIEC")
+    except HoleError as error:
+        raise SerializationError(str(error)) from error
+    return {"$schema": QIEC_WIRE_FORMAT, "abi": QIEC_ABI, "root": encode(value)}
+
+
 def to_data(value: object) -> dict[str, JsonValue]:
     """Encode a stable QIEC graph in its versioned wire envelope.
 
@@ -1247,15 +1302,7 @@ def to_data(value: object) -> dict[str, JsonValue]:
         typed hole: a module with holes has no stable form, and the message
         lists every hole.
     """
-    try:
-        refuse_holes(value, action="serialization to stable QIEC")
-    except HoleError as error:
-        raise SerializationError(str(error)) from error
-    return {
-        "$schema": QIEC_WIRE_FORMAT,
-        "abi": QIEC_ABI,
-        "root": _encode(value),
-    }
+    return _envelope(value, _encode)
 
 
 def from_data(data: object) -> object:
@@ -1351,8 +1398,45 @@ def exported(value: HeldValue) -> str:
     return text
 
 
+_POSITION_FIELDS = frozenset({"file", "line", "column"})
+"""The fields of a source origin that say where it was read, not what it is."""
+
+
+def _encode_unplaced(value: HeldValue) -> JsonValue:
+    """Encode a value without where it was written or how it is documented.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value, as `_encode` accepts it.
+
+    Returns
+    -------
+    JsonValue
+        What `_encode` writes for the value when the file, line, and column
+        of every source origin in it are absent, and so is the metadata of
+        every structure term.
+
+    Raises
+    ------
+    SerializationError
+        If the value may not cross the boundary.
+    """
+    if isinstance(value, SourceOrigin):
+        value = value.with_(**dict.fromkeys(_POSITION_FIELDS))
+    elif isinstance(value, TermNode) and value.metadata:
+        value = value.with_(metadata=())
+    return _encode(value, _encode_unplaced)
+
+
 def fingerprint(value: object) -> str:
-    """The SHA-256 digest of a value's canonical serialization.
+    """The SHA-256 digest of what a value is, wherever it was written.
+
+    A source origin's file, line, and column are diagnostic metadata, and a
+    structure term declares which of its fields are metadata; both are left
+    out, so a program whose lines or columns move keeps the fingerprint of
+    everything in it. A value that holds neither has the digest of its
+    canonical serialization, ``dumps(value)``.
 
     Parameters
     ----------
@@ -1362,7 +1446,7 @@ def fingerprint(value: object) -> str:
     Returns
     -------
     str
-        The 64-digit hex digest of ``dumps(value)``, made by
+        The 64-digit hex digest, made by
         `quivers.qiec.digests.digest_text` so a recorded module name reaches
         it.
 
@@ -1371,7 +1455,7 @@ def fingerprint(value: object) -> str:
     SerializationError
         If the value may not cross the boundary.
     """
-    return digest_text(dumps(value))
+    return digest_text(_canonical_text(_envelope(value, _encode_unplaced)))
 
 
 def loads(text: str | bytes | bytearray) -> object:

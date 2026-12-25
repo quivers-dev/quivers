@@ -14,7 +14,9 @@
 # the exp / softplus). Mean-field still works because the conjugate
 # posterior factorises as Normal(mu | sigma2) * InverseGamma(sigma2).
 object Obs : FinSet 60
-program normal_inverse_gamma : Obs -> Obs
+object Values : Real 1
+
+program normal_inverse_gamma : Obs -> Values
     let sigma2 <- sample InverseGamma(concentration=3.0, rate=2.0)
     let sigma = sqrt(sigma2)
     let mu <- sample Normal(loc=0.0, scale=sigma)

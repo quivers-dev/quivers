@@ -17,6 +17,12 @@ from tests.cli._migration_support import (
     parse_at,
 )
 
+
+def _no_package(files: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    """A page here has no ``compile: file`` blocks to migrate together."""
+    raise AssertionError(f"unexpected package files {files!r}")
+
+
 FEATURE = "call_bindings"
 
 CAPTURING = """\
@@ -161,6 +167,7 @@ def test_a_cumulative_markdown_page_migrates_prefix_stably(tmp_path: Path) -> No
         lambda source: migrate_feature(FEATURE, source),
         path=tmp_path / "page.md",
         literate=False,
+        migrate_package=_no_package,
     )
     assert "    let a <- program part(0.7) [group_idx, scale]\n" in result.text
     assert first.rstrip("\n") in result.text

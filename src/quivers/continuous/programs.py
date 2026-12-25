@@ -86,6 +86,32 @@ from quivers.qiec.types import IndexTerm, TypeExpr
 from quivers.qiec.programs import ProgramEntry
 
 
+type HostDatum = (
+    torch.Tensor
+    | int
+    | float
+    | bool
+    | str
+    | None
+    | tuple[HostDatum, ...]
+    | list[HostDatum]
+    | Mapping[str, HostDatum]
+)
+"""A host datum as a run is given it: a tensor, or parsed JSON."""
+
+type GivenValue = (
+    HostDatum
+    | evaluator.RuntimeConstructor
+    | evaluator.RuntimeRecord
+    | evaluator.RuntimeVariant
+    | evaluator.RuntimeInjection
+    | structured_sampleables.FiniteSampleable
+)
+"""A value a run is given by name: a host datum; a value of the core as the
+machine holds it, such as a typed point at a finite structured site; or a
+finite structured law, as an argument of a checked program."""
+
+
 def _first_run(value: torch.Tensor) -> torch.Tensor:
     """Read a run's first row, using a view to remove a singleton axis."""
     if type(value) is torch.Tensor and value.ndim and value.shape[0] == 1:
@@ -366,7 +392,7 @@ class ProgramEvaluator(Protocol):
         program: MonadicProgram,
         x: torch.Tensor,
         sample_shape: torch.Size,
-        observations: Mapping[str, torch.Tensor] | None,
+        observations: Mapping[str, GivenValue] | None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward.
 
@@ -378,7 +404,7 @@ class ProgramEvaluator(Protocol):
             Program input.
         sample_shape : torch.Size
             Leading sample dimensions.
-        observations : Mapping[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, and host data.
 
         Returns
@@ -418,8 +444,13 @@ _EVALUATOR: ProgramEvaluator | None = None
 
 if TYPE_CHECKING:
     from quivers.effects import joint_plan
+    from quivers.qiec import evaluator, structured_sampleables
+    from quivers.qiec.checking import KernelRegistry
+    from quivers.qiec.module import NamedComputation
 else:
     joint_plan = lazy_module("quivers.effects.joint_plan")
+    evaluator = lazy_module("quivers.qiec.evaluator")
+    structured_sampleables = lazy_module("quivers.qiec.structured_sampleables")
 
 
 def install_evaluator(evaluator: ProgramEvaluator) -> None:
@@ -505,6 +536,11 @@ class MonadicProgram(ContinuousMorphism):
         checked elaboration; a run refuses a supplied datum whose shape
         or element type does not inhabit its entry. Empty for a program
         built directly, whose data carry no checked contract.
+    host_output_types : tuple[tuple[str, TypeExpr], ...]
+        The checked type of each name the program returns, in return
+        order. The DSL compiler fills it from the program's checked
+        elaboration, and a host run refuses an output with no tensor form.
+        Empty for a program built directly.
     host_data_shared : frozenset[str]
         The host data whose checked type leads with the plate of the
         draw they fill; each may also be supplied without that axis, as
@@ -513,6 +549,14 @@ class MonadicProgram(ContinuousMorphism):
         For a host datum the program passes straight to a computation's
         parameter, a located note naming that call, which a refusal of
         the datum's shape carries. Filled by the DSL compiler.
+    host_entry : NamedComputation or None
+        The program's checked computation, which names and locates a
+        refusal of a host datum read at its checked type. Filled by the
+        DSL compiler; None for a program built directly.
+    host_registry : KernelRegistry or None
+        The checked module's declarations, at which a host datum of a
+        declared type is read. Filled by the DSL compiler; None for a
+        program built directly.
     site_plates : dict[str, tuple[tuple[str, int | None], ...]]
         The plates each draw or observe site ranges over, keyed by the
         site's name: one ``(plate, extent)`` pair per batch axis of the
@@ -551,11 +595,14 @@ class MonadicProgram(ContinuousMorphism):
         # downstream inference / dispatch code.
         self.effect_set: frozenset[str] | None = effect_set
         self.host_data_types: dict[str, TypeExpr] = {}
+        self.host_output_types: tuple[tuple[str, TypeExpr], ...] = ()
         self._observed_host_inputs: frozenset[str] = frozenset()
         self.input_contract: ProgramEntry | None = None
         self.host_index_bounds: dict[str, tuple[IndexTerm, ...]] = {}
         self.host_data_shared: frozenset[str] = frozenset()
         self.host_data_notes: dict[str, str] = {}
+        self.host_entry: NamedComputation | None = None
+        self.host_registry: KernelRegistry | None = None
         self.site_plates: dict[str, tuple[tuple[str, int | None], ...]] = {}
         # The argument widths of each plated step, read from its
         # morphism's domain once: by step key, the morphism read and the
@@ -1152,7 +1199,7 @@ class MonadicProgram(ContinuousMorphism):
         self,
         x: torch.Tensor,
         sample_shape: torch.Size = torch.Size(),
-        observations: dict[str, torch.Tensor] | None = None,
+        observations: Mapping[str, GivenValue] | None = None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
         """Run the program forward, returning the designated output(s).
 
@@ -1169,9 +1216,10 @@ class MonadicProgram(ContinuousMorphism):
         sample_shape : torch.Size
             Additional leading sample dimensions; each element is one
             independent run of the program.
-        observations : dict[str, torch.Tensor] or None
+        observations : Mapping[str, GivenValue] or None
             Values to clamp observed variables to, keyed by variable
-            name, together with any host data the steps read by name.
+            name, together with any host data the steps read by name:
+            a tensor, or a structured datum as parsed JSON.
 
         Returns
         -------
@@ -1362,6 +1410,8 @@ class MonadicProgram(ContinuousMorphism):
 
 
 __all__ = [
+    "GivenValue",
+    "HostDatum",
     "MonadicProgram",
     "step_key",
 ]

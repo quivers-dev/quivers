@@ -24,8 +24,9 @@ import didactic.api as dx
 import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.effects.forward_plan import forward_runs as planned_runs
+from quivers.effects.host_layout import untensored_value
 from quivers.effects.interpreter import run_repeated
 from quivers.effects.trace_handler import TraceHandler
 
@@ -78,7 +79,7 @@ class ForwardRuns(ValueModel):
 def forward_runs(
     model: MonadicProgram,
     x: torch.Tensor,
-    values: Mapping[str, torch.Tensor] | None = None,
+    values: Mapping[str, GivenValue] | None = None,
     *,
     repeats: int = 1,
 ) -> ForwardRuns:
@@ -90,7 +91,7 @@ def forward_runs(
         The program.
     x : torch.Tensor
         The input of one call: ``B`` rows, each one run.
-    values : Mapping[str, torch.Tensor] or None
+    values : Mapping[str, GivenValue] or None
         Values that fix sites and let bindings, and the host data the
         program reads, by name. Each is given one per run of a call,
         along a leading axis of length ``B``, or once for every run to
@@ -119,7 +120,15 @@ def forward_runs(
         raise ValueError("forward_runs reads one run per row of the input")
     given = dict(values or {})
     runs = repeats * int(x.shape[0])
-    planned = planned_runs(model, x, given, repeats)
+    tensors = {
+        name: value for name, value in given.items() if isinstance(value, torch.Tensor)
+    }
+    # A plan lays every value out as a tensor; the machine reads any other.
+    planned = (
+        planned_runs(model, x, tensors, repeats)
+        if untensored_value(model, given) is None
+        else "a value given has no tensor form"
+    )
     if not isinstance(planned, str):
         output, sites, bindings, densities, carried = planned
         return ForwardRuns(

@@ -4,7 +4,9 @@
 # the active component is Poisson(r) at a per-row rate r.
 object Row : FinSet 4
 object One : FinSet 1
-program zip_logits : Row -> One
+object Values : Real 1
+
+program zip_logits : Row -> Values
     let eta <- sample Normal(loc=0.0, scale=10.0)
     let eta_row = eta + x
     marginalize z : Row <- Bernoulli(logits=eta_row)

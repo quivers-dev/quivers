@@ -148,6 +148,7 @@ def _collect() -> dict[str, frozenset[str]]:
     sort_kinds: set[str] = set()
 
     constructor_owners = {"discrete_constructor", "continuous_constructor"}
+    constructors: dict[str, set[str]] = {owner: set() for owner in constructor_owners}
 
     for rule_name, body in rules.items():
         for literal, field_name, _owner in _walk_strings(
@@ -159,6 +160,7 @@ def _collect() -> dict[str, frozenset[str]]:
                 and _WORD_RE.match(literal)
             ):
                 builtin_types.add(literal)
+                constructors[rule_name].add(literal)
                 continue
             if rule_name == "composition_level" and _WORD_RE.match(literal):
                 composition_levels.add(literal)
@@ -196,6 +198,8 @@ def _collect() -> dict[str, frozenset[str]]:
         "composition_levels": frozenset(composition_levels),
         "sort_kinds": frozenset(sort_kinds),
         "builtin_functions": frozenset(builtin_functions),
+        "discrete_constructors": frozenset(constructors["discrete_constructor"]),
+        "continuous_constructors": frozenset(constructors["continuous_constructor"]),
     }
 
 
@@ -327,6 +331,10 @@ SORT_KINDS: frozenset[str] = _SETS["sort_kinds"]
 
 
 BUILTIN_FUNCTIONS: frozenset[str] = _SETS["builtin_functions"]
+DISCRETE_CONSTRUCTORS: frozenset[str] = _SETS["discrete_constructors"]
+"""The constructors a ``discrete_constructor`` object space may name."""
+CONTINUOUS_CONSTRUCTORS: frozenset[str] = _SETS["continuous_constructors"]
+"""The constructors a ``continuous_constructor`` object space may name."""
 
 DECLARATION_KEYWORDS: frozenset[str] = _declaration_keywords()
 """The words a name after ``export`` must be parenthesized for, since

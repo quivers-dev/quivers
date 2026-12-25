@@ -23,7 +23,7 @@ from quivers.stochastic.planning import PlanRecord
 from tests.dsl.test_deduction_outcomes import GRAMMAR
 
 PROGRAM = """
-program selected : Token -> Result
+program selected : Token -> Mix.Outcomes
     let rows = {query}(Mix, sentence, "{selector}")
     return rows
 

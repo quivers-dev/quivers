@@ -143,8 +143,8 @@ structure declarations differ from the ones it was built from.
 
 The core checks every structure declaration with its module:
 
-- identities are distinct and derive from the module, the kind, the name, and
-  the occurrence;
+- identities are distinct and derive from the declaring module, the kind, the
+  name, and the occurrence;
 - exports are numbered in order from zero, and only exports carry an order;
 - every reference names a structure declaration of the module;
 - a record's field labels are distinct, a mapping's keys are distinct and
@@ -188,6 +188,20 @@ weighting is a field of the rule's record, so a weighting that the computations
 do not read (under a semiring with no learned weights) is still part of the
 deduction's meaning, and its learned parameters are still allocated by the
 runtime built from the declaration.
+
+#### Interpretations of a parameter's certificates
+
+The families the checking program declares for a deduction parameter hold no node for a rule, so
+that generic code cannot assume the bound's rules are all there are. An interpretation over the
+parameter still has to be checked against those nodes. The module elaborator therefore records each
+such bound beside the program, as a
+[`DeductionBound`][quivers.dsl.ast_nodes.DeductionBound] in `Module.bounds`, and the elaborator
+builds the nodes' types from its composed declaration for the clause check alone. The checked fold
+is stated and not defined: its body calls itself, as every computation known by its type alone does.
+Each application of the functor contributes the interpretation over its argument to the run-time
+program, and the same declaration to the checking program at a line that locates a refusal at the
+application. The run-time folds are ordinary computations, named
+`main.Sizes(main.Long):size`, with `main.Sizes(main.Long):size.convert` where the argument has laws.
 
 #### Requirements of generic code
 
@@ -240,6 +254,19 @@ at any depth: in a `Cons[k]` branch over `Vec[A](S(S(Z)))`, the tail's type `Vec
 under `S(S(Z)) = S(k)`, and `Nil` is impossible there. An equation the unifier cannot decide (one
 over a sum of index variables) is left open: the branch stays in the obligation and the effect row,
 so coverage never erases effects on the basis of an unproved contradiction.
+
+A [`Case`][quivers.qiec.terms.Case] may have a default, `otherwise`: the computation run for every
+constructor that no branch names. The checker infers it once, under the case's own givens. It
+receives no equation of a constructor's indices, so its type must be the motive at the scrutinee's own
+indices, and the same body is well typed at every constructor it stands for. The checker refuses a
+default when a branch names each constructor of the family. Whether a constructor is named, and not
+whether it is possible, decides this, since a substitution can make a constructor impossible. A
+default may thus stand only for constructors that are impossible at some instance. It is then checked
+all the same, and its row does not join the case's.
+`expanded_module`, in `quivers.qiec.case_default`, writes each default as a branch for
+every constructor it stands for. The [target
+representation](../semantics/transpile-architecture.md), in which a case has one branch per constructor, is
+built from this expansion.
 
 The same givens decide type equality inside a branch. The checker has one type equality,
 conversion ([`CheckContext.converts`][quivers.qiec.checking.CheckContext.converts]): two types
@@ -861,7 +888,9 @@ define noisy(x : Real) : Real !{random} =
     let y <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=0.1))
     return y
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     observe y <- Normal(loc=c, scale=0.5)
@@ -1097,8 +1126,8 @@ Learned weights carry the names under which the agenda algorithm of
 [`quivers.stochastic`](../api/stochastic/agenda.md) keys its parameters: `<name>.lex.<index>` for a
 lexicon entry and `<name>.rule.<rule>:<bindings>` for a rule. The bindings are those of the rule's
 category variables (every variable that is not a chart position), rendered in name order by the
-`<name>.show` computation and joined by `|`. A slot holds a position exactly when it is typed
-`Int`, so positions never enter a weight's name and one weight serves a rule at every position.
+`<name>.show` computation and joined by `|`. Positions never enter a weight's name, so one weight
+serves a rule at every position.
 
 **Derivation.** The recursive `<name>.derive` computation proceeds as follows:
 
@@ -1156,10 +1185,13 @@ derivation.
 **Charts.** A system without a lexicon takes an axiom tensor and a weight tensor.
 A lexical system without search bounds takes the sentence. At each position,
 `<name>.chart_lexicon` adds the span of each entry for that token at the entry's weight. Its `<name>.Chart`
-family stores one weight and one count of derivations per item. Each round computes the sum of the
-axiom weights and all rule contributions from the preceding chart, using semiring multiplication
-for the premise and rule weights. Agreement between two rounds in every count certifies the
-value. In exact arithmetic, equality in every weight also certifies the value. In rounded
+family stores one weight and one count of derivations per item. `<name>.chart_first` holds the
+axioms and the conclusions of the premise-free rules. Each later round, `<name>.chart_step`, adds
+the derivations one higher than the last round's: at each premise position of each rule, it reads
+that premise from what the last round added, the premises before it from the chart before that
+round, and those after it from the chart after it, so each derivation is found once. The weights
+are the semiring products of the premise and rule weights. A round that adds nothing certifies
+the value. In exact arithmetic, a round that changes no weight also certifies the value. In rounded
 arithmetic, weight agreement, within `tolerance` when one is declared, stops the iteration only
 once more rounds have passed than the chart has items, which shows a cycle. The settlement handler
 applies the policy described for unary chains. `<name>.run` then sums the goal entries, which for a

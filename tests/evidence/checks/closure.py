@@ -359,16 +359,21 @@ FEEDBACK_COUNTS = (
 )
 
 
-def check_trace(algebra: str) -> None:
-    """Compare a trace with ``f_AB + f_AU (f_UU)* f_UB``.
+def trace_reference(rows: exact.Matrix, algebra: str) -> exact.Matrix:
+    """The matrix ``f_AB + f_AU (f_UU)* f_UB``, from exact arithmetic.
 
     Parameters
     ----------
+    rows : exact.Matrix
+        The matrix over two outer and two feedback states.
     algebra : str
         The algebra's name.
+
+    Returns
+    -------
+    exact.Matrix
+        The trace over the feedback states.
     """
-    rows = rational(FEEDBACK_COUNTS if algebra == "counting" else FEEDBACK)
-    log = algebra in ("logprob", "maxplus")
     inner = [row[2:] for row in rows[2:]]
     star = (
         exact.simple_path_star(inner)
@@ -390,6 +395,42 @@ def check_trace(algebra: str) -> None:
             else:
                 line.append(sum(terms, Fraction(0)))
         wanted.append(line)
+    return wanted
+
+
+def trace_accuracy(rows: exact.Matrix, log: bool) -> Accuracy:
+    """The accuracy of a trace over two feedback states.
+
+    Parameters
+    ----------
+    rows : exact.Matrix
+        The matrix over two outer and two feedback states.
+    log : bool
+        Whether the entries are logarithms.
+
+    Returns
+    -------
+    Accuracy
+        The accuracy.
+    """
+    return Accuracy(
+        domain="log" if log else "linear",
+        operations=8 * (5 * ELEMENTARY + 5),
+        magnitude=8.0 if log else 1.0,
+        condition=norm(exact.linear_star([row[2:] for row in rows[2:]])) ** 2,
+    )
+
+
+def check_trace(algebra: str) -> None:
+    """Compare a trace with ``f_AB + f_AU (f_UU)* f_UB``.
+
+    Parameters
+    ----------
+    algebra : str
+        The algebra's name.
+    """
+    rows = rational(FEEDBACK_COUNTS if algebra == "counting" else FEEDBACK)
+    log = algebra in ("logprob", "maxplus")
     entries = (
         [[Fraction(int(x != 0)) for x in row] for row in rows]
         if algebra == "boolean"
@@ -402,13 +443,8 @@ def check_trace(algebra: str) -> None:
     found = KleeneStarTrace(TRACES[algebra]).trace(morphism, loop, outer, outer).tensor
     compare_tensor(
         found,
-        encode(wanted, log),
-        Accuracy(
-            domain="log" if log else "linear",
-            operations=8 * (5 * ELEMENTARY + 5),
-            magnitude=8.0 if log else 1.0,
-            condition=norm(exact.linear_star(inner)) ** 2,
-        ),
+        encode(trace_reference(rows, algebra), log),
+        trace_accuracy(rows, log),
         f"{algebra} trace",
     )
 

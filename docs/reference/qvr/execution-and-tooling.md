@@ -115,10 +115,22 @@ parameter's checked type:
 | a record `{a : A, b : B}` | an object with exactly those keys |
 | a variant `<a : A, b : B>` | an object with one key, the label, holding the payload |
 | a product `A * B` | an array with one item per component |
+| a sum `A + B` | an object with one key, `inj[k]` for the summand at position `k`, holding that summand's element |
 | a family shaped like a list (a constructor with no fields and one taking an element and the family, as `std.data.List`) | an array of elements |
 | a family shaped like an option (a constructor with no fields and one with one field, as `std.data.Option`) | `null` for the empty case, the payload otherwise |
 | any other family without indices | an object with one key, a constructor, holding an array of its fields |
-| a tensor of records, variants, products, or families | nested arrays of their forms |
+| a tensor of records, variants, products, sums, or families | nested arrays of their forms |
+
+An element of a finite type other than `Fin n` may also be given as its position, an integer, in
+the type's [enumeration](finite-axes.md#tensor-types), and a tensor of such elements as nested
+arrays of positions or an integer tensor: at `Color + Bool`, `3` is `inj[1](false)`, which `{"inj[1]": false}` also writes, and at `Color *
+Bool`, `5` is `(Blue, true)`. The position is the one `from_int[T]` reads. The form is told by the
+type: the JSON form of a finite type writes no integer, except an option whose payload is a number,
+which is written as its payload and is not read by position. A position outside the type, or a
+number that is not an integer, is refused with the type and its size: `7 is not a position of
+Color, whose 3 elements are at the integer positions 0 to 2`. An element a run returns, as a value
+or a sampled site, is read back as the element it is, in either form. An integer given at `Fin n`
+is the element itself and is refused outside `0` to `n - 1`.
 
 A family's form is read off its constructors, never its name, so a family of one's own with the
 shape of a list or an option reads like `std.data.List` or `std.data.Option`. A ragged collection
@@ -175,6 +187,21 @@ and referred to by its index, and the declarations the meta phase
 generated as the JSON of their statements, so reading an entry decodes data and runs no code; the
 store checks each entry's digest on every read, and an entry that does not decode is removed and
 lowered again. `--no-cache` keeps lowerings for the command only.
+
+The body of each computation of an imported module is lowered once for every program that imports the
+module, whichever file or package the program is in, and is kept in the project cache too. The key is
+the text of the module and of every module it can reach, without line and column positions, the
+instances the program supplies at builtin types, the way it is checked, and the engine identity. An
+edit to a module thus lowers its bodies again, and those of the modules that reach it, and no others.
+The stored form is data, and the kernel rechecks a body read from the cache before a program uses it.
+The importing program's own code, a functor application, a module that reaches a hole, and an
+instance written because the importing program asked for it are lowered by each program.
+
+The packages of a workspace share these bodies when `$QVR_CACHE_DIR` names one directory for all of
+them. A continuous-integration job can save that directory and restore it in a later run: an entry
+is read only when its key, recomputed from the sources and the engine of that run, is the same, so a
+restored cache of other sources or of another version of Quivers is never read, and `qvr check`
+reports what it reports with an empty one.
 
 A kept module is stored as a Python pickle, which runs code when it is read, so each entry is
 signed with a key kept in the user's own configuration directory (`$XDG_CONFIG_HOME/quivers/cache-key`,

@@ -30,11 +30,23 @@ import didactic.api as dx
 import panproto
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers.cli.migrations._findings import run_findings
+from quivers.cli.migrations._unit import (
+    FileContext,
+    FileMigrationError,
+    MigrationNote,
+    MigrationUnit,
+    UnitMigration,
+    changed_draws,
+)
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
     parse_validated_source,
 )
+from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.dsl.parser import ParseError
+from quivers.dsl.parser.core import file_names, parse_tree
 
 
 _IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -54,11 +66,15 @@ class Edit(dx.Model):
         One past the last byte replaced; ``start == end`` inserts.
     replacement : str
         The text written in place of the span, encoded as UTF-8.
+    note : str
+        What a syntactic edit drops, printed at ``start`` with the
+        migration's other notes; empty when it drops nothing.
     """
 
     start: int
     end: int
     replacement: str
+    note: str = ""
 
     @dx.model_validator()
     def _validate_span(self) -> None:
@@ -78,6 +94,20 @@ VertexCollector = Callable[[SchemaView, str], Iterable[Edit]]
 
 FileCollector = Callable[[SchemaView], Iterable[Edit]]
 """Edits that need the whole file, called as ``collector(view)``."""
+
+UnitCollector = Callable[[SchemaView, FileContext], Iterable[Edit]]
+"""Edits that need what the unit's source means, called as
+``collector(view, context)`` on the target revision's parse of a file
+whose source-revision surface every syntactic edit has already rewritten."""
+
+SiteBound = Callable[[SchemaView], int]
+"""An upper bound on the sites a feature's unit collectors can ever rewrite
+in a file, read from the target revision's parse."""
+
+UnitVerifier = Callable[[MigrationUnit, MigrationUnit], Iterable[str]]
+"""A check of a whole migrated unit, called as ``verifier(before, after)``
+with the unit after the syntactic edits and the finished unit; it returns
+one located problem per site the rewrite did not settle."""
 
 
 class IdentityProbe(dx.Model):
@@ -206,6 +236,21 @@ class Feature(ValueModel):
         every vertex of that kind in document order.
     file_collectors : tuple[FileCollector, ...]
         Collectors called once per file.
+    unit_collectors : tuple[UnitCollector, ...]
+        Collectors that read what the unit means, run after every syntactic
+        edit on the target revision's parse, round by round until no
+        collector of the hop has an edit left.
+    site_bound : SiteBound or None
+        For a feature with unit collectors, an upper bound on the sites
+        they can ever rewrite in a file; each round must rewrite at least
+        one site, so the rounds of a unit are bounded by the sum.
+    reads_settled : bool
+        Whether the unit collectors read a verdict of the whole migrated
+        program that other features' unit edits can change, so that the
+        feature's edits are taken only from a round in which no other unit
+        collector has an edit.
+    verifiers : tuple[UnitVerifier, ...]
+        Checks of the finished unit.
     source_rule_coverage : frozenset[str]
         The source-revision rules the collectors translate.
     probes : tuple[IdentityProbe, ...]
@@ -216,6 +261,15 @@ class Feature(ValueModel):
         Released constructs the hop refuses.
     keywords : tuple[Keyword, ...]
         Words the feature makes keywords.
+    emits : tuple[str, ...]
+        Library names the feature's rewrites write (``int``, say). A unit
+        in which a written occurrence would name a declaration of the
+        unit's own, rather than the library's, is refused.
+    redraws : str
+        Empty when the unit collectors keep every draw of a program: its
+        family, element type, plate and event. The hop refuses a file in
+        which a round of their rewrites does not. Otherwise the reason a
+        rewrite changes a draw.
     semantic : str
         Empty when every rewrite keeps the checked meaning of the source,
         so that a migrated declaration has the content hash of its
@@ -229,11 +283,23 @@ class Feature(ValueModel):
     file_collectors: tuple[FileCollector, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    unit_collectors: tuple[UnitCollector, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    site_bound: SiteBound | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    reads_settled: bool = False
+    verifiers: tuple[UnitVerifier, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     source_rule_coverage: frozenset[str] = frozenset()
     probes: tuple[IdentityProbe, ...] = ()
     rewrites: tuple[RewriteExample, ...] = ()
     cuts: tuple[Cut, ...] = ()
     keywords: tuple[Keyword, ...] = ()
+    emits: tuple[str, ...] = ()
+    redraws: str = ""
     semantic: str = ""
 
     @dx.model_validator()
@@ -244,10 +310,16 @@ class Feature(ValueModel):
         ------
         ValueError
             If the name is not a lowercase identifier, if two cases of one
-            kind share a name, or if two keywords share a word.
+            kind share a name, if two keywords share a word, or if unit
+            collectors come without a site bound.
         """
         if _FEATURE_NAME_PATTERN.fullmatch(self.name) is None:
             raise ValueError(f"feature name {self.name!r} is not a module name")
+        if self.unit_collectors and self.site_bound is None:
+            raise ValueError(
+                f"feature {self.name!r} reads the unit and must bound the sites "
+                "its unit collectors rewrite"
+            )
         for label, names in (
             ("probe", [probe.name for probe in self.probes]),
             ("rewrite", [example.name for example in self.rewrites]),
@@ -615,6 +687,24 @@ def _document_order(view: SchemaView) -> list[str]:
     return [vid for _start, _end, vid in keyed]
 
 
+def _collector_fault(feature: Feature, error: Exception) -> str:
+    """The refusal of a source a collector fails on.
+
+    Parameters
+    ----------
+    feature : Feature
+        The collector's feature.
+    error : Exception
+        What the collector raised.
+
+    Returns
+    -------
+    str
+        The feature, and the error's type and message.
+    """
+    return f"feature {feature.name!r} fails on this source: {type(error).__name__}: {error}"
+
+
 def collect_edits(
     features: tuple[Feature, ...], view: SchemaView
 ) -> tuple[TaggedEdit, ...]:
@@ -635,7 +725,8 @@ def collect_edits(
     Raises
     ------
     MigrationError
-        If a collector refuses the source or returns an edit outside it.
+        If a collector refuses the source, fails on it, or returns an edit
+        outside it.
     """
     collected: list[TaggedEdit] = []
     order = _document_order(view)
@@ -645,14 +736,28 @@ def collect_edits(
                 collector = feature.vertex_collectors.get(view.kind(vid))
                 if collector is None:
                     continue
+                try:
+                    edits = collector(view, vid)
+                except MigrationError, HistoricalGrammarUnavailable:
+                    raise
+                except Exception as error:
+                    line, column = line_column(view.source, view.span(vid)[0])
+                    raise MigrationError(
+                        f"line {line}, column {column}: "
+                        f"{_collector_fault(feature, error)}"
+                    ) from error
                 collected.extend(
-                    TaggedEdit(feature=feature.name, edit=edit)
-                    for edit in collector(view, vid)
+                    TaggedEdit(feature=feature.name, edit=edit) for edit in edits
                 )
         for file_collector in file_collectors_of(feature):
+            try:
+                edits = file_collector(view)
+            except MigrationError, HistoricalGrammarUnavailable:
+                raise
+            except Exception as error:
+                raise MigrationError(_collector_fault(feature, error)) from error
             collected.extend(
-                TaggedEdit(feature=feature.name, edit=edit)
-                for edit in file_collector(view)
+                TaggedEdit(feature=feature.name, edit=edit) for edit in edits
             )
     size = len(view.source)
     for tagged in collected:
@@ -746,6 +851,938 @@ def _check_trailing_whitespace(source: bytes, output: bytes) -> None:
         )
 
 
+def collect_unit_edits(
+    features: tuple[Feature, ...], view: SchemaView, context: FileContext
+) -> tuple[tuple[TaggedEdit, ...], tuple[MigrationError, ...]]:
+    """Run every feature's unit collectors over one file of a unit.
+
+    A collector that refuses the file is set aside, so that the edits of
+    the others are still collected: a refusal may read a state of the unit
+    that another feature's pending edit changes. A collector that fails on
+    the file refuses it too.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in their composition order.
+    view : SchemaView
+        The target revision's parse of the file as the unit holds it.
+    context : FileContext
+        The unit, the file, and the notes the collectors attach.
+
+    Returns
+    -------
+    tuple[tuple[TaggedEdit, ...], tuple[MigrationError, ...]]
+        Every edit with its feature, in collection order, from the
+        collectors that did not refuse; and the refusals of those that
+        refused the file as the unit holds it, in feature order.
+
+    Raises
+    ------
+    MigrationError
+        If a collector returns an edit outside the source.
+    """
+    collected: list[TaggedEdit] = []
+    refusals: list[MigrationError] = []
+    for feature in features:
+        for collector in feature.unit_collectors:
+            try:
+                edits = collector(view, context)
+            except MigrationError as error:
+                refusals.append(error)
+                continue
+            except HistoricalGrammarUnavailable:
+                raise
+            except Exception as error:
+                fault = MigrationError(_collector_fault(feature, error))
+                fault.__cause__ = error
+                refusals.append(fault)
+                continue
+            collected.extend(
+                TaggedEdit(feature=feature.name, edit=edit) for edit in edits
+            )
+    size = len(view.source)
+    for tagged in collected:
+        if tagged.edit.end > size:
+            raise MigrationError(
+                f"feature {tagged.feature!r} returned an edit ending at byte "
+                f"{tagged.edit.end}, past the end of the {size}-byte source"
+            )
+    return tuple(collected), tuple(refusals)
+
+
+def rewrite_syntax(
+    features: tuple[Feature, ...],
+    source: bytes,
+    *,
+    source_revision: str,
+    target_revision: str,
+) -> tuple[bytes, tuple[TaggedEdit, ...]]:
+    """Apply the composed syntactic edits of the given features to one file.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in composition order.
+    source : bytes
+        A complete file in the source revision's surface.
+    source_revision : str
+        The grammar revision the source is written in.
+    target_revision : str
+        The grammar revision the output must parse at; a code quotation
+        whose contents parse there and not at ``source_revision`` is left
+        as written.
+
+    Returns
+    -------
+    tuple[bytes, tuple[TaggedEdit, ...]]
+        The file with every vertex and file collector's edits applied, and
+        the edits.
+
+    Raises
+    ------
+    MigrationError
+        If the source does not parse at the source revision, a collector
+        refuses a construct, or two edits overlap.
+    """
+    schema = parse_validated_source(source_revision, source)
+    view = SchemaView(schema, source)
+    edits = syntactic_edits(
+        features,
+        view,
+        source_revision=source_revision,
+        target_revision=target_revision,
+    )
+    return apply_edits(source, (tagged.edit for tagged in edits)), edits
+
+
+def syntactic_edits(
+    features: tuple[Feature, ...],
+    view: SchemaView,
+    *,
+    source_revision: str,
+    target_revision: str,
+) -> tuple[TaggedEdit, ...]:
+    """Every syntactic edit of one parse, the code its quotations quote included.
+
+    A code quotation (``[| ... |]`` annotated with a quoted-syntax family)
+    is one token of the grammar, but its contents are QVR, read as a
+    declaration, a computation, a value, a type or a pattern when the
+    quotation is checked. The collectors therefore also run on each
+    quotation's contents, read in the source revision inside a carrier of
+    their category, and each edit they make is moved back into the
+    quotation (`_quotation_edits`). Contents that parse in the target
+    revision and not in the source revision are already migrated and are
+    left as written, as a whole file is.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in composition order.
+    view : SchemaView
+        The source-revision parse.
+    source_revision : str
+        The grammar revision the source is written in.
+    target_revision : str
+        The grammar revision the output must parse at.
+
+    Returns
+    -------
+    tuple[TaggedEdit, ...]
+        Every edit, checked pairwise for overlap.
+
+    Raises
+    ------
+    MigrationError
+        If a collector refuses a construct, two edits overlap, or a code
+        quotation's contents cannot be read or rewritten in place.
+    """
+    edits = list(collect_edits(features, view))
+    for vid in _code_quotations(view):
+        edits.extend(
+            _quotation_edits(
+                features,
+                view,
+                vid,
+                source_revision=source_revision,
+                target_revision=target_revision,
+            )
+        )
+    found = tuple(edits)
+    check_overlaps(view.source, found)
+    return found
+
+
+_CODE_CARRIERS: dict[str, tuple[bytes, bytes, bool, bytes]] = {
+    "SynDecl": (b"", b"", False, b"\n"),
+    "SynComp": (b"define __quoted_carrier() : Int !{} =\n", b"    ", False, b"\n"),
+    "SynValue": (
+        b"define __quoted_carrier() : Int !{} =\n    let __quoted_value = ",
+        b"        ",
+        True,
+        b"\n    return 0\n",
+    ),
+    "SynType": (
+        b"define __quoted_carrier(__quoted_value : ",
+        b"        ",
+        True,
+        b") : Int !{} =\n    return 0\n",
+    ),
+    "SynPattern": (
+        b"define __quoted_carrier(__quoted_value : Int) : Int !{} =\n"
+        b"    case __quoted_value\n        ",
+        b"            ",
+        True,
+        b" =>\n            return 0\n",
+    ),
+}
+"""For each quoted-syntax family, the module its contents are read in:
+the text before them, the indentation of each content line, whether the
+first line follows that text on its own line, and the text after them."""
+
+_ANTIQUOTE_STEM = "__antiquote_"
+"""The stem of the names an antiquotation stands as while contents parse."""
+
+_PARSE_POSITION = re.compile(r"at line (\d+), column (\d+)")
+"""Where a parse refusal places its first error, 1-based."""
+
+
+def _code_quotations(view: SchemaView) -> list[str]:
+    """The code quotations of a parse not quoted inside another one.
+
+    A quotation inside another's contents is migrated with them; one inside
+    an antiquotation of another is part of this parse's own code.
+
+    Parameters
+    ----------
+    view : SchemaView
+        A parse.
+
+    Returns
+    -------
+    list[str]
+        The quotation vertices, in document order.
+    """
+    found: list[tuple[str, int, int]] = []
+    antiquotes: list[tuple[int, int]] = []
+    for vid in _document_order(view):
+        kind = view.kind(vid)
+        if kind == "antiquotation":
+            antiquotes.append(view.span(vid))
+        if kind != "qiec_annotated_value":
+            continue
+        value = view.field(vid, "value")
+        family = view.field(vid, "type")
+        if (
+            value is None
+            or family is None
+            or view.kind(value) != "quotation"
+            or view.text(family) not in _CODE_CARRIERS
+        ):
+            continue
+        start, end = view.span(value)
+        found.append((value, start, end))
+
+    def quoted(start: int, end: int) -> bool:
+        for _other, outer_start, outer_end in found:
+            if (
+                outer_start < start
+                and end <= outer_end
+                and not any(
+                    outer_start <= a_start <= start and end <= a_end
+                    for a_start, a_end in antiquotes
+                )
+            ):
+                return True
+        return False
+
+    return [vid for vid, start, end in found if not quoted(start, end)]
+
+
+def _quotation_family(view: SchemaView, quotation: str) -> str:
+    """The quoted-syntax family a code quotation is annotated with."""
+    for vertex in view.schema.vertices:
+        if (
+            view.kind(vertex.id) == "qiec_annotated_value"
+            and view.field(vertex.id, "value") == quotation
+        ):
+            family = view.field(vertex.id, "type")
+            if family is not None:
+                return view.text(family)
+    raise MigrationError(f"quotation {quotation} has no quoted-syntax annotation")
+
+
+def _quotation_edits(
+    features: tuple[Feature, ...],
+    view: SchemaView,
+    quotation: str,
+    *,
+    source_revision: str,
+    target_revision: str,
+) -> list[TaggedEdit]:
+    """The edits the collectors make to one code quotation's contents.
+
+    The contents are read as the compiler reads them: a multi-line
+    quotation's first line, after ``[|``, is empty, and its lines are
+    dedented by their common indentation; each antiquotation stands as a
+    placeholder name. They are placed in their family's carrier, parsed in
+    the source revision, and rewritten by the same collectors (and their
+    own quotations, recursively). Each edit is moved back to the bytes of
+    the quotation it was made on, its new lines indented as the
+    quotation's lines are and its placeholders written as the
+    antiquotations they stand for. Contents that do not parse in the
+    source revision but parse in the target revision are already migrated:
+    they have no edit, so migrating migrated text is the identity here as
+    it is for a file.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in composition order.
+    view : SchemaView
+        The parse holding the quotation.
+    quotation : str
+        The quotation vertex.
+    source_revision : str
+        The grammar revision the source is written in.
+    target_revision : str
+        The grammar revision the output must parse at.
+
+    Returns
+    -------
+    list[TaggedEdit]
+        The edits, in the parse's offsets; none for contents already in
+        the target revision's surface.
+
+    Raises
+    ------
+    MigrationError
+        If a multi-line quotation has content on the line of ``[|``, if its
+        contents parse in their carrier in neither revision, or if an edit
+        reaches the carrier or part of an antiquotation.
+    """
+    source = view.source
+    q_start, q_end = view.span(quotation)
+    line, column = line_column(source, q_start)
+    where = f"line {line}, column {column}"
+    family = _quotation_family(view, quotation)
+    prefix, indent, inline, suffix = _CODE_CARRIERS[family]
+    inner_start, inner_end = q_start + 2, q_end - 2
+    antiquotes = sorted(
+        view.span(vertex.id)
+        for vertex in view.schema.vertices
+        if view.kind(vertex.id) == "antiquotation"
+        and inner_start <= view.span(vertex.id)[0]
+        and view.span(vertex.id)[1] <= inner_end
+    )
+    inner = source[inner_start:inner_end]
+    lines: list[tuple[int, int]] = []
+    if b"\n" not in inner:
+        stripped = inner.strip()
+        if not stripped:
+            return []
+        first = inner_start + inner.index(stripped[:1])
+        lines.append((first, first + len(stripped)))
+        common = b""
+    else:
+        head = inner.index(b"\n")
+        if inner[:head].strip():
+            raise MigrationError(
+                f"{where}: a multi-line quotation starts on the line after `[|`"
+            )
+        cursor = inner_start + head + 1
+        while cursor <= inner_end:
+            stop = source.find(b"\n", cursor, inner_end)
+            stop = inner_end if stop < 0 else stop
+            lines.append((cursor, stop))
+            cursor = stop + 1
+        while lines and not source[lines[-1][0] : lines[-1][1]].strip():
+            lines.pop()
+        if not lines:
+            return []
+        indents = [
+            source[a:b][: len(source[a:b]) - len(source[a:b].lstrip(b" \t"))]
+            for a, b in lines
+            if source[a:b].strip()
+        ]
+        common = indents[0]
+        for item in indents[1:]:
+            while not item.startswith(common):
+                common = common[:-1]
+    carrier = bytearray(prefix)
+    start_of: list[int | None] = [None] * len(prefix)
+    end_of: list[int | None] = [None] * len(prefix)
+    spliced: dict[str, str] = {}
+    previous: int | None = None
+    for position, (a, b) in enumerate(lines):
+        if previous is not None:
+            carrier += b"\n"
+            start_of.append(previous)
+            end_of.append(previous + 1)
+        previous = b
+        if not source[a:b].strip():
+            continue
+        if position > 0 or not inline:
+            carrier += indent
+            start_of.extend([None] * len(indent))
+            end_of.extend([None] * len(indent))
+        cursor = a + len(common)
+        while cursor < b:
+            hit = next(((s, e) for s, e in antiquotes if s == cursor), None)
+            if hit is not None:
+                name = f"{_ANTIQUOTE_STEM}{len(spliced)}"
+                spliced[name] = source[hit[0] : hit[1]].decode("utf-8")
+                encoded = name.encode()
+                carrier += encoded
+                start_of.extend([hit[0]] + [None] * (len(encoded) - 1))
+                end_of.extend([None] * (len(encoded) - 1) + [hit[1]])
+                cursor = hit[1]
+                continue
+            carrier.append(source[cursor])
+            start_of.append(cursor)
+            end_of.append(cursor + 1)
+            cursor += 1
+    carrier += suffix
+    start_of.extend([None] * len(suffix))
+    end_of.extend([None] * len(suffix))
+    text = bytes(carrier)
+    try:
+        inner_view = SchemaView(parse_validated_source(source_revision, text), text)
+    except MigrationError as error:
+        if _parses_at(target_revision, text):
+            return []
+        found = _PARSE_POSITION.search(str(error))
+        place = ""
+        if found is not None:
+            row, col = int(found.group(1)), int(found.group(2))
+            offset = sum(len(item) + 1 for item in text.split(b"\n")[: row - 1])
+            offset += col - 1
+            mapped = next(
+                (item for item in start_of[offset:] if item is not None), None
+            )
+            if mapped is not None:
+                at_line, at_column = line_column(source, mapped)
+                place = f" at line {at_line}, column {at_column}"
+        raise MigrationError(
+            f"{where}: the hop reads this {family} quotation's contents as "
+            f"{source_revision} source, and they do not parse{place}, nor at "
+            f"{target_revision}"
+        ) from error
+    moved: list[TaggedEdit] = []
+    for tagged in syntactic_edits(
+        features,
+        inner_view,
+        source_revision=source_revision,
+        target_revision=target_revision,
+    ):
+        edit = tagged.edit
+        if edit.start < edit.end:
+            begin = start_of[edit.start]
+            finish = end_of[edit.end - 1]
+        else:
+            begin = start_of[edit.start] if edit.start < len(start_of) else None
+            if begin is None and edit.start > 0:
+                begin = end_of[edit.start - 1]
+            finish = begin
+        if begin is None or finish is None:
+            raise MigrationError(
+                f"{where}: feature {tagged.feature!r} rewrites the {family} "
+                "quotation's contents at the edge of an antiquotation or past "
+                "them, so the edit has no place in the quotation"
+            )
+        replacement = edit.replacement
+        for name, original in spliced.items():
+            replacement = re.sub(
+                rf"\b{name}\b", lambda _match, text=original: text, replacement
+            )
+        if "\n" in replacement:
+            parts = replacement.split("\n")
+            margin = common.decode("utf-8")
+            pad = indent.decode("utf-8")
+            replacement = "\n".join(
+                [parts[0]]
+                + [
+                    part
+                    if not part
+                    else margin + (part[len(pad) :] if part.startswith(pad) else part)
+                    for part in parts[1:]
+                ]
+            )
+        moved.append(
+            TaggedEdit(
+                feature=tagged.feature,
+                edit=Edit(
+                    start=begin, end=finish, replacement=replacement, note=edit.note
+                ),
+            )
+        )
+    return moved
+
+
+def _parses_at(revision: str, source: bytes) -> bool:
+    """Whether a source parses, without error vertices, at a revision.
+
+    Parameters
+    ----------
+    revision : str
+        The grammar revision.
+    source : bytes
+        The source.
+
+    Returns
+    -------
+    bool
+        True when the revision's grammar reads the source.
+    """
+    try:
+        parse_validated_source(revision, source)
+    except MigrationError:
+        return False
+    return True
+
+
+def _target_view(source: bytes, target_revision: str) -> SchemaView:
+    schema = parse_validated_source(
+        target_revision, source, role="the syntactic rewrite's output"
+    )
+    return SchemaView(schema, source)
+
+
+def _located_edits(
+    unit: MigrationUnit, pending: dict[str, tuple[TaggedEdit, ...]]
+) -> list[str]:
+    located: list[str] = []
+    for item in unit.files:
+        for tagged in pending.get(item.path, ()):
+            line, column = line_column(item.source, tagged.edit.start)
+            located.append(f"{item.path}:{line}:{column} ({tagged.feature})")
+    return located
+
+
+def _settle(
+    readers: tuple[Feature, ...], unit: MigrationUnit, target_revision: str
+) -> tuple[MigrationUnit, tuple[MigrationNote, ...]]:
+    """Run the unit collectors round by round until none has an edit.
+
+    Every file of a round is read from the same state of the unit, and the
+    round's edits are applied together, so the result does not depend on
+    the order the unit lists its files or a collector finds its sites. A
+    round with an edit rewrites at least one site, and the features bound
+    the sites they can rewrite, so a unit needing more rounds than that
+    bound is refused with the sites still being rewritten. A collector's
+    refusal is final only in a round with no edit anywhere in the unit,
+    since an edit still pending may be what it reads; the first such
+    refusal, in the unit's order, refuses the unit. For the same reason a
+    feature that reads settled verdicts has its edits taken only in a round
+    in which no other feature has an edit anywhere in the unit.
+    """
+    settled = frozenset(feature.name for feature in readers if feature.reads_settled)
+    bound = 0
+    for item in unit.files:
+        try:
+            view = _target_view(item.source, target_revision)
+            bound += sum(
+                feature.site_bound(view)
+                for feature in readers
+                if feature.site_bound is not None
+            )
+        except MigrationError as error:
+            raise FileMigrationError.located(item.path, error) from error
+    rounds = 0
+    while True:
+        pending: dict[str, tuple[TaggedEdit, ...]] = {}
+        notes: list[MigrationNote] = []
+        refused: list[tuple[str, tuple[MigrationError, ...]]] = []
+        for item in unit.files:
+            try:
+                view = _target_view(item.source, target_revision)
+                context = FileContext(unit=unit, path=item.path, notes=[])
+                edits, refusals = collect_unit_edits(readers, view, context)
+            except MigrationError as error:
+                raise FileMigrationError.located(item.path, error) from error
+            if refusals:
+                refused.append((item.path, refusals))
+            if edits:
+                pending[item.path] = edits
+            notes.extend(context.notes)
+        if any(
+            tagged.feature not in settled
+            for edits in pending.values()
+            for tagged in edits
+        ):
+            pending = {
+                path: kept
+                for path, edits in pending.items()
+                if (
+                    kept := tuple(
+                        tagged for tagged in edits if tagged.feature not in settled
+                    )
+                )
+            }
+        for item in unit.files:
+            try:
+                check_overlaps(item.source, pending.get(item.path, ()))
+            except MigrationError as error:
+                raise FileMigrationError.located(item.path, error) from error
+        if not pending:
+            if refused:
+                raise FileMigrationError.joined(
+                    [_joined_refusal(path, errors) for path, errors in refused]
+                )
+            return unit, tuple(notes)
+        if rounds == bound:
+            raise FileMigrationError(
+                next(iter(pending)),
+                f"the hop's rewrites did not settle within {bound} round(s), "
+                "the number of sites its features can rewrite; still "
+                "rewriting " + ", ".join(_located_edits(unit, pending)),
+            )
+        rounds += 1
+        rewritten = unit.with_sources(
+            (
+                item.path,
+                apply_edits(
+                    item.source,
+                    (tagged.edit for tagged in pending.get(item.path, ())),
+                ),
+            )
+            for item in unit.files
+        )
+        _require_kept_draws(readers, unit, rewritten, pending)
+        unit = rewritten
+
+
+def _require_kept_draws(
+    readers: tuple[Feature, ...],
+    before: MigrationUnit,
+    after: MigrationUnit,
+    pending: dict[str, tuple[TaggedEdit, ...]],
+) -> None:
+    """Refuse a round of rewrites that changes what a program draws.
+
+    The target compiler reads the unit before and after the round, and each
+    program's draws are compared by family, element type, plate and event.
+    A rewrite may move a program's codomain, or an expression, that a draw
+    takes its size from, and the rewritten program then checks and runs
+    another model, so the difference is read from the compiler and not left
+    to each feature. Every file is compared, since a program may draw one
+    that another file declares.
+
+    Parameters
+    ----------
+    readers : tuple[Feature, ...]
+        The hop's features with unit collectors.
+    before : MigrationUnit
+        The unit the round read.
+    after : MigrationUnit
+        The rewritten unit.
+    pending : dict[str, tuple[TaggedEdit, ...]]
+        The round's edits by file.
+
+    Raises
+    ------
+    FileMigrationError
+        At the first draw the rewritten unit does not keep, unless a feature
+        of the round states in ``redraws`` that it changes one.
+    """
+    features = sorted(
+        {tagged.feature for edits in pending.values() for tagged in edits}
+    )
+    if any(feature.redraws for feature in readers if feature.name in features):
+        return
+    for item in before.files:
+        path = item.path
+        drawn = before.checked(path)
+        if not drawn.draws:
+            continue
+        changed = changed_draws(drawn, after.checked(path))
+        if not changed:
+            continue
+        old, new = changed[0]
+        place = f"line {old.line}, column {old.column + 1}: " if old.line else ""
+        raise FileMigrationError(
+            path,
+            f"{place}the rewrite by {', '.join(features)} would change the draw "
+            f"{old.site!r} of program {old.program!r} from {old.written()} to "
+            + ("no draw" if new is None else new.written())
+            + "; state the size at the draw, as `[over=...]`, or return a value "
+            "that does not fix it, and migrate again",
+        )
+
+
+def _joined_refusal(
+    path: str, errors: tuple[MigrationError, ...]
+) -> FileMigrationError:
+    """One refusal of a file stating every feature's refusal of it.
+
+    Parameters
+    ----------
+    path : str
+        The file the features refused.
+    errors : tuple[MigrationError, ...]
+        Their refusals, in feature order; at least one.
+
+    Returns
+    -------
+    FileMigrationError
+        The single refusal, or one whose message joins each distinct
+        message located in ``path`` in order; refusals located in other
+        files are carried in its ``others``.
+    """
+    located = [FileMigrationError.located(path, error) for error in errors]
+    own = [error for error in located if error.path == path]
+    elsewhere = [error for error in located if error.path != path]
+    if len(own) > 1:
+        messages = list(dict.fromkeys(str(error) for error in own))
+        joined = FileMigrationError(path, "; and ".join(messages))
+        joined.__cause__ = own[0]
+        own = [joined]
+    return FileMigrationError.joined([*own, *elsewhere])
+
+
+def _name_tokens(view: SchemaView, name: str) -> list[int]:
+    """The byte offsets of the identifier tokens spelled ``name``.
+
+    Parameters
+    ----------
+    view : SchemaView
+        A parse of a file.
+    name : str
+        The identifier.
+
+    Returns
+    -------
+    list[int]
+        The offsets, in document order.
+    """
+    return sorted(
+        view.span(vertex.id)[0]
+        for vertex in view.schema.vertices
+        if view.kind(vertex.id) == "identifier" and view.text(vertex.id) == name
+    )
+
+
+def _declaration_names(path: str, source: bytes) -> frozenset[int]:
+    """The byte offsets at which a file's declarations write their names.
+
+    Parameters
+    ----------
+    path : str
+        The file, for diagnostics.
+    source : bytes
+        Its text, in the target revision's surface.
+
+    Returns
+    -------
+    frozenset[int]
+        The offset of each declared name, top-level and nested.
+
+    Raises
+    ------
+    FileMigrationError
+        If the compiler cannot read the file's declarations.
+    """
+    text = source.decode("utf-8")
+    try:
+        names = file_names(parse_tree(text, path), path)
+    except ParseError as error:
+        raise FileMigrationError.located(
+            path,
+            MigrationError(
+                "the hop checks that each library name it writes names the "
+                f"library's declaration, and the compiler does not read the file: "
+                f"{error}"
+            ),
+        ) from error
+    declarations = (*names.declarations, *names.nested_declarations)
+    return frozenset(item.start for item in declarations)
+
+
+def _check_emitted_names(
+    emitted: frozenset[str],
+    unit: MigrationUnit,
+    finished: MigrationUnit,
+    source_revision: str,
+    target_revision: str,
+) -> None:
+    """Refuse a unit in which a library name the hop wrote names a declaration.
+
+    A file whose rewrite adds occurrences of an emitted name is resolved
+    once finished; every occurrence must name the library's declaration
+    (`MigrationUnit.referent` finds no declaration of the unit's own).
+
+    Parameters
+    ----------
+    emitted : frozenset[str]
+        The library names the hop's features write.
+    unit : MigrationUnit
+        The files as given, in the source revision's surface.
+    finished : MigrationUnit
+        The files the hop produced, in the target revision's surface.
+    source_revision : str
+        The revision the given files are written in.
+    target_revision : str
+        The revision the finished files are written in.
+
+    Raises
+    ------
+    FileMigrationError
+        If an occurrence of an emitted name in a file the hop added it to
+        names a declaration of the unit, located at the occurrence; or if
+        such a file does not resolve, so that the occurrence cannot be
+        checked.
+    """
+    for original, item in zip(unit.files, finished.files, strict=True):
+        if original.source == item.source:
+            continue
+        before = SchemaView(
+            parse_validated_source(source_revision, original.source), original.source
+        )
+        after = SchemaView(
+            parse_validated_source(target_revision, item.source), item.source
+        )
+        declared: frozenset[int] | None = None
+        for name in sorted(emitted):
+            offsets = _name_tokens(after, name)
+            if len(offsets) <= len(_name_tokens(before, name)):
+                continue
+            if declared is None:
+                declared = _declaration_names(item.path, item.source)
+            for offset in offsets:
+                if offset in declared:
+                    continue
+                try:
+                    referent = finished.referent(item.path, offset)
+                except MigrationError as error:
+                    raise FileMigrationError.located(
+                        item.path,
+                        MigrationError(
+                            f"the hop writes `{name}`, and checks that it names the "
+                            f"library's `{name}`, but the file does not resolve: "
+                            f"{error}"
+                        ),
+                    ) from error
+                if referent is None:
+                    continue
+                line, column = line_column(item.source, offset)
+                raise FileMigrationError.located(
+                    item.path,
+                    MigrationError(
+                        f"line {line}, column {column}: the hop writes `{name}` for "
+                        f"the library's `{name}`, and here `{name}` names the "
+                        f"unit's own declaration in {referent.file} instead; "
+                        "rename that declaration and every use of it first"
+                    ),
+                )
+
+
+def migrate_unit_with(
+    features: tuple[Feature, ...],
+    unit: MigrationUnit,
+    *,
+    source_revision: str,
+    target_revision: str,
+) -> UnitMigration:
+    """Migrate a whole unit through the composed edits of the given features.
+
+    Every file is first rewritten by the syntactic collectors on its
+    source-revision parse. When a feature reads the unit, its unit
+    collectors then run on the target revision's parse of the rewritten
+    unit, round by round, every round reading one state of the whole unit,
+    until no collector has an edit left; the features' verifiers then check
+    the finished unit. Nothing is written: the result holds every file, and
+    a refusal anywhere refuses the unit.
+
+    Parameters
+    ----------
+    features : tuple[Feature, ...]
+        The features, in composition order.
+    unit : MigrationUnit
+        The files, in the source revision's surface.
+    source_revision : str
+        The grammar revision the files are written in.
+    target_revision : str
+        The grammar revision the output must parse at.
+
+    Returns
+    -------
+    UnitMigration
+        Every file at the target revision, in the unit's order, and the
+        notes the features attached: what a syntactic edit dropped, located
+        in the source, and those of the final round.
+
+    Raises
+    ------
+    FileMigrationError
+        If a file does not parse at the source revision, a collector
+        refuses a construct, two edits overlap, the unit collectors do not
+        settle within their features' bound, a verifier reports a site, an
+        output line ends in whitespace, or an output does not parse at the
+        target revision; the error names the file.
+    """
+    staged: list[tuple[str, bytes]] = []
+    unread: list[FileMigrationError] = []
+    dropped: list[MigrationNote] = []
+    for item in unit.files:
+        try:
+            rewritten, edits = rewrite_syntax(
+                features,
+                item.source,
+                source_revision=source_revision,
+                target_revision=target_revision,
+            )
+        except MigrationError as error:
+            unread.append(FileMigrationError.located(item.path, error))
+            continue
+        staged.append((item.path, rewritten))
+        for tagged in edits:
+            if tagged.edit.note:
+                line, column = line_column(item.source, tagged.edit.start)
+                dropped.append(
+                    MigrationNote(
+                        path=item.path,
+                        line=line,
+                        column=column,
+                        message=tagged.edit.note,
+                    )
+                )
+    if unread:
+        raise FileMigrationError.joined(unread)
+    rewritten_unit = unit.with_sources(staged)
+    finished = rewritten_unit
+    notes: tuple[MigrationNote, ...] = ()
+    readers = tuple(feature for feature in features if feature.unit_collectors)
+    if readers:
+        settled: list[MigrationNote] = []
+        with run_findings(settled):
+            finished, notes = _settle(readers, rewritten_unit, target_revision)
+        notes = (*notes, *settled)
+    problems = [
+        problem
+        for feature in features
+        for verifier in feature.verifiers
+        for problem in verifier(rewritten_unit, finished)
+    ]
+    if problems:
+        raise FileMigrationError(
+            unit.files[0].path if unit.files else "<unit>",
+            "the hop's rewrite leaves sites whose meaning changes: "
+            + "; ".join(problems),
+        )
+    emitted = frozenset(name for feature in features for name in feature.emits)
+    if emitted:
+        _check_emitted_names(emitted, unit, finished, source_revision, target_revision)
+    for original, item in zip(unit.files, finished.files, strict=True):
+        try:
+            _check_trailing_whitespace(original.source, item.source)
+            parse_validated_source(
+                target_revision, item.source, role="migration output"
+            )
+        except MigrationError as error:
+            raise FileMigrationError.located(item.path, error) from error
+    return UnitMigration(files=finished.files, notes=(*dropped, *notes))
+
+
 def migrate_with(
     features: tuple[Feature, ...],
     source: bytes,
@@ -753,7 +1790,7 @@ def migrate_with(
     source_revision: str,
     target_revision: str,
 ) -> bytes:
-    """Migrate one file through the composed edits of the given features.
+    """Migrate one file, as a unit of its own, through the given features.
 
     Parameters
     ----------
@@ -774,18 +1811,15 @@ def migrate_with(
     Raises
     ------
     MigrationError
-        If the source does not parse at the source revision, a collector
-        refuses a construct, two edits overlap, the output ends a line in
-        whitespace, or the output does not parse at the target revision.
+        As `migrate_unit_with` raises for a unit of this one file.
     """
-    schema = parse_validated_source(source_revision, source)
-    view = SchemaView(schema, source)
-    edits = collect_edits(features, view)
-    check_overlaps(source, edits)
-    output = apply_edits(source, (tagged.edit for tagged in edits))
-    _check_trailing_whitespace(source, output)
-    parse_validated_source(target_revision, output, role="migration output")
-    return output
+    migrated = migrate_unit_with(
+        features,
+        MigrationUnit.of((("<source>", source),)),
+        source_revision=source_revision,
+        target_revision=target_revision,
+    )
+    return migrated.files[0].source
 
 
 # ---------------------------------------------------------------------------
@@ -841,17 +1875,23 @@ __all__ = [
     "TaggedEdit",
     "VertexCollector",
     "apply_edits",
+    "SiteBound",
+    "UnitCollector",
+    "UnitVerifier",
     "check_overlaps",
     "collect_edits",
+    "collect_unit_edits",
     "discover_features",
     "file_collectors_of",
     "insert_at",
     "is_identifier_kind",
     "line_column",
+    "migrate_unit_with",
     "migrate_with",
     "refusal",
     "rename_identifiers",
     "replace_span",
+    "rewrite_syntax",
     "token_edit",
     "tree_signature",
 ]

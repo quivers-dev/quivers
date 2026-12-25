@@ -71,7 +71,9 @@ object Item : FinSet 21
 object Out : FinSet 3
 object Resp : FinSet 63
 
-program negbin_regression : Resp -> Resp
+object Values : Real 1
+
+program negbin_regression : Resp -> Values
     let beta_0 : Out <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 : Out <- sample Normal(loc=0.0, scale=5.0)
     let dispersion : Out <- sample Gamma(concentration=2.0, rate=0.5)
@@ -105,7 +107,9 @@ def test_negbinomial_neg_binomial_2_conversion() -> None:
 
 _LOGITNORMAL_SRC = """
 object Obs : FinSet 8
-program logitnormal_fixture : Obs -> Obs
+object Values : Real 1
+
+program logitnormal_fixture : Obs -> Values
     let theta <- sample LogitNormal(mu=0.0, sigma=1.0)
     return theta
 export logitnormal_fixture
@@ -142,7 +146,9 @@ def test_promoted_component_vectors_retain_scalar_support(family, arguments, bou
     source = f"""
 object Obs : FinSet 3
 object Comp : FinSet 2
-program components(concentration: Real[Fin Comp]) : Obs -> Obs
+object Values : Real 1
+
+program components(concentration: Real[Fin Comp]) : Obs -> Values
     let weights <- sample Dirichlet(concentration=concentration) [over=Comp]
     let loc <- sample {family}({arguments}) [over=Comp]
     let scale <- sample HalfNormal(scale=1.0) [over=Comp]

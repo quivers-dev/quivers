@@ -26,7 +26,7 @@ closure or a tensor parameter into the module.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 
@@ -37,8 +37,14 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl._object_languages import check_object_languages, compile_theory
 from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
-from quivers.dsl._signature_operations import NAMES_MEMBER, SignatureOperations
+from quivers.dsl._signature_operations import (
+    NAMES_MEMBER,
+    SignatureOperations,
+)
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.structural.signature import Signature
 from quivers.dsl.compiler.structural import (
+    constant_type_expressions,
     _decoder_support_limit,
     _signature_from_declaration,
 )
@@ -103,6 +109,9 @@ class _StructuralSignature(QiecModel):
         The generated term operations of a term signature.
     normalizer
         The generated normalizer of its oriented rules, if it has any.
+    normalizer_refusal
+        Why equations with no generated normalizer have none; empty for a
+        syntax with a normalizer or without equations.
     theory
         The checked theory of its equations, if it declares any.
     """
@@ -124,6 +133,7 @@ class _StructuralSignature(QiecModel):
     normalizer: SignatureNormalizer | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    normalizer_refusal: str = ""
     theory: SignatureTheory | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -278,6 +288,8 @@ class _StructuralElaboration:
         """Declare indexed term families and host-computation instances."""
 
         signatures: dict[str, _StructuralSignature] = {}
+        # a constant of a later signature may name a sort of an earlier one
+        self._structural_signatures = signatures
         for declaration in self._items(surface.SyntaxDecl):
             if declaration.vertex_kinds or declaration.edge_kinds:
                 signatures[declaration.name] = self._declare_graph_signature(
@@ -285,7 +297,6 @@ class _StructuralElaboration:
                 )
                 continue
             signatures[declaration.name] = self._declare_term_signature(declaration)
-        self._structural_signatures = signatures
         self._check_object_languages(signatures)
 
         declarations = tuple(
@@ -301,6 +312,19 @@ class _StructuralElaboration:
             structural = signatures.get(declaration.signature)
             if structural is None:
                 continue
+            if structural.families is not None:
+                role: Literal["encoder", "decoder"] = (
+                    "encoder"
+                    if isinstance(declaration, surface.EncoderDecl)
+                    else "decoder"
+                )
+                refusal = structural.families.signature.neural_refusal(role)
+                if refusal is not None:
+                    self._fail(
+                        declaration,
+                        f"{role} {declaration.name!r}: {refusal}",
+                        code="qiec-kind",
+                    )
             width = _component_dim(
                 declaration,
                 structural.declaration,
@@ -417,16 +441,7 @@ class _StructuralElaboration:
         _StructuralSignature
             Its families and generated operations.
         """
-        try:
-            runtime = _signature_from_declaration(declaration)
-            families = signature_families(runtime, self.source.module_name)
-            families.registry
-        except CompileError as error:
-            self._fail(
-                error if error.line else declaration, error.message, code="qiec-kind"
-            )
-        except (SignatureFamilyError, ValueError) as error:
-            self._fail(declaration, str(error), code="qiec-kind")
+        runtime, families = self._signature_families(declaration)
         for family in families.families.values():
             if family.name in self.families:
                 self._fail(
@@ -470,11 +485,17 @@ class _StructuralElaboration:
             self._fail(
                 error if error.line else declaration, error.message, code="qiec-kind"
             )
-        if theory is not None and theory.rules.rules and operations.comparable:
-            try:
-                normalizer = SignatureNormalizer(operations, theory)
-            except NormalizerRefusal:
-                normalizer = None
+        normalizer_refusal = ""
+        if theory is not None:
+            if not theory.rules.rules:
+                normalizer_refusal = "none of its equations is oriented with `~>`"
+            elif not operations.comparable:
+                normalizer_refusal = "the terms of one of its sorts cannot be compared"
+            else:
+                try:
+                    normalizer = SignatureNormalizer(operations, theory)
+                except NormalizerRefusal as refusal:
+                    normalizer_refusal = str(refusal)
         if normalizer is not None:
             for sort in operations.sorts:
                 step = normalizer.step_family(sort)
@@ -501,8 +522,144 @@ class _StructuralElaboration:
             families=families,
             operations=operations,
             normalizer=normalizer,
+            normalizer_refusal=normalizer_refusal,
             theory=theory,
         )
+
+    def _signature_families(
+        self: _Elaborator, declaration: surface.SyntaxDecl
+    ) -> tuple[Signature, SignatureFamilies]:
+        """The signature a syntax declares, and its sorts as families.
+
+        Parameters
+        ----------
+        declaration : surface.SyntaxDecl
+            The syntax.
+
+        Returns
+        -------
+        tuple[Signature, SignatureFamilies]
+            The signature, and its families with the variable constructors
+            each field binds and the vocabulary each field is closed by.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-kind`` if the declaration is not a signature.
+        """
+        try:
+            runtime = _signature_from_declaration(declaration)
+        except CompileError as error:
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
+        constants = self._constant_types(declaration, runtime)
+        try:
+            families = signature_families(runtime, self.source.module_name, constants)
+            families.registry
+        except CompileError as error:
+            self._fail(
+                error if error.line else declaration, error.message, code="qiec-kind"
+            )
+        except (SignatureFamilyError, ValueError) as error:
+            self._fail(declaration, str(error), code="qiec-kind")
+        return runtime, families
+
+    def _read_signatures(self: _Elaborator) -> None:
+        """Read what a checked module's syntaxes say of their constructors.
+
+        The variable constructors each field binds and the vocabulary that
+        closes a field are part of the syntax, and a checked module keeps
+        its families alone.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a declaration is not a signature.
+        """
+        for statement in self.statements:
+            if isinstance(statement, surface.SyntaxDecl):
+                _, families = self._signature_families(statement)
+                self.constructor_bindings.update(families.bindings)
+                self.vocabulary_checks.update(
+                    dict.fromkeys(families.vocabulary_fields, families)
+                )
+
+    def _constant_types(
+        self: _Elaborator, declaration: surface.SyntaxDecl, runtime: Signature
+    ) -> tuple[tuple[str, TypeExpr], ...]:
+        """Resolve the declared type of every constant sort of a signature.
+
+        A constant is a data sort whose ``type`` option names a type other
+        than ``Int``, ``String`` and ``Real``, or a type a constructor
+        argument names directly, such as another syntax's sort
+        (`quivers.structural.signature.Sort.constant`). Its type is
+        resolved in the declaring module, closed, and must not be one of
+        the signature's own sorts, whose terms its binders reach.
+
+        Parameters
+        ----------
+        declaration : surface.SyntaxDecl
+            The signature's source declaration.
+        runtime : Signature
+            The signature built from it.
+
+        Returns
+        -------
+        tuple of (str, TypeExpr)
+            Each constant sort with its type, in sort order.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-kind``, at the ``type`` option or the
+            constructor, if the type is unknown, open, or a sort of the
+            signature itself.
+        """
+        written = constant_type_expressions(declaration)
+        own = {member_name(declaration.name, sort.name) for sort in declaration.sorts}
+        resolved: list[tuple[str, TypeExpr]] = []
+        for sort in runtime.sorts_t:
+            if sort.constant is None:
+                continue
+            expression = written[sort.name]
+            if sort.constant in own:
+                self._fail(
+                    expression,
+                    f"syntax {declaration.name!r}: {sort.constant} is a sort of "
+                    "this syntax; write its name as the `sorts` block declares it",
+                    code="qiec-kind",
+                )
+            try:
+                type_ = self._lower_type(expression, ())
+            except QiecDiagnosticError as error:
+                stated = any(item.name == sort.name for item in declaration.sorts)
+                self._fail(
+                    expression,
+                    (
+                        f"syntax {declaration.name!r}: sort {sort.name!r}: a data "
+                        "sort holds Int, String, Real values or the values of a "
+                        f"type in scope, and {sort.constant} is none: "
+                        f"{error.message}"
+                    )
+                    if stated
+                    else (
+                        f"syntax {declaration.name!r}: a constructor takes "
+                        f"{sort.name!r}, which is neither a sort of the "
+                        f"signature's `sorts` block nor a type in scope: "
+                        f"{error.message}"
+                    ),
+                    code="qiec-kind",
+                )
+            if isinstance(type_, TypeApplication) and type_.constructor.name in own:
+                self._fail(
+                    expression,
+                    f"syntax {declaration.name!r}: {sort.constant} is a sort of "
+                    "this syntax; write its name as the `sorts` block declares it",
+                    code="qiec-kind",
+                )
+            resolved.append((sort.name, type_))
+        return tuple(resolved)
 
     def _declare_graph_signature(
         self: _Elaborator, declaration: surface.SyntaxDecl
@@ -528,7 +685,9 @@ class _StructuralElaboration:
         )
         family_name = member_name(declaration.name, "Graph")
         family = FamilyDecl(
-            id=FamilyId.derive(self.source.module_name, "family", family_name),
+            id=FamilyId.owned(
+                self.source.module_name, family_name, "family", family_name
+            ),
             name=family_name,
             parameters=(),
             indices=(IndexBinder(name="sort", sort=sort, refinable=True),),
@@ -648,6 +807,8 @@ class _StructuralElaboration:
             operations = structural.operations
             if operations is None:
                 continue
+            if not self.source.phase_one:
+                self._check_constant_equality(structural.declaration, operations)
             operations.declare_all()
             if structural.normalizer is not None:
                 structural.normalizer.declare_all()
@@ -663,8 +824,9 @@ class _StructuralElaboration:
 
         for component in getattr(self, "_structural_components", {}).values():
             signature = ComputationSignature(
-                id=ComputationId.derive(
+                id=ComputationId.owned(
                     self.source.module_name,
+                    component.name,
                     "computation",
                     component.name,
                 ),
@@ -689,8 +851,9 @@ class _StructuralElaboration:
             if encoder is None or decoder is None:
                 continue
             signature = ComputationSignature(
-                id=ComputationId.derive(
+                id=ComputationId.owned(
                     self.source.module_name,
+                    declaration.name,
                     "computation",
                     declaration.name,
                 ),
@@ -702,6 +865,45 @@ class _StructuralElaboration:
             )
             self.registry.register_computation(signature)
             self.computation_signatures[declaration.name] = signature
+
+    def _check_constant_equality(
+        self: _Elaborator,
+        declaration: surface.SyntaxDecl,
+        operations: SignatureOperations,
+    ) -> None:
+        """Require decidable equality of every constant's type.
+
+        A syntax compares, rewrites and unifies terms by equality, which
+        compares a constant's values as ``==`` compares them: by the
+        structural equality of a closed exact family, or by the type's
+        ``eq`` instance.
+
+        Parameters
+        ----------
+        declaration : surface.SyntaxDecl
+            The signature's source declaration.
+        operations : SignatureOperations
+            Its operations, which hold the resolved constants.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-kind`` at the ``type`` option or the
+            constructor, naming the type and the missing ``eq`` instance.
+        """
+        written = constant_type_expressions(declaration)
+        for sort, type_ in operations.constants.items():
+            if operations.has_equality(type_):
+                continue
+            shown = operations.signature.sorts[sort].constant
+            self._fail(
+                written[sort],
+                f"syntax {declaration.name!r}: sort {sort!r} holds values of "
+                f"{shown}, whose equality is not decidable: it is not a closed "
+                f"family of exact values, and no instance {shown}.eq is declared "
+                f"or derived; derive Eq for {shown}",
+                code="qiec-kind",
+            )
 
     def _declare_structural_computations(
         self: _Elaborator,

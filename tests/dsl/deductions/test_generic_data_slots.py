@@ -29,12 +29,12 @@ family Mode : Type deriving (Eq, Show)
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Times : Mode * Formula * Formula -> Formula
+    constructor Times : Mode, Formula, Formula -> Formula
 
 deduction signature Core
     atoms need, done
     constructor hyp : Formula -> Item
-    constructor node : Mode * Item * Item -> Item
+    constructor node : Mode, Item, Item -> Item
     rule axiom : need(hyp(A), A) |- done(hyp(A), A)
     rule split : need(node(M, X, Y), Times(M, A, B)), done(X, A), done(Y, B) |- done(node(M, X, Y), Times(M, A, B))
 

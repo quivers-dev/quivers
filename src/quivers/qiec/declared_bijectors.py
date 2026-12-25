@@ -39,12 +39,13 @@ from quivers.qiec.kinds import NAT
 from quivers.qiec.types import IndexBinder, IndexLiteral, IndexTerm
 
 if TYPE_CHECKING:
-    from quivers.qiec import execution
+    from quivers.qiec import execution, program_runtime
     from quivers.qiec import module as qiec_module
 else:
     # execution imports the evaluator, which resolves declared bijectors
-    # through this module; it is read only when a member runs
+    # through this module; they are read only when a member runs
     execution = lazy_module("quivers.qiec.execution")
+    program_runtime = lazy_module("quivers.qiec.program_runtime")
     qiec_module = lazy_module("quivers.qiec.module")
 
 _DOMAIN = "__domain__"
@@ -278,6 +279,7 @@ class DeclaredBijection:
                     name,
                     arguments,
                     static_arguments=statics,
+                    runtime=program_runtime.computation_runtime(self.module, name),
                     record_trace=False,
                     numbers=numbers,
                 ).value

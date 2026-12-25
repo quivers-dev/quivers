@@ -15,7 +15,7 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 import didactic.api as dx
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeIs
 
 from quivers.qiec.identifiers import EffectId, StaticVariableId, TypeId
 
@@ -34,6 +34,7 @@ from quivers.qiec.kinds import (
     NatSort,
     ShapeSort,
     Telescope,
+    IntSort,
     TextSort,
     TypeBinder,
     UserIndexSort,
@@ -52,6 +53,13 @@ class IndexVariable(QiecModel):
     identity
         The rigid identity of a case branch's skolem, or ``None`` for a
         declaration binder matched by name.
+    size_of
+        For the size of an abstract family, the family whose number of
+        elements the variable stands for; ``None`` for a static variable.
+        Such a size is an atom of the size polynomials (`size_atom`): no
+        binder introduces it and no substitution replaces it, and two atoms
+        are equal exactly when their families are, so equal families have
+        equal sizes wherever the checker holds them equal.
     tag
         The serialization discriminator; always ``"index_variable"``.
     """
@@ -59,6 +67,9 @@ class IndexVariable(QiecModel):
     name: str
     sort: IndexSort = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     identity: StaticVariableId | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    size_of: TypeApplication | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["index_variable"] = "index_variable"
@@ -71,6 +82,8 @@ class IndexVariable(QiecModel):
         tuple[tuple[Hashable, ...], tuple[ValueModel, ...]]
             Its nominal fields and recursively compared children.
         """
+        if self.size_of is not None:
+            return self._comparison_key(self.sort, self.size_of)
         return self._comparison_key(
             self.sort, self.identity if self.identity is not None else self.name
         )
@@ -82,8 +95,9 @@ class IndexLiteral(QiecModel):
     Parameters
     ----------
     value
-        A natural number for the nat sort, a string for the text sort, or a
-        nullary constructor name for a user-defined index sort.
+        A natural number for the nat sort, a string for the text sort, an
+        integer for the int sort, or a nullary constructor name for a
+        user-defined index sort.
     sort
         The sort the literal inhabits.
     tag
@@ -102,7 +116,8 @@ class IndexLiteral(QiecModel):
         ------
         ValueError
             If a `Nat` literal is not a nonnegative integer, a text literal
-            is not a string, if a user sort's literal names a constructor
+            is not a string, an `Int` literal is not an integer, if a user
+            sort's literal names a constructor
             that sort does not
             declare, or if it names one that takes arguments. The last is
             the subtle case: a nullary constructor is a literal, while
@@ -114,6 +129,10 @@ class IndexLiteral(QiecModel):
                 raise ValueError("Nat literals must be nonnegative integers")
         if isinstance(self.sort, TextSort) and not isinstance(self.value, str):
             raise ValueError("text literals must be strings")
+        if isinstance(self.sort, IntSort) and (
+            isinstance(self.value, bool) or not isinstance(self.value, int)
+        ):
+            raise ValueError("Int literals must be integers")
         if (
             isinstance(self.sort, UserIndexSort)
             and self.value not in self.sort.constructors
@@ -785,6 +804,30 @@ def multiply_indices(*terms: IndexTerm) -> IndexTerm:
     return _from_polynomial(product)
 
 
+def guaranteed_size(term: IndexTerm) -> int:
+    """The least value a ``Nat`` size takes under any instantiation.
+
+    Every monomial of a size polynomial is zero when its variables are, and
+    nonnegative otherwise, so the least value is the constant term of the
+    normal form: ``1`` for ``nat_add(d, 1)``, ``0`` for ``n``. A term that is
+    not a polynomial, such as an instantiated index body, has no guaranteed
+    size beyond zero.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A ``Nat`` index term.
+
+    Returns
+    -------
+    int
+        Its constant term, or zero.
+    """
+    if not isinstance(term, IndexLiteral | IndexVariable | IndexProduct | IndexSum):
+        return 0
+    return _polynomial(term).get((), 0)
+
+
 def divide_indices(dividend: IndexTerm, divisor: IndexTerm) -> IndexTerm | None:
     """The exact quotient of a size by a monomial size, if it exists.
 
@@ -1323,8 +1366,36 @@ type TypeExpr = (
 """A type: a variable, an application, a function, an equality, a record, or a variant."""
 
 
-type AxisType = TypeExpr | UserIndexSort
-"""What a named tensor axis ranges over: a finite type or a finite index sort."""
+type AxisType = TypeExpr
+"""What a named tensor axis ranges over: a finite type.
+
+A finite index sort is no axis type of its own: in a type position it
+denotes the type of its elements, the closed family of its nullary
+constructors, and an axis written with its name ranges over that type."""
+
+
+def is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
+    """Whether a static argument is a type, rather than an index, row or effect.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        A static argument.
+
+    Returns
+    -------
+    TypeIs[TypeExpr]
+        True for an instance of one of the kernel's type classes.
+    """
+    return isinstance(
+        argument,
+        TypeVariable
+        | TypeApplication
+        | FunctionType
+        | EqualityType
+        | RecordType
+        | VariantType,
+    )
 
 
 class AxisExtent(IndexLiteral):
@@ -1348,7 +1419,7 @@ class AxisExtent(IndexLiteral):
     Parameters
     ----------
     axis
-        The finite type or index sort the axis ranges over.
+        The finite type the axis ranges over.
     label
         The name the axis is written with where it is used, or ``None``
         for an axis written as a type expression.
@@ -1387,19 +1458,28 @@ class AxisExtent(IndexLiteral):
 
 
 class AbstractAxisExtent(QiecModel):
-    """A dimension over a finite type whose cardinality is hidden.
+    """A dimension over a finite type whose cardinality is not a number here.
 
-    The type is an abstract alphabet, or a finite type built from one,
-    such as a variant over two alphabets of a functor's parameters. The
-    checking program can compare the nominal axis and canonicalize forms
-    over it before linking. The linked program elaborates the same authored
-    types with a concrete extent and coordinates.
+    The type either reaches an abstract alphabet, such as a variant over
+    two alphabets of a functor's parameters, whose cardinality only the
+    module realizing it fixes; or it is built from ``Fin`` types whose
+    extents are static variables, such as ``Fin n * Bool``. Either way its
+    cardinality is a size polynomial, in the static variables and in the
+    sizes of the abstract alphabets it reaches, each an atom
+    (`size_atom`). The checking program compares the nominal axis. The
+    linked program elaborates the same authored types with a concrete
+    extent and coordinates, and an instantiation that makes a size
+    polynomial a number makes the dimension an
+    [`AxisExtent`][quivers.qiec.types.AxisExtent] (`settled_dimension`).
 
     Parameters
     ----------
     axis
         The type ranged over: an abstract alphabet, or a family, record,
-        variant, or product that reaches one.
+        variant, product, or sum that reaches one or a symbolic ``Fin``.
+    size
+        The cardinality as a size polynomial. It is determined by the
+        axis, so it is not part of the dimension's identity.
     label
         The axis's source name when it differs from the alphabet's name.
     sort
@@ -1411,6 +1491,7 @@ class AbstractAxisExtent(QiecModel):
     axis: TypeApplication | RecordType | VariantType = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
+    size: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     label: str | None = None
     sort: NatSort = dx.field(default=NAT, opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["abstract_axis_extent"] = "abstract_axis_extent"
@@ -1424,6 +1505,88 @@ class AbstractAxisExtent(QiecModel):
             The comparison keys for the nominal axis and extent tag.
         """
         return self._comparison_key(self.axis, self.tag)
+
+
+def settled_dimension(dimension: IndexTerm) -> IndexTerm:
+    """A dimension with a size polynomial that is a number, made closed.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension, typically just instantiated.
+
+    Returns
+    -------
+    IndexTerm
+        The [`AxisExtent`][quivers.qiec.types.AxisExtent] of an abstract
+        dimension whose size is now a literal; the dimension itself
+        otherwise.
+    """
+    if (
+        isinstance(dimension, AbstractAxisExtent)
+        and isinstance(dimension.size, IndexLiteral)
+        and not isinstance(dimension.size, AxisExtent)
+        and isinstance(dimension.size.value, int)
+    ):
+        return AxisExtent(
+            value=dimension.size.value,
+            sort=NAT,
+            axis=dimension.axis,
+            label=dimension.label,
+        )
+    return dimension
+
+
+def size_atom(family: TypeApplication) -> IndexVariable:
+    """The size of an abstract family, as an atom of the size polynomials.
+
+    The number of elements of a family a module leaves abstract is fixed
+    only by the module realizing it, so where it is abstract the size is a
+    variable that no binder introduces and no substitution replaces. It is
+    keyed by the family itself: two atoms are one exactly when their
+    families are one type, so sizes reached by two paths to one family
+    agree, and sizes of two families never do.
+
+    Parameters
+    ----------
+    family : TypeApplication
+        The abstract family, applied to no arguments.
+
+    Returns
+    -------
+    IndexVariable
+        The atom, named ``|F|`` after the family's stored name ``F``.
+    """
+    return IndexVariable(name=f"|{family.constructor.name}|", sort=NAT, size_of=family)
+
+
+def size_atoms(term: IndexTerm) -> tuple[IndexVariable, ...]:
+    """The atoms standing for abstract families' sizes in a size term.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A ``Nat`` index term.
+
+    Returns
+    -------
+    tuple[IndexVariable, ...]
+        Each atom the term mentions, once, in order of first mention.
+    """
+    found: dict[IndexVariable, None] = {}
+    pending: list[IndexTerm] = [term]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, IndexVariable):
+            if current.size_of is not None:
+                found[current] = None
+        elif isinstance(current, IndexProduct):
+            pending.extend(reversed(current.factors))
+        elif isinstance(current, IndexSum):
+            pending.extend(reversed(current.terms))
+        elif isinstance(current, AbstractAxisExtent):
+            pending.append(current.size)
+    return tuple(found)
 
 
 class EffectVariable(QiecModel):
@@ -1509,6 +1672,29 @@ COMPLEX = TypeApplication(constructor=TypeConstructorRef.builtin("Complex"))
 STRING = TypeApplication(constructor=TypeConstructorRef.builtin("String"))
 """The string type."""
 
+
+def scalar_sort_type(sort: IndexSort) -> TypeApplication | None:
+    """The type of the values of a scalar index sort.
+
+    Parameters
+    ----------
+    sort : IndexSort
+        An index sort.
+
+    Returns
+    -------
+    TypeApplication or None
+        ``Int`` for a natural-number or an integer sort, ``String`` for a
+        string sort, and ``None`` for a sort whose indices are terms,
+        shapes or contexts.
+    """
+    if isinstance(sort, NatSort | IntSort):
+        return INT
+    if isinstance(sort, TextSort):
+        return STRING
+    return None
+
+
 SCALAR_TYPES: Mapping[str, TypeApplication] = MappingProxyType(
     {
         "Unit": UNIT,
@@ -1548,6 +1734,121 @@ def product_type(*components: TypeExpr) -> TypeApplication:
         ),
     )
     return TypeApplication(constructor=constructor, arguments=components)
+
+
+def sum_type(*summands: TypeExpr) -> TypeApplication:
+    """Construct the positional sum of finite types, in the written order.
+
+    The sum ``A_0 + ... + A_m`` is the coproduct of its summands: an
+    element is one summand's element together with that summand's
+    position. Its elements are laid out summand by summand in the written
+    order, so the sum is not the variant over the same types, whose
+    alternatives are ordered by label.
+
+    Parameters
+    ----------
+    summands : TypeExpr
+        The summand types, in order; at least two.
+
+    Returns
+    -------
+    TypeApplication
+        The sum. Its constructor identity derives from the arity, as a
+        product's does, so ``(A + B) + C`` and ``A + B + C`` are different,
+        isomorphic types.
+
+    Raises
+    ------
+    ValueError
+        If fewer than two summands are given.
+    """
+    arity = len(summands)
+    if arity < 2:
+        raise ValueError(f"a sum has at least two summands, got {arity}")
+    constructor = TypeConstructorRef(
+        id=TypeId.derive("builtin", "Sum", arity),
+        name=f"Sum{arity}",
+        telescope=tuple(
+            TypeBinder(name=f"summand{position}") for position in range(arity)
+        ),
+    )
+    return TypeApplication(constructor=constructor, arguments=summands)
+
+
+def sum_summands(type_: TypeExpr) -> tuple[StaticArgument, ...] | None:
+    """The summands of a positional sum type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...] or None
+        The summands in order, or ``None`` when the type is not a sum.
+    """
+    if not isinstance(type_, TypeApplication):
+        return None
+    arity = len(type_.arguments)
+    if arity < 2 or type_.constructor.id != TypeId.derive("builtin", "Sum", arity):
+        return None
+    return type_.arguments
+
+
+FIN_CONSTRUCTOR = TypeConstructorRef(
+    id=TypeId.derive("builtin", "Fin"),
+    name="Fin",
+    telescope=(IndexBinder(name="n", sort=NAT),),
+)
+"""``Fin n``: the naturals below ``n``, in their order."""
+
+
+def fin_type(extent: IndexTerm) -> TypeApplication:
+    """The finite type of the naturals below an extent.
+
+    Parameters
+    ----------
+    extent : IndexTerm
+        A ``Nat`` index term: a literal, a static variable, or a size
+        polynomial.
+
+    Returns
+    -------
+    TypeApplication
+        ``Fin extent``. Two such types are equal exactly when their
+        extents have one normal form.
+    """
+    return TypeApplication(constructor=FIN_CONSTRUCTOR, arguments=(extent,))
+
+
+def fin_extent(type_: TypeExpr) -> IndexTerm | None:
+    """The extent of a ``Fin`` type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type.
+
+    Returns
+    -------
+    IndexTerm or None
+        ``n`` for ``Fin n``; ``None`` for any other type.
+
+    Raises
+    ------
+    TypeError
+        If the type applies ``Fin`` to something other than one index
+        term, which no well-formed type does.
+    """
+    if not isinstance(type_, TypeApplication) or type_.constructor != FIN_CONSTRUCTOR:
+        return None
+    if len(type_.arguments) != 1 or not isinstance(
+        type_.arguments[0],
+        IndexVariable | IndexLiteral | IndexSum | IndexProduct | IndexInstantiation,
+    ):
+        raise TypeError(f"Fin takes one Nat index, got {type_.arguments!r}")
+    return type_.arguments[0]
 
 
 def static_kind(term: StaticArgument) -> Kind:
@@ -1692,7 +1993,14 @@ def validate_static_argument(term: StaticArgument) -> None:
     if isinstance(term, EqualityType):
         validate_static_argument(term.left)
         validate_static_argument(term.right)
-        index_kinds = (NatSort, ShapeSort, ContextSort, UserIndexSort)
+        index_kinds = (
+            NatSort,
+            TextSort,
+            IntSort,
+            ShapeSort,
+            ContextSort,
+            UserIndexSort,
+        )
         index_nodes = (
             IndexVariable,
             IndexLiteral,
@@ -1828,13 +2136,32 @@ def check_static_arguments(
     return tuple(types), tuple(indices), tuple(effects)
 
 
-def render_static(term: StaticArgument) -> str:
+def as_stored(name: str) -> str:
+    """A name as it is stored, the spelling a rendering uses by default.
+
+    Parameters
+    ----------
+    name : str
+        A name.
+
+    Returns
+    -------
+    str
+        The name unchanged.
+    """
+    return name
+
+
+def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored) -> str:
     """Render a static term in the surface spelling.
 
     Parameters
     ----------
     term : StaticArgument
         The type, index, or effect term to render.
+    spell : Callable[[str], str]
+        How a type, constructor, index sort, or variable name is written;
+        the name as stored by default.
 
     Returns
     -------
@@ -1849,19 +2176,21 @@ def render_static(term: StaticArgument) -> str:
     TypeError
         If the term is not a static term.
     """
+    if isinstance(term, IndexVariable) and term.size_of is not None:
+        return f"|{render_axis(term.size_of, spell)}|"
     if isinstance(term, TypeVariable | EffectVariable | IndexVariable):
-        return term.name
+        return spell(term.name)
     if isinstance(term, AxisExtent | AbstractAxisExtent):
-        return render_axis(term.axis)
+        return render_axis(term.axis, spell)
     if isinstance(term, IndexLiteral):
         return str(term.value)
     if isinstance(term, IndexProduct):
-        rendered = render_static(term.factors[0])
+        rendered = render_static(term.factors[0], spell)
         for factor in term.factors[1:]:
-            rendered = f"nat_mul({rendered}, {render_static(factor)})"
+            rendered = f"nat_mul({rendered}, {render_static(factor, spell)})"
         return rendered
     if isinstance(term, IndexSum):
-        parts = [render_static(variable) for variable in term.terms]
+        parts = [render_static(variable, spell) for variable in term.terms]
         if term.constant:
             parts.append(str(term.constant))
         rendered = parts[0]
@@ -1870,18 +2199,26 @@ def render_static(term: StaticArgument) -> str:
         return rendered
     if isinstance(term, IndexConstructor):
         if not term.arguments:
-            return term.name
-        inner = ", ".join(render_static(argument) for argument in term.arguments)
-        return f"{term.name}({inner})"
+            return spell(term.name)
+        inner = ", ".join(render_static(argument, spell) for argument in term.arguments)
+        return f"{spell(term.name)}({inner})"
     if isinstance(term, IndexInstantiation):
-        body = render_static(term.body)
+        body = render_static(term.body, spell)
         if not term.values:
             return body
-        inner = ", ".join(render_static(value) for value in term.values)
+        inner = ", ".join(render_static(value, spell) for value in term.values)
         return f"{body}[{inner}]"
     if isinstance(term, ShapeIndex):
-        inner = ", ".join(render_static(dimension) for dimension in term.dimensions)
+        inner = ", ".join(
+            render_static(dimension, spell) for dimension in term.dimensions
+        )
         return f"[{inner}]"
+    if isinstance(term, TypeApplication) and term.constructor == FIN_CONSTRUCTOR:
+        (extent,) = term.arguments
+        return f"Fin {render_static(extent, spell)}"
+    summands = sum_summands(term) if isinstance(term, TypeApplication) else None
+    if summands is not None:
+        return "(" + " + ".join(_render_part(item, spell) for item in summands) + ")"
     if (
         isinstance(term, TypeApplication)
         and term.constructor.id == _TENSOR_ID
@@ -1890,22 +2227,24 @@ def render_static(term: StaticArgument) -> str:
         and term.arguments[1].dimensions
     ):
         element = term.arguments[0]
-        rendered = render_static(element)
+        rendered = render_static(element, spell)
         if isinstance(element, FunctionType | EqualityType):
             rendered = f"({rendered})"
         axes = ", ".join(
-            _render_dimension(item) for item in term.arguments[1].dimensions
+            _render_dimension(item, spell) for item in term.arguments[1].dimensions
         )
         return f"{rendered}[{axes}]"
     if isinstance(term, TypeApplication | EffectRef):
-        name = term.constructor.name if isinstance(term, TypeApplication) else term.name
+        name = spell(
+            term.constructor.name if isinstance(term, TypeApplication) else term.name
+        )
         statics = [
-            render_static(argument)
+            render_static(argument, spell)
             for argument in term.arguments
             if not isinstance(argument, ShapeIndex)
         ]
         shapes = [
-            render_static(argument)
+            render_static(argument, spell)
             for argument in term.arguments
             if isinstance(argument, ShapeIndex)
         ]
@@ -1916,21 +2255,21 @@ def render_static(term: StaticArgument) -> str:
             rendered += f"({', '.join(shapes)})"
         return rendered
     if isinstance(term, FunctionType):
-        parameter = render_static(term.parameter)
+        parameter = render_static(term.parameter, spell)
         if isinstance(term.parameter, FunctionType):
             parameter = f"({parameter})"
-        rendered = f"{parameter} -> {render_static(term.result)}"
+        rendered = f"{parameter} -> {render_static(term.result, spell)}"
         if term.effects.entries or term.effects.tail is not None:
             rendered += " !{" + render_row_entries(term.effects) + "}"
         return rendered
     if isinstance(term, TypeRow):
-        return render_row_fields(term, ", ")
+        return render_row_fields(term, ", ", spell)
     if isinstance(term, RecordType):
-        return "{" + render_row_fields(term.row, ", ") + "}"
+        return "{" + render_row_fields(term.row, ", ", spell) + "}"
     if isinstance(term, VariantType):
-        return "<" + render_row_fields(term.row, ", ") + ">"
+        return "<" + render_row_fields(term.row, ", ", spell) + ">"
     if isinstance(term, EqualityType):
-        return f"{render_static(term.left)} ~ {render_static(term.right)}"
+        return f"{render_static(term.left, spell)} ~ {render_static(term.right, spell)}"
     raise TypeError(f"not a static term: {term!r}")
 
 
@@ -1938,39 +2277,87 @@ _TENSOR_ID = TypeId.derive("builtin", "Tensor")
 """The identity of the builtin tensor constructor, which renders as axes."""
 
 
-def render_axis(axis: AxisType) -> str:
+def axis_name(dimension: IndexTerm, spell: Callable[[str], str] = as_stored) -> str:
+    """The name of one dimension as data and targets spell it.
+
+    Parameters
+    ----------
+    dimension : IndexTerm
+        A tensor dimension.
+    spell : Callable[[str], str]
+        How a stored label, type or sort name in the dimension's rendering
+        is written (see `render_static`); the name as stored by default.
+
+    Returns
+    -------
+    str
+        The name a named axis is written with, else the rendering of its
+        type, or ``Fin n`` for a positional one.
+    """
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
+        if dimension.label is not None:
+            return spell(dimension.label)
+        return render_axis(dimension.axis, spell)
+    return f"Fin {render_static(dimension, spell)}"
+
+
+def render_axis(axis: AxisType, spell: Callable[[str], str] = as_stored) -> str:
     """Render what a named axis ranges over, as a tensor type spells it.
 
     Parameters
     ----------
     axis : AxisType
-        A finite type or a finite index sort.
+        A finite type.
+    spell : Callable[[str], str]
+        How a name is written (see `render_static`).
 
     Returns
     -------
     str
-        The sort's name, or the type's rendering; a product type renders
-        with ``*`` between parenthesized components.
+        The type's rendering; a product renders with
+        ``*`` and a sum with ``+`` between its parts, parenthesized.
     """
-    if isinstance(axis, UserIndexSort):
-        return axis.name
     if (
         isinstance(axis, TypeApplication)
         and axis.constructor.id
         == TypeId.derive("builtin", "Product", len(axis.arguments))
         and len(axis.arguments) >= 2
     ):
-        return "(" + " * ".join(render_static(item) for item in axis.arguments) + ")"
-    return render_static(axis)
+        return (
+            "(" + " * ".join(_render_part(item, spell) for item in axis.arguments) + ")"
+        )
+    return render_static(axis, spell)
 
 
-def _render_dimension(dimension: IndexTerm) -> str:
+def _render_part(part: StaticArgument, spell: Callable[[str], str]) -> str:
+    """Render one part of a compound axis type.
+
+    Parameters
+    ----------
+    part : StaticArgument
+        A component of a product or a summand of a sum.
+    spell : Callable[[str], str]
+        How a name is written (see `render_static`).
+
+    Returns
+    -------
+    str
+        A compound part as an axis, anything else as a static term.
+    """
+    if isinstance(part, TypeApplication):
+        return render_axis(part, spell)
+    return render_static(part, spell)
+
+
+def _render_dimension(dimension: IndexTerm, spell: Callable[[str], str]) -> str:
     """Render one tensor dimension as the axis it is written as.
 
     Parameters
     ----------
     dimension : IndexTerm
         A named axis's extent, or a positional extent.
+    spell : Callable[[str], str]
+        How a name is written (see `render_static`).
 
     Returns
     -------
@@ -1979,8 +2366,8 @@ def _render_dimension(dimension: IndexTerm) -> str:
         one.
     """
     if isinstance(dimension, AxisExtent | AbstractAxisExtent):
-        return render_axis(dimension.axis)
-    return f"Fin {render_static(dimension)}"
+        return render_axis(dimension.axis, spell)
+    return f"Fin {render_static(dimension, spell)}"
 
 
 def render_row_entries(row: EffectRow) -> str:
@@ -2002,7 +2389,9 @@ def render_row_entries(row: EffectRow) -> str:
     return f"{entries} | {row.tail.name}" if entries else f"| {row.tail.name}"
 
 
-def render_row_fields(row: TypeRow, separator: str) -> str:
+def render_row_fields(
+    row: TypeRow, separator: str, spell: Callable[[str], str] = as_stored
+) -> str:
     """Render a row's entries and tail without delimiters.
 
     Parameters
@@ -2011,6 +2400,8 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
         The row to render.
     separator : str
         What separates two entries.
+    spell : Callable[[str], str]
+        How a name inside an entry's type is written (see `render_static`).
 
     Returns
     -------
@@ -2021,7 +2412,7 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
     entries = separator.join(
         field.label
         if field.type == UNIT
-        else f"{field.label} : {render_static(field.type)}"
+        else f"{field.label} : {render_static(field.type, spell)}"
         for field in row.fields
     )
     if row.tail is None:
@@ -2031,6 +2422,10 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
 
 __all__ = [
     "BOOL",
+    "fin_extent",
+    "fin_type",
+    "sum_summands",
+    "sum_type",
     "COMPLEX",
     "EffectRef",
     "EffectVariable",
@@ -2075,6 +2470,7 @@ __all__ = [
     "product_type",
     "bind_effect_rows",
     "render_row_entries",
+    "axis_name",
     "render_axis",
     "render_row_fields",
     "render_static",

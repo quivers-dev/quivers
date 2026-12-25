@@ -449,7 +449,7 @@ Deduction item constructors
 deduction signature Facts
     atoms at, answer, flag
     constructor word : Int -> Item
-    constructor silence : Int * Item -> Item
+    constructor silence : Int, Item -> Item
     rule close : at(0, P) |- answer(P)
 
 deduction G : Word -> Word
@@ -503,7 +503,7 @@ Deduction item constructors with data slots
 deduction signature Sequents
     atoms need, proved
     constructor hyp : Formula -> Item
-    constructor goal : F.Formula * Item * Bool -> Item
+    constructor goal : F.Formula, Item, Bool -> Item
     constructor pair : Pair[Formula] -> Item
 
 ---
@@ -543,7 +543,7 @@ Deduction rules matching strings
 
 deduction signature Named
     atoms need, done
-    constructor named : String * Item -> Item
+    constructor named : String, Item -> Item
     rule truth : need(named("x", A)) |- done(named("x", A))
 
 ---
@@ -576,3 +576,97 @@ deduction signature Named
           (string)
           (object_atom
             (identifier)))))))
+
+==================
+Deduction item constructors that state how their terms are told apart
+==================
+
+deduction signature Checking
+    atoms done
+    constructor check : Lambda.Term -> Item [terms=built]
+    constructor typed : Lambda.Term, Lambda.Type -> Item [terms=normalized]
+    constructor plain : Formula -> Item
+
+---
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier))))))
+
+================================================================================
+Static assertions about a deduction's rules
+================================================================================
+
+deduction signature Core
+    atoms a, b
+    rule go : a |- b
+    static assert fine(rules)
+
+deduction G : D -> D
+    extends Core
+    #! Why it holds.
+    static assert fine(rules)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_rule
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))
+    (static_assert_decl
+      (let_call
+        (identifier)
+        (let_var
+          (identifier)))))
+  (deduction_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (deduction_extends
+      (deduction_extension
+        (identifier)))
+    (static_assert_decl
+      (doc_comment_group
+        (doc_comment))
+      (let_call
+        (identifier)
+        (let_var
+          (identifier))))))

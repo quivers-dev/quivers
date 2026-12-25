@@ -71,7 +71,7 @@ define project_rows(snapshot : L.Snapshot, alignment_uri : String, mentions_uri 
             return D.Ok(rows)
 
 family ModelInputs : Type
-    constructor Input : Int * Int * Int * String * D.Option[Int] -> ModelInputs
+    constructor Input : Int, Int, Int, String, D.Option[Int] -> ModelInputs
 
 define model_inputs(rows : D.List[ModelRow]) : D.List[ModelInputs] !{} =
     case rows

@@ -36,18 +36,23 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import QiecInterpretationClause, QiecInterpretationDecl
 from quivers.qiec._deduction_witness import (
     CERTIFICATE,
     CONCLUSION,
     CONVERSION_END,
     CONVERSION_STEP,
+    FACT,
+    LEXICAL,
 )
 from quivers.qiec.checking import ComputationSignature
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import EffectRow
 from quivers.qiec.identifiers import ComputationId, StaticScopeId
-from quivers.qiec.names import MEMBER_SEPARATOR, member_name
+from quivers.qiec.names import MEMBER_SEPARATOR, member_name, declaration_of
 from quivers.qiec.structural_laws import StructuralLaw
 from quivers.qiec.terms import (
     Bind,
@@ -67,8 +72,8 @@ from quivers.qiec.types import (
     STRING,
     TypeApplication,
     TypeExpr,
-    render_static,
 )
+from quivers.qiec.phrases import Mention, joined, mention_static, mention_type, phrase
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -116,6 +121,40 @@ def _slot(local: str) -> tuple[str, str]:
     if head == "rule":
         return "rule", rest[0]
     return "axiom", head
+
+
+LEAVES: frozenset[tuple[str, str]] = frozenset(
+    _slot(leaf.removeprefix(CERTIFICATE + MEMBER_SEPARATOR)) for leaf in (FACT, LEXICAL)
+)
+"""The clause slots of a certificate's leaves, ``axiom fact`` and ``axiom lexical``."""
+
+
+def certificate_leaves(
+    declaration: QiecInterpretationDecl,
+) -> tuple[QiecInterpretationClause, ...]:
+    """The clauses of an interpretation that name a certificate's leaves.
+
+    A deduction with a lexicon whose one judgment is the span has two proof
+    families: its span proofs, whose lexical leaf is ``axiom span``, and its
+    finite certificates, whose leaves are ``axiom fact`` and ``axiom
+    lexical``. An interpretation is an algebra of one of them, and the
+    leaves its clauses name say which.
+
+    Parameters
+    ----------
+    declaration : QiecInterpretationDecl
+        The interpretation.
+
+    Returns
+    -------
+    tuple[QiecInterpretationClause, ...]
+        Its clauses for ``axiom fact`` and ``axiom lexical``, in order.
+    """
+    return tuple(
+        clause
+        for clause in declaration.clauses
+        if (clause.constructor_kind, clause.constructor) in LEAVES
+    )
 
 
 def _forms(constructor: ConstructorDecl, kind: str) -> tuple[tuple[_Source, ...], ...]:
@@ -190,8 +229,8 @@ def _types(
     )
 
 
-def _render(types: tuple[TypeExpr, ...]) -> str:
-    """Spell a parameter list for a diagnostic.
+def _parameter_pieces(types: tuple[TypeExpr, ...]) -> tuple[str | Mention, ...]:
+    """A parameter list as the pieces of a diagnostic phrase.
 
     Parameters
     ----------
@@ -200,10 +239,352 @@ def _render(types: tuple[TypeExpr, ...]) -> str:
 
     Returns
     -------
-    str
-        ``(A, B)``.
+    tuple[str | Mention, ...]
+        The pieces of ``(A, B)``.
     """
-    return f"({', '.join(map(render_static, types))})"
+    return ("(", *joined([mention_type(item) for item in types], ", "), ")")
+
+
+class CertificateSlots(ValueModel):
+    """The slots an interpretation of a deduction's certificates fills.
+
+    Parameters
+    ----------
+    deduction : str
+        How a diagnostic names the deduction.
+    nodes : tuple[ConstructorDecl, ...]
+        The certificate family's constructors, leaves first: each fills the
+        slot `_slot` reads from its name below ``prefix``.
+    prefix : str
+        The certificate family's name with the member separator.
+    laws : tuple[StructuralLaw, ...]
+        The structural laws, each filling the slot of its local name.
+    step : ConstructorDecl or None
+        The node of a structural step, whose fields a law's clause may
+        read; None when there are no laws.
+    extensible : bool
+        Whether the deduction is a module parameter, known by its bound: a
+        deduction it stands for may have more rules and laws, and a
+        lexicon, so a clause may name a slot that is not listed.
+    """
+
+    deduction: str
+    nodes: tuple[ConstructorDecl, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    prefix: str
+    laws: tuple[StructuralLaw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    step: ConstructorDecl | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    extensible: bool = False
+
+    def slot(self, constructor: ConstructorDecl) -> tuple[str, str]:
+        """The slot a certificate constructor fills.
+
+        Parameters
+        ----------
+        constructor : ConstructorDecl
+            One of `nodes`.
+
+        Returns
+        -------
+        tuple[str, str]
+            The clause kind and the name a clause writes.
+        """
+        return _slot(constructor.name.removeprefix(self.prefix))
+
+
+class ChosenClauses(ValueModel):
+    """The operations an interpretation's clauses give their slots.
+
+    Parameters
+    ----------
+    chosen : dict[tuple[str, str], tuple[ComputationSignature, int]]
+        For each slot, its operation and the position, among the operand
+        lists the slot offers, of the one the operation takes.
+    effects : EffectRow
+        The union of the operations' effects, those of clauses outside an
+        extensible deduction's listed slots included.
+    """
+
+    chosen: dict[tuple[str, str], tuple[ComputationSignature, int]] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    effects: EffectRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+def _offered_position(
+    elaborator: _Elaborator,
+    clause: QiecInterpretationClause,
+    operation: ComputationSignature,
+    offered: tuple[tuple[TypeExpr, ...], ...],
+) -> int:
+    """Choose the operand list an operation takes.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder, for diagnostics.
+    clause : QiecInterpretationClause
+        The clause.
+    operation : ComputationSignature
+        Its operation.
+    offered : tuple[tuple[TypeExpr, ...], ...]
+        The types of each admitted operand list.
+
+    Returns
+    -------
+    int
+        The position of the list the operation's parameters equal.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If they equal none of them.
+    """
+    for position, types in enumerate(offered):
+        if operation.parameters == types:
+            return position
+    offers: list[str | Mention] = []
+    for types in dict.fromkeys(offered):
+        offers.extend((" or ",) if offers else ())
+        offers.extend(_parameter_pieces(types))
+    elaborator._fail(
+        clause,
+        phrase(
+            f"operation {clause.operation!r} takes ",
+            *_parameter_pieces(operation.parameters),
+            f", and {clause.constructor_kind} {clause.constructor!r} offers ",
+            *offers,
+        ),
+        code=CODE,
+    )
+
+
+def check_clauses(
+    elaborator: _Elaborator,
+    declaration: QiecInterpretationDecl,
+    carrier: TypeExpr,
+    slots: CertificateSlots,
+) -> ChosenClauses:
+    """Check an interpretation's clauses against a deduction's certificates.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder, with the operations' signatures declared.
+    declaration : QiecInterpretationDecl
+        The interpretation.
+    carrier : TypeExpr
+        Its carrier.
+    slots : CertificateSlots
+        The slots its clauses fill.
+
+    Returns
+    -------
+    ChosenClauses
+        The operation of each slot.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the declaration has options; a clause names no slot, where the
+        deduction is known, or no leaf of a certificate, or names a slot
+        twice; an operation is unknown, binds static arguments, takes none
+        of its slot's operand lists, or returns other than the carrier; a
+        slot has no clause.
+    """
+    if declaration.options:
+        elaborator._fail(
+            declaration.options[0],
+            f"an interpretation of the certificates of {slots.deduction!r} takes no "
+            "options; they configure the folds of lexical span proofs",
+            code=CODE,
+        )
+    nodes: dict[tuple[str, str], list[ConstructorDecl]] = {}
+    for constructor in slots.nodes:
+        nodes.setdefault(slots.slot(constructor), []).append(constructor)
+    laws: dict[tuple[str, str], str] = {}
+    for law in slots.laws:
+        laws.setdefault(("rule", law.local), law.name)
+    chosen: dict[tuple[str, str], tuple[ComputationSignature, int]] = {}
+    used: set[tuple[str, str]] = set()
+    effects = EffectRow(entries=())
+    for clause in declaration.clauses:
+        slot = clause.constructor_kind, clause.constructor
+        listed = slot in nodes or slot in laws
+        if not listed and slots.extensible:
+            if slot[0] == "axiom" and slot not in LEAVES:
+                elaborator._fail(
+                    clause,
+                    f"unknown axiom {slot[1]!r}: a certificate's leaves are "
+                    "'fact' and, with a lexicon, 'lexical'",
+                    code=CODE,
+                )
+        elif not listed:
+            elaborator._fail(
+                clause,
+                f"unknown {slot[0]} {slot[1]!r} in the certificates of "
+                f"{slots.deduction!r}",
+                code=CODE,
+            )
+        if slot in used:
+            elaborator._fail(
+                clause,
+                f"duplicate interpretation for {slot[0]} {slot[1]!r}",
+                code=CODE,
+            )
+        used.add(slot)
+        operation = elaborator.computation_signatures.get(clause.operation)
+        if operation is None:
+            elaborator._fail(
+                clause,
+                f"unknown interpretation operation {clause.operation!r}",
+                code=CODE,
+            )
+        if operation.telescope:
+            elaborator._fail(
+                clause,
+                f"operation {clause.operation!r} binds static arguments, and a "
+                "certificate's nodes carry none to pass",
+                code=CODE,
+            )
+        if operation.result != carrier:
+            elaborator._fail(
+                clause,
+                phrase(
+                    f"operation {clause.operation!r} returns ",
+                    mention_static(operation.result),
+                    ", and the interpretation's carrier is ",
+                    mention_static(carrier),
+                ),
+                code=CODE,
+            )
+        effects = effects.union(operation.effects)
+        if slot in laws:
+            assert slots.step is not None
+            fields = tuple(field.type for field in slots.step.fields)
+            chosen[slot] = (
+                operation,
+                _offered_position(
+                    elaborator,
+                    clause,
+                    operation,
+                    tuple(_types(form, fields, carrier) for form in _law_forms()),
+                ),
+            )
+        elif slot in nodes:
+            forms: set[int] = set()
+            for constructor in nodes[slot]:
+                fields = tuple(field.type for field in constructor.fields)
+                forms.add(
+                    _offered_position(
+                        elaborator,
+                        clause,
+                        operation,
+                        tuple(
+                            _types(form, fields, carrier)
+                            for form in _forms(constructor, slot[0])
+                        ),
+                    )
+                )
+            # Two schema instances can offer one type list at two positions
+            # only if both lists are the same; the first is taken.
+            chosen[slot] = operation, min(forms)
+    missing = tuple(
+        f"{kind} {name!r}" for kind, name in nodes if (kind, name) not in chosen
+    )
+    if missing:
+        elaborator._fail(
+            declaration,
+            f"missing interpretation for {', '.join(missing)}",
+            code=CODE,
+        )
+    unread = tuple(slot for slot in laws if slot not in chosen)
+    if unread:
+        elaborator._fail(
+            declaration,
+            f"missing interpretation for the structural law "
+            f"{laws[unread[0]]!r}: a certificate's steps by it rearrange "
+            "the items its values were computed for, so they need a clause "
+            f"`rule {unread[0][1]} = ...`, which may return the value unchanged",
+            code=CODE,
+        )
+    return ChosenClauses(chosen=chosen, effects=effects)
+
+
+def check_bound_interpretation(
+    elaborator: _Elaborator,
+    declaration: QiecInterpretationDecl,
+    slots: CertificateSlots,
+    certificate: TypeExpr,
+) -> tuple[NamedComputation, ...]:
+    """Check an interpretation over a deduction parameter, once, at its bound.
+
+    Every rule and structural law of the bound, and the fact leaf, needs a
+    clause whose operation takes what it offers, with the parameter's items
+    abstract. A clause for a rule or law only an extension of the bound has
+    is checked for its operation and result alone; the interpretation at
+    each argument checks what it takes.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder, with the operations' signatures declared.
+    declaration : QiecInterpretationDecl
+        The interpretation.
+    slots : CertificateSlots
+        The bound's slots.
+    certificate : TypeExpr
+        The parameter's certificate family.
+
+    Returns
+    -------
+    tuple[NamedComputation, ...]
+        The fold ``name(proof : K.Certificate) : carrier``, stated and not
+        defined, for generic code to call. The registry holds its signature.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        As `check_clauses`.
+    """
+    carrier = elaborator._lower_type(declaration.carrier, ())
+    clauses = check_clauses(elaborator, declaration, carrier, slots)
+    signature = ComputationSignature(
+        id=ComputationId.owned(
+            elaborator.source.module_name,
+            declaration.name,
+            "computation",
+            declaration.name,
+        ),
+        name=declaration.name,
+        telescope=(),
+        parameters=(certificate,),
+        result=carrier,
+        effects=clauses.effects,
+    )
+    elaborator.registry.register_computation(signature)
+    path: tuple[str | int, ...] = ("bound_interpretations", declaration.name)
+    proof = Local(name="proof", type=certificate)
+    return (
+        elaborator._checked_computation(
+            signature,
+            (proof,),
+            Call(
+                callee=signature.id,
+                name=signature.name,
+                static_arguments=(),
+                arguments=(Var(local=proof),),
+                result_type=carrier,
+                effects=clauses.effects,
+                origin=elaborator._origin(declaration, path, "call"),
+            ),
+            declaration,
+            path,
+        ),
+    )
 
 
 def lower_certificate_interpretation(
@@ -237,13 +618,6 @@ def lower_certificate_interpretation(
         or a structural law has no clause.
     """
     deduction = declaration.deduction
-    if declaration.options:
-        elaborator._fail(
-            declaration.options[0],
-            f"an interpretation of the certificates of {deduction!r} takes no "
-            "options; they configure the folds of lexical span proofs",
-            code=CODE,
-        )
     system = elaborator._deductions[deduction]
     presented = system.presentation_cell[0]
     assert presented is not None
@@ -255,11 +629,6 @@ def lower_certificate_interpretation(
     constructors = tuple(
         elaborator.registry.constructors[identity] for identity in family.constructors
     )
-    slots: dict[tuple[str, str], list[ConstructorDecl]] = {}
-    for constructor in constructors:
-        slots.setdefault(_slot(constructor.name.removeprefix(prefix)), []).append(
-            constructor
-        )
     laws: dict[str, list[StructuralLaw]] = {}
     if presentation.quotient is not None:
         for law in presentation.laws.laws:
@@ -270,137 +639,28 @@ def lower_certificate_interpretation(
         else None
     )
 
-    def check(
-        clause: QiecInterpretationClause,
-        operation: ComputationSignature,
-        offered: tuple[tuple[TypeExpr, ...], ...],
-    ) -> int:
-        """Choose the operand list an operation takes.
-
-        Parameters
-        ----------
-        clause : QiecInterpretationClause
-            The clause, for diagnostics.
-        operation : ComputationSignature
-            Its operation.
-        offered : tuple[tuple[TypeExpr, ...], ...]
-            The types of each admitted operand list.
-
-        Returns
-        -------
-        int
-            The position of the list the operation's parameters equal.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If they equal none of them.
-        """
-        for position, types in enumerate(offered):
-            if operation.parameters == types:
-                return position
-        elaborator._fail(
-            clause,
-            f"operation {clause.operation!r} takes "
-            f"{_render(operation.parameters)}, and {clause.constructor_kind} "
-            f"{clause.constructor!r} offers "
-            f"{' or '.join(dict.fromkeys(map(_render, offered)))}",
-            code=CODE,
-        )
-
-    chosen: dict[tuple[str, str], tuple[ComputationSignature, int]] = {}
-    for clause in declaration.clauses:
-        slot = clause.constructor_kind, clause.constructor
-        law_slot = clause.constructor_kind == "rule" and clause.constructor in laws
-        if slot not in slots and not law_slot:
-            elaborator._fail(
-                clause,
-                f"unknown {slot[0]} {slot[1]!r} in the certificates of {deduction!r}",
-                code=CODE,
-            )
-        if slot in chosen:
-            elaborator._fail(
-                clause,
-                f"duplicate interpretation for {slot[0]} {slot[1]!r}",
-                code=CODE,
-            )
-        operation = elaborator.computation_signatures.get(clause.operation)
-        if operation is None:
-            elaborator._fail(
-                clause,
-                f"unknown interpretation operation {clause.operation!r}",
-                code=CODE,
-            )
-        if operation.telescope:
-            elaborator._fail(
-                clause,
-                f"operation {clause.operation!r} binds static arguments, and a "
-                "certificate's nodes carry none to pass",
-                code=CODE,
-            )
-        if operation.result != carrier:
-            elaborator._fail(
-                clause,
-                f"operation {clause.operation!r} returns "
-                f"{render_static(operation.result)}, and the interpretation's "
-                f"carrier is {render_static(carrier)}",
-                code=CODE,
-            )
-        if law_slot:
-            assert conversion is not None
-            step = elaborator.constructors[
+    selected = check_clauses(
+        elaborator,
+        declaration,
+        carrier,
+        CertificateSlots(
+            deduction=deduction,
+            nodes=constructors,
+            prefix=prefix,
+            laws=tuple(law for named in laws.values() for law in named),
+            step=None
+            if conversion is None
+            else elaborator.constructors[
                 member_name(deduction, *CONVERSION_STEP.split(MEMBER_SEPARATOR))
-            ]
-            fields = tuple(field.type for field in step.fields)
-            form = check(
-                clause,
-                operation,
-                tuple(_types(form, fields, carrier) for form in _law_forms()),
-            )
-        else:
-            forms: set[int] = set()
-            for constructor in slots[slot]:
-                fields = tuple(field.type for field in constructor.fields)
-                forms.add(
-                    check(
-                        clause,
-                        operation,
-                        tuple(
-                            _types(form, fields, carrier)
-                            for form in _forms(constructor, slot[0])
-                        ),
-                    )
-                )
-            # Two schema instances can offer one type list at two positions
-            # only if both lists are the same; the first is taken.
-            form = min(forms)
-        chosen[slot] = operation, form
-    missing = tuple(
-        f"{kind} {name!r}" for kind, name in slots if (kind, name) not in chosen
+            ],
+        ),
     )
-    if missing:
-        elaborator._fail(
-            declaration,
-            f"missing interpretation for {', '.join(missing)}",
-            code=CODE,
-        )
-    unread = tuple(name for name in laws if ("rule", name) not in chosen)
-    if unread:
-        elaborator._fail(
-            declaration,
-            f"missing interpretation for the structural law "
-            f"{laws[unread[0]][0].name!r}: a certificate's steps by it rearrange "
-            "the items its values were computed for, so they need a clause "
-            f"`rule {unread[0]} = ...`, which may return the value unchanged",
-            code=CODE,
-        )
-
-    effects = EffectRow(entries=())
-    for operation, _ in chosen.values():
-        effects = effects.union(operation.effects)
+    chosen, effects = selected.chosen, selected.effects
     module = elaborator.source.module_name
     signature = ComputationSignature(
-        id=ComputationId.derive(module, "computation", declaration.name),
+        id=ComputationId.owned(
+            module, declaration.name, "computation", declaration.name
+        ),
         name=declaration.name,
         telescope=(),
         parameters=(certificate,),
@@ -416,7 +676,7 @@ def lower_certificate_interpretation(
         assert conversion is not None
         name = member_name(declaration.name, CONVERT)
         convert = ComputationSignature(
-            id=ComputationId.derive(module, "computation", name),
+            id=ComputationId.owned(module, name, "computation", name),
             name=name,
             telescope=(),
             parameters=(
@@ -515,8 +775,13 @@ def lower_certificate_interpretation(
             static_arguments=(),
             fields=fields,
             body=body(fields),
-            scope=StaticScopeId.derive(
-                module, (*path, *where), "branch", position, constructor.id
+            scope=StaticScopeId.owned(
+                module,
+                declaration_of((*path, *where)),
+                (*path, *where),
+                "branch",
+                position,
+                constructor.id,
             ),
         )
 

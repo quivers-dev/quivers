@@ -209,6 +209,28 @@ the declared type of a program or deduction, whether a deduction rule's weight i
 function of the surface syntax, so a migration may change it; that is why it is keyed by the
 grammar commit and never mixed into the core hashes.
 
+## Declaration identity
+
+A declaration also has a *nominal* identity, by which one checked module refers to it: a
+[`ComputationId`](../api/qiec/identifiers.md), a [`FamilyId`](../api/qiec/identifiers.md), and so
+on. Two declarations with equal content hashes keep distinct nominal identities. A nominal identity
+derives from the module that declares the entity and from the names as that module writes them. A
+declaration therefore has the same identity in its own module and in every program that imports it,
+whichever module is the root. What lies under a declaration (a call site, a branch, an effect
+instance, a selector) belongs to the module of that declaration, not to the module of a name it
+mentions.
+
+Some entities are declared by no module: the effects a deduction runs in, the handlers that sum a
+finite choice out, and the class instances at builtin types, such as the `String.eq` a derived
+equality calls. They belong to the prelude and have one identity in every program. A declaration a
+module's own [splice](../reference/qvr/meta-and-deriving.md) generates belongs to that module,
+whatever its name.
+
+Neither a content hash nor a nominal identity holds a source position. The same is true of a
+[`fingerprint`](../api/qiec/serialization.md), the digest of a checked value's wire form that proofs
+and target receipts are bound to: it leaves out each source origin's file, line, and column and the
+metadata of each structure term, both of which the wire form itself keeps.
+
 ## The migration invariant
 
 A syntactic migration hop must preserve the core hash of every declaration it rewrites. A hop

@@ -33,7 +33,7 @@ from quivers.qiec import (
 
 STATE = """\
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 """
 
@@ -121,7 +121,7 @@ define stepped(seed : Int) : Int * Int !{} =
 def test_a_handler_that_never_updates_its_parameter_is_a_reader() -> None:
     source = """
 effect Reader[R : Type]
-    ask : Unit -> R
+    ask : R
 
 handler read[R : Type, A : Type] for Reader[R] : A -> A with (r : R) [coverage=total, forwards=none, implementation=authored]
     return x =>
@@ -163,7 +163,7 @@ define told(a : Int) : Bool * Int !{} =
 def test_two_parameters_are_updated_in_order() -> None:
     source = """
 effect Step
-    step : Unit -> Int
+    step : Int
 
 handler fib for Step : Int -> Int with (a : Int, b : Int) [coverage=total, forwards=none, implementation=authored]
     return x =>
@@ -212,7 +212,7 @@ SHOTS = (
     STATE
     + """
 effect Flip
-    flip : Unit -> Bool
+    flip : Bool
 
 handler cell for State[Int] : Int -> Int with (s : Int) [coverage=total, forwards=none, implementation=authored]
     return x =>
@@ -279,7 +279,7 @@ def test_a_state_handler_outside_the_choice_is_shared_by_the_shots() -> None:
 def test_traverse_resumes_once_per_item() -> None:
     source = """
 effect Pick
-    pick : Unit -> Real
+    pick : Real
 
 handler each for Pick : Real -> Real [coverage=total, forwards=none, implementation=authored]
     return x =>

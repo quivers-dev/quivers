@@ -7,7 +7,7 @@ import torch
 
 from quivers.dsl import loads
 from quivers.qiec import QiecModule, loads as load_checked, run_program
-from quivers.qiec._deduction_guards import _TermGuard
+from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec.contracts import Phase, check_complexity
 from quivers.qiec.deduction_outcomes import _ground
 from quivers.stochastic.planning import PlanRecord
@@ -88,7 +88,7 @@ def test_guard_term_conversion_depends_on_distinct_matches_and_term_size(
             f"Cost.lex.{i}": weight for i, weight in enumerate(logits.unbind())
         }
         with CallCounter(
-            {"lexical_decode": _ground, "guard_reification": _TermGuard.ground_item}
+            {"lexical_decode": _ground, "guard_reification": DeductionTerms.write}
         ) as counter:
             result = run_program(
                 module,

@@ -28,24 +28,77 @@ equal.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+from fractions import Fraction
 from itertools import product
 import random
+import re
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl._row_elaboration import match_static
+from quivers.dsl.ast_nodes import (
+    LetExprBinOp,
+    LetExprBool,
+    LetExprCall,
+    LetExprCaseValue,
+    LetExprFactor,
+    LetExprLambda,
+    LetExprList,
+    LetExprLiteral,
+    LetExprNode,
+    LetExprReduction,
+    LetExprString,
+    LetExprTabulation,
+    LetExprTuple,
+    LetExprUnaryOp,
+    LetExprUnit,
+    LetExprVar,
+    Module,
+    QiecConstructorValue,
+    QiecStaticArgument,
+)
+from quivers.dsl.emit import _emit_let_expr, static_argument_to_source
+from quivers.dsl.let_expr_traversal import map_let_expr
+from quivers.dsl.modules.signature_laws import SignatureLawText, renamed
+from quivers.dsl.patterns.statics import variable_for
 from quivers.core.exact import InexactOperation
-from quivers.qiec.evaluator import KernelFailure
-from quivers.qiec.execution import ExecutionFailure, run_named
+from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.evaluator import KernelFailure, RuntimeConstructor
+from quivers.qiec.execution import (
+    ExecutionFailure,
+    parse_static_argument,
+    run_named,
+)
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.program_runtime import computation_runtime
-from quivers.qiec.kinds import IndexBinder, NatSort
+from quivers.qiec.kinds import IndexBinder, NatSort, Telescope
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
-from quivers.qiec.types import IndexLiteral, StaticArgument, TypeExpr, render_static
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    STRING,
+    UNIT,
+    FunctionType,
+    IndexLiteral,
+    StaticArgument,
+    TypeApplication,
+    TypeExpr,
+    product_type,
+    render_static,
+)
 from quivers.testing.generators import GenerationError, Generator, generator_for
-from quivers.testing.terms import RunSettings, TermError, TermEvaluator, values_equal
+from quivers.testing.terms import (
+    _ARITHMETIC,
+    RunSettings,
+    TermError,
+    TermEvaluator,
+    _list_type,
+    values_equal,
+    values_within,
+)
 from quivers.testing.values import (
     TestValue,
     UnreadableValue,
@@ -76,11 +129,11 @@ LAW_LIMIT = 10_000
 LAW_FUEL = 1_000_000
 """The machine steps one run of an application may take."""
 
+LAW_DISCARDS = 10
+"""The assignments drawn for each one a law's guard must admit, at most."""
+
 LAW_SHRINKS = 1_000
 """The most candidates shrinking a counterexample tries."""
-
-type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
-"""A law's term in panproto's serialized shape."""
 
 
 class LawUntestable(ValueError):
@@ -135,14 +188,70 @@ class LawTest(dx.Model):
     instantiations: tuple[str, ...] = ()
 
 
+class _Callable(ValueModel):
+    """What a law applies, a computation or a data constructor.
+
+    Attributes
+    ----------
+    written : str
+        Its name as the law writes it.
+    computation : NamedComputation | None
+        The computation, or ``None`` for a constructor.
+    constructor : str
+        The constructor's name in the module; empty for a computation.
+    telescope : Telescope
+        Its static binders: a computation's, or a constructor's family's
+        parameters and then its own.
+    parameters : tuple[tuple[str, TypeExpr], ...]
+        Its value parameters or fields, each with its type.
+    result : TypeExpr
+        The type of its result.
+    """
+
+    written: str
+    computation: NamedComputation | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    constructor: str = ""
+    telescope: Telescope = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    parameters: tuple[tuple[str, TypeExpr], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    result: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class _Application(ValueModel):
+    """One application of a law.
+
+    Attributes
+    ----------
+    applied : _Callable
+        What it applies.
+    arguments : tuple[LetExprNode, ...]
+        Its arguments, one per parameter in the parameters' order, each
+        application inside them replaced by its reference.
+    statics : tuple[StaticArgument, ...] | None
+        The static arguments the law gives in brackets, or ``None``.
+    """
+
+    applied: _Callable = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    arguments: tuple[LetExprNode, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    statics: tuple[StaticArgument, ...] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
 class _Instance(ValueModel):
     """One typing of a law at the instance.
 
     Attributes
     ----------
     statics : tuple[tuple[StaticArgument, ...], ...]
-        Each application's static arguments, in telescope order, indexed
-        by the application's position in a preorder walk of both sides.
+        Each application's static arguments, in telescope order.
+    parameters : tuple[tuple[TypeExpr, ...], ...]
+        The types each application's arguments are passed at.
+    results : tuple[TypeExpr, ...]
+        The type of each application's result.
     types : dict[str, TypeExpr]
         Each variable's type.
     label : str
@@ -152,6 +261,10 @@ class _Instance(ValueModel):
     statics: tuple[tuple[StaticArgument, ...], ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
+    parameters: tuple[tuple[TypeExpr, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    results: tuple[TypeExpr, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     types: dict[str, TypeExpr] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     label: str = ""
 
@@ -160,164 +273,395 @@ class _IllTyped(ValueError):
     """A typing constraint of a law that its applications cannot meet."""
 
 
-def _arguments(term: Json) -> tuple[str | None, list[Json]]:
-    """A term's operation and arguments, or its variable.
+_REFERENCE = "#"
+"""The first character of a reference, which begins no name of a source."""
+
+_BINDING = (
+    LetExprLambda,
+    LetExprFactor,
+    LetExprTabulation,
+    LetExprReduction,
+    LetExprCaseValue,
+)
+"""Expressions that bind names in their bodies."""
+
+
+def _reference(term: LetExprNode) -> int | None:
+    """The application a term refers to, if it is a reference.
 
     Parameters
     ----------
-    term : Json
-        A serialized term.
+    term : LetExprNode
+        A term of a law read by `_LawTerms`.
 
     Returns
     -------
-    tuple[str | None, list[Json]]
-        The operation and its arguments for an application; ``None`` and
-        no arguments for a variable.
+    int | None
+        The application's index.
+    """
+    if isinstance(term, LetExprVar) and term.name.startswith(_REFERENCE):
+        return int(term.name.removeprefix(_REFERENCE))
+    return None
+
+
+def _constructor_callable(
+    written: str, name: str, evaluator: TermEvaluator
+) -> _Callable:
+    """A data constructor as what a law applies.
+
+    Parameters
+    ----------
+    written : str
+        Its name as the law writes it.
+    name : str
+        Its name in the module.
+    evaluator : TermEvaluator
+        The module's constructors and families.
+
+    Returns
+    -------
+    _Callable
+        The constructor, building its family's type.
+    """
+    constructor = evaluator.constructors[name]
+    family = evaluator.families[constructor.family]
+    return _Callable(
+        written=written,
+        constructor=name,
+        telescope=(*family.parameters, *constructor.telescope),
+        parameters=tuple((item.name, item.type) for item in constructor.fields),
+        result=TypeApplication(
+            constructor=family.type_constructor,
+            arguments=(
+                *(variable_for(binder) for binder in family.parameters),
+                *constructor.result_indices,
+            ),
+        ),
+    )
+
+
+class _LawTerms:
+    """A law's expressions with its applications listed.
+
+    Every application of a computation of the module or of a data
+    constructor is replaced by a reference ``#i`` to its entry in
+    ``applications``, in preorder of the sides, the guard and the
+    tolerance, so an expression that remains is a variable, a reference, or
+    a form a test term has over them. An expression that binds names keeps
+    the applications inside it, renamed to the module's own names, for the
+    module's checker to type and run as a whole.
+
+    Parameters
+    ----------
+    text : SignatureLawText
+        The law, its names realized in the module.
+    evaluator : TermEvaluator
+        The module's computations and constructors.
 
     Raises
     ------
     LawUntestable
-        If the term is neither.
+        If the law applies what is neither a computation of the module nor
+        a constructor, performs effects, or gives an application the wrong
+        arguments.
     """
-    if isinstance(term, dict):
-        application = term.get("App")
-        if isinstance(application, dict):
-            op = application.get("op")
-            args = application.get("args")
-            if isinstance(op, str) and isinstance(args, list):
-                return op, args
-        if isinstance(term.get("Var"), str):
-            return None, []
-    raise LawUntestable(f"its term {term!r} is neither an application nor a variable")
 
+    def __init__(self, text: SignatureLawText, evaluator: TermEvaluator) -> None:
+        self.text = text
+        self.evaluator = evaluator
+        self.names = {item.name: item for item in text.names}
+        self.variables = text.variables()
+        self.applications: list[_Application] = []
+        law = text.law
+        self.left = self._read(law.left)
+        self.right = self._read(law.right)
+        self.guard = None if law.guard is None else self._read(law.guard)
+        self.tolerance = None if law.tolerance is None else self._read(law.tolerance)
 
-def _variable(term: Json) -> str | None:
-    """The variable a term is, if it is one.
+    def _callable(self, written: str) -> _Callable:
+        """What a name of the law applies.
 
-    Parameters
-    ----------
-    term : Json
-        A serialized term.
+        Parameters
+        ----------
+        written : str
+            The name, one of the law's.
 
-    Returns
-    -------
-    str | None
-        The variable's name, or ``None`` for an application.
-    """
-    if isinstance(term, dict):
-        name = term.get("Var")
-        if isinstance(name, str):
-            return name
-    return None
+        Returns
+        -------
+        _Callable
+            The computation or constructor.
 
+        Raises
+        ------
+        LawUntestable
+            If the computation performs effects or is not one of the
+            module's.
+        """
+        known = self.names[written]
+        if known.role == "constructor":
+            if known.value not in self.evaluator.constructors:
+                raise LawUntestable(
+                    f"it applies {written!r}, which the module has no constructor for"
+                )
+            return _constructor_callable(written, known.value, self.evaluator)
+        computation = self.evaluator.computations.get(known.value)
+        if computation is None:
+            raise LawUntestable(
+                f"it applies {written!r}, realized by {known.value!r}, which is not "
+                "a computation of the checked module"
+            )
+        effects = computation.type.effects
+        if effects.entries or effects.tail is not None:
+            raise LawUntestable(
+                f"it applies {written!r}, which performs effects, and a law relates "
+                "pure computations"
+            )
+        return _Callable(
+            written=written,
+            computation=computation,
+            telescope=computation.telescope,
+            parameters=tuple((item.name, item.type) for item in computation.parameters),
+            result=computation.type.result,
+        )
 
-def _applications(sides: Sequence[Json]) -> list[tuple[str, list[Json]]]:
-    """Every application of the law's sides, in preorder.
+    def _read(self, term: LetExprNode) -> LetExprNode:
+        """Read an expression, listing its applications.
 
-    Parameters
-    ----------
-    sides : Sequence[Json]
-        The left and right sides.
+        Parameters
+        ----------
+        term : LetExprNode
+            The expression.
 
-    Returns
-    -------
-    list[tuple[str, list[Json]]]
-        Each application's operation and arguments; an application's
-        position in this list is its index everywhere in this module.
-    """
-    found: list[tuple[str, list[Json]]] = []
+        Returns
+        -------
+        LetExprNode
+            The expression over references.
+        """
+        return map_let_expr(
+            term, self._read_node, descend=lambda node: not self._names(node)
+        )
 
-    def walk(term: Json) -> None:
-        op, args = _arguments(term)
-        if op is None:
-            return
-        found.append((op, args))
-        for argument in args:
-            walk(argument)
+    def _names(self, node: LetExprNode) -> bool:
+        """Whether an expression applies or names a declaration, or binds names.
 
-    for side in sides:
-        walk(side)
-    return found
+        Parameters
+        ----------
+        node : LetExprNode
+            The expression.
 
+        Returns
+        -------
+        bool
+            Whether `_read_node` reads it whole.
+        """
+        return (
+            isinstance(node, _BINDING)
+            or (isinstance(node, LetExprVar) and node.name in self.names)
+            or (isinstance(node, LetExprCall) and node.func in self.names)
+            or (
+                isinstance(node, QiecConstructorValue)
+                and node.constructor in self.names
+            )
+        )
 
-def _variables(sides: Sequence[Json]) -> list[str]:
-    """The law's variables, in order of first occurrence.
+    def _read_node(self, node: LetExprNode) -> LetExprNode:
+        """Read one expression whose parts are read, or that is read whole.
 
-    Parameters
-    ----------
-    sides : Sequence[Json]
-        The left and right sides.
+        Parameters
+        ----------
+        node : LetExprNode
+            The expression.
 
-    Returns
-    -------
-    list[str]
-        The variables.
-    """
-    names: list[str] = []
-    stack = list(reversed(sides))
-    while stack:
-        term = stack.pop()
-        name = _variable(term)
-        if name is not None:
-            if name not in names:
-                names.append(name)
-            continue
-        _, args = _arguments(term)
-        stack.extend(reversed(args))
-    return names
+        Returns
+        -------
+        LetExprNode
+            A reference for an application, the realized name of a
+            function, an expression that binds names over the module's own
+            names, and any other expression unchanged.
+        """
+        if isinstance(node, _BINDING):
+            return renamed(node, {n: item.value for n, item in self.names.items()}, {})
+        if isinstance(node, LetExprVar) and node.name in self.names:
+            known = self.names[node.name]
+            if known.role == "computation":
+                return node.with_(name=known.value)
+            return self._applied(node, node.name, (), (), None)
+        if isinstance(node, LetExprCall) and node.func in self.names:
+            return self._applied(node, node.func, node.args, node.arg_names, None)
+        if isinstance(node, QiecConstructorValue) and node.constructor in self.names:
+            return self._applied(
+                node, node.constructor, node.fields, (), node.static_arguments
+            )
+        return node
+
+    def _applied(
+        self,
+        term: LetExprNode,
+        written: str,
+        arguments: Sequence[LetExprNode],
+        names: Sequence[str],
+        statics: Sequence[QiecStaticArgument] | None,
+    ) -> LetExprNode:
+        """List one application.
+
+        Parameters
+        ----------
+        term : LetExprNode
+            The application, for its location.
+        written : str
+            The name it applies.
+        arguments : Sequence[LetExprNode]
+            Its value arguments, in the order written.
+        names : Sequence[str]
+            Their names, ``""`` for a positional one; empty when none is
+            named.
+        statics : Sequence[QiecStaticArgument] | None
+            The static arguments given in brackets, or ``None``.
+
+        Returns
+        -------
+        LetExprNode
+            The reference to it.
+
+        Raises
+        ------
+        LawUntestable
+            If the arguments are not the parameters', by position or name.
+        """
+        applied = self._callable(written)
+        parameters = [name for name, _ in applied.parameters]
+        given: dict[str, LetExprNode] = {}
+        remaining = iter(parameters)
+        for name, argument in zip(
+            names or ("",) * len(arguments), arguments, strict=True
+        ):
+            key = name or next(remaining, "")
+            if key not in parameters or key in given:
+                break
+            given[key] = argument
+        if len(given) != len(arguments) or len(given) != len(parameters):
+            raise LawUntestable(
+                "it is not well typed at the instance: it applies "
+                f"{written!r} to {len(arguments)} arguments"
+                + (f" named {', '.join(n for n in names if n)}" if any(names) else "")
+                + f", and it takes {len(parameters)}"
+                + (f" ({', '.join(parameters)})" if parameters else "")
+            )
+        index = len(self.applications)
+        self.applications.append(
+            _Application(
+                applied=applied,
+                arguments=(),
+                statics=self._statics(written, applied, statics),
+            )
+        )
+        self.applications[index] = self.applications[index].with_(
+            arguments=tuple(self._read(given[name]) for name in parameters)
+        )
+        return LetExprVar(
+            name=f"{_REFERENCE}{index}",
+            line=getattr(term, "line", 0),
+            col=getattr(term, "col", 0),
+        )
+
+    def _statics(
+        self,
+        written: str,
+        applied: _Callable,
+        statics: Sequence[QiecStaticArgument] | None,
+    ) -> tuple[StaticArgument, ...] | None:
+        """The static arguments a law writes in brackets.
+
+        Parameters
+        ----------
+        written : str
+            The name applied.
+        applied : _Callable
+            What it applies.
+        statics : Sequence[QiecStaticArgument] | None
+            The arguments as written, or ``None``.
+
+        Returns
+        -------
+        tuple[StaticArgument, ...] | None
+            The arguments at the binders, or ``None`` when none is given.
+
+        Raises
+        ------
+        LawUntestable
+            If there is not one per binder, or one does not read there.
+        """
+        if statics is None:
+            return None
+        if len(statics) != len(applied.telescope):
+            raise LawUntestable(
+                f"it gives {written!r} {len(statics)} static arguments, and it takes "
+                f"{len(applied.telescope)}"
+            )
+        try:
+            return tuple(
+                parse_static_argument(
+                    self.evaluator.module, binder, static_argument_to_source(argument)
+                )
+                for binder, argument in zip(applied.telescope, statics, strict=True)
+            )
+        except ExecutionFailure as failure:
+            raise LawUntestable(
+                f"a static argument of {written!r} does not read at its binder "
+                f"({failure.diagnostic.message})"
+            ) from failure
+
+    def shown(self, message: str) -> str:
+        """A message with each reference written as the law writes it.
+
+        Parameters
+        ----------
+        message : str
+            A message that may mention references.
+
+        Returns
+        -------
+        str
+            The message over the law's own applications.
+        """
+
+        def written(index: int) -> str:
+            application = self.applications[index]
+            arguments = ", ".join(
+                self.shown(_emit_let_expr(item)) for item in application.arguments
+            )
+            name = application.applied.written
+            if application.applied.constructor and not application.arguments:
+                return name
+            return f"{name}({arguments})"
+
+        return re.sub(
+            rf"{_REFERENCE}(\d+)", lambda found: written(int(found[1])), message
+        )
 
 
 class _Typing:
     """The typing of a law's applications at the instance.
 
+    An application's type comes from its computation or constructor, a
+    variable's from the parameter it fills or from the other side, and a
+    list's or a tuple's from its entries. Any other expression takes the
+    type its operands give where they give one, and constrains nothing it
+    does not determine; evaluating it checks the rest.
+
     Parameters
     ----------
-    sides : Sequence[Json]
-        The left and right sides.
-    computations : Mapping[str, NamedComputation]
-        The computation realizing each operation.
+    terms : _LawTerms
+        The law's terms.
     """
 
-    def __init__(
-        self, sides: Sequence[Json], computations: Mapping[str, NamedComputation]
-    ) -> None:
-        self.sides = tuple(sides)
-        self.applications = _applications(sides)
-        self.computations = [computations[op] for op, _ in self.applications]
+    def __init__(self, terms: _LawTerms) -> None:
+        self.terms = terms
+        self.applications = terms.applications
         self.binders = [
-            frozenset(binder.name for binder in computation.telescope)
-            for computation in self.computations
+            frozenset(binder.name for binder in item.applied.telescope)
+            for item in self.applications
         ]
-        # The index of each application node, by the node's identity, so an
-        # argument that is an application finds its own index.
-        self.index: dict[int, int] = {}
-        position = 0
-        for side in self.sides:
-            position = self._number(side, position)
-
-    def _number(self, term: Json, position: int) -> int:
-        """Number the applications of a term in preorder.
-
-        Parameters
-        ----------
-        term : Json
-            The term.
-        position : int
-            The index of the term's first application.
-
-        Returns
-        -------
-        int
-            The index after its last application.
-        """
-        op, args = _arguments(term)
-        if op is None:
-            return position
-        self.index[id(term)] = position
-        position += 1
-        for argument in args:
-            position = self._number(argument, position)
-        return position
 
     def _closed(self, index: int, solved: list[dict[str, StaticArgument]]) -> bool:
         """Whether every static binder of an application is solved.
@@ -344,7 +688,7 @@ class _Typing:
         Parameters
         ----------
         type_ : TypeExpr
-            A parameter or result type of the application's computation.
+            A parameter or result type of what the application applies.
         index : int
             The application.
         solved : list[dict[str, StaticArgument]]
@@ -361,7 +705,7 @@ class _Typing:
         _IllTyped
             If a solution is of the wrong kind for its binder.
         """
-        telescope = self.computations[index].telescope
+        telescope = self.applications[index].applied.telescope
         if not self._closed(index, solved):
             return type_
         try:
@@ -370,14 +714,29 @@ class _Typing:
             )
         except (TypeError, ValueError) as error:
             raise _IllTyped(
-                f"its application of {self.applications[index][0]!r} has static "
+                f"its application of {self._name(index)!r} has static "
                 f"arguments of the wrong kind ({error})"
             ) from error
         return substitute_type(type_, substitution)
 
+    def _name(self, index: int) -> str:
+        """What an application applies, as the law writes it.
+
+        Parameters
+        ----------
+        index : int
+            The application.
+
+        Returns
+        -------
+        str
+            The name.
+        """
+        return self.applications[index].applied.written
+
     def _type_of(
         self,
-        term: Json,
+        term: LetExprNode,
         solved: list[dict[str, StaticArgument]],
         types: dict[str, TypeExpr],
     ) -> TypeExpr | None:
@@ -385,7 +744,7 @@ class _Typing:
 
         Parameters
         ----------
-        term : Json
+        term : LetExprNode
             The term.
         solved : list[dict[str, StaticArgument]]
             Each application's solutions.
@@ -395,19 +754,56 @@ class _Typing:
         Returns
         -------
         TypeExpr | None
-            A variable's type, or a closed application's result type.
+            The type, or ``None`` when nothing solved so far fixes it.
         """
-        name = _variable(term)
-        if name is not None:
-            return types.get(name)
-        index = self.index[id(term)]
-        if not self._closed(index, solved):
-            return None
-        return self._at(self.computations[index].type.result, index, solved)
+        index = _reference(term)
+        if index is not None:
+            if not self._closed(index, solved):
+                return None
+            return self._at(self.applications[index].applied.result, index, solved)
+        if isinstance(term, LetExprVar):
+            return types.get(term.name)
+        if isinstance(term, LetExprLiteral):
+            # An integer literal is a real where a real is expected.
+            return None if term.integral else REAL
+        if isinstance(term, LetExprBool):
+            return BOOL
+        if isinstance(term, LetExprString):
+            return STRING
+        if isinstance(term, LetExprUnit):
+            return UNIT
+        if isinstance(term, LetExprUnaryOp):
+            return (
+                BOOL if term.op == "not" else self._type_of(term.operand, solved, types)
+            )
+        if isinstance(term, LetExprList | LetExprTuple):
+            parts = [self._type_of(item, solved, types) for item in term.items]
+            known = tuple(item for item in parts if item is not None)
+            if len(known) != len(parts):
+                return None
+            if isinstance(term, LetExprList):
+                return _list_type(parts)
+            return product_type(*known) if len(known) > 1 else None
+        if isinstance(term, LetExprBinOp):
+            if term.op not in _ARITHMETIC:
+                return BOOL
+            left = self._type_of(term.left, solved, types)
+            right = self._type_of(term.right, solved, types)
+            tensors = [
+                item
+                for item in (left, right)
+                if item is not None and tensor_shape(item) is not None
+            ]
+            if tensors:
+                return tensors[0]
+            if REAL in (left, right):
+                return REAL
+            return left if left == right and term.op != "/" else None
+        return None
 
     def _meet(
         self,
-        term: Json,
+        term: LetExprNode,
         expected: TypeExpr,
         solved: list[dict[str, StaticArgument]],
         types: dict[str, TypeExpr],
@@ -416,7 +812,7 @@ class _Typing:
 
         Parameters
         ----------
-        term : Json
+        term : LetExprNode
             The term.
         expected : TypeExpr
             The closed type it must have.
@@ -430,24 +826,45 @@ class _Typing:
         _IllTyped
             If the term has another type.
         """
-        name = _variable(term)
-        if name is not None:
-            known = types.setdefault(name, expected)
+        index = _reference(term)
+        if index is not None:
+            result = self.applications[index].applied.result
+            if not match_static(result, expected, self.binders[index], solved[index]):
+                raise _IllTyped(
+                    f"its application of {self._name(index)!r} returns "
+                    f"{render_static(self._at(result, index, solved))} "
+                    f"where {render_static(expected)} is required"
+                )
+            return
+        if isinstance(term, LetExprVar):
+            if term.name not in self.terms.variables:
+                return
+            known = types.setdefault(term.name, expected)
             if known != expected:
                 raise _IllTyped(
-                    f"its variable {name!r} stands for both {render_static(known)} "
+                    f"its variable {term.name!r} stands for both {render_static(known)} "
                     f"and {render_static(expected)}"
                 )
             return
-        index = self.index[id(term)]
-        computation = self.computations[index]
-        if not match_static(
-            computation.type.result, expected, self.binders[index], solved[index]
-        ):
+        if isinstance(term, LetExprList):
+            shape = tensor_shape(expected)
+            if shape is not None:
+                element, axes = shape
+                entry = tensor_type(element, axes[1:]) if len(axes) > 1 else element
+                for item in term.items:
+                    self._meet(item, entry, solved, types)
+            return
+        actual = (
+            INT
+            if isinstance(term, LetExprLiteral) and term.integral and expected != REAL
+            else self._type_of(term, solved, types)
+        )
+        if actual is None or actual == expected:
+            return
+        if not isinstance(term, LetExprBinOp | LetExprUnaryOp):
             raise _IllTyped(
-                f"its application of {self.applications[index][0]!r} returns "
-                f"{render_static(self._at(computation.type.result, index, solved))} "
-                f"where {render_static(expected)} is required"
+                f"its term `{self.terms.shown(_emit_let_expr(term))}` has type "
+                f"{render_static(actual)} where {render_static(expected)} is required"
             )
 
     def solve(
@@ -471,45 +888,57 @@ class _Typing:
         _IllTyped
             If the law's applications cannot be typed together.
         """
-        solved = [dict(fixed.get(index, {})) for index in range(len(self.applications))]
+        solved = [
+            {
+                **(
+                    {}
+                    if item.statics is None
+                    else {
+                        binder.name: argument
+                        for binder, argument in zip(
+                            item.applied.telescope, item.statics, strict=True
+                        )
+                    }
+                ),
+                **fixed.get(index, {}),
+            }
+            for index, item in enumerate(self.applications)
+        ]
         types: dict[str, TypeExpr] = {}
         while True:
             before = (sum(len(item) for item in solved), len(types))
-            for index, (_, args) in enumerate(self.applications):
-                computation = self.computations[index]
-                parameters = computation.parameters
-                if len(parameters) != len(args):
-                    raise _IllTyped(
-                        f"it applies {self.applications[index][0]!r} to {len(args)} "
-                        f"arguments, and {computation.name!r} takes {len(parameters)}"
-                    )
-                for parameter, argument in zip(parameters, args, strict=True):
+            for index, item in enumerate(self.applications):
+                for (name, declared), argument in zip(
+                    item.applied.parameters, item.arguments, strict=True
+                ):
                     actual = self._type_of(argument, solved, types)
                     if actual is not None:
                         if not match_static(
-                            parameter.type, actual, self.binders[index], solved[index]
+                            declared, actual, self.binders[index], solved[index]
                         ):
-                            name = _variable(argument)
-                            if name is not None:
+                            required = render_static(self._at(declared, index, solved))
+                            if (
+                                isinstance(argument, LetExprVar)
+                                and argument.name in self.terms.variables
+                            ):
                                 raise _IllTyped(
-                                    f"its variable {name!r} stands for both "
-                                    f"{render_static(actual)} and "
-                                    f"{render_static(self._at(parameter.type, index, solved))}"
+                                    f"its variable {argument.name!r} stands for both "
+                                    f"{render_static(actual)} and {required}"
                                 )
                             raise _IllTyped(
-                                f"its application of {self.applications[index][0]!r} "
-                                f"takes {render_static(self._at(parameter.type, index, solved))} "
-                                f"for {parameter.name!r}, given "
+                                f"its application of {self._name(index)!r} takes "
+                                f"{required} for {name!r}, given "
                                 f"{render_static(actual)}"
                             )
                     elif self._closed(index, solved):
                         self._meet(
                             argument,
-                            self._at(parameter.type, index, solved),
+                            self._at(declared, index, solved),
                             solved,
                             types,
                         )
-            left, right = (self._type_of(side, solved, types) for side in self.sides)
+            sides = (self.terms.left, self.terms.right)
+            left, right = (self._type_of(side, solved, types) for side in sides)
             if left is not None and right is not None:
                 if left != right:
                     raise _IllTyped(
@@ -517,19 +946,14 @@ class _Typing:
                         f"side {render_static(right)}"
                     )
             elif left is not None:
-                self._meet(self.sides[1], left, solved, types)
+                self._meet(sides[1], left, solved, types)
             elif right is not None:
-                self._meet(self.sides[0], right, solved, types)
+                self._meet(sides[0], right, solved, types)
             if (sum(len(item) for item in solved), len(types)) == before:
                 return solved, types
 
-    def instances(self, variables: Sequence[str]) -> list[_Instance]:
+    def instances(self) -> list[_Instance]:
         """Every typing of the law at the instance, at sizes of free binders.
-
-        Parameters
-        ----------
-        variables : Sequence[str]
-            The law's variables.
 
         Returns
         -------
@@ -553,15 +977,15 @@ class _Typing:
             except _IllTyped as error:
                 refusals.append(str(error))
                 return
-            for index, computation in enumerate(self.computations):
-                for binder in computation.telescope:
+            for index, item in enumerate(self.applications):
+                for binder in item.applied.telescope:
                     if binder.name in solved[index]:
                         continue
                     if not isinstance(binder, IndexBinder) or not isinstance(
                         binder.sort, NatSort
                     ):
                         raise LawUntestable(
-                            f"it applies {self.applications[index][0]!r}, whose static "
+                            f"it applies {self._name(index)!r}, whose static "
                             f"binder {binder.name} the law's types leave open, and "
                             "which is not a natural number, so no size instantiates it"
                         )
@@ -572,18 +996,35 @@ class _Typing:
                         )
                         search(chosen, (*choices, f"{binder.name}={size}"))
                     return
-            missing = [name for name in variables if name not in types]
+            missing = [name for name in self.terms.variables if name not in types]
             if missing:
                 raise LawUntestable(
                     f"its variable {missing[0]!r} is no argument of any operation, so "
                     "it has no type at the instance"
                 )
-            statics = tuple(
-                tuple(solved[index][binder.name] for binder in computation.telescope)
-                for index, computation in enumerate(self.computations)
-            )
             found.append(
-                _Instance(statics=statics, types=types, label=", ".join(choices))
+                _Instance(
+                    statics=tuple(
+                        tuple(
+                            solved[index][binder.name]
+                            for binder in item.applied.telescope
+                        )
+                        for index, item in enumerate(self.applications)
+                    ),
+                    parameters=tuple(
+                        tuple(
+                            self._at(type_, index, solved)
+                            for _, type_ in item.applied.parameters
+                        )
+                        for index, item in enumerate(self.applications)
+                    ),
+                    results=tuple(
+                        self._at(item.applied.result, index, solved)
+                        for index, item in enumerate(self.applications)
+                    ),
+                    types=types,
+                    label=", ".join(choices),
+                )
             )
 
         search({}, ())
@@ -600,42 +1041,200 @@ class _Typing:
         return found
 
 
-class _Evaluation:
-    """Both sides of a law evaluated at assignments of one instantiation.
+class _Assignment(Mapping[str, TestValue]):
+    """The value of each variable and of each application of a law.
+
+    An application is run when its value is first read, so one that a guard
+    or a connective excludes is never run.
 
     Parameters
     ----------
-    module : QiecModule
-        The checked module.
+    evaluation : _Evaluation
+        The instantiation's evaluation.
+    values : Mapping[str, TestValue]
+        The variables' values.
+    """
+
+    def __init__(
+        self, evaluation: _Evaluation, values: Mapping[str, TestValue]
+    ) -> None:
+        self.evaluation = evaluation
+        self.known = dict(values)
+        self.held: dict[int, HeldValue] = {}
+
+    def __getitem__(self, name: str) -> TestValue:
+        if name not in self.known and name.startswith(_REFERENCE):
+            index = int(name.removeprefix(_REFERENCE))
+            self.known[name] = read_value(
+                _machine_held(self.evaluation.applied(index, self))
+            )
+        return self.known[name]
+
+    def __iter__(self) -> Iterator[str]:
+        yield from self.evaluation.typing.terms.variables
+        for index in range(len(self.evaluation.typing.applications)):
+            yield f"{_REFERENCE}{index}"
+
+    def __len__(self) -> int:
+        return len(self.evaluation.typing.terms.variables) + len(
+            self.evaluation.typing.applications
+        )
+
+    def __contains__(self, name: object) -> bool:
+        return name in set(self)
+
+
+class _Evaluation:
+    """A law evaluated at assignments of one instantiation.
+
+    Parameters
+    ----------
     typing : _Typing
         The law's typing.
     instance : _Instance
         The instantiation.
     evaluator : TermEvaluator
-        The run settings, which convert values to the run's numbers.
+        The run settings, and the reading of every expression that is no
+        application.
     """
 
     def __init__(
-        self,
-        module: QiecModule,
-        typing: _Typing,
-        instance: _Instance,
-        evaluator: TermEvaluator,
+        self, typing: _Typing, instance: _Instance, evaluator: TermEvaluator
     ) -> None:
-        self.module = module
         self.typing = typing
         self.instance = instance
         self.evaluator = evaluator
+        evaluator.types = {
+            **instance.types,
+            **{
+                f"{_REFERENCE}{index}": type_
+                for index, type_ in enumerate(instance.results)
+            },
+        }
 
-    def value(self, term: Json, assignment: Mapping[str, TestValue]) -> TestValue:
-        """Evaluate one term.
+    def held(
+        self, term: LetExprNode, expected: TypeExpr, assignment: _Assignment
+    ) -> HeldValue:
+        """Evaluate an argument to the value the machine holds.
 
         Parameters
         ----------
-        term : Json
-            The term.
-        assignment : Mapping[str, TestValue]
-            The variables' values.
+        term : LetExprNode
+            The argument.
+        expected : TypeExpr
+            The type it is passed at.
+        assignment : _Assignment
+            The values of the variables and applications.
+
+        Returns
+        -------
+        HeldValue
+            An application's result as its run returned it, a function, or
+            the argument's value in the run's numbers.
+
+        Raises
+        ------
+        ExecutionFailure
+            If a run fails.
+        TermError
+            If the argument does not evaluate at the type.
+        """
+        index = _reference(term)
+        if index is not None:
+            return self.applied(index, assignment)
+        if (
+            isinstance(expected, FunctionType)
+            and isinstance(term, LetExprVar)
+            and term.name not in self.typing.terms.variables
+        ):
+            return self.evaluator.function(term, expected, assignment)
+        return self.evaluator.machine_argument(
+            self.evaluator.evaluate(term, assignment, expected), expected, term
+        )
+
+    def applied(self, index: int, assignment: _Assignment) -> HeldValue:
+        """Run one application, once per assignment.
+
+        Parameters
+        ----------
+        index : int
+            The application.
+        assignment : _Assignment
+            The values of the variables and applications.
+
+        Returns
+        -------
+        HeldValue
+            The run's result, or the data value a constructor builds.
+
+        Raises
+        ------
+        ExecutionFailure
+            If a run fails.
+        TermError
+            If an argument does not evaluate at its type.
+        """
+        if index in assignment.held:
+            return assignment.held[index]
+        application = self.typing.applications[index]
+        types = self.instance.parameters[index]
+        computation = application.applied.computation
+        if computation is None:
+            constructor = self.evaluator.constructors[application.applied.constructor]
+            value: HeldValue = RuntimeConstructor(
+                constructor=constructor.id,
+                static_arguments=self.instance.statics[index],
+                fields=tuple(
+                    self.evaluator.machine_field(
+                        self.evaluator.evaluate(argument, assignment, type_),
+                        type_,
+                        argument,
+                    )
+                    for argument, type_ in zip(
+                        application.arguments, types, strict=True
+                    )
+                ),
+                result_type=self.instance.results[index],
+            )
+        else:
+            module = self.evaluator.module
+            value = run_named(
+                module,
+                computation.name,
+                tuple(
+                    self.held(argument, type_, assignment)
+                    for argument, type_ in zip(
+                        application.arguments, types, strict=True
+                    )
+                ),
+                static_arguments=self.instance.statics[index],
+                runtime=computation_runtime(module, computation.name),
+                record_trace=False,
+                fuel=LAW_FUEL,
+                numbers=self.evaluator.settings.numbers,
+            ).value
+        assignment.held[index] = value
+        return value
+
+    def _part(
+        self,
+        what: str,
+        term: LetExprNode,
+        assignment: _Assignment,
+        expected: TypeExpr | None = None,
+    ) -> TestValue:
+        """Evaluate one of the law's expressions.
+
+        Parameters
+        ----------
+        what : str
+            What it is: ``left side``, ``guard``.
+        term : LetExprNode
+            The expression.
+        assignment : _Assignment
+            The values of the variables and applications.
+        expected : TypeExpr | None
+            The type it is read at, when another part fixes it.
 
         Returns
         -------
@@ -644,66 +1243,131 @@ class _Evaluation:
 
         Raises
         ------
-        ExecutionFailure
-            If a run fails.
-        UnreadableValue
-            If a run returns a value a law cannot compare.
+        LawUntestable
+            If the value cannot be read, or has no exact rational value.
+        LawFailure
+            If the expression has no value, with the run that failed.
         """
-        return read_value(_machine_held(self._held(term, assignment)))
+        try:
+            return self.evaluator.evaluate(term, assignment, expected)
+        except (ExecutionFailure, TermError) as failure:
+            message = self.typing.terms.shown(
+                failure.diagnostic.message
+                if isinstance(failure, ExecutionFailure)
+                else failure.message
+            )
+            if _inexact(failure):
+                raise LawUntestable(
+                    f"its {what} has no exact value: {message}. A law over such a "
+                    "function holds up to a tolerance, which the law states after "
+                    "its sides, as in `within 1.0e-9`"
+                ) from failure
+            raise LawFailure(f"the {what} fails: {message}") from failure
+        except UnreadableValue as error:
+            raise LawUntestable(
+                f"its {what} has a value a law cannot compare ({error})"
+            ) from error
 
-    def _held(self, term: Json, assignment: Mapping[str, TestValue]) -> HeldValue:
-        """Evaluate one term to the value the machine holds.
+    def admits(self, assignment: _Assignment) -> bool:
+        """Whether the law's guard admits an assignment.
 
         Parameters
         ----------
-        term : Json
-            The term.
-        assignment : Mapping[str, TestValue]
-            The variables' values.
+        assignment : _Assignment
+            The values of the variables and applications.
 
         Returns
         -------
-        HeldValue
-            A variable's value in the run's numbers, or a run's result.
+        bool
+            The guard's value, true for a law without one.
 
         Raises
         ------
-        ExecutionFailure
-            If a run fails.
+        LawUntestable
+            If the guard is no truth value.
+        LawFailure
+            If the guard has no value there.
         """
-        name = _variable(term)
-        if name is not None:
-            return self.evaluator.machine_argument(
-                assignment[name], self.instance.types[name], None
+        guard = self.typing.terms.guard
+        if guard is None:
+            return True
+        value = self._part("guard", guard, assignment)
+        if not isinstance(value, bool):
+            raise LawUntestable(
+                f"its guard is {self.shown(value)}, and a guard is a truth value"
             )
-        index = self.typing.index[id(term)]
-        computation = self.typing.computations[index]
-        _, args = self.typing.applications[index]
-        arguments = tuple(self._held(argument, assignment) for argument in args)
-        return run_named(
-            self.module,
-            computation.name,
-            arguments,
-            static_arguments=self.instance.statics[index],
-            runtime=computation_runtime(self.module, computation.name),
-            record_trace=False,
-            fuel=LAW_FUEL,
-            numbers=self.evaluator.settings.numbers,
-        ).value
+        return value
 
-    def failure(self, assignment: Mapping[str, TestValue]) -> str | None:
-        """Why the law fails at an assignment, or ``None`` when it holds.
+    def _tolerance(self, assignment: _Assignment) -> Fraction | float | None:
+        """The law's tolerance at an assignment.
 
         Parameters
         ----------
-        assignment : Mapping[str, TestValue]
+        assignment : _Assignment
+            The values of the variables and applications.
+
+        Returns
+        -------
+        Fraction | float | None
+            The tolerance, or ``None`` for an equality.
+
+        Raises
+        ------
+        LawUntestable
+            If it is no number, or is below zero.
+        """
+        term = self.typing.terms.tolerance
+        if term is None:
+            return None
+        value = self._part("tolerance", term, assignment)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, Fraction | float | int)
+            or not value >= 0
+        ):
+            raise LawUntestable(
+                f"its tolerance is {self.shown(value)}, and a tolerance is a number "
+                "that is not below zero"
+            )
+        return value
+
+    def failure(self, values: Mapping[str, TestValue]) -> str | None:
+        """Why the law fails at an assignment, if it does.
+
+        Parameters
+        ----------
+        values : Mapping[str, TestValue]
             The variables' values.
 
         Returns
         -------
         str | None
-            The two sides' values, or the run that failed; ``None`` when the
-            sides are equal.
+            The reason, or ``None`` when the law holds or its guard
+            excludes the assignment.
+
+        Raises
+        ------
+        LawUntestable
+            As `outcome` raises.
+        """
+        outcome = self.outcome(values)
+        return outcome if isinstance(outcome, str) else None
+
+    def outcome(self, values: Mapping[str, TestValue]) -> str | bool:
+        """How the law fares at an assignment.
+
+        Parameters
+        ----------
+        values : Mapping[str, TestValue]
+            The variables' values.
+
+        Returns
+        -------
+        str | bool
+            True when the sides are equal, or close within the law's
+            tolerance; false when the guard excludes the assignment; and
+            the two sides' values, or the run that failed, when the law
+            fails.
 
         Raises
         ------
@@ -711,29 +1375,34 @@ class _Evaluation:
             If a side's value cannot be compared, or a side runs an
             operation with no exact rational evaluation.
         """
-        sides: list[TestValue] = []
-        for word, side in zip(("left", "right"), self.typing.sides, strict=True):
-            try:
-                sides.append(self.value(side, assignment))
-            except ExecutionFailure as failure:
-                if _inexact(failure):
-                    raise LawUntestable(
-                        f"its {word} side has no exact value: "
-                        f"{failure.diagnostic.message}"
-                    ) from failure
-                return f"the {word} side fails: {failure.diagnostic.message}"
-            except TermError as error:
-                return f"the {word} side fails: {error}"
-            except UnreadableValue as error:
-                raise LawUntestable(
-                    f"its {word} side has a value a law cannot compare ({error})"
-                ) from error
-        left, right = sides
-        if values_equal(left, right):
-            return None
+        assignment = _Assignment(self, values)
+        terms = self.typing.terms
+        try:
+            if not self.admits(assignment):
+                return False
+            left = self._part("left side", terms.left, assignment)
+            right = self._part(
+                "right side",
+                terms.right,
+                assignment,
+                left.result_type if isinstance(left, RuntimeConstructor) else None,
+            )
+            tolerance = self._tolerance(assignment)
+        except LawFailure as failure:
+            return failure.message
+        if tolerance is None:
+            if values_equal(left, right):
+                return True
+        elif values_within(left, right, tolerance):
+            return True
         return (
             f"the left side is {self.shown(left)} and the right side is "
             f"{self.shown(right)}"
+            + (
+                ""
+                if tolerance is None
+                else f", which differ by more than {self.shown(tolerance)}"
+            )
         )
 
     def shown(self, value: TestValue) -> str:
@@ -750,7 +1419,8 @@ class _Evaluation:
             Its rendering.
         """
         names = {
-            constructor.id: constructor.name for constructor in self.module.constructors
+            constructor.id: constructor.name
+            for constructor in self.evaluator.module.constructors
         }
         return render(canonical(value, names))
 
@@ -886,9 +1556,7 @@ def _shrunk(
 
 
 def law_at_instance(
-    module: QiecModule,
-    sides: tuple[Json, Json],
-    computations: Mapping[str, NamedComputation],
+    module: QiecModule, text: SignatureLawText, *, syntax: Module | None = None
 ) -> LawTest:
     """Test one law of a signature at a matching module.
 
@@ -896,15 +1564,18 @@ def law_at_instance(
     ----------
     module : QiecModule
         The compiled run-time program's checked module.
-    sides : tuple[Json, Json]
-        The law's left and right sides, in panproto's serialized shape.
-    computations : Mapping[str, NamedComputation]
-        The computation realizing each operation the law applies.
+    text : SignatureLawText
+        The law, with what realizes each name it reads from its scope.
+    syntax : Module | None
+        The source the module was checked from, which types an expression
+        of the law that a test term leaves to the checker, such as a call
+        of ``sum``; a law with one is refused when ``None``.
 
     Returns
     -------
     LawTest
-        How the law was tested; it held at every assignment.
+        How the law was tested; it held at every assignment it was
+        evaluated at.
 
     Raises
     ------
@@ -912,27 +1583,30 @@ def law_at_instance(
         If the law cannot be tested at the instance: an operation performs
         effects, a free static binder is not a ``Nat``, the law is not well
         typed at any instantiation, a variable's type has no generated
-        values, or a side's value cannot be compared.
+        values, a side's value cannot be compared, or its guard admits no
+        assignment that was drawn.
     LawFailure
         If the law fails at an assignment, with the instantiation, the
         shrunk assignment and both sides' values.
     """
-    for op, computation in computations.items():
-        effects = computation.type.effects
-        if effects.entries or effects.tail is not None:
-            raise LawUntestable(
-                f"it applies {op!r}, which performs effects, and a law relates "
-                "pure computations"
-            )
-    typing = _Typing(sides, computations)
-    names = _variables(sides)
-    instances = typing.instances(names)
+    tolerant = text.law.tolerance is not None
     evaluator = TermEvaluator(
-        module, RunSettings(numbers=NumberDomain.exact(), fuel=LAW_FUEL, seed=LAW_SEED)
+        module,
+        RunSettings(
+            numbers=NumberDomain(real="float64") if tolerant else NumberDomain.exact(),
+            fuel=LAW_FUEL,
+            seed=LAW_SEED,
+        ),
+        syntax=syntax,
     )
+    terms = _LawTerms(text, evaluator)
+    typing = _Typing(terms)
+    names = terms.variables
+    instances = typing.instances()
     source = random.Random(LAW_SEED)
     per_instance = max(LAW_MIN_CASES, LAW_CASES // len(instances))
     cases = 0
+    drawn = 0
     exhaustive = True
     for instance in instances:
         generators: list[Generator] = []
@@ -945,22 +1619,37 @@ def law_at_instance(
                     f"its variable {name!r} has type {render_static(type_)}, whose "
                     f"values are not generated ({error})"
                 ) from error
-        evaluation = _Evaluation(module, typing, instance, evaluator)
-        assignments, complete = _assignments(names, generators, per_instance, source)
+        evaluation = _Evaluation(typing, instance, evaluator)
+        attempts = per_instance * (1 if terms.guard is None else LAW_DISCARDS)
+        assignments, complete = _assignments(names, generators, attempts, source)
         exhaustive = exhaustive and complete
+        admitted = 0
         for assignment in assignments:
-            cases += 1
-            failure = evaluation.failure(assignment)
-            if failure is None:
+            drawn += 1
+            where = f"{instance.label}; " if instance.label else ""
+            outcome = evaluation.outcome(assignment)
+            if outcome is True:
+                admitted += 1
+                if admitted == per_instance and not complete:
+                    break
+                continue
+            if outcome is False:
                 continue
             assignment, failure = _shrunk(
-                evaluation, names, generators, assignment, failure
+                evaluation, names, generators, assignment, outcome
             )
-            at = ", ".join(
+            at = where + ", ".join(
                 f"{name} = {evaluation.shown(assignment[name])}" for name in names
             )
-            where = f"{instance.label}; " if instance.label else ""
-            raise LawFailure(f"fails at {where}{at} (seed {LAW_SEED}): {failure}")
+            raise LawFailure(
+                f"fails{f' at {at}' if at else ''} (seed {LAW_SEED}): {failure}"
+            )
+        cases += admitted
+    if not cases and not exhaustive:
+        raise LawUntestable(
+            f"its guard admits none of the {drawn} assignments drawn, so nothing was "
+            "tested; state the law over variables for which the guard holds often"
+        )
     return LawTest(
         cases=cases,
         exhaustive=exhaustive,
@@ -972,7 +1661,6 @@ def law_at_instance(
 
 
 __all__ = [
-    "Json",
     "LAW_CASES",
     "LAW_LIMIT",
     "LAW_SEED",

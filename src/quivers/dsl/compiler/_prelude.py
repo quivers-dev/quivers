@@ -11,6 +11,7 @@ based) morphisms, including stochastic (Markov kernels), boundary
 
 from __future__ import annotations
 from collections.abc import Callable
+from typing import Self
 
 import torch
 import torch.distributions.constraints as constraints
@@ -565,6 +566,24 @@ class CompileError(Exception):
         self.col = col
         loc = f"line {line}, col {col}: " if line else ""
         super().__init__(f"{loc}{message}")
+
+    def with_message(self, message: str) -> Self:
+        """The same error with another wording of its message.
+
+        Parameters
+        ----------
+        message : str
+            The message.
+
+        Returns
+        -------
+        Self
+            An error of this one's class, position and fields.
+        """
+        error = type(self).__new__(type(self))
+        error.__dict__.update(self.__dict__)
+        CompileError.__init__(error, message, self.line, self.col)
+        return error
 
 
 class ProgramGapError(CompileError):

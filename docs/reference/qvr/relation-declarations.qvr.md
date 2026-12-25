@@ -60,11 +60,11 @@ relation channel [algebra=markov]
     output Sigma
     state q
     initial q [weight=1.0]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, x), weight=copy[x]]
-    for x in Sigma when x in Vowels
+    for x : Sigma when x in Vowels
         arc q -> q [labels=(x, eps), weight=drop_vowel]
-    for x in Sigma, y in Sigma when x != y
+    for x : Sigma, y : Sigma when x != y
         arc q -> q [labels=(x, y), weight=substitute[x, y]]
     final q [weight=stop]
 
@@ -111,7 +111,7 @@ relation copy_only [algebra=markov]
     output Sigma
     state start, stop
     initial start [weight=1.0]
-    for x in Sigma
+    for x : Sigma
         arc start -> stop [labels=(x, x), weight=keep]
     final stop [weight=1.0]
 

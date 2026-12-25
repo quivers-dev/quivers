@@ -40,6 +40,8 @@ from quivers.packages.git import GitError
 from quivers.packages.index import PackageIndexError
 from quivers.packages.manifest import ManifestError
 from quivers.packages.release import ReleaseError
+from quivers.packages.resolve import ResolutionError
+from quivers.packages.surface import require_released_surface
 from quivers.packages.versions import VersionError
 
 
@@ -106,6 +108,7 @@ def main(args: argparse.Namespace) -> int:
                 + ", ".join(f"{m.name} {m.version}" for m in planned.members)
             )
         elif mode == "publish":
+            require_released_surface()
             written = publish(root, config, Path(args.plan))
             print(f"wrote {', '.join(written) or 'no new version records'}")
         elif mode == "provenance-draft":
@@ -123,6 +126,7 @@ def main(args: argparse.Namespace) -> int:
         ManifestError,
         PackageIndexError,
         ReleaseError,
+        ResolutionError,
         VersionError,
     ) as error:
         print(f"qvr ci: {error}", file=sys.stderr)

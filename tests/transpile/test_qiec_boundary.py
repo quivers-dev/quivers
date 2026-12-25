@@ -37,7 +37,9 @@ from quivers.transpile.qiec_ir import (
 
 _OLD_PROGRAM = """\
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let x <- sample Beta(concentration1=2.0, concentration0=2.0)
     return x
 export prog
@@ -50,7 +52,9 @@ define answer() : Int !{} =
     return 42
 
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 export prog
@@ -58,7 +62,7 @@ export prog
 
 _ILL_TYPED_QIEC_METADATA = """\
 effect Broken
-    ask : Unit -> Missing
+    ask : Missing
 
 object Resp : FinSet 4
 program prog : Resp -> Resp
@@ -69,7 +73,7 @@ export prog
 
 _EFFECTFUL_QIEC = """\
 effect State[S : Type]
-    get : Unit -> S
+    get : S
 
 instance cell : State[Int]
 
@@ -259,7 +263,7 @@ def test_handler_clause_loop_reaches_a_deduction_from_a_non_program_root() -> No
     checked = lower_qvr_to_qiec(
         parse("""
 effect Ask
-    query : Unit -> Int
+    query : Int
 
 instance ask : Ask
 
@@ -277,7 +281,9 @@ define execute() : Int !{} =
 
 object Place : FinSet 1
 
-program unrelated : Place -> Place
+object Flags : Bool
+
+program unrelated : Place -> Flags
     let z <- sample Bernoulli(probs=0.5)
     return z
 
@@ -399,11 +405,13 @@ def test_host_runtime_capabilities_match_the_transpile_boundary(
 _PROGRAM_CALLING_PROGRAM = """\
 object X : FinSet 2
 object R : FinSet 2
-program sub : X -> R * R
+object Values : Real 1
+
+program sub : X -> Values * Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=a, scale=1.0)
     return (a, b)
-program main : X -> R
+program main : X -> Values
     let (u, v) <- program sub
     let s = u + v
     let w <- sample Normal(loc=s, scale=1.0)

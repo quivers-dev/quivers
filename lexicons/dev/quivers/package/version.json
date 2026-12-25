@@ -29,6 +29,11 @@
             "type": "string",
             "description": "The Quivers version specifiers in package.quivers."
           },
+          "language": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The QVR language surface the version's modules are written at, named by the Quivers release that introduced it. A record without it is read at the earliest surface its quivers specifiers admit."
+          },
           "git": {
             "type": "string",
             "maxLength": 2048,

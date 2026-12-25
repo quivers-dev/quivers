@@ -30,24 +30,28 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from typing import Literal, TypeAlias
 
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     MODULE_STATEMENT_TYPES,
+    OptionName,
     QiecBinder,
     QiecEffectBinder,
     QiecEffectDecl,
     QiecIndexBinder,
+    QiecInterpretationDecl,
     QiecTypeBinder,
+    QiecFiniteKind,
     QiecTypeKind,
     QiecFunctionType,
     QiecProductType,
     QiecFamilyConstructor,
+    DeductionBound,
     DeductionDecl,
-    DeductionExtension,
+    DeductionView,
     DataSlot,
     DeductionItemConstructor,
     DeductionSignatureDecl,
@@ -74,7 +78,9 @@ from quivers.dsl.ast_nodes import (
     QiecBindComputation,
     QiecConstructorValue,
     QiecPureBinding,
+    LawDecl,
     LetExprBool,
+    LetExprUnit,
     LetExprLiteral,
     LetExprString,
     QiecIndexApplication,
@@ -106,11 +112,23 @@ from quivers.dsl.ast_nodes import (
     ScoreStep,
     SemiringDecl,
 )
+from quivers.dsl._bound_certificates import SlotNames, certificate_slots
+from quivers.dsl.bound_folds import (
+    CARRIER,
+    FOLD_MEMBER,
+    fold_cases,
+    fold_name,
+    fold_parameters,
+    has_fold,
+    signature_probe,
+)
+from quivers.dsl.compiler._deduction_presentation import DeductionPresentationError
 from quivers.dsl.compiler._options import get_program_effects
-from quivers.dsl.ast_nodes.structural import EquationDecl
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
-from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.dsl.ast_nodes.testing import TestDecl, TestInstance
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
+from quivers.dsl.deduction_schemata import USES_OPTION
 from quivers.dsl.deduction_reification import (
     is_fixed_sort,
     open_atoms,
@@ -119,6 +137,7 @@ from quivers.dsl.deduction_reification import (
     sort_data_key,
 )
 from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.let_expr_traversal import walk_let_expr
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
 from quivers.dsl.modules.generic_uses import (
@@ -144,6 +163,14 @@ from quivers.dsl.modules.interface import (
     WithheldName,
 )
 from quivers.dsl.modules.linking import linked_identity, unfilled
+from quivers.dsl.ast_nodes.module import ScopeSpelling, Spellings, WrittenName
+from quivers.dsl.modules.type_objects import type_initializer
+from quivers.dsl.modules.signature_laws import (
+    LawName,
+    LawNameRole,
+    SignatureLawText,
+    implies,
+)
 from quivers.dsl.modules.resolve import (
     CheckedModule,
     ModuleScope,
@@ -155,16 +182,25 @@ from quivers.dsl.modules.resolve import (
 )
 from quivers.dsl.parser._registry import NameUse, NameView, _Tree
 from quivers.dsl.parser.core import walk_statements
-from quivers.dsl.parser.object_terms import walk_syntax_equations
+from quivers.dsl.parser.module_language import walk_signature_law
 from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
 from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError, unfinished_form
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
-from quivers.qiec.names import member_name, split_member
+from quivers.qiec._deduction_witness import CERTIFICATE
+from quivers.qiec.names import (
+    MODULE_SEPARATOR,
+    local_segment,
+    member_name,
+    module_qualified,
+    split_member,
+)
 from quivers.qiec.foreign import KernelSemiring
-from quivers.qiec.types import render_static
+from quivers.qiec.types import as_stored, render_static
+from quivers.qiec.abstract_families import representative_name
+from quivers.qiec._json import JsonValue
 from quivers.dsl.deduction_interface import (
     DEDUCTION_INTERFACE,
     WEIGHT_SORT,
@@ -265,14 +301,6 @@ _STEP_EFFECTS: tuple[tuple[type[ProgramStep], str], ...] = (
 _INTERFACE_EFFECTS: Mapping[str, str] = {"Random": "Sample", "Score": "Score"}
 """The program effect a computation's request of each interface performs."""
 
-ABSTRACT_CONSTRUCTOR = "#abstract"
-"""Suffix of the one constructor of an abstract family's skolem.
-
-An abstract family is inhabited but cannot be inspected: its skolem has a
-single constructor that no source can name, so a value of it can be passed
-on but a ``case`` on it never covers it.
-"""
-
 _RESOLUTION_DEPTH = 32
 """How deep implicit resolution may nest before it is refused as unbounded."""
 
@@ -303,6 +331,493 @@ def mentions_abstract_item(text: str) -> bool:
         Whether it names one.
     """
     return _ABSTRACT_NAME.search(text) is not None
+
+
+_ABSTRACT_OPENING = re.compile(
+    r"\((\([^()]*:>[^()]*\)#[A-Za-z0-9_./]+)\)(?:\.[A-Za-z_][A-Za-z0-9_]*)+:"
+    r"|(\([^()]*:>[^()]*\)#[A-Za-z0-9_./]+|[A-Za-z0-9_.]+#[A-Za-z_][A-Za-z0-9_]*):"
+)
+
+
+def abstract_openings(text: str) -> frozenset[str]:
+    """The abstractions whose items a diagnostic names.
+
+    An abstraction is a functor parameter, whose items are named
+    ``F#W:item`` and which is named ``F#W``, or a sealed module, whose
+    items are named ``(M:>S)#site:item``, those of its module items
+    ``((M:>S)#site).Inner:item``, and which is named ``(M:>S)#site``.
+    Items of one abstraction share its families; items of two are distinct
+    families that an instantiation may or may not equate.
+
+    Parameters
+    ----------
+    text : str
+        A diagnostic message.
+
+    Returns
+    -------
+    frozenset[str]
+        The names of the abstractions it names an item of.
+    """
+    return frozenset(
+        match.group(1) or match.group(2) for match in _ABSTRACT_OPENING.finditer(text)
+    )
+
+
+SITE_SEPARATOR = "/"
+"""What separates a binding's display from the index of an inner site.
+
+A binding's module expression stamps its generative applications and its
+sealings in the order they are written, outermost first: the whole
+expression is stamped with the binding's display, and each one inside it
+with the display, this separator, and its index from 1.
+"""
+
+PROBE_SITE = "match"
+"""Prefix of the site of a signature match's probe, before its index."""
+
+BINDER_ITEM = "type"
+"""The item a static type binder of a computation template is named by."""
+
+
+def _top_level(text: str, separator: str) -> list[int]:
+    """The offsets of ``separator`` in ``text`` outside every parenthesis.
+
+    A quoted member (`quivers.qiec.names.quoted_member_name`) is read as a
+    whole, so nothing inside its quotes is found or counted.
+
+    Parameters
+    ----------
+    text : str
+        A module display or a flat name.
+    separator : str
+        The text to find.
+
+    Returns
+    -------
+    list[int]
+        Each offset, in order.
+    """
+    found: list[int] = []
+    depth = 0
+    index = 0
+    while index < len(text):
+        if text[index] == '"':
+            index += 1
+            while index < len(text) and text[index] != '"':
+                index += 2 if text[index] == "\\" else 1
+            index += 1
+            continue
+        if depth == 0 and text.startswith(separator, index):
+            found.append(index)
+            if separator == "(":
+                depth += 1
+            index += len(separator)
+            continue
+        depth += {"(": 1, ")": -1}.get(text[index], 0)
+        index += 1
+    return found
+
+
+def _last_segment(path: str) -> str:
+    """The last top-level dotted segment of a module display.
+
+    Parameters
+    ----------
+    path : str
+        A module display.
+
+    Returns
+    -------
+    str
+        What follows its last top-level ``.``, or the whole display.
+    """
+    dots = _top_level(path, ".")
+    return path[dots[-1] + 1 :] if dots else path
+
+
+def _enclosed(display: str) -> bool:
+    """Whether a display is one parenthesized whole, ``(...)``.
+
+    Parameters
+    ----------
+    display : str
+        A module display.
+
+    Returns
+    -------
+    bool
+        Whether its first parenthesis closes at its last character.
+    """
+    if not display.startswith("("):
+        return False
+    depth = 0
+    for index, character in enumerate(display):
+        depth += {"(": 1, ")": -1}.get(character, 0)
+        if depth == 0:
+            return index == len(display) - 1
+    return False
+
+
+def _abstraction(display: str) -> bool:
+    """Whether a display names a functor parameter, a sealing, or a module in one.
+
+    Parameters
+    ----------
+    display : str
+        A module display.
+
+    Returns
+    -------
+    bool
+        Whether the module is known by a signature alone: a parameter
+        ``F#W``, a sealing ``(M:>S)#site``, or a module item of either.
+    """
+    marks = _top_level(display, "#")
+    if marks:
+        left = display[: marks[-1]]
+        return _sealing(left) is not None or not left.endswith(")")
+    dots = _top_level(display, ".")
+    if dots:
+        return _abstraction(display[: dots[-1]])
+    return _enclosed(display) and _abstraction(display[1:-1])
+
+
+def _sealing(display: str) -> tuple[str, str] | None:
+    """The module and the signature of a sealing ``(M:>S)``.
+
+    Parameters
+    ----------
+    display : str
+        The text before a sealing's ``#site``.
+
+    Returns
+    -------
+    tuple[str, str] | None
+        The sealed module's display and the signature's, or None when
+        ``display`` is not one parenthesized sealing.
+    """
+    if not _enclosed(display):
+        return None
+    inner = display[1:-1]
+    seals = _top_level(inner, ":>")
+    if len(seals) != 1:
+        return None
+    return inner[: seals[0]], inner[seals[0] + 2 :]
+
+
+def written_module(display: str, scope: ScopeSpelling | None = None) -> str:
+    """How source spells the module a display names.
+
+    A scope that names the module writes it as it names it: by its own
+    name for a module it declares or binds, by an import's alias or path,
+    by a module parameter, and empty for the module whose items it
+    declares. A module the scope does not name is spelled from its parts:
+    a source module by its name, a functor's parameter ``F#W`` by the
+    parameter ``W``, an application ``F(A,B)``, generative or not, by
+    ``F(A, B)`` with each part spelled so, and a sealing ``(M:>S)#site``
+    by the binding it is the whole expression of, or by ``(M :> S)`` when
+    it is written inside a larger expression (its site then carries an
+    index, see `SITE_SEPARATOR`) or is a signature match's probe. A nested
+    module extends its parent's spelling, and a parenthesized parent
+    ``(X#site).Inner`` is spelled as ``X#site`` is.
+
+    Parameters
+    ----------
+    display : str
+        A module display, as `module_display` renders an identity.
+    scope : ScopeSpelling | None
+        The scope the module is written in; None to spell it from its
+        parts alone.
+
+    Returns
+    -------
+    str
+        Its spelling, empty for the scope's own module.
+    """
+    if scope is not None:
+        named = scope.module(display)
+        if named is not None:
+            return named
+    marks = _top_level(display, "#")
+    if not marks:
+        if _enclosed(display):
+            return written_module(display[1:-1], scope)
+        opening = _top_level(display, "(")
+        dots = _top_level(display, ".")
+        if dots and (not opening or dots[-1] > opening[-1]):
+            parent = display[: dots[-1]]
+            if opening or (scope is not None and scope.module(parent) is not None):
+                return _member_path(
+                    written_module(parent, scope), display[dots[-1] + 1 :]
+                )
+        if not opening:
+            return _last_segment(display)
+        head, arguments = display[: opening[0]], display[opening[0] + 1 : -1]
+        commas = [-1, *_top_level(arguments, ","), len(arguments)]
+        parts = [
+            written_module(arguments[start + 1 : stop], scope)
+            for start, stop in zip(commas, commas[1:], strict=False)
+        ]
+        functor = written_module(head, scope) or _last_segment(head)
+        return f"{functor}({', '.join(parts)})"
+    left, right = display[: marks[-1]], display[marks[-1] + 1 :]
+    sealing = _sealing(left)
+    if sealing is not None:
+        module, signature = sealing
+        if right.startswith(PROBE_SITE) or SITE_SEPARATOR in right:
+            return f"({written_module(module, scope)} :> {_last_segment(signature)})"
+        return _last_segment(right)
+    if left.endswith(")"):
+        return written_module(left, scope)
+    return right
+
+
+def _member_path(module: str, member: str) -> str:
+    """A member written below a module's spelling.
+
+    Parameters
+    ----------
+    module : str
+        The module's spelling, empty for a scope's own module.
+    member : str
+        The member.
+
+    Returns
+    -------
+    str
+        ``module.member``, or the member alone below an empty spelling.
+    """
+    return f"{module}.{member}" if module else member
+
+
+SLOT_POSITION = "."
+"""What separates an atom from a slot's position in an open slot class's name."""
+
+
+def slot_class(family: str, symbol: str, position: int) -> str:
+    """The name of the abstract type of an open class of deduction slots.
+
+    A class is a set of slots of a deduction signature that its rules
+    connect by shared variables, whose sort only an extension fixes
+    (`quivers.dsl.deduction_reification.slot_classes`). It is named by its
+    first slot, in the order the signature declares its atoms.
+
+    Parameters
+    ----------
+    family : str
+        The item family of the deduction parameter, ``F#D:Item``.
+    symbol : str
+        The atom of the class's first slot.
+    position : int
+        That slot's position among the atom's, from 1.
+
+    Returns
+    -------
+    str
+        ``F#D:Item#symbol.position``.
+    """
+    return f"{family}#{symbol}{SLOT_POSITION}{position}"
+
+
+def written_item(name: str, scope: ScopeSpelling | None = None) -> str:
+    """How source spells a flat-program name of an item.
+
+    The item's path as the use site's scope reaches it: bare when the
+    scope declares the item, or a region around it does with no inner
+    declaration of the name, or an import list or an open brings it in;
+    otherwise its module written as the scope names it (`written_module`)
+    and the item below it. A generated member ``G.Item`` is written
+    through its head ``G`` likewise. The items of a functor parameter,
+    named ``F#W:item``, are spelled ``W.item`` where the scope gives them
+    no other spelling, and those of a sealed module ``(M:>S)#site:item``
+    through the module's spelling, ``P.item`` for ``module P = M :> S``.
+    A static type binder ``T`` of a computation template, named
+    ``template#T:type``, is spelled ``T``; and the abstract type of an
+    open class of a deduction parameter's slots, which source cannot
+    spell, is described by the class's first slot (`slot_class`), ``the
+    type of slot 1 of D.span``. A name with no module part, a root
+    module's item or a builtin, is returned unchanged.
+
+    Parameters
+    ----------
+    name : str
+        A flat-program name.
+    scope : ScopeSpelling | None
+        The record of the scope the name is written in (`ScopeSpelling`);
+        None to spell it from its module's parts alone.
+
+    Returns
+    -------
+    str
+        The name as source spells it.
+    """
+    separators = _top_level(name, MODULE_SEPARATOR)
+    if not separators:
+        return name
+    display, item = name[: separators[-1]], name[separators[-1] + 1 :]
+    if not item:
+        return name
+    if _abstraction(display):
+        if item == BINDER_ITEM:
+            return written_module(display, scope)
+        _, mark, slot = item.partition("#")
+        symbol, _, position = slot.rpartition(SLOT_POSITION)
+        if mark and symbol.isidentifier() and position.isdigit():
+            return (
+                f"the type of slot {position} of "
+                f"{_member_path(written_module(display, scope), symbol)}"
+            )
+    if scope is not None:
+        bare = scope.item(name)
+        if bare is not None:
+            return bare
+        head, dot, rest = item.partition(".")
+        if dot:
+            bare = scope.item(module_qualified(display, head))
+            if bare is not None:
+                return f"{bare}.{rest}"
+    return _member_path(written_module(display, scope), item)
+
+
+def written_text(
+    text: str, spell: Callable[[str], str], spellings: Spellings | None
+) -> str:
+    """A message with each flat name in it written by a spelling.
+
+    A flat name qualified by its module is spelled as no source spells
+    one, and the program's record lists every one there is, so each
+    occurrence of a recorded name is that item.
+
+    Parameters
+    ----------
+    text : str
+        The message.
+    spell : Callable[[str], str]
+        How a flat name is written.
+    spellings : Spellings | None
+        The program's scope spellings, which list its flat names.
+
+    Returns
+    -------
+    str
+        The message.
+    """
+    if spellings is None or ":" not in text:
+        return text
+    named = sorted(
+        (name for name in spellings.qualified_names() if name in text),
+        key=len,
+        reverse=True,
+    )
+    if not named:
+        return text
+    return re.sub(
+        rf"(?<![\w.:#])(?:{'|'.join(map(re.escape, named))})(?!:?\w|#)",
+        lambda match: spell(match.group()),
+        text,
+    )
+
+
+def written_refusal(
+    error: QiecDiagnosticError | CompileError, spellings: Spellings | None
+) -> str:
+    """A refusal's message, each name written as its line's scope writes it.
+
+    Every reporter of a refusal of a flat program writes it here, so a
+    refusal names an item as the source at the refused use would
+    (`written_item` with the `ScopeSpelling` of the refusal's line):
+    bare where the scope reaches it bare, and otherwise through the
+    shortest path the scope has to its module. The names a QIEC refusal
+    mentions are written from its phrase, and those a message holds as
+    text by `written_text`. A refusal in generic code that names an item
+    of one application of it ends with that application, since the names
+    alone read the same at every one.
+
+    Parameters
+    ----------
+    error : QiecDiagnosticError | CompileError
+        The refusal, at a flat line.
+    spellings : Spellings | None
+        The program's scope spellings (`Module.spellings`); None for a
+        module read alone, whose names are written from their modules'
+        parts.
+
+    Returns
+    -------
+    str
+        The message.
+    """
+    scope = spellings.at(error.line) if spellings is not None else None
+    met: list[str] = []
+
+    def spell(name: str) -> str:
+        met.append(name.rpartition(":")[0])
+        return written_item(name, scope)
+
+    message = written_text(
+        error.written(spell)
+        if isinstance(error, QiecDiagnosticError)
+        else error.message,
+        spell,
+        spellings,
+    )
+    instance = next(
+        (display for display in met if scope and display in scope.instances), None
+    )
+    if instance is None:
+        return message
+    return f"{message} (in the instance {written_module(instance)})"
+
+
+def merged_spellings(scopes: list[ScopeSpelling]) -> Spellings:
+    """One record per region from the records of its instances.
+
+    A functor's body is one region with an instance per application and
+    the generic one; their records share the region's lines and name
+    different modules, so the region's record is their union, the first
+    record's spelling kept where two give one name two.
+
+    Parameters
+    ----------
+    scopes : list[ScopeSpelling]
+        Records in the order the instances were met.
+
+    Returns
+    -------
+    Spellings
+        The merged records.
+    """
+    by_span: dict[
+        tuple[int, int], tuple[dict[str, str], dict[str, str], dict[str, None]]
+    ] = {}
+    for scope in scopes:
+        items, modules, instances = by_span.setdefault(
+            (scope.first_line, scope.last_line), ({}, {}, {})
+        )
+        instances.update(dict.fromkeys(scope.instances))
+        for entry in scope.items:
+            items.setdefault(entry.flat, entry.written)
+        for entry in scope.modules:
+            modules.setdefault(entry.flat, entry.written)
+    return Spellings(
+        scopes=tuple(
+            ScopeSpelling(
+                first_line=first,
+                last_line=last,
+                items=tuple(
+                    WrittenName(flat=flat, written=written)
+                    for flat, written in items.items()
+                ),
+                modules=tuple(
+                    WrittenName(flat=flat, written=written)
+                    for flat, written in modules.items()
+                ),
+                instances=tuple(instances),
+            )
+            for (first, last), (items, modules, instances) in by_span.items()
+        )
+    )
 
 
 class RegionRef(dx.Model):
@@ -431,7 +946,7 @@ class DeductionSymbol(dx.Model):
     name : str
         The atom it is named by.
     sorts : tuple[str, ...]
-        ``"int"`` (a chart position), ``"item"``, or an open class
+        ``"int"`` (a chart position or an integer), ``"item"``, or an open class
         (``slotN``) per slot.
     open : bool
         Whether ``S``'s rules never mention the atom, so its arity and
@@ -472,24 +987,36 @@ class _Obligation(dx.Model):
     sorts: tuple[str, ...] = ()
 
 
+SharingForm: TypeAlias = Literal["family", "alphabet"]
+"""The kind of item a sharing constraint fixes (see `SharingSpec`)."""
+
+
 class SharingSpec(dx.Model):
-    """A ``with family T = U`` constraint, with where it is written.
+    """A sharing constraint, with where it is written.
+
+    ``with family T = U`` makes a family item equal to a type;
+    ``with alphabet A = P`` makes an alphabet item the alphabet a path
+    names.
 
     Attributes
     ----------
     name : str
-        The family item it makes manifest.
-    type_vid : str
-        The type's node.
+        The item it fixes.
+    target_vid : str
+        Its right side's node: the type of a family constraint, the path
+        of an alphabet constraint.
     written_in : ModuleIdentity
-        The module instance whose scope the type is read in.
+        The module instance whose scope the right side is read in.
+    form : SharingForm
+        The kind of item it fixes, as its keyword spells it.
     line, column : int
         Its location.
     """
 
     name: str
-    type_vid: str
+    target_vid: str
     written_in: ModuleIdentity
+    form: SharingForm = "family"
     line: int = 0
     column: int = 0
 
@@ -533,6 +1060,21 @@ class BoundWeights(dx.Model):
             The kernel type holding the semiring's elements.
         """
         return QiecTypeName(name=self.carrier_name)
+
+
+class _Goal(dx.Model):
+    """A requirement implicit resolution is solving.
+
+    Attributes
+    ----------
+    key : str
+        The requirement in stored names, which tells it from every other.
+    written : str
+        The requirement as the call's scope writes it, for a diagnostic.
+    """
+
+    key: str
+    written: str
 
 
 class SignatureValue(dx.Model):
@@ -591,7 +1133,31 @@ class SignatureValue(dx.Model):
             )
             return f"Deduction{bracket} extends {core}"
         base = module_display(self.identity)
-        return base + "".join(f" with family {item.name}" for item in self.constraints)
+        return base + "".join(
+            f" with {item.form} {item.name}" for item in self.constraints
+        )
+
+    def written(self, scope: ScopeSpelling | None) -> str:
+        """The signature as the source at a scope writes it.
+
+        Parameters
+        ----------
+        scope : ScopeSpelling | None
+            The scope a diagnostic is written in (`ModuleSystem.spelling_at`).
+
+        Returns
+        -------
+        str
+            Its name as the scope reaches it (`written_module`), with its
+            constraints; a deduction signature as `display` writes it.
+        """
+        if self.deduction is not None:
+            return self.display
+        display = module_display(self.identity)
+        base = written_module(display, scope) or written_module(display)
+        return base + "".join(
+            f" with {item.form} {item.name}" for item in self.constraints
+        )
 
     def item(self, name: str) -> SignatureItem | None:
         """The item of a name.
@@ -689,6 +1255,10 @@ class LawObligation(dx.Model):
         The signature, as people read it.
     instance : str
         The matching module, as people read it.
+    written_signature : str
+        The signature as the source at ``location`` writes it.
+    written_instance : str
+        The matching module as the source at ``location`` writes it.
     sorts : tuple[str, ...]
         The signature's abstract and manifest families, and those of its
         nested modules as ``Base.Coupling``: the sorts the matching module
@@ -698,8 +1268,9 @@ class LawObligation(dx.Model):
         each interpreted by those types themselves.
     operations : tuple[LawOperation, ...]
         Its computations and those of its nested modules.
-    equations : tuple[EquationDecl, ...]
-        Its laws.
+    laws : tuple[SignatureLawText, ...]
+        Its laws, each name it reads from the signature's scope with what
+        realizes it in the run-time program.
     interpretations : tuple[LawInterpretation, ...]
         Each family sort's and operation's realization in the run-time
         program.
@@ -709,11 +1280,56 @@ class LawObligation(dx.Model):
 
     signature: str
     instance: str
+    written_signature: str
+    written_instance: str
     sorts: tuple[str, ...] = ()
     types: tuple[str, ...] = ()
     operations: tuple[LawOperation, ...] = ()
-    equations: tuple[EquationDecl, ...] = ()
+    laws: tuple[SignatureLawText, ...] = ()
     interpretations: tuple[LawInterpretation, ...] = ()
+    location: SourceLocation
+
+
+_LITERAL_WORDS = ("true", "false", "unit")
+"""The identifiers a value expression reads as literals."""
+
+
+class _DeclaredModule(dx.Model):
+    """A module a region instance declares.
+
+    Attributes
+    ----------
+    name : str
+        Its name.
+    module : ModuleIdentity
+        The module it denotes.
+    location : SourceLocation
+        Its declaration.
+    """
+
+    name: str
+    module: ModuleIdentity
+    location: SourceLocation
+
+
+class _LawReference(dx.Model):
+    """One token of a law that names a declaration in scope as a value.
+
+    Attributes
+    ----------
+    name : str
+        The name, as written.
+    symbol : Symbol
+        The declaration.
+    role : {"computation", "constructor"}
+        What it is as a value.
+    location : SourceLocation
+        The token's location.
+    """
+
+    name: str
+    symbol: Symbol
+    role: LawNameRole
     location: SourceLocation
 
 
@@ -820,9 +1436,10 @@ class Witness:
 
     Parameters
     ----------
-    statements : QiecComputationDecl, RelationSpec, or a tuple of statements
-        The module boundary's realized computation or relation, or the
-        declarations a program item's witness consists of.
+    statements : a computation, interpretation, relation, or tuple of statements
+        The module boundary's realized computation or relation, an
+        interpretation at a functor's argument, or the declarations a
+        program item's witness consists of.
     message : str
         The mismatch it reports when it does not check.
     location : SourceLocation
@@ -832,13 +1449,15 @@ class Witness:
     def __init__(
         self,
         statements: QiecComputationDecl
+        | QiecInterpretationDecl
         | RelationSpec
         | tuple[QiecComputationDecl | ProgramDecl, ...],
         message: str,
         location: SourceLocation,
     ) -> None:
         self.statements: tuple[
-            QiecComputationDecl | RelationSpec | ProgramDecl, ...
+            QiecComputationDecl | QiecInterpretationDecl | RelationSpec | ProgramDecl,
+            ...,
         ] = statements if isinstance(statements, tuple) else (statements,)
         self.message = message
         self.location = location
@@ -893,6 +1512,37 @@ def substitute(
             instance=identity.instance,
         )
     return identity
+
+
+def _denotation(realization: TypeRealization) -> str:
+    """The type a realization denotes, without where it is written.
+
+    Parameters
+    ----------
+    realization : TypeRealization
+        A type alias's realization.
+
+    Returns
+    -------
+    str
+        Its binders and type as canonical JSON with every source position
+        left out; two realizations denote one type exactly when these agree.
+    """
+
+    def unlocated(value: JsonValue) -> JsonValue:
+        if isinstance(value, dict):
+            return {
+                key: unlocated(item)
+                for key, item in value.items()
+                if key not in ("line", "col")
+            }
+        if isinstance(value, list):
+            return [unlocated(item) for item in value]
+        return value
+
+    return json.dumps(
+        unlocated(json.loads(realization.model_dump_json())), sort_keys=True
+    )
 
 
 def _identity_size(identity: ModuleIdentity) -> int:
@@ -987,6 +1637,34 @@ def map_type(
     result = _map_node(node, rewrite)
     if not isinstance(result, QiecTypeExpr):
         raise TypeError(f"a type was rewritten to {type(result).__name__}")
+    return result
+
+
+def at_line[S: Statement](statement: S, line: int) -> S:
+    """A generated declaration with every node of it at one line.
+
+    Parameters
+    ----------
+    statement : Statement
+        The declaration.
+    line : int
+        The line that stands for what generated it.
+
+    Returns
+    -------
+    Statement
+        The declaration, whose refusal at any part is located at the line.
+    """
+
+    def moved(node: dx.Model) -> dx.Model | None:
+        located = "line" in type(node).__field_specs__
+        return node.with_(line=line) if located else None
+
+    result = _map_node(statement, moved)
+    if not isinstance(result, type(statement)):
+        raise TypeError(
+            f"a {type(statement).__name__} moved to {type(result).__name__}"
+        )
     return result
 
 
@@ -1120,6 +1798,38 @@ def signature_interface(
     )
 
 
+def _is_view(statement: QiecComputationSpec, abstract: Set[str]) -> bool:
+    """Whether a signature's operation reads an abstract type as a declared family.
+
+    Parameters
+    ----------
+    statement : QiecComputationSpec
+        The operation, walked at the module parameter.
+    abstract : Set of str
+        The flat names of the types the signature leaves abstract.
+
+    Returns
+    -------
+    bool
+        Whether it is a pure operation of one value, an abstract type's, to
+        a type the signature does not leave abstract.
+    """
+    if (
+        statement.binders
+        or len(statement.parameters) != 1
+        or statement.effects.entries
+        or statement.effects.tail is not None
+    ):
+        return False
+    argument = statement.parameters[0].type_expr
+    result = statement.result_type
+    if not isinstance(argument, QiecTypeName) or argument.name not in abstract:
+        return False
+    if isinstance(result, QiecTypeApplication):
+        return result.constructor not in abstract
+    return isinstance(result, QiecTypeName) and result.name not in abstract
+
+
 class ModuleSystem:
     """The module language of a loaded graph: values, realizations, programs.
 
@@ -1129,12 +1839,20 @@ class ModuleSystem:
         The loaded graph; its files' own names are already resolved.
     offsets : Mapping[ModuleIdentity, int]
         The line offset of each file in the flat program.
+    judge_laws : bool
+        Whether reading a signature refuses a law that writes a computation
+        as a value. A tool that rewrites laws reads them unjudged.
     """
 
     def __init__(
-        self, graph: ModuleGraph, offsets: Mapping[ModuleIdentity, int]
+        self,
+        graph: ModuleGraph,
+        offsets: Mapping[ModuleIdentity, int],
+        *,
+        judge_laws: bool = True,
     ) -> None:
         self.graph = graph
+        self.judge_laws = judge_laws
         self.root = graph.root
         self.offsets = dict(offsets)
         self._scopes: dict[RegionRef, ModuleScope] = {}
@@ -1145,10 +1863,14 @@ class ModuleSystem:
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._signature_stack: list[ModuleIdentity] = []
         self._nested_signatures: dict[NestedModule, SignatureValue] = {}
+        self._law_checked: set[ModuleIdentity] = set()
         self._deduction_signatures: dict[
             tuple[ModuleIdentity, str], SignatureValue
         ] = {}
         self._composed_cache: dict[ModuleIdentity, DeductionDecl] = {}
+        self._views_cache: dict[
+            tuple[ModuleIdentity, str], tuple[DeductionView, ...]
+        ] = {}
         self._evaluating: list[ModuleIdentity] = []
         self._seals: dict[ModuleIdentity, Seal] = {}
         self._realized: dict[tuple[ModuleIdentity, str, Mode], Realization] = {}
@@ -1157,15 +1879,57 @@ class ModuleSystem:
         self._markers: dict[ModuleIdentity, str] = {}
         self._marked: dict[str, ModuleIdentity] = {}
         self._types: dict[str, TypeRealization] = {}
+        self._type_markers: dict[tuple[Mode, str], str] = {}
+        self._type_origins: dict[str, str] = {}
+        # The aliases an object position names, by the name each has there;
+        # `_declare_type_objects` declares their objects.
+        self._object_aliases: set[str] = set()
         self._named: dict[str, Symbol] = {}
         self._templates: dict[str, ModuleIdentity] = {}
         self._generative: dict[ModuleIdentity, str | None] = {}
         self._witnessed: set[ModuleIdentity] = set()
         self.created: list[ModuleIdentity] = []
         self.skolems: list[ModuleIdentity] = []
+        # The computations the checking program states and does not define,
+        # by flat name; `skolem_statements` fills it.
+        self.abstract: list[str] = []
+        # The checking program's families that stand for the ones a deduction
+        # parameter generates, by flat name; `skolem_statements` fills it.
+        self.deduction_families: list[str] = []
+        # The computations of the run program that specialize generic code,
+        # by flat name; `emit` fills it.
+        self.specialized: list[str] = []
         self.witnesses: list[Witness] = []
+        # The region instances the programs emitted, whose scopes'
+        # spellings `spellings` records; `emit` fills it.
+        self.spelled: list[Context] = []
+        # The checking program's interpretations over the deductions functors
+        # are applied to, one per instance.
+        self.interpretations: list[Witness] = []
+        self._interpreted_instances: set[str] = set()
+        # The bound of each deduction parameter an interpretation is over,
+        # by the parameter's flat name, and the folds of those
+        # interpretations, which the checking program states and does not
+        # define.
+        self.bounds: dict[str, DeductionBound] = {}
+        self.bound_folds: list[str] = []
+        # What each functor's interpretations cover beyond their bounds, as
+        # its interface states it.
+        self._covered: dict[tuple[ModuleIdentity, str], tuple[str, ...]] = {}
+        self._slot_names: dict[NestedModule, SlotNames] = {}
+        # The signatures whose folds generic code names below each deduction
+        # parameter's items, by local name.
+        self._written_folds: dict[ModuleIdentity, set[str]] = {}
+        # Where each functor application is first written.
+        self._sites: dict[ModuleIdentity, SourceLocation] = {}
         self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
+        # The tests each region instance's body declares, filled by the walk
+        # that emits it and rewritten by `emit`; and the modules each region
+        # instance declares, whose applications the root's tests run at.
+        self._declared_tests: dict[tuple[Mode, ModuleIdentity], tuple[TestDecl, ...]]
+        self._declared_tests = {}
+        self._declared_modules: dict[ModuleIdentity, list[_DeclaredModule]] = {}
         self.experiments: tuple[ExperimentDecl, ...] = ()
         self._solved: dict[str, ModuleIdentity] = {}
         self._region_active: dict[RegionRef, tuple[str, ...]] = {}
@@ -1344,8 +2108,7 @@ class ModuleSystem:
         Raises
         ------
         ModuleError
-            If a name of the region does not resolve, or a functor's
-            parameter is bounded by a deduction signature.
+            If a name of the region does not resolve.
         """
         found = self._scopes.get(region)
         if found is not None:
@@ -1382,19 +2145,6 @@ class ModuleSystem:
         generic = self.generic(region)
         parameters: dict[str, tuple[ModuleIdentity, ModuleInterface]] = {}
         for parameter in info.parameters:
-            if (
-                info.kind == "module"
-                and self.tree(region).field(parameter.signature, "core") is not None
-            ):
-                raise module_error(
-                    "module-abstraction",
-                    f"functor {info.name}: parameter {parameter.name!r} is bounded "
-                    "by a deduction signature, but a functor takes modules and a "
-                    "deduction is not one, so no application could satisfy it; "
-                    "bound a computation's module parameter instead, as in "
-                    f"`define f(module {parameter.name} : Deduction extends S)`",
-                    self.vertex_location(region, parameter.vid),
-                )
             identity = ParameterModule(functor=generic, name=parameter.name)
             signature = self._parameter_base(region, parameter.signature, parent_scope)
             parameters[parameter.name] = (
@@ -1452,6 +2202,218 @@ class ModuleSystem:
             starts = {item.start: item for item in self.checked(region).resolutions}
             self._starts[region] = starts
         return starts.get(int(self.tree(region).consts(vid).get("start-byte", "-1")))
+
+    def region_lines(self, region: RegionRef) -> tuple[int, int]:
+        """The flat lines a region spans.
+
+        Parameters
+        ----------
+        region : RegionRef
+            The region.
+
+        Returns
+        -------
+        tuple[int, int]
+            Its first and last flat line, both included: the whole file
+            for a file, the declaration that opens it for a region inside
+            one.
+        """
+        text = self.graph.loaded[region.file].source.text
+        offset = self.offsets.get(region.file, 0)
+        if not region.vid:
+            return offset + 1, offset + max(1, text.count("\n") + 1)
+        consts = self.tree(region).consts(region.vid)
+        encoded = text.encode("utf-8")
+        first = encoded[: int(consts["start-byte"])].count(b"\n") + 1
+        last = encoded[: int(consts["end-byte"])].rstrip(b"\n").count(b"\n") + 1
+        return offset + first, offset + last
+
+    def scope_spelling(self, context: Context) -> ScopeSpelling:
+        """How a region instance's scope writes the items and modules it reaches.
+
+        The scope is read as resolution reads it, innermost region first:
+        at each level its own declarations, then the items its import
+        lists and opens bring in, then its import aliases and paths and
+        its module parameters. A name a level binds shadows that name at
+        every level around it, and an item two opens bring in under two
+        origins is reached bare by neither. Each module and item is named
+        in the instance's identities, so a functor body's record at an
+        application names the argument where the generic record names the
+        parameter.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance.
+
+        Returns
+        -------
+        ScopeSpelling
+            The region's lines and the spelling of every item and module
+            its scope reaches.
+        """
+        items: dict[str, str] = {}
+        modules: dict[str, str] = {}
+        taken: set[str] = set()
+        level: ModuleScope | None = self.scope(context.region)
+        innermost = True
+        while level is not None:
+            identity = substitute(level.identity, context.substitution)
+            if innermost:
+                modules.setdefault(module_display(identity), "")
+            bound: set[str] = set()
+            for name in (*level.own, *level.inherited):
+                bound.add(name)
+                if name in taken:
+                    continue
+                items.setdefault(self.flat(identity, name), name)
+                if any(item.kind == "module" for item in level.own.get(name, ())):
+                    nested = NestedModule(parent=identity, name=name)
+                    modules.setdefault(module_display(nested), name)
+                    value = self._values.get(nested)
+                    if value is not None:
+                        modules.setdefault(module_display(value.identity), name)
+            for name, candidates in level.unqualified.items():
+                if name in bound or name in taken:
+                    bound.add(name)
+                    continue
+                bound.add(name)
+                origins = {
+                    (substitute(entry.origin, context.substitution), entry.origin_name)
+                    for entry, _ in candidates
+                }
+                if len(origins) == 1:
+                    ((origin, origin_name),) = origins
+                    items.setdefault(self.flat(origin, origin_name), name)
+            for alias, visible in level.aliases.items():
+                bound.add(alias)
+                if alias not in taken:
+                    module = substitute(visible.module, context.substitution)
+                    modules.setdefault(module_display(module), alias)
+            for segments, visible in level.paths.items():
+                bound.add(segments[0])
+                if segments[0] not in taken:
+                    module = substitute(visible.module, context.substitution)
+                    modules.setdefault(module_display(module), ".".join(segments))
+            taken |= bound
+            innermost = False
+            level = level.parent
+        first, last = self.region_lines(context.region)
+        return ScopeSpelling(
+            first_line=first,
+            last_line=last,
+            items=tuple(
+                WrittenName(flat=flat, written=written)
+                for flat, written in items.items()
+            ),
+            modules=tuple(
+                WrittenName(flat=flat, written=written)
+                for flat, written in modules.items()
+            ),
+            instances=(
+                (module_display(context.identity),)
+                if self.is_generic(self.generic(context.region))
+                and not self.is_generic(context.identity)
+                else ()
+            ),
+        )
+
+    def spellings(self) -> Spellings:
+        """The scope spellings of every region instance the programs emitted.
+
+        Read once both programs are built, so every module binding a
+        scope names has its value.
+
+        Returns
+        -------
+        Spellings
+            One record per region (`merged_spellings`).
+        """
+        return merged_spellings(
+            [self.scope_spelling(context) for context in self.spelled]
+        )
+
+    def spelling_at(self, location: SourceLocation) -> ScopeSpelling | None:
+        """How the scope at a source location writes what it reaches.
+
+        A module-level diagnostic is raised at a location of a file; its
+        names are written as the innermost region spanning that line
+        writes them, read in the region's own identities.
+
+        Parameters
+        ----------
+        location : SourceLocation
+            A location in one of the program's files.
+
+        Returns
+        -------
+        ScopeSpelling | None
+            The innermost region's record, or None for a location in no
+            file of the program.
+        """
+        for identity, loaded in self.graph.loaded.items():
+            if isinstance(identity, HoleModule) or loaded.source.label != location.file:
+                continue
+            line = self.offsets.get(identity, 0) + location.line
+            regions = [
+                RegionRef(file=identity),
+                *(
+                    RegionRef(file=identity, vid=item.vid)
+                    for item in loaded.names.regions
+                ),
+            ]
+            spans = {region: self.region_lines(region) for region in regions}
+            spanning = [
+                region
+                for region in regions
+                if spans[region][0] <= line <= spans[region][1]
+            ]
+            if not spanning:
+                continue
+            innermost = min(
+                spanning, key=lambda region: spans[region][1] - spans[region][0]
+            )
+            return self.scope_spelling(self.context(self.generic(innermost)))
+        return None
+
+    def written_at(self, location: SourceLocation) -> Callable[[str], str]:
+        """How a diagnostic at a location writes a flat name.
+
+        Parameters
+        ----------
+        location : SourceLocation
+            Where the diagnostic is raised.
+
+        Returns
+        -------
+        Callable[[str], str]
+            `written_item` in the scope at the location (`spelling_at`).
+        """
+        scope = self.spelling_at(location)
+        return lambda name: written_item(name, scope)
+
+    def written_module_at(
+        self, identity: ModuleIdentity, location: SourceLocation
+    ) -> str:
+        """How a diagnostic at a location writes a module.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity
+            The module.
+        location : SourceLocation
+            Where the diagnostic is raised.
+
+        Returns
+        -------
+        str
+            `written_module` in the scope at the location; a module whose
+            items the scope declares is written by its own name.
+        """
+        display = module_display(identity)
+        return written_module(display, self.spelling_at(location)) or written_module(
+            display
+        )
 
     def _included_names(
         self, region: RegionRef, parent: ModuleScope
@@ -1584,8 +2546,8 @@ class ModuleSystem:
             if region is None:
                 raise module_error(
                     "name-unknown",
-                    f"module {module_display(identity.parent)} declares no module or "
-                    f"signature {identity.name!r}",
+                    f"module {self.written_module_at(identity.parent, self.location(parent.region, 0, 0))} "
+                    f"declares no module or signature {identity.name!r}",
                     self.location(parent.region, 0, 0),
                 )
             generic = self.generic(region)
@@ -1645,7 +2607,10 @@ class ModuleSystem:
             raise module_error(
                 "module-recursion",
                 "modules are defined in terms of themselves: "
-                + " -> ".join(module_display(item) for item in cycle),
+                + " -> ".join(
+                    self.written_module_at(item, self._identity_location(identity))
+                    for item in cycle
+                ),
                 self._identity_location(identity),
             )
         self._evaluating.append(identity)
@@ -1721,7 +2686,8 @@ class ModuleSystem:
             )
             raise module_error(
                 "module-application",
-                f"{module_display(identity)} is {kind}, not a module",
+                f"{self.written_module_at(identity, self._identity_location(identity))} is {kind}, "
+                "not a module",
                 self._identity_location(identity),
             )
         tree = self.tree(context.region)
@@ -1734,6 +2700,7 @@ class ModuleSystem:
             )
             return self._ascribe(value, context, functor_vid, identity)
         if info.parameters:
+            self._ascribe_functor(identity)
             return ModuleValue(
                 identity=identity,
                 interface=self.region_interface(context),
@@ -1800,6 +2767,50 @@ class ModuleSystem:
             return self.seal(value, signature, module_display(site), location)
         return value
 
+    def _ascribe_functor(self, functor: ModuleIdentity) -> None:
+        """Match a functor's body, at its own parameters, against its result signature.
+
+        A functor's ``: S`` or ``:> S`` is part of the functor. Its body is
+        matched against ``S`` where the functor is declared, with every
+        parameter known by its signature alone, so a body that matches
+        only some arguments is refused at the ascription. Matching commutes
+        with instantiation (a realization of the parameters carries the
+        generic match to each application's), so an application never
+        refuses what this match accepts.
+
+        Parameters
+        ----------
+        functor : ModuleIdentity
+            The functor, as the checking program walks its body.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch`` or ``sharing-mismatch`` when
+            the body does not match the signature.
+        TypeError
+            If the functor has no region.
+        """
+        context = self.context(functor)
+        info = self.info(context.region)
+        if info is None:
+            raise TypeError(f"functor {module_display(functor)} has no declaration")
+        tree = self.tree(context.region)
+        for field in ("signature", "sealed"):
+            vid = tree.field(info.vid, field)
+            if vid is None:
+                continue
+            body = ModuleValue(
+                identity=functor,
+                interface=self.region_interface(context),
+                form="structure",
+            )
+            self.match(
+                body,
+                self.signature_expr(vid, context),
+                self.vertex_location(context.region, vid),
+            )
+
     def evaluate(
         self,
         vid: str,
@@ -1853,9 +2864,9 @@ class ModuleSystem:
             signature_vid = tree.field(vid, "signature")
             if inner is None or signature_vid is None:
                 raise module_error("module-application", "malformed sealing", location)
+            stamp = self._stamp(site, counter)
             value = self.evaluate(inner, context, site, counter)
             signature = self.signature_expr(signature_vid, context)
-            stamp = self._stamp(site, counter)
             return self.seal(value, signature, stamp, location)
         if kind == "module_application":
             functor_vid = tree.field(vid, "functor")
@@ -1864,24 +2875,90 @@ class ModuleSystem:
                     "module-application", "malformed application", location
                 )
             functor = self.module_named(functor_vid, context)
+            stamp = self._stamp(site, counter)
             arguments = tuple(
-                self.evaluate(item, context, site, counter)
+                self._argument(item, context, site, counter)
                 for item in tree.fields(vid, "arguments")
             )
-            stamp = self._stamp(site, counter)
             return self.apply(functor, arguments, stamp, location)
         raise module_error(
             "module-application", f"{kind!r} is not a module expression", location
         )
 
+    def _argument(
+        self,
+        vid: str,
+        context: Context,
+        site: ModuleIdentity,
+        counter: list[int],
+    ) -> ModuleValue:
+        """Evaluate an argument of a functor application.
+
+        A functor's parameter may be bounded by a deduction signature, so an
+        argument is a module expression or the name of a deduction, which is
+        read as the module of its items (`deduction_value`). Whether the
+        parameter takes the one or the other is its signature's to say
+        (`match`). No other module expression names a deduction.
+
+        Parameters
+        ----------
+        vid : str
+            The argument's node.
+        context : Context
+            The region instance the application is written in.
+        site : ModuleIdentity
+            The binding the application is part of (see `evaluate`).
+        counter : list[int]
+            The number of applications and sealings of the binding so far.
+
+        Returns
+        -------
+        ModuleValue
+            The module or deduction.
+
+        Raises
+        ------
+        ModuleError
+            As `evaluate`.
+        """
+        tree = self.tree(context.region)
+        kind = tree.kind(vid)
+        if kind == "module_paren":
+            inner = tree.field(vid, "module")
+            if inner is not None:
+                return self._argument(inner, context, site, counter)
+        if kind == "module_path":
+            name = tree.field(vid, "name")
+            if name is not None:
+                return self.module_named(name, context, deduction=True)
+        return self.evaluate(vid, context, site, counter)
+
     def _stamp(self, site: ModuleIdentity, counter: list[int]) -> str:
-        """The site stamp of the next application or sealing of a binding."""
+        """The site stamp of the next application or sealing of a binding.
+
+        Stamps are taken outermost first, so the binding's whole module
+        expression has the binding's display (see `SITE_SEPARATOR`).
+
+        Parameters
+        ----------
+        site : ModuleIdentity
+            The binding.
+        counter : list[int]
+            The number of the binding's sites stamped so far; incremented.
+
+        Returns
+        -------
+        str
+            The stamp.
+        """
         index = counter[0]
         counter[0] += 1
         display = module_display(site)
-        return display if index == 0 else f"{display}/{index}"
+        return display if index == 0 else f"{display}{SITE_SEPARATOR}{index}"
 
-    def module_named(self, vid: str, context: Context) -> ModuleValue:
+    def module_named(
+        self, vid: str, context: Context, *, deduction: bool = False
+    ) -> ModuleValue:
         """The module a name token names.
 
         Parameters
@@ -1890,16 +2967,19 @@ class ModuleSystem:
             The token's node.
         context : Context
             The region instance it is written in.
+        deduction : bool
+            Whether the token may name a deduction instead, as an argument
+            of a functor does.
 
         Returns
         -------
         ModuleValue
-            The module.
+            The module, or the deduction as the module of its items.
 
         Raises
         ------
         ModuleError
-            If the token names no module.
+            If the token names neither.
         """
         resolution = self.resolution(context.region, vid)
         location = self.vertex_location(context.region, vid)
@@ -1922,7 +3002,8 @@ class ModuleSystem:
             raise module_error("name-unknown", f"{text!r} names no module", location)
         symbol = self._instantiate(resolution.symbol, context)
         symbol, path = self.dereference(symbol, resolution.path, location)
-        if path or "module" not in symbol.kinds:
+        admitted = {"module", "deduction"} if deduction else {"module"}
+        if path or not admitted & set(symbol.kinds):
             raise module_error(
                 "module-application",
                 f"{text!r} is a {', '.join(symbol.kinds) or 'name'}, not a module",
@@ -1965,15 +3046,15 @@ class ModuleSystem:
             if value.form == "functor":
                 raise module_error(
                     "module-application",
-                    f"functor {module_display(value.identity)} must be applied before "
-                    f"its members are named ({path[0]!r})",
+                    f"functor {self.written_module_at(value.identity, location)} must be applied "
+                    f"before its members are named ({path[0]!r})",
                     location,
                 )
             name, entry = value.interface.item_named(path)
             if not isinstance(entry, InterfaceEntry):
                 raise module_error(
                     "name-unknown",
-                    f"module {module_display(value.identity)} exports no {name!r}"
+                    f"module {self.written_module_at(value.identity, location)} exports no {name!r}"
                     + ("" if entry is None else f": {entry.reason}"),
                     location,
                 )
@@ -2020,7 +3101,7 @@ class ModuleSystem:
         if functor.form != "functor":
             raise module_error(
                 "module-application",
-                f"module {module_display(functor.identity)} is not a functor and "
+                f"module {self.written_module_at(functor.identity, location)} is not a functor and "
                 "takes no arguments",
                 location,
             )
@@ -2029,7 +3110,7 @@ class ModuleSystem:
         if len(parameters) != len(arguments):
             raise module_error(
                 "module-application",
-                f"functor {module_display(functor.identity)} takes "
+                f"functor {self.written_module_at(functor.identity, location)} takes "
                 f"{len(parameters)} module argument(s) "
                 f"({', '.join(item.name for item in parameters)}); "
                 f"{len(arguments)} given",
@@ -2044,6 +3125,7 @@ class ModuleSystem:
             ),
             instance="" if reason is None else stamp,
         )
+        self._sites.setdefault(applied, location)
         context = self.context(applied)
         for parameter, argument in zip(parameters, arguments, strict=True):
             signature = self.signature_expr(parameter.signature, context)
@@ -2164,6 +3246,16 @@ class ModuleSystem:
         ModuleError
             If an item is not a form a signature can state.
         """
+        value = self._stated_signature(identity)
+        if self.judge_laws and identity not in self._law_checked:
+            self._law_checked.add(identity)
+            for law in value.laws:
+                if law.origin == identity:
+                    self._check_law_names(value, law)
+        return value
+
+    def _stated_signature(self, identity: ModuleIdentity) -> SignatureValue:
+        """A declared signature, its laws' names not judged (see `signature`)."""
         found = self._signatures.get(identity)
         if found is not None:
             return found
@@ -2173,7 +3265,7 @@ class ModuleSystem:
         if info is None or info.kind != "signature":
             raise module_error(
                 "signature-item",
-                f"{module_display(identity)} is not a signature",
+                f"{self.written_module_at(identity, location)} is not a signature",
                 location,
             )
         tree = self.tree(context.region)
@@ -2184,10 +3276,14 @@ class ModuleSystem:
             return value
         if identity in self._signature_stack:
             cycle = self._signature_stack[self._signature_stack.index(identity) :]
+            # The scope of a signature in the cycle has the names it includes,
+            # which the cycle leaves unread, so no scope writes these.
             raise module_error(
                 "module-recursion",
                 "signatures include themselves: "
-                + " -> ".join(module_display(item) for item in (*cycle, identity)),
+                + " -> ".join(
+                    written_module(module_display(item)) for item in (*cycle, identity)
+                ),
                 location,
             )
         self._signature_stack.append(identity)
@@ -2221,6 +3317,8 @@ class ModuleSystem:
         ModuleError
             If an item is not a form a signature can state, or two items
             of one name are neither the same item nor a refinement.
+        QiecDiagnosticError
+            If an item is written with a form no construct gives a meaning.
         """
         info = self.info(context.region)
         assert info is not None
@@ -2268,6 +3366,7 @@ class ModuleSystem:
                     "are plain declarations, all of which a matching module exports",
                     location,
                 )
+            _refuse_unfinished_forms(tree, vid, location.file)
             form = self._item_form(tree, vid, declared.kind, declared.name, location)
             self._merge_item(
                 items,
@@ -2286,12 +3385,13 @@ class ModuleSystem:
             SignatureLaw(origin=identity, vid=vid)
             for vid in tree.fields(info.vid, "laws")
         )
-        return SignatureValue(
+        value = SignatureValue(
             identity=identity,
             items=tuple(items.values()),
             constraints=tuple(constraints),
             laws=tuple(laws),
         )
+        return value
 
     @staticmethod
     def _item_form(
@@ -2402,15 +3502,15 @@ class ModuleSystem:
             return
         sources = sorted(
             {
-                module_display(entry.origin)
-                if entry.origin is not None
-                else module_display(signature)
+                self.written_module_at(
+                    signature if entry.origin is None else entry.origin, location
+                )
                 for entry in (found, item)
             }
         )
         raise module_error(
             "signature-item",
-            f"signature {module_display(signature)} specifies {item.name!r} twice "
+            f"signature {self.written_module_at(signature, location)} specifies {item.name!r} twice "
             f"(from {' and '.join(sources)}); only abstract families of one kind are "
             "shared, and only a signature's own family of a type or with constructors "
             "refines an included abstract family",
@@ -2419,12 +3519,12 @@ class ModuleSystem:
 
     def _family_kinds(
         self, signature: ModuleIdentity, item: SignatureItem
-    ) -> tuple[tuple[str, ...], int]:
-        """The parameter kinds and index count of an abstract family item."""
+    ) -> tuple[tuple[str, ...], int, str]:
+        """The parameter kinds, index count and kind of an abstract family item."""
         spec = self.walk_item(signature, item)
         if not isinstance(spec, QiecFamilySpec):
             raise TypeError(f"family item {item.name!r} walked to {type(spec)}")
-        return _kinds(spec.parameters), len(spec.indices)
+        return _kinds(spec.parameters), len(spec.indices), spec.result_kind.kind
 
     def item_region(self, signature: ModuleIdentity, item: SignatureItem) -> Context:
         """The signature region whose body declares an item.
@@ -2542,35 +3642,212 @@ class ModuleSystem:
         constraints = list(signature.constraints)
         for constraint in tree.fields(vid, "constraints"):
             name_vid = tree.field(constraint, "name")
-            type_vid = tree.field(constraint, "type")
-            if name_vid is None or type_vid is None:
+            alphabet_vid = tree.field(constraint, "alphabet")
+            form: SharingForm = "family" if alphabet_vid is None else "alphabet"
+            target_vid = (
+                tree.field(constraint, "type") if alphabet_vid is None else alphabet_vid
+            )
+            if name_vid is None or target_vid is None:
                 raise module_error(
                     "signature-item", "malformed sharing constraint", location
                 )
-            name = tree.source[
-                int(tree.consts(name_vid)["start-byte"]) : int(
-                    tree.consts(name_vid)["end-byte"]
-                )
-            ].decode("utf-8")
-            item = signature.item(name)
+            name = _raw(tree, name_vid)
             constraint_location = self.vertex_location(context.region, constraint)
-            if item is None or item.form not in ("abstract", "alias"):
-                raise module_error(
-                    "signature-item",
-                    f"`with family {name}` names no abstract family of signature "
-                    f"{signature.display}",
-                    constraint_location,
-                )
+            self._check_sharing_item(signature, name, form, constraint_location)
+            if form == "alphabet":
+                self._shared_alphabet(context, target_vid)
             constraints.append(
                 SharingSpec(
                     name=name,
-                    type_vid=type_vid,
+                    target_vid=target_vid,
                     written_in=context.identity,
+                    form=form,
                     line=constraint_location.line,
                     column=constraint_location.column,
                 )
             )
         return signature.with_(constraints=tuple(constraints))
+
+    def _check_sharing_item(
+        self,
+        signature: SignatureValue,
+        name: str,
+        form: SharingForm,
+        location: SourceLocation,
+    ) -> None:
+        """Check that a sharing constraint names an item of its form.
+
+        A family constraint fixes an abstract family (or a family alias)
+        and an alphabet constraint an alphabet; the refusal of either names
+        the form the item has, when it has one.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature the constraint refines.
+        name : str
+            The item it names.
+        form : SharingForm
+            Its keyword.
+        location : SourceLocation
+            The constraint.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item`` when the signature has no item of
+            that name and form.
+        """
+        item = signature.item(name)
+        forms = ("abstract", "alias") if form == "family" else ("alphabet",)
+        if item is not None and item.form in forms:
+            return
+        what = "abstract family" if form == "family" else "alphabet"
+        message = (
+            f"`with {form} {name}` names no {what} of signature "
+            f"{signature.written(self.spelling_at(location))}"
+        )
+        if item is not None and item.form == "alphabet":
+            message += (
+                f"; {name} is an alphabet, which `with alphabet {name} = ...` shares"
+            )
+        elif item is not None and item.form in ("abstract", "alias"):
+            message += f"; {name} is a family, which `with family {name} = ...` fixes"
+        raise module_error("signature-item", message, location)
+
+    def _shared_alphabet(self, context: Context, vid: str) -> Symbol:
+        """The alphabet the right side of an alphabet constraint names.
+
+        The path names an alphabet item of a module known by its signature,
+        or an alphabet a module declares (an enumerated object, or an index
+        sort of constructors without arguments); an object declared as
+        another object names that object's declaration.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance the constraint is written in.
+        vid : str
+            The path's node.
+
+        Returns
+        -------
+        Symbol
+            The declaration of the alphabet.
+
+        Raises
+        ------
+        ModuleError
+            With code ``name-unknown`` when the path names nothing in
+            scope, or ``signature-item`` when it names no alphabet.
+        """
+        tree = self.tree(context.region)
+        location = self.vertex_location(context.region, vid)
+        written = _raw(tree, vid)
+        resolution = self.resolution(context.region, vid)
+        if resolution is None or resolution.symbol is None:
+            raise module_error(
+                "name-unknown", f"no alphabet {written!r} is in scope", location
+            )
+        symbol, path = self.dereference(
+            self._instantiate(resolution.symbol, context), resolution.path, location
+        )
+        if path or self._alphabet(symbol) is None:
+            raise module_error(
+                "signature-item",
+                f"{written} is not an alphabet; the right side of `with alphabet` "
+                "names an alphabet: an alphabet item of a module parameter, or an "
+                "enumerated object or an index sort of constructors without "
+                "arguments",
+                location,
+            )
+        return self._alphabet_declaration(symbol)
+
+    def _alphabet_declaration(self, symbol: Symbol) -> Symbol:
+        """The declaration an alphabet names, following object aliases.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            An alphabet.
+
+        Returns
+        -------
+        Symbol
+            The declaration it names: itself, unless it is an object
+            declared as another object.
+        """
+        seen: set[tuple[ModuleIdentity, str]] = set()
+        while (key := (symbol.module, symbol.name)) not in seen:
+            seen.add(key)
+            declaration = self.declaration(symbol, "checking")
+            if not (
+                isinstance(declaration, ObjectDecl)
+                and isinstance(declaration.init, TypeFromExpr)
+                and isinstance(declaration.init.expr, TypeName)
+            ):
+                return symbol
+            referenced = self._named.get(declaration.init.expr.name)
+            if referenced is None:
+                return symbol
+            symbol = referenced
+        return symbol
+
+    def constraint_realization(
+        self, constraint: SharingSpec, mode: Mode
+    ) -> Realization:
+        """What the right side of a sharing constraint realizes to.
+
+        Parameters
+        ----------
+        constraint : SharingSpec
+            The constraint.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        Realization
+            The type a family constraint states, or the declaration of the
+            alphabet an alphabet constraint names.
+        """
+        if constraint.form == "family":
+            return self.realize_type(
+                constraint.target_vid, constraint.written_in, constraint, mode
+            )
+        return self.realize(
+            self._shared_alphabet(
+                self.context(constraint.written_in), constraint.target_vid
+            ),
+            mode,
+        )
+
+    def item_realization(
+        self, item: SignatureItem, symbol: Symbol, mode: Mode
+    ) -> Realization:
+        """What a module's realization of a signature item is, for sharing.
+
+        An alphabet is the declaration it names, so an object declared as
+        another object shares that object's alphabet; any other item is
+        its realization.
+
+        Parameters
+        ----------
+        item : SignatureItem
+            The item.
+        symbol : Symbol
+            The module's declaration of it.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        Realization
+            The realization a sharing constraint on the item compares.
+        """
+        if item.form == "alphabet":
+            return self.realize(self._alphabet_declaration(symbol), mode)
+        return self.realize(symbol, mode)
 
     # -- deductions as modules ----------------------------------------------
 
@@ -2778,12 +4055,7 @@ class ModuleSystem:
                 "",
             )
             assert context is not None
-            deduction = DeductionDecl(
-                name=signature.name + "#items",
-                domain=TypeName(name=signature.name),
-                codomain=TypeName(name=signature.name),
-                extends=(DeductionExtension(name=signature.name),),
-            )
+            deduction = signature_probe(signature.name)
         else:
             context, vid = declared
             tree = self.tree(context.region)
@@ -3301,8 +4573,9 @@ class ModuleSystem:
         extension's constructors, so a case over it covers that one with a
         wildcard: generic code never assumes the core is all there is. A
         slot of an open class (`slot_classes`) has an abstract type of its
-        own, one per class, so generic code can pass such a slot on but
-        not assume it is a position or an item. An open atom
+        own, one per class, named by the class's first slot
+        (`slot_class`), so generic code can pass such a slot on but not
+        assume it is a position or an item. An open atom
         (`DeductionSymbol.open`) has the arity and slot sorts its uses
         require (`deduction_requirements`), and one no use names is left to
         the wildcard with the extension's constructors.
@@ -3341,13 +4614,20 @@ class ModuleSystem:
                 return (
                     QiecTypeName(name=TEXT_FIELD) if key == TEXT_FIELD else types[key]
                 )
-            return QiecTypeName(name=classes.setdefault(sort, f"{family}#{sort}"))
+            symbol, position = first[sort]
+            return QiecTypeName(
+                name=classes.setdefault(sort, slot_class(family, symbol, position))
+            )
 
         shapes = [
             (symbol.name, required[symbol.name].sorts if symbol.open else symbol.sorts)
             for symbol in signature.deduction or ()
             if not symbol.open or symbol.name in required
         ]
+        first: dict[str, tuple[str, int]] = {}
+        for name, sorts in shapes:
+            for position, sort in enumerate(sorts, start=1):
+                first.setdefault(sort, (name, position))
         constructors = [
             QiecFamilyConstructor(
                 name=flat_name(module, name),
@@ -3357,7 +4637,7 @@ class ModuleSystem:
             for name, sorts in shapes
         ]
         constructors.append(
-            QiecFamilyConstructor(name=family + ABSTRACT_CONSTRUCTOR, result=item)
+            QiecFamilyConstructor(name=representative_name(family), result=item)
         )
         provided = _provided(signature)
         families = {member.name for member in provided if member.kind == "family"}
@@ -3386,6 +4666,26 @@ class ModuleSystem:
             raise TypeError(f"unknown member type {type_!r}")
 
         members: list[Statement] = []
+        folds = self._bound_folds(module)
+        for name in sorted(self._written_folds.get(module, ())):
+            alone = self._composed(folds[name])
+            members.append(
+                _skolem(
+                    QiecComputationSpec(
+                        name=fold_name(family, name),
+                        binders=(
+                            QiecTypeBinder(name=CARRIER, binder_kind=QiecTypeKind()),
+                        ),
+                        parameters=fold_parameters(
+                            fold_cases(alone),
+                            item,
+                            {data.key: data.type for data in alone.data},
+                        ),
+                        result_type=QiecTypeName(name=CARRIER),
+                        effects=QiecEffectRow(),
+                    )
+                )
+            )
         for member in provided:
             name = flat_name(module, member.name)
             if member.kind == "computation":
@@ -3486,8 +4786,8 @@ class ModuleSystem:
                 raise module_error(
                     "signature-mismatch",
                     f"{prefix}: Deduction extends {core.name} takes a deduction "
-                    f"extending {core.name}, and {module_display(value.identity)} is "
-                    f"known only by {given.display}",
+                    f"extending {core.name}, and {self.written_module_at(value.identity, location)} "
+                    f"is known only by {given.written(self.spelling_at(location))}",
                     location,
                 )
             if signature.weights is not None and (
@@ -3498,7 +4798,7 @@ class ModuleSystem:
                     "signature-mismatch",
                     f"{prefix}: {signature.display} takes a deduction that runs in "
                     f"{signature.weights.instance}, and "
-                    f"{module_display(value.identity)} is known only by "
+                    f"{self.written_module_at(value.identity, location)} is known only by "
                     f"{given.display}",
                     location,
                 )
@@ -3507,7 +4807,7 @@ class ModuleSystem:
             raise module_error(
                 "signature-mismatch",
                 f"{prefix}: Deduction extends {core.name} takes a deduction, and "
-                f"{module_display(value.identity)} is a module",
+                f"{self.written_module_at(value.identity, location)} is a module",
                 location,
             )
         deduction = value.identity
@@ -3516,7 +4816,7 @@ class ModuleSystem:
             raise module_error(
                 "signature-mismatch",
                 f"{prefix}: deduction {deduction.name} does not extend deduction "
-                f"signature {core.name}",
+                f"signature {core.name}" + self._missing_laws(core, deduction),
                 location,
             )
         kernel = self.deduction_kernel(deduction)
@@ -3537,7 +4837,28 @@ class ModuleSystem:
                 f"{deduction.name} runs in the algebra {_semiring_display(kernel)}",
                 location,
             )
-        sorts = slot_sorts(self._composed(deduction))
+        composed = self._composed(deduction)
+        bounded = next(
+            (
+                (rule.name, option.value.value)
+                for rule in composed.rules
+                for option in rule.options
+                if option.key == USES_OPTION and isinstance(option.value, OptionName)
+            ),
+            None,
+        )
+        if bounded is not None:
+            rule_name, budget = bounded
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: rule {rule_name!r} of deduction {deduction.name} bounds "
+                f"its uses per derivation branch by the budget {budget!r}, so only "
+                "its certificate queries run it, each taking the budget's value, "
+                "and code over "
+                f"{signature.display} supplies none",
+                location,
+            )
+        sorts = slot_sorts(composed)
         fixed: dict[str, str] = {}
         for symbol in signature.deduction or ():
             if symbol.open:
@@ -3576,6 +4897,42 @@ class ModuleSystem:
         elif obligation not in self._obligations:
             self._obligations.append(obligation)
         return realization
+
+    def _missing_laws(self, core: NestedModule, deduction: NestedModule) -> str:
+        """Name the structural laws of a signature a deduction is not taken modulo.
+
+        Parameters
+        ----------
+        core : NestedModule
+            The deduction signature a bound names.
+        deduction : NestedModule
+            A deduction that does not extend it.
+
+        Returns
+        -------
+        str
+            A clause naming each law of the signature, or of a signature it
+            includes, that the deduction does not take, each with the view
+            stating it; empty when there is none.
+        """
+        taken = {
+            law.name
+            for structure in self._composed(deduction).structure
+            for law in structure.laws
+        }
+        missing = [
+            f"{law.local} of view {structure.view}"
+            for structure in self._composed(core).structure
+            for law in structure.laws
+            if law.name not in taken
+        ]
+        if not missing:
+            return ""
+        return (
+            ", and is not taken modulo the structural laws "
+            + ", ".join(missing)
+            + f" that deductions extending {core.name} carry"
+        )
 
     def deduction_requirements(
         self, parameter: ParameterModule
@@ -3701,11 +5058,14 @@ class ModuleSystem:
                 )
 
     def _state_requirements(self) -> None:
-        """Add each generic computation's requirements to its interface entries.
+        """Add what generic code requires and covers to its interface entries.
 
-        An entry naming the computation, in its declaring module or in one
-        re-exporting it, gets one ``requires D.atom(...)`` line per
-        requirement after its declaring line.
+        An entry naming a generic computation or a functor, in its declaring
+        module or in one re-exporting it, gets one ``requires D.atom(...)``
+        line per requirement after its declaring line, and one
+        ``interprets ...`` line per interpretation with clauses for rules,
+        laws or leaves beyond its parameter's bound (`_cover`), since the
+        functor applies only to deductions its interpretations cover.
         """
         stated: dict[tuple[ModuleIdentity, str], tuple[str, ...]] = {}
         for parameter, required in (self._requirements or {}).items():
@@ -3720,6 +5080,8 @@ class ModuleSystem:
                     for _, requirement in sorted(required.items())
                 ),
             )
+        for key, lines in self._covered.items():
+            stated[key] = (*stated.get(key, ()), *lines)
         if not stated:
             return
         for identity, checked in list(self.graph.checked.items()):
@@ -3819,8 +5181,8 @@ class ModuleSystem:
                 return self.signature_expr(item.signature, context)
         raise module_error(
             "name-unknown",
-            f"{module_display(parameter.functor)} has no module parameter "
-            f"{parameter.name!r}",
+            f"{self.written_module_at(parameter.functor, self._identity_location(parameter.functor))} "
+            f"has no module parameter {parameter.name!r}",
             self._identity_location(parameter.functor),
         )
 
@@ -3865,13 +5227,16 @@ class ModuleSystem:
         -------
         SignatureValue | None
             The signature of ``module M : S`` in the signature its parent
-            is known by, read with the parent's items; ``None`` when the
-            parent is known by its declarations.
+            is known by, or in the signature its parent is, whose own body
+            names its items; ``None`` when the parent is known by its
+            declarations.
         """
         found = self._nested_signatures.get(module)
         if found is not None:
             return found
-        parent = self.known_signature(module.parent)
+        parent = self._signatures.get(module.parent)
+        if parent is None:
+            parent = self.known_signature(module.parent)
         if parent is None or parent.deduction is not None:
             return None
         item = parent.item(module.name)
@@ -4016,12 +5381,14 @@ class ModuleSystem:
         if value.form == "functor":
             raise module_error(
                 "signature-mismatch",
-                f"functor {module_display(value.identity)} does not match signature "
-                f"{signature.display}: apply it to its arguments first",
+                f"functor {self.written_module_at(value.identity, location)} does not match "
+                f"signature {signature.written(self.spelling_at(location))}: apply "
+                "it to its arguments first",
                 location,
             )
-        subject = module_display(value.identity)
-        prefix = f"module {subject} does not match signature {signature.display}" + (
+        subject = self.written_module_at(value.identity, location)
+        written = signature.written(self.spelling_at(location))
+        prefix = f"module {subject} does not match signature {written}" + (
             f" of parameter {parameter}" if parameter else ""
         )
         if signature.deduction is not None:
@@ -4035,8 +5402,12 @@ class ModuleSystem:
                     f"{prefix}: it exports no {item.kind} {item.name!r}",
                     location,
                 )
-            if item.kind not in entry.kinds and not (
-                item.form == "alphabet" and "index" in entry.kinds
+            if (
+                item.kind not in entry.kinds
+                and not (item.form == "alphabet" and "index" in entry.kinds)
+                and not (
+                    item.form == "abstract" and {"object", "index"} & set(entry.kinds)
+                )
             ):
                 raise module_error(
                     "signature-mismatch",
@@ -4050,7 +5421,7 @@ class ModuleSystem:
         probe = SealedModule(
             module=value.identity,
             signature=module_display(signature.identity),
-            instance=f"match{len(self._seals)}",
+            instance=f"{PROBE_SITE}{len(self._seals)}",
         )
         self._seals[probe] = Seal(
             signature, value, realization, opaque=False, location=location
@@ -4059,22 +5430,22 @@ class ModuleSystem:
         for item in signature.items:
             constraint = signature.constraint(item.name)
             if constraint is not None:
-                required = self.realize_type(
-                    constraint.type_vid, constraint.written_in, constraint, "checking"
-                )
+                required = self.constraint_realization(constraint, "checking")
                 names, given = binders
                 mentioned = _type_names(required) & names
                 if mentioned and given is None:
                     required = None
                 elif mentioned and given is not None:
                     required = _substitute_names(required, given)
-                actual = self.realize(realization[item.name], "checking")
+                actual = self.item_realization(item, realization[item.name], "checking")
                 if required is not None and comparable(required) != comparable(actual):
+                    spell = self.written_at(location)
                     raise module_error(
                         "sharing-mismatch",
-                        f"{prefix}: the sharing constraint `with family {item.name} = "
-                        f"{_display_realization(required)}` does not hold, since "
-                        f"{item.name} of {subject} is {_display_realization(actual)}",
+                        f"{prefix}: the sharing constraint `with {constraint.form} "
+                        f"{item.name} = {_display_realization(required, spell)}` does "
+                        f"not hold, since {item.name} of {subject} is "
+                        f"{_display_realization(actual, spell)}",
                         location,
                     )
             if item.form == "member":
@@ -4086,10 +5457,436 @@ class ModuleSystem:
                 item, spec, realization[item.name], prefix, location, probe
             )
         if signature.laws:
+            self._owe_laws(signature, value, realization, probe, location, prefix)
+        return realization
+
+    def is_generic(self, identity: ModuleIdentity) -> bool:
+        """Whether an identity names generic code, which has no run-time declarations.
+
+        A functor's or a computation's module parameter and a hole are
+        generic, and so is a functor's body at its own parameters, which
+        the checking program alone holds. An application binds the
+        functor's parameters, so it is generic exactly when an argument is
+        or the functor is declared in generic code.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity
+            A module identity.
+
+        Returns
+        -------
+        bool
+            True when the run-time program has each instance of the module
+            instead of the module itself.
+        """
+        if isinstance(identity, ParameterModule | HoleModule):
+            return True
+        if isinstance(identity, SealedModule):
+            return self.is_generic(identity.module)
+        if isinstance(identity, AppliedModule):
+            declared_in = (
+                identity.functor.parent
+                if isinstance(identity.functor, NestedModule)
+                else identity.functor
+            )
+            return self.is_generic(declared_in) or any(
+                self.is_generic(item.module) for item in identity.arguments
+            )
+        if isinstance(identity, NestedModule):
+            if self.is_generic(identity.parent):
+                return True
+            if isinstance(identity.parent, SealedModule):
+                return False
+            region = self.child(self.context(identity.parent).region, identity.name)
+            info = self.info(region) if region is not None else None
+            return info is not None and bool(info.parameters)
+        return False
+
+    def _owe_laws(
+        self,
+        signature: SignatureValue,
+        value: ModuleValue,
+        realization: Mapping[str, Symbol],
+        probe: ModuleIdentity,
+        location: SourceLocation,
+        prefix: str,
+    ) -> None:
+        """Settle the laws a match owes, where the matched module says they are settled.
+
+        A module with run-time declarations owes the laws as an obligation,
+        checked or tested on its realizations once the program is compiled.
+        A module known by its signature alone inside generic code (a
+        functor's or a computation's module parameter, a module item of
+        one, a hole, a sealing of generic code) satisfies exactly the laws
+        its signature states, by hypothesis: each law owed must be one of
+        them, read through the realization, or the match is refused here,
+        in the generic code. Any other generic module (a functor body, or
+        an application at generic arguments) owes the laws at each of its
+        instances, whose own matches record them; generic code has no
+        values to test them on.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature, which has laws.
+        value : ModuleValue
+            The matching module.
+        realization : Mapping[str, Symbol]
+            Each item of the signature mapped to the module's declaration.
+        probe : ModuleIdentity
+            The module as the match knows it.
+        location : SourceLocation
+            Where the match is required.
+        prefix : str
+            The match's diagnostic prefix.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch`` when a module known by its
+            signature alone owes a law that signature neither states
+            nor implies.
+        """
+        if not self.is_generic(value.identity):
             self.laws.append(
                 self._law_obligation(signature, value, realization, probe, location)
             )
-        return realization
+            return
+        if value.form not in ("parameter", "sealed"):
+            return
+        known = self.known_signature(value.identity)
+        if known is None:
+            raise TypeError(
+                f"module {module_display(value.identity)} has no signature it is "
+                "known by"
+            )
+        stated = self._law_texts(known, value.identity, "checking")
+        spelling = self.spelling_at(location)
+        for text in self._law_texts(signature, probe, "checking"):
+            if any(implies(item, text) for item in stated):
+                continue
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: it owes the law {text.law.name!r} of "
+                f"{signature.written(spelling)}, and "
+                f"{self.written_module_at(value.identity, location)} is known by "
+                f"{known.written(spelling)} alone, whose laws neither state nor "
+                "imply it; a module known by its signature is known to satisfy the "
+                "laws that signature states and no others",
+                location,
+            )
+
+    def _law_texts(
+        self, signature: SignatureValue, module: ModuleIdentity, mode: Mode
+    ) -> tuple[SignatureLawText, ...]:
+        """A signature's laws, their names read as a module's.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature.
+        module : ModuleIdentity
+            The module whose items the signature's names are: one that
+            matches it, or one known by it alone.
+        mode : Mode
+            The program the names are realized in.
+
+        Returns
+        -------
+        tuple[SignatureLawText, ...]
+            The laws, in order.
+        """
+        return tuple(
+            text
+            for law in signature.laws
+            for text in self._block_laws(
+                law, self.signature_context(law.origin, module), mode
+            )
+        )
+
+    def _block_laws(
+        self, block: SignatureLaw, context: Context, mode: Mode
+    ) -> tuple[SignatureLawText, ...]:
+        """The laws of one ``equations`` block.
+
+        Parameters
+        ----------
+        block : SignatureLaw
+            The block.
+        context : Context
+            The body of the signature declaring it, instantiated at the
+            module whose items its names are.
+        mode : Mode
+            The program the names are realized in.
+
+        Returns
+        -------
+        tuple[SignatureLawText, ...]
+            The laws, each with the names it reads from the scope.
+        """
+        tree = self.tree(context.region)
+        tree.set_view(NameView())
+        laws = [
+            (vid, walk_signature_law(tree, vid))
+            for vid in tree.fields(block.vid, "laws")
+        ]
+        texts: list[SignatureLawText] = []
+        for vid, law in laws:
+            used = {item.name: item for item in self._law_references(context, vid)}
+            texts.append(
+                SignatureLawText(
+                    law=law,
+                    names=tuple(
+                        LawName(
+                            name=name,
+                            value=_display_realization(
+                                self.realize(item.symbol, mode), as_stored
+                            ),
+                            role=item.role,
+                        )
+                        for name, item in used.items()
+                    ),
+                )
+            )
+        return tuple(texts)
+
+    def _law_references(self, context: Context, vid: str) -> tuple[_LawReference, ...]:
+        """The names a law reads from its scope, each token as written.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance the law is written in.
+        vid : str
+            The law's node.
+
+        Returns
+        -------
+        tuple[_LawReference, ...]
+            Each token of the law that names a declaration in scope as a
+            value, in source order.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item`` when a name read as a value is a
+            declaration of another kind, such as a family.
+        """
+        tree = self.tree(context.region)
+        consts = tree.consts(vid)
+        start, end = int(consts["start-byte"]), int(consts["end-byte"])
+        values = {
+            item.start
+            for item in self.names(context.region).occurrences
+            if start <= item.start < end and item.position == "value"
+        }
+        found: list[_LawReference] = []
+        for resolution in self.checked(context.region).resolutions:
+            if resolution.start not in values or (
+                resolution.symbol is None and resolution.module is None
+            ):
+                continue
+            location = self.location(context.region, resolution.line, resolution.column)
+            text = tree.source[resolution.start : resolution.end].decode("utf-8")
+            kinds: tuple[str, ...] = ("module",)
+            if resolution.symbol is not None:
+                symbol, path = self.dereference(
+                    self._instantiate(resolution.symbol, context),
+                    resolution.path,
+                    location,
+                )
+                kinds = symbol.kinds
+                role: LawNameRole | None = (
+                    "constructor"
+                    if "constructor" in kinds
+                    else "computation"
+                    if "computation" in kinds
+                    else None
+                )
+                if role is not None and not path:
+                    found.append(
+                        _LawReference(
+                            name=text, symbol=symbol, role=role, location=location
+                        )
+                    )
+                    continue
+            raise module_error(
+                "signature-item",
+                f"a law reads {text!r} as a value, and it names a "
+                f"{', '.join(kinds)}; a law applies computations and constructors "
+                "to variables, whose names no declaration in scope has",
+                location,
+            )
+        return tuple(found)
+
+    def _check_law_names(self, signature: SignatureValue, block: SignatureLaw) -> None:
+        """Refuse a law that writes a computation where no value of it stands.
+
+        A bare name is a value and never a call, so a computation's bare
+        name is the function it is, which a law may pass to a parameter of
+        function type and nowhere else; a computation without parameters is
+        called, ``zero()``. A law's variable thus never has the name of a
+        computation in scope.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature declaring the block.
+        block : SignatureLaw
+            Its ``equations`` block.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, at the name, or as
+            `_law_references` raises.
+        """
+        context = self.context(signature.identity)
+        tree = self.tree(context.region)
+        words = {
+            word: count
+            for word in _LITERAL_WORDS
+            if (count := self.law_operation(signature, word)) is not None
+        }
+
+        def refused(
+            law: LawDecl, name: str, count: int, location: SourceLocation
+        ) -> ModuleError:
+            call = f"{name}({', '.join(['...'] * count)})"
+            return module_error(
+                "signature-item",
+                f"law {law.name!r} writes {name!r} as a value, and {name!r} is a "
+                f"computation in scope, so it is no variable of the law; call it, "
+                f"`{call}`, or give the variable another name",
+                location,
+            )
+
+        for vid in tree.fields(block.vid, "laws"):
+            computations = {
+                (item.location.line, item.location.column): item
+                for item in self._law_references(context, vid)
+                if item.role == "computation"
+            }
+            if not computations and not words:
+                continue
+            tree.set_view(NameView())
+            law = walk_signature_law(tree, vid)
+            functions = {
+                (argument.line, argument.col)
+                for part in SignatureLawText(law=law).parts()
+                for node in walk_let_expr(part)
+                if isinstance(node, LetExprCall)
+                and (node.line, node.col) in computations
+                for argument in self._function_arguments(
+                    computations[node.line, node.col].symbol, node
+                )
+                if isinstance(argument, LetExprVar)
+            }
+            for part in SignatureLawText(law=law).parts():
+                for node in walk_let_expr(part):
+                    if isinstance(node, LetExprBool | LetExprUnit):
+                        word = (
+                            "unit"
+                            if isinstance(node, LetExprUnit)
+                            else str(node.value).lower()
+                        )
+                        if word in words:
+                            where = self.location(context.region, node.line, node.col)
+                            raise refused(law, word, words[word], where)
+                    if not isinstance(node, LetExprVar):
+                        continue
+                    at = (node.line, node.col)
+                    if at not in computations or at in functions:
+                        continue
+                    used = computations[at]
+                    count = len(self._parameter_types(used.symbol))
+                    raise refused(law, node.name, count, used.location)
+
+    def law_operation(self, signature: SignatureValue, name: str) -> int | None:
+        """The computation of a signature a law names, by its parameter count.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature.
+        name : str
+            A name as a law writes it: a computation of the signature, or
+            the path to one of a nested module's signature.
+
+        Returns
+        -------
+        int | None
+            How many value parameters the computation has; ``None`` when the
+            signature and its nested modules declare no such computation.
+        """
+        *path, last = name.split(".")
+        module = signature.identity
+        stated: SignatureValue | None = signature
+        for segment in path:
+            module = NestedModule(parent=module, name=segment)
+            stated = self.nested_signature(module)
+            if stated is None:
+                return None
+        item = stated.item(last)
+        if item is None or item.form != "value":
+            return None
+        return len(self._parameter_types(Symbol(module=module, name=last)))
+
+    def _function_arguments(
+        self, symbol: Symbol, call: LetExprCall
+    ) -> tuple[LetExprNode, ...]:
+        """The arguments a call passes to parameters of function type.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The computation called.
+        call : LetExprCall
+            The call.
+
+        Returns
+        -------
+        tuple[LetExprNode, ...]
+            The arguments, in order.
+        """
+        types = self._parameter_types(symbol)
+        positional = iter(types.values())
+        found: list[LetExprNode] = []
+        for name, argument in zip(
+            call.arg_names or ("",) * len(call.args), call.args, strict=True
+        ):
+            type_ = types.get(name) if name else next(positional, None)
+            if isinstance(type_, QiecFunctionType):
+                found.append(argument)
+        return tuple(found)
+
+    def _parameter_types(self, symbol: Symbol) -> dict[str, QiecTypeExpr]:
+        """The types of a computation's value parameters, by name.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The computation.
+
+        Returns
+        -------
+        dict[str, QiecTypeExpr]
+            Each parameter's type in order; empty when its declaration
+            states no parameters of its own.
+        """
+        stated = self._signatures.get(symbol.module)
+        if stated is None:
+            stated = self.known_signature(symbol.module)
+        item = None if stated is None else stated.item(symbol.name)
+        declared = (
+            self.declaration(symbol, "checking")
+            if stated is None or item is None
+            else self.walk_item(stated.identity, item)
+        )
+        if not isinstance(declared, QiecComputationDecl | QiecComputationSpec):
+            return {}
+        return {item.name: item.type_expr for item in declared.parameters}
 
     def _law_obligation(
         self,
@@ -4132,7 +5929,7 @@ class ModuleSystem:
             lacks an item the match already established, or a computation
             item walks to another statement.
         """
-        part = self._law_part(signature, realization, probe, "")
+        part = self._law_part(signature, realization, probe, "", "runtime")
         families = set(part.sorts)
         types = tuple(
             dict.fromkeys(
@@ -4142,20 +5939,15 @@ class ModuleSystem:
                 if sort not in families
             )
         )
-        equations = tuple(
-            equation
-            for law in signature.laws
-            for equation in walk_syntax_equations(
-                self.tree(self.context(law.origin).region), law.vid
-            )[0]
-        )
         return LawObligation(
             signature=signature.display,
             instance=module_display(value.identity),
+            written_signature=signature.written(self.spelling_at(location)),
+            written_instance=self.written_module_at(value.identity, location),
             sorts=part.sorts,
             types=types,
             operations=part.operations,
-            equations=equations,
+            laws=self._law_texts(signature, probe, "runtime"),
             interpretations=part.interpretations,
             location=location,
         )
@@ -4166,6 +5958,7 @@ class ModuleSystem:
         realization: Mapping[str, Symbol],
         module: ModuleIdentity,
         prefix: str,
+        mode: Mode,
     ) -> _LawPart:
         """The family sorts and operations one signature adds to a theory.
 
@@ -4181,6 +5974,11 @@ class ModuleSystem:
         prefix : str
             The path of nested module items leading to it, as ``Base.``;
             empty for the matched signature.
+        mode : Mode
+            The program whose declarations interpret the sorts and
+            operations: the run-time program, where an obligation is
+            checked, or the checking program, where the laws of generic
+            code are compared.
 
         Returns
         -------
@@ -4223,7 +6021,7 @@ class ModuleSystem:
                     module=entry.origin, name=entry.origin_name, kinds=entry.kinds
                 )
             part = self._law_part(
-                nested, nested_realization, inner, f"{prefix}{item.name}."
+                nested, nested_realization, inner, f"{prefix}{item.name}.", mode
             )
             nested_parts.append(part)
             for sort in part.sorts:
@@ -4255,7 +6053,9 @@ class ModuleSystem:
         interpretations = tuple(
             LawInterpretation(
                 symbol=prefix + name,
-                value=_display_realization(self.realize(realization[name], "runtime")),
+                value=_display_realization(
+                    self.realize(realization[name], mode), as_stored
+                ),
             )
             for name in (*own_families, *computations)
         )
@@ -4420,8 +6220,9 @@ class ModuleSystem:
                 raise module_error(
                     "signature-mismatch",
                     f"{prefix}: family {item.name!r} is "
-                    f"{_display_realization(actual)}, and the signature says it is "
-                    f"{_display_realization(required)}",
+                    f"{_display_realization(actual, self.written_at(location))}, and "
+                    "the signature says it is "
+                    f"{_display_realization(required, self.written_at(location))}",
                     location,
                 )
             return
@@ -4447,6 +6248,16 @@ class ModuleSystem:
                     "specifies a family with parameters",
                     location,
                 )
+            elif isinstance(declared, ObjectDecl) and self._alphabet(symbol) is None:
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: {item.name!r} is an object that is not a type of "
+                    "values; a family item is matched by a type, such as a family, "
+                    "an index sort, or an enumerated object",
+                    location,
+                )
+            if isinstance(spec.result_kind, QiecFiniteKind):
+                self._witness_finite(item, spec, symbol, prefix, location, probe)
             return
         if declared is None:
             raise module_error(
@@ -4513,6 +6324,74 @@ class ModuleSystem:
                 + _difference(spec, declared),
                 location,
             )
+
+    def _witness_finite(
+        self,
+        item: SignatureItem,
+        spec: QiecFamilySpec,
+        symbol: Symbol,
+        prefix: str,
+        location: SourceLocation,
+        probe: ModuleIdentity,
+    ) -> None:
+        """Witness that the type matching a ``FinSet`` family item is finite.
+
+        The witness computes with a table over the type, so it checks
+        exactly when the type is one a tensor axis ranges over, at every
+        value of the family's static parameters.
+
+        Parameters
+        ----------
+        item : SignatureItem
+            The item, specified ``family T : FinSet``.
+        spec : QiecFamilySpec
+            Its specification.
+        symbol : Symbol
+            The matching module's declaration.
+        prefix : str
+            The opening of a mismatch report.
+        location : SourceLocation
+            Where the match happens.
+        probe : ModuleIdentity
+            The identity the match's generated names belong to.
+        """
+        actual = self.realize(symbol, "checking")
+        binders = spec.parameters
+        if isinstance(actual, TypeRealization):
+            binders = tuple(
+                binder.with_(name=name)
+                for binder, name in zip(binders, actual.binders, strict=True)
+            )
+            type_ = actual.type_expr
+        elif isinstance(actual, NamedRealization):
+            arguments = tuple(
+                QiecTypeName(name=name) for name in _binder_names(binders)
+            )
+            type_ = (
+                QiecTypeApplication(constructor=actual.name, static_arguments=arguments)
+                if arguments
+                else QiecTypeName(name=actual.name)
+            )
+        else:
+            raise TypeError(f"family item {item.name!r} realized as {actual.kind}")
+        table = QiecTypeApplication(constructor="Real", static_arguments=(type_,))
+        self.witnesses.append(
+            Witness(
+                QiecComputationDecl(
+                    name=flat_name(probe, item.name),
+                    binders=binders,
+                    parameters=(
+                        QiecValueParameter(name=PROGRAM_RESULT, type_expr=table),
+                    ),
+                    result_type=table,
+                    effects=QiecEffectRow(),
+                    body=QiecReturnComputation(value=LetExprVar(name=PROGRAM_RESULT)),
+                ),
+                f"{prefix}: family {item.name!r} is not finite, and the signature "
+                "specifies `FinSet`",
+                location,
+            )
+        )
 
     def _match_program(
         self,
@@ -4791,8 +6670,9 @@ class ModuleSystem:
         if key in self._realizing:
             raise module_error(
                 "module-recursion",
-                f"family {symbol.name!r} of {module_display(symbol.module)} is defined "
-                "in terms of itself",
+                f"family {symbol.name!r} of "
+                f"{self.written_module_at(symbol.module, self._identity_location(symbol.module))} is "
+                "defined in terms of itself",
                 self._identity_location(symbol.module),
             )
         self._realizing.append(key)
@@ -4889,9 +6769,10 @@ class ModuleSystem:
             if definition is None:
                 raise module_error(
                     "signature-item",
-                    f"family {symbol.name!r} of {module_display(module)} has neither "
-                    "constructors nor a definition; an abstract family belongs in a "
-                    "signature",
+                    f"family {symbol.name!r} of "
+                    f"{self.written_module_at(module, self.vertex_location(context.region, vid))} has "
+                    "neither constructors nor a definition; an abstract family "
+                    "belongs in a signature",
                     self.vertex_location(context.region, vid),
                 )
             binders = (
@@ -4936,9 +6817,7 @@ class ModuleSystem:
             )
         constraint = signature.constraint(name)
         if constraint is not None:
-            realized = self.realize_type(
-                constraint.type_vid, constraint.written_in, constraint, mode
-            )
+            realized = self.constraint_realization(constraint, mode)
             if isinstance(module, ParameterModule) and self._is_template(
                 module.functor
             ):
@@ -5107,6 +6986,8 @@ class ModuleSystem:
                 end=resolution.end,
                 reference=self.module_marker(module.identity),
             )
+        if path:
+            self._refuse_derived_member(symbol, path, location)
         if resolution.role == "declaration" and self._declares_alias(symbol):
             return NameUse(
                 start=resolution.start,
@@ -5119,11 +7000,14 @@ class ModuleSystem:
                 raise module_error(
                     "name-unknown",
                     f"{symbol.name!r} stands for the type "
-                    f"{_display_realization(realization)}, which has no member "
+                    f"{_display_realization(realization, self.written_at(location))}, "
+                    "which has no member "
                     f"{path[0]!r}",
                     location,
                 )
-            reference = self.type_marker(realization)
+            reference = self.type_marker(
+                realization, flat_name(symbol.module, symbol.name), mode
+            )
         elif isinstance(realization, NamedRealization):
             reference = (
                 member_name(realization.name, *path) if path else realization.name
@@ -5135,6 +7019,135 @@ class ModuleSystem:
             end=resolution.end,
             reference=reference,
             members=resolution.members,
+        )
+
+    def _bound_folds(self, module: ModuleIdentity) -> dict[str, NestedModule]:
+        """The folds generic code may name below a deduction parameter's items.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The parameter.
+
+        Returns
+        -------
+        dict[str, NestedModule]
+            Each signature of the bound that derives a fold, by its local
+            name, which ``K.Item.fold.S`` writes. A name two of them share
+            is absent: it says neither.
+        """
+        signature = self.known_signature(module)
+        if signature is None or signature.deduction is None:
+            return {}
+        core = signature.identity
+        assert isinstance(core, NestedModule)
+        named: dict[str, list[NestedModule]] = {}
+        for part in self.deduction_closure(core):
+            declared = self._walked(part, "deduction_signature")
+            assert isinstance(declared, DeductionSignatureDecl)
+            if has_fold(declared.deriving):
+                named.setdefault(part.name, []).append(part)
+        return {name: parts[0] for name, parts in named.items() if len(parts) == 1}
+
+    def _refuse_derived_member(
+        self, symbol: Symbol, path: tuple[str, ...], location: SourceLocation
+    ) -> None:
+        """Refuse a member named below an abstract family of a parameter.
+
+        A signature states an abstract family, the item family of a
+        deduction bound, or an abstract family every deduction provides
+        (its certificates), and nothing below it beyond what it states: a
+        member derived for the family, such as its fold or its `show`, and
+        a constructor of a provided abstract family, such as a rule node
+        of a certificate, are each argument's own and may differ from
+        another's. Generic code that names one is refused where it names
+        it.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The declaration a token's head reaches.
+        path : tuple[str, ...]
+            The member path left below it.
+        location : SourceLocation
+            The token's location.
+
+        Raises
+        ------
+        ModuleError
+            With code ``module-abstraction``, if ``symbol`` is an abstract
+            family, the item family, or a provided abstract family of a
+            module parameter's signature.
+        """
+        bound = self.known_signature(symbol.module)
+        if bound is None:
+            return
+        item = next((entry for entry in bound.items if entry.name == symbol.name), None)
+        if item is None or item.form not in ("abstract", "items", "provided"):
+            return
+        family = written_item(flat_name(symbol.module, symbol.name))
+        member = f"{family}.{'.'.join(path)}"
+        if item.form == "provided":
+            provided = next(
+                (entry for entry in DEDUCTION_INTERFACE if entry.name == symbol.name),
+                None,
+            )
+            if provided is None or provided.kind != "family" or not provided.abstract:
+                return
+            uses = [
+                written_item(flat_name(symbol.module, entry.name))
+                for entry in DEDUCTION_INTERFACE
+                if entry.name != symbol.name
+                and any(
+                    entry.name == stated.name and stated.form == "provided"
+                    for stated in bound.items
+                )
+                and (
+                    entry.name.startswith(f"{symbol.name}.")
+                    or _member_mentions(entry, symbol.name)
+                )
+            ]
+            raise module_error(
+                "module-abstraction",
+                f"{member} is not a member of the bound {bound.display}: the bound "
+                f"states {family} abstract, since its constructors are each "
+                "deduction's own and an extension's differ from the core's, so "
+                "generic code names none of them; it holds a value of "
+                f"{family} and uses it through what the bound states with it, "
+                + _listed(uses),
+                location,
+            )
+        if item.form == "items":
+            folds = self._bound_folds(symbol.module)
+            if len(path) == 2 and path[0] == FOLD_MEMBER and path[1] in folds:
+                self._written_folds.setdefault(symbol.module, set()).add(path[1])
+                return
+            stated = [f"{family}.{FOLD_MEMBER}.{name}" for name in folds]
+            raise module_error(
+                "module-abstraction",
+                f"{member} is not a member of the bound {bound.display}: the bound "
+                "admits items it does not name, the constructors an extension "
+                f"adds, and a member derived for {symbol.name}, such as a fold "
+                "with one case per constructor, is declared with each deduction; "
+                "a generic operation cases on the item, with a case for each "
+                "constructor the bound names and a case (`_ =>`) for the items it "
+                "does not name"
+                + (
+                    f", or folds with {_listed(stated)}, which has the cases of the "
+                    "signature it names and one for every other item"
+                    if stated
+                    else ""
+                ),
+                location,
+            )
+        raise module_error(
+            "module-abstraction",
+            f"{member} is not a member of the signature "
+            f"{bound.written(self.spelling_at(location))}: the "
+            f"signature states {symbol.name} abstract, and a member derived for it "
+            "is declared with each module that gives the family; generic code "
+            "reaches only what the signature states",
+            location,
         )
 
     def _declares_alias(self, symbol: Symbol) -> bool:
@@ -5198,21 +7211,38 @@ class ModuleSystem:
         """
         return self._marked.get(name)
 
-    def type_marker(self, realization: TypeRealization) -> str:
+    def type_marker(self, realization: TypeRealization, origin: str, mode: Mode) -> str:
         """The name a token reads as when it names a type alias.
+
+        A type alias denotes its type: every occurrence of one type in one
+        program, however it is spelled and wherever it is written, reads as
+        one marker. In a type position `expand` replaces the marker by the
+        type; in an object position of a program, which names a declared
+        object, by the alias the program first named the type by, so two
+        object positions name one object exactly when they denote one type.
 
         Parameters
         ----------
         realization : TypeRealization
             The alias's type.
+        origin : str
+            The flat name of the alias the token names, which the program
+            declares.
+        mode : Mode
+            The program the token is walked into.
 
         Returns
         -------
         str
-            A name source cannot spell, which `expand` replaces by the type.
+            A name source cannot spell.
         """
-        marker = f"{TYPE_MARK}{len(self._types)}"
-        self._types[marker] = realization
+        key = (mode, _denotation(realization))
+        marker = self._type_markers.get(key)
+        if marker is None:
+            marker = f"{TYPE_MARK}{len(self._types)}"
+            self._types[marker] = realization
+            self._type_origins[marker] = origin
+            self._type_markers[key] = marker
         return marker
 
     def expand_type(self, node: QiecTypeExpr) -> QiecTypeExpr:
@@ -5247,16 +7277,37 @@ class ModuleSystem:
 
     def _expand_node(self, node: dx.Model) -> dx.Model | None:
         """Expand one alias marker node (see `expand`)."""
+        if isinstance(node, TypeName):
+            origin = self._type_origins.get(node.name)
+            if origin is None:
+                return None
+            named = self._types[node.name]
+            if named.binders:
+                location = SourceLocation(
+                    file="<program>", line=node.line, column=node.col
+                )
+                raise module_error(
+                    "module-application",
+                    f"family {written_item(origin)!r} "
+                    f"takes {len(named.binders)} static argument(s), so it names no "
+                    "object by itself",
+                    location,
+                )
+            self._object_aliases.add(origin)
+            return node.with_(name=origin)
         if isinstance(node, QiecTypeName):
             found = self._types.get(node.name)
             if found is None:
                 return None
             if found.binders:
+                location = SourceLocation(
+                    file="<program>", line=node.line, column=node.col
+                )
                 raise module_error(
                     "module-application",
-                    f"family {_display_realization(found)} takes "
-                    f"{len(found.binders)} static argument(s)",
-                    SourceLocation(file="<program>", line=node.line, column=node.col),
+                    f"family {_display_realization(found, self.written_at(location))} "
+                    f"takes {len(found.binders)} static argument(s)",
+                    location,
                 )
             return found.type_expr
         if isinstance(node, QiecTypeApplication):
@@ -5264,12 +7315,15 @@ class ModuleSystem:
             if found is None:
                 return None
             if len(found.binders) != len(node.static_arguments) or node.indices:
+                location = SourceLocation(
+                    file="<program>", line=node.line, column=node.col
+                )
                 raise module_error(
                     "module-application",
-                    f"family {_display_realization(found)} takes "
-                    f"{len(found.binders)} static argument(s), "
+                    f"family {_display_realization(found, self.written_at(location))} "
+                    f"takes {len(found.binders)} static argument(s), "
                     f"{len(node.static_arguments)} given",
-                    SourceLocation(file="<program>", line=node.line, column=node.col),
+                    location,
                 )
             arguments = dict(zip(found.binders, node.static_arguments, strict=True))
 
@@ -5306,11 +7360,10 @@ class ModuleSystem:
         uses : tuple[NameUse, ...]
             Further token readings (a template's own name).
         collect : bool
-            Whether the walk is the run-time program's emission of the
-            statements, the one walk whose tests and experiments the root
-            contributes; every other walk (the checking program's, and the
-            walks that read one declaration's type) collects nothing, so
-            each test is run once.
+            Whether the walk is a program's emission of the statements, the
+            one walk that keeps the region's tests, and in the run-time
+            program the root's experiments. A walk that reads one
+            declaration's type collects nothing, so each test is run once.
         span : tuple[int, int] | None
             Read only the names inside this byte span, the statements
             walked, so walking one declaration never reads, and so never
@@ -5332,14 +7385,137 @@ class ModuleSystem:
             statements,
             self.graph.loaded[context.region.file].source.label,
         )
-        if collect and context.identity == self.root and walked.tests:
-            self.tests = (*self.tests, *walked.tests)
+        if (
+            collect
+            and walked.tests
+            and (context.identity == self.root or self.info(context.region) is not None)
+        ):
+            key = (mode, context.identity)
+            self._declared_tests[key] = (
+                *self._declared_tests.get(key, ()),
+                *(self._expanded_test(test) for test in walked.tests),
+            )
         # An experiment runs the run-time program, so it reads the names of
         # the root's run-time walk (the root linked with its fillings is
         # still the root), never the checking walk's skolems.
-        if collect and walked.experiments and self._is_root(context.identity):
+        if (
+            collect
+            and mode == "runtime"
+            and walked.experiments
+            and self._is_root(context.identity)
+        ):
             self.experiments = (*self.experiments, *walked.experiments)
-        return tuple(self.expand(statement) for statement in walked.statements)
+        statements = tuple(self.expand(statement) for statement in walked.statements)
+        if not any(
+            isinstance(statement, DeductionDecl | DeductionSignatureDecl)
+            and statement.rules
+            for statement in statements
+        ):
+            return statements
+        views = self._deduction_views(context, mode)
+        if not views:
+            return statements
+        return tuple(
+            statement.with_(
+                rules=tuple(rule.with_(readable=views) for rule in statement.rules)
+            )
+            if isinstance(statement, DeductionDecl | DeductionSignatureDecl)
+            else statement
+            for statement in statements
+        )
+
+    def _deduction_views(
+        self, context: Context, mode: Mode
+    ) -> tuple[DeductionView, ...]:
+        """The views a rule written in a region instance may match through.
+
+        A view is an operation of a module parameter's signature, in scope
+        where the region is declared, from a type the signature leaves
+        abstract to a family it does not: ``define view(a : Formula) :
+        Shape[Formula]``. Only the signature's own declarations count, so
+        the operations an argument module has beyond its signature never
+        change which view a pattern reads through.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        tuple[DeductionView, ...]
+            Each view of each parameter of the region and of the regions
+            around it, named as the instance names it.
+        """
+        key = (context.identity, mode)
+        found = self._views_cache.get(key)
+        if found is not None:
+            return found
+        parameters: dict[ParameterModule, ModuleIdentity] = {
+            generic: realized
+            for generic, realized in context.substitution.items()
+            if isinstance(generic, ParameterModule)
+        }
+        region: RegionRef | None = context.region
+        identity: ModuleIdentity | None = next(
+            (
+                generic
+                for generic, realized in context.substitution.items()
+                if realized == context.identity
+            ),
+            context.identity,
+        )
+        while region is not None and identity is not None:
+            info = self.info(region)
+            if info is None:
+                break
+            for parameter in info.parameters:
+                generic = ParameterModule(functor=identity, name=parameter.name)
+                parameters.setdefault(
+                    generic, context.substitution.get(generic, generic)
+                )
+            region = (
+                RegionRef(file=region.file, vid=info.parent) if info.parent else None
+            )
+            identity = identity.parent if isinstance(identity, NestedModule) else None
+        views: list[DeductionView] = []
+        for generic, realized in parameters.items():
+            signature = self.parameter_signature(generic)
+            if signature.deduction is not None:
+                continue
+            # What the signature leaves abstract is read off its items at the
+            # parameter itself, where no argument has given a type a meaning.
+            stated = self.walk_items(signature, generic, "checking")
+            abstract = {
+                statement.name
+                for statement in stated.values()
+                if isinstance(statement, QiecFamilySpec)
+                and statement.definition is None
+            }
+            names = [
+                name
+                for name, statement in stated.items()
+                if isinstance(statement, QiecComputationSpec)
+                and _is_view(statement, abstract)
+            ]
+            if not names:
+                continue
+            items = self.walk_items(signature, realized, mode)
+            for name in names:
+                statement = self.expand(items[name])
+                assert isinstance(statement, QiecComputationSpec)
+                views.append(
+                    DeductionView(
+                        type=statement.parameters[0].type_expr,
+                        codomain=statement.result_type,
+                        operation=statement.name,
+                        member=name,
+                    )
+                )
+        self._views_cache[key] = tuple(views)
+        return self._views_cache[key]
 
     def walk_items(
         self, signature: SignatureValue, module: ModuleIdentity, mode: Mode
@@ -5532,6 +7708,7 @@ class ModuleSystem:
         info = self.info(context.region)
         if info is not None and info.kind == "signature":
             return
+        self.spelled.append(context)
         if info is not None and info.kind == "template":
             self._emit_template(context, mode, out, emitted, active)
             return
@@ -5547,13 +7724,14 @@ class ModuleSystem:
             else:
                 chunk.append((index, vid))
         active = self._flush(context, mode, tuple(chunk), out, emitted, active)
-        if context.identity == self.root and mode == "runtime":
-            self.tests = tuple(
-                self.specialize_test(
-                    scope_test(test, active), context, mode, out, emitted
-                )
-                for test in self.tests
+        key = (mode, context.identity)
+        tests = self._declared_tests.get(key, ())
+        if mode == "runtime":
+            self._declared_tests[key] = tuple(
+                scope_test(test, active) for test in tests
             )
+        elif info is not None and info.parameters:
+            out.extend(self._generic_variables(context.identity, tests))
 
     def _flush(
         self,
@@ -5571,9 +7749,7 @@ class ModuleSystem:
         if not chunk:
             return active
         is_root = context.identity == self.root
-        for statement in self.walk_region(
-            context, mode, chunk, collect=mode == "runtime"
-        ):
+        for statement in self.walk_region(context, mode, chunk, collect=True):
             if isinstance(statement, MODULE_STATEMENT_TYPES):
                 continue
             if isinstance(statement, ExportDecl) and not is_root:
@@ -5583,8 +7759,388 @@ class ModuleSystem:
                 continue
             specialized = self.specialize(scoped, context, mode, out, emitted)
             self.check_markers(specialized, context)
+            self._record_specialized(specialized, context, mode)
+            if isinstance(specialized, QiecInterpretationDecl):
+                interpreted = self._interpreted(specialized, context, mode)
+                if interpreted is None:
+                    continue
+                specialized = interpreted
             out.append(specialized)
         return active
+
+    def _interpreted(
+        self, declaration: QiecInterpretationDecl, context: Context, mode: Mode
+    ) -> QiecInterpretationDecl | None:
+        """Read an interpretation whose deduction is a module.
+
+        An interpretation over a functor's deduction parameter is checked
+        at the parameter's bound, where its functor is. At an application
+        it is the interpretation of the argument with the clauses whose
+        rule, law or leaf the argument has, exactly as one written over
+        the argument, and the checking program checks it with a refusal
+        located at the application (`Witness`).
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The walked interpretation.
+        context : Context
+            The region instance it comes from.
+        mode : Mode
+            The program being built.
+
+        Returns
+        -------
+        QiecInterpretationDecl or None
+            The interpretation over its bound or its deduction, or None
+            for one placed among the checking program's own statements.
+
+        Raises
+        ------
+        ModuleError
+            With code ``module-application`` if the module is no
+            deduction, ``name-unknown`` if the parameter's bound states no
+            certificates, or ``signature-mismatch`` if the argument has a
+            rule, law or leaf without a clause.
+        """
+        module = self._marked.get(declaration.deduction)
+        if module is None:
+            return declaration
+        location = self.location(
+            context.region,
+            declaration.line - self.offsets.get(context.region.file, 0),
+            declaration.col,
+        )
+        application = self._application(context.identity)
+        if isinstance(module, ParameterModule):
+            signature = self.parameter_signature(module)
+            core = signature.identity
+            if signature.deduction is not None and isinstance(core, NestedModule):
+                bound = self._bound(module, signature, location)
+                read = declaration.with_(deduction=bound.name)
+                if application is None:
+                    self._cover(declaration, module, core)
+                    self.bound_folds.append(declaration.name)
+                    return read
+                self._require_clauses(
+                    declaration, module, self._slots_of(core), application
+                )
+                self.bound_folds.append(declaration.name)
+                return self._witness_interpretation(read, module, application)
+        elif isinstance(module, NestedModule) and (
+            self._declared_as(module, frozenset({"deduction_decl"})) is not None
+        ):
+            slots = self._slots_of(module)
+            if application is None:
+                raise TypeError("only an application passes a deduction as a module")
+            self._require_clauses(declaration, module, slots, application)
+            held = frozenset(slots.slots())
+            read = declaration.with_(
+                deduction=self.flat(module.parent, module.name),
+                clauses=tuple(
+                    clause
+                    for clause in declaration.clauses
+                    if (clause.constructor_kind, clause.constructor) in held
+                ),
+            )
+            if mode == "runtime":
+                return read
+            return self._witness_interpretation(read, module, application)
+        raise module_error(
+            "module-application",
+            f"interpretation {local_segment(declaration.name)!r} folds the proofs of "
+            "a deduction, "
+            f"and {self.written_module_at(module, location)} is a module; it names a "
+            "deduction or a "
+            "parameter `K : Deduction extends S`",
+            location,
+        )
+
+    def _application(self, identity: ModuleIdentity) -> AppliedModule | None:
+        """The innermost functor application a region instance lies in.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity
+            The instance.
+
+        Returns
+        -------
+        AppliedModule or None
+            The application, or None for code no application instantiates.
+        """
+        current = identity
+        while isinstance(current, NestedModule):
+            current = current.parent
+        return current if isinstance(current, AppliedModule) else None
+
+    def _slots_of(self, identity: NestedModule) -> SlotNames:
+        """The clause slots of a deduction or a deduction signature.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            Its identity.
+
+        Returns
+        -------
+        SlotNames
+            The slots an interpretation of its certificates fills.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, at its declaration, if its rules
+            have no presentation.
+        """
+        found = self._slot_names.get(identity)
+        if found is None:
+            try:
+                found = certificate_slots(self._composed(identity))
+            except DeductionPresentationError as error:
+                declared = self._declared_as(identity, _DEDUCTION_STATEMENTS)
+                assert declared is not None
+                context, vid = declared
+                raise module_error(
+                    "signature-item",
+                    str(error),
+                    self.vertex_location(context.region, vid),
+                ) from error
+            self._slot_names[identity] = found
+        return found
+
+    def _bound(
+        self,
+        parameter: ParameterModule,
+        signature: SignatureValue,
+        location: SourceLocation,
+    ) -> DeductionBound:
+        """The bound of a deduction parameter an interpretation is over.
+
+        Parameters
+        ----------
+        parameter : ParameterModule
+            The parameter.
+        signature : SignatureValue
+            Its signature, ``Deduction extends S``.
+        location : SourceLocation
+            The interpretation.
+
+        Returns
+        -------
+        DeductionBound
+            The bound, recorded in `bounds`.
+
+        Raises
+        ------
+        ModuleError
+            With code ``name-unknown``, if the bound states no
+            certificates, with the reason.
+        """
+        for item in signature.withheld:
+            if item.name == CERTIFICATE:
+                raise module_error(
+                    "name-unknown",
+                    f"module {self.written_module_at(parameter, location)} exports "
+                    f"no {CERTIFICATE!r}, which the interpretation folds: {item.reason}",
+                    location,
+                )
+        core, weights = signature.identity, signature.weights
+        # A bound that fixes no semiring states no certificates.
+        assert isinstance(core, NestedModule) and weights is not None
+        self._slots_of(core)
+        name = module_display(parameter)
+        return self.bounds.setdefault(
+            name,
+            DeductionBound(
+                name=name,
+                declaration=self._composed(core),
+                algebra=weights.algebra,
+                carrier_name=weights.carrier_name,
+            ),
+        )
+
+    def _cover(
+        self,
+        declaration: QiecInterpretationDecl,
+        parameter: ParameterModule,
+        core: NestedModule,
+    ) -> None:
+        """Record what an interpretation covers beyond its parameter's bound.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation.
+        parameter : ParameterModule
+            Its parameter.
+        core : NestedModule
+            The parameter's signature.
+        """
+        functor = parameter.functor
+        if not isinstance(functor, NestedModule):
+            return
+        listed = frozenset(self._slots_of(core).slots())
+        beyond = [
+            f"{clause.constructor_kind} {clause.constructor}"
+            for clause in declaration.clauses
+            if (clause.constructor_kind, clause.constructor) not in listed
+        ]
+        if beyond:
+            key = (functor.parent, functor.name)
+            line = (
+                f"interprets {', '.join(beyond)} of {parameter.name} beyond "
+                f"{core.name}, in {local_segment(declaration.name)}"
+            )
+            if line not in self._covered.get(key, ()):
+                self._covered[key] = (*self._covered.get(key, ()), line)
+
+    def _require_clauses(
+        self,
+        declaration: QiecInterpretationDecl,
+        argument: ModuleIdentity,
+        slots: SlotNames,
+        application: AppliedModule,
+    ) -> None:
+        """Check that an interpretation has a clause for each slot of an argument.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation.
+        argument : ModuleIdentity
+            The deduction its functor is applied to, or another functor's
+            parameter.
+        slots : SlotNames
+            The argument's slots, those of its bound for a parameter.
+        application : AppliedModule
+            The application.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch``, at the application, naming
+            the slots without a clause and the clauses that name no slot.
+        """
+        given = tuple(
+            (clause.constructor_kind, clause.constructor)
+            for clause in declaration.clauses
+        )
+        held = slots.slots()
+        laws = {("rule", law.local): law.name for law in slots.laws}
+        missing = [
+            f"the structural law {laws[slot]!r} (`rule {slot[1]} = ...`)"
+            if slot in laws
+            else f"{slot[0]} {slot[1]!r}"
+            for slot in held
+            if slot not in given
+        ]
+        if not missing:
+            return
+        unread = [f"{kind} {name!r}" for kind, name in given if (kind, name) not in held]
+        shown = self.written_module_at(argument, self._sites[application])
+        raise module_error(
+            "signature-mismatch",
+            f"{self._interpretation_at(declaration, argument, application)}: no clause "
+            f"interprets {', '.join(missing)} of {shown}"
+            + (
+                f"; its clauses for {', '.join(unread)} name no rule, law or leaf "
+                f"of {shown}"
+                if unread
+                else ""
+            ),
+            self._sites[application],
+        )
+
+    def _interpretation_at(
+        self,
+        declaration: QiecInterpretationDecl,
+        argument: ModuleIdentity,
+        application: AppliedModule,
+    ) -> str:
+        """How a diagnostic names an interpretation at an application.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation.
+        argument : ModuleIdentity
+            The deduction it is over.
+        application : AppliedModule
+            The application.
+
+        Returns
+        -------
+        str
+            ``F(D): interpretation 'n' over D``.
+        """
+        site = self._sites[application]
+        return (
+            f"{self.written_module_at(application, site)}: interpretation "
+            f"{local_segment(declaration.name)!r} over "
+            f"{self.written_module_at(argument, site)}"
+        )
+
+    def _witness_interpretation(
+        self,
+        declaration: QiecInterpretationDecl,
+        argument: ModuleIdentity,
+        application: AppliedModule,
+    ) -> None:
+        """Place an interpretation at an argument in the checking program.
+
+        A functor's body is walked more than once, to read what its
+        application allocates and to emit it, and its interpretations are
+        placed once.
+
+        Parameters
+        ----------
+        declaration : QiecInterpretationDecl
+            The interpretation over the argument.
+        argument : ModuleIdentity
+            The argument.
+        application : AppliedModule
+            The application.
+        """
+        if declaration.name in self._interpreted_instances:
+            return
+        self._interpreted_instances.add(declaration.name)
+        self.interpretations.append(
+            Witness(
+                declaration,
+                self._interpretation_at(declaration, argument, application),
+                self._sites[application],
+            )
+        )
+
+    def _record_specialized(
+        self, statement: Statement, context: Context, mode: Mode
+    ) -> None:
+        """Record a run program's computation that specializes generic code.
+
+        Generic code (a functor's body, a computation with module
+        parameters) is checked once, in the checking program, at its
+        parameters' signatures; a case analysis there is judged against
+        the bound, which may admit constructors no instance has yet. Its
+        instances in the run program are not judged again for coverage or
+        redundancy (`quivers.dsl.ast_nodes.Module.specialized`); its
+        ``where`` definitions are lowered with it.
+
+        Parameters
+        ----------
+        statement : Statement
+            A statement emitted into the program.
+        context : Context
+            The region instance it comes from.
+        mode : Mode
+            The program being built.
+        """
+        if (
+            mode == "runtime"
+            and isinstance(statement, QiecComputationDecl)
+            and self.is_generic(self.generic(context.region))
+        ):
+            self.specialized.append(statement.name)
 
     def _notation_resolvers(self, context: Context) -> tuple[ModuleNotations, ...]:
         """Who resolves notation references in a region: it, then its file."""
@@ -5702,8 +8258,13 @@ class ModuleSystem:
                         ParameterModule(functor=identity, name=parameter.name)
                     )
                 self.emit(self.context(identity), mode, out, emitted, active)
+                self.value(identity)
             return
         value = self.value(identity)
+        if mode == "runtime":
+            self._declared_modules.setdefault(context.identity, []).append(
+                _DeclaredModule(name=name, module=value.identity, location=location)
+            )
         if tree.field(vid, "definition") is None:
             self.emit(self.context(identity), mode, out, emitted, active)
         self.emit_value(value.identity, mode, out, emitted)
@@ -5734,14 +8295,189 @@ class ModuleSystem:
             self.emit(self.context(identity), mode, out, emitted)
         elif isinstance(identity, SealedModule):
             seal = self._seals.get(identity)
-            if seal is not None:
-                self.emit_value(seal.module.identity, mode, out, emitted)
+            if seal is None:
+                return
+            inner = seal.module
+            if isinstance(inner.identity, NestedModule) and inner.form == "structure":
+                # A body sealed where it is declared evaluates to the sealed
+                # module, so its own identity leads back here.
+                self.emit(self.context(inner.identity), mode, out, emitted)
+            else:
+                self.emit_value(inner.identity, mode, out, emitted)
         elif isinstance(identity, NestedModule):
             value = self.value(identity)
             if value.identity != identity:
                 self.emit_value(value.identity, mode, out, emitted)
             elif value.form == "structure":
                 self.emit(self.context(identity), mode, out, emitted)
+
+    def _expanded_test(self, test: TestDecl) -> TestDecl:
+        """A test with every alias replaced by the type it stands for.
+
+        Parameters
+        ----------
+        test : TestDecl
+            A walked test.
+
+        Returns
+        -------
+        TestDecl
+            The test, its aliases expanded.
+        """
+        expanded = _map_node(test, self._expand_node)
+        if not isinstance(expanded, TestDecl):
+            raise TypeError(f"a test was rewritten to {type(expanded).__name__}")
+        return expanded
+
+    def _generic_variables(
+        self, functor: ModuleIdentity, tests: tuple[TestDecl, ...]
+    ) -> tuple[QiecComputationDecl, ...]:
+        """Computations whose parameters are a functor's properties' variables.
+
+        The checking program checks them with the functor's body, so a
+        variable's type is checked once, against the parameters' signatures.
+
+        Parameters
+        ----------
+        functor : ModuleIdentity
+            The functor.
+        tests : tuple[TestDecl, ...]
+            The tests its body declares.
+
+        Returns
+        -------
+        tuple[QiecComputationDecl, ...]
+            One computation per property.
+        """
+        return tuple(
+            QiecComputationDecl(
+                name=flat_name(functor, f"__variables_{index}"),
+                parameters=tuple(
+                    QiecValueParameter(
+                        name=binder.name,
+                        type_expr=binder.type,
+                        line=binder.line,
+                        col=binder.col,
+                    )
+                    for binder in test.binders
+                ),
+                result_type=QiecTypeName(name="Unit"),
+                effects=QiecEffectRow(),
+                body=QiecReturnComputation(value=LetExprUnit()),
+                line=test.line,
+                col=test.col,
+            )
+            for index, test in enumerate(tests)
+            if test.binders
+        )
+
+    def _root_tests(
+        self, out: list[Statement], emitted: set[ModuleIdentity]
+    ) -> tuple[TestDecl, ...]:
+        """The tests of the root file: its own, and its applications'.
+
+        A test in a functor's body runs once for each application the root
+        declares, at its top level or inside a module it declares or
+        applies. An application is the functor and its arguments, so a
+        second name of one runs nothing again.
+
+        Parameters
+        ----------
+        out : list[Statement]
+            The root's run-time statements; receives the instances of the
+            computations with module parameters the tests call.
+        emitted : set[ModuleIdentity]
+            The instances already emitted.
+
+        Returns
+        -------
+        tuple[TestDecl, ...]
+            The tests, each of an application's named by it, as in
+            ``EqualLaws: reflexivity``, and carrying where it is applied.
+        """
+
+        def declared(module: ModuleIdentity) -> tuple[TestDecl, ...]:
+            context = self.context(module)
+            return tuple(
+                self.specialize_test(test, context, "runtime", out, emitted)
+                for test in self._declared_tests.get(("runtime", module), ())
+            )
+
+        tests = list(declared(self.root))
+        seen: set[ModuleIdentity] = {self.root}
+
+        def visit(
+            module: ModuleIdentity, path: str, outer: SourceLocation | None
+        ) -> None:
+            for item in self._declared_modules.get(module, ()):
+                target = self._implementation(item.module)
+                if target in seen:
+                    continue
+                seen.add(target)
+                name = f"{path}.{item.name}" if path else item.name
+                location = outer or item.location
+                applied = isinstance(target, AppliedModule)
+                if applied:
+                    region = self.context(target).region
+                    file = self.graph.loaded[region.file].source.label
+                    tests.extend(
+                        self._located_test(test).with_(
+                            name=f"{name}: {test.name}",
+                            instance=TestInstance(
+                                application=name,
+                                file=file,
+                                line=location.line,
+                                col=location.column,
+                            ),
+                        )
+                        for test in declared(target)
+                    )
+                visit(target, name, location if applied else outer)
+
+        visit(self.root, "", None)
+        return tuple(tests)
+
+    def _located_test(self, test: TestDecl) -> TestDecl:
+        """A test with each line counted in the file that declares it.
+
+        Parameters
+        ----------
+        test : TestDecl
+            A test, its lines counted through the whole program.
+
+        Returns
+        -------
+        TestDecl
+            The test, each of its nodes at the line its file has it.
+        """
+
+        def located(node: dx.Model) -> dx.Model | None:
+            line = getattr(node, "line", 0)
+            if not line:
+                return None
+            return node.with_(line=self._flat_location(line, 0).line)
+
+        moved = _map_node(test, located)
+        if not isinstance(moved, TestDecl):
+            raise TypeError(f"a test was rewritten to {type(moved).__name__}")
+        return moved
+
+    def _implementation(self, module: ModuleIdentity) -> ModuleIdentity:
+        """The module whose body a module's declarations come from.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            An evaluated module's identity, possibly a sealing's.
+
+        Returns
+        -------
+        ModuleIdentity
+            The application or structure behind it.
+        """
+        while (seal := self._seals.get(module)) is not None:
+            module = seal.module.identity
+        return module
 
     def _emit_template(
         self,
@@ -5782,6 +8518,7 @@ class ModuleSystem:
                 continue
             specialized = self.specialize(scoped, context, mode, out, emitted)
             self.check_markers(specialized, context)
+            self._record_specialized(specialized, context, mode)
             out.append(specialized)
 
     def specialize(
@@ -5846,9 +8583,9 @@ class ModuleSystem:
         Parameters
         ----------
         test : TestDecl
-            A collected test of the root.
+            A collected test.
         context : Context
-            The root's region instance.
+            The region instance that declares it.
         mode : Mode
             The program being built.
         out : list[Statement]
@@ -5931,6 +8668,27 @@ class ModuleSystem:
                     arguments=values,
                     static_arguments=statics,
                 )
+            if isinstance(node, QiecConstructorValue):
+                # ``f[n](S, x)`` written as a value, as a function value's
+                # body is: the head is the computation, not a constructor.
+                template = self._templates.get(node.constructor)
+                if template is None:
+                    return None
+                instance, values, statics = self.template_call(
+                    template,
+                    node.fields,
+                    node.static_arguments,
+                    node.line,
+                    node.col,
+                    context,
+                    enclosing,
+                )
+                pending.append(instance)
+                return node.with_(
+                    constructor=flat_name(instance, template_name(template)),
+                    static_arguments=statics,
+                    fields=values,
+                )
             if isinstance(node, LetExprCall):
                 template = self._templates.get(node.func)
                 if template is None:
@@ -5964,18 +8722,20 @@ class ModuleSystem:
             if earlier.functor == instance.functor and _identity_size(
                 instance
             ) > _identity_size(earlier):
+                recursion = self._identity_location(instance.functor)
                 chain = [
-                    module_display(item)
-                    for item in self._template_stack
+                    self.written_module_at(item, recursion)
+                    for item in (*self._template_stack, instance)
                     if item.functor == instance.functor
                 ]
                 raise module_error(
                     "module-recursion",
-                    f"computation {module_display(instance.functor)} calls itself at "
-                    "ever larger module arguments ("
-                    + " -> ".join([*chain, module_display(instance)])
+                    "computation "
+                    f"{self.written_module_at(instance.functor, recursion)} calls "
+                    "itself at ever larger module arguments ("
+                    + " -> ".join(chain)
                     + "), so specializing it would not terminate",
-                    self._identity_location(instance.functor),
+                    recursion,
                 )
 
     def check_markers(self, statement: Statement, context: Context) -> None:
@@ -6000,15 +8760,16 @@ class ModuleSystem:
             if isinstance(node, LetExprVar):
                 module = self._marked.get(node.name)
                 if module is not None:
+                    location = self.location(
+                        context.region,
+                        node.line - self.offsets.get(context.region.file, 0),
+                        node.col,
+                    )
                     raise module_error(
                         "module-application",
-                        f"{module_display(module)} is a module, which only a module "
+                        f"{self.written_module_at(module, location)} is a module, which only a module "
                         "parameter of a computation takes",
-                        self.location(
-                            context.region,
-                            node.line - self.offsets.get(context.region.file, 0),
-                            node.col,
-                        ),
+                        location,
                     )
             stack.extend(ast_children(node))
 
@@ -6070,6 +8831,7 @@ class ModuleSystem:
         nodes = tree.fields(info.vid, "parameters")
         implicit_names: list[str] = []
         explicit: dict[str, LetExprNode] = {}
+        written: dict[str, SourceLocation] = {}
         value_arguments: dict[str, LetExprNode] = {}
         for node in nodes:
             kind = tree.kind(node)
@@ -6109,18 +8871,14 @@ class ModuleSystem:
             elif kind == "qiec_module_parameter":
                 parameter = declared[name]
                 argument = explicit[name]
-                module = (
-                    self._marked.get(argument.name)
-                    if isinstance(argument, LetExprVar)
-                    else None
-                )
-                named = (
-                    self._named.get(argument.name)
-                    if isinstance(argument, LetExprVar)
-                    else None
-                )
-                if module is None and named is not None and "deduction" in named.kinds:
-                    module = NestedModule(parent=named.module, name=named.name)
+                module = self._module_argument(argument, context)
+                if isinstance(argument, (LetExprCall, QiecConstructorValue)):
+                    # An application is matched where it is written.
+                    written[parameter.name] = self.location(
+                        context.region,
+                        argument.line - self.offsets.get(context.region.file, 0),
+                        argument.col,
+                    )
                 if module is None:
                     raise module_error(
                         "module-application",
@@ -6144,7 +8902,7 @@ class ModuleSystem:
             self.match(
                 self.value(item.module),
                 signature,
-                location,
+                written.get(parameter.name, location),
                 parameter=parameter.name,
                 binders=binders,
                 requirer=ParameterModule(functor=template, name=parameter.name),
@@ -6165,12 +8923,86 @@ class ModuleSystem:
                     raise module_error(
                         "signature-mismatch",
                         f"static argument {name} of {display} is "
-                        f"{_display_type(argument)}, and the module arguments make it "
-                        f"{_display_type(solved)}",
+                        f"{_display_type(argument, self.written_at(location))}, and "
+                        "the module arguments make it "
+                        f"{_display_type(solved, self.written_at(location))}",
                         location,
                     )
             statics = tuple(kept)
         return instance, tuple(values), statics
+
+    def _module_argument(
+        self, argument: LetExprNode, context: Context
+    ) -> ModuleIdentity | None:
+        """The module a call's argument names, or ``None`` for a value.
+
+        A module argument is a module expression: a name of a module or a
+        deduction, or a functor applied to module arguments, such as
+        ``F(A)`` or ``F(G(A))``. An application is applied as ``module M =
+        F(A)`` would be where the call is written, so a module parameter of
+        the enclosing computation may be its argument, an applicative
+        functor's application at the same arguments is one module wherever
+        it is written, and a generative functor's is a module of its own at
+        each place it is written.
+
+        Parameters
+        ----------
+        argument : LetExprNode
+            The argument as the call writes it.
+        context : Context
+            The region instance the call is written in.
+
+        Returns
+        -------
+        ModuleIdentity | None
+            The module, or ``None`` when the argument is no module
+            expression.
+
+        Raises
+        ------
+        ModuleError
+            If an applied module is not a functor, the arity is wrong, an
+            argument of the application is not a module, or it does not
+            match its parameter's signature.
+        """
+        if isinstance(argument, LetExprVar):
+            module = self._marked.get(argument.name)
+            if module is not None:
+                return module
+            named = self._named.get(argument.name)
+            if named is not None and "deduction" in named.kinds:
+                return NestedModule(parent=named.module, name=named.name)
+            return None
+        if isinstance(argument, LetExprCall):
+            head, operands = argument.func, argument.args
+        elif isinstance(argument, QiecConstructorValue):
+            head, operands = argument.constructor, argument.fields
+        else:
+            return None
+        functor = self._marked.get(head)
+        if functor is None:
+            return None
+        location = self.location(
+            context.region,
+            argument.line - self.offsets.get(context.region.file, 0),
+            argument.col,
+        )
+        modules: list[ModuleValue] = []
+        for index, operand in enumerate(operands):
+            module = self._module_argument(operand, context)
+            if module is None:
+                raise module_error(
+                    "module-application",
+                    f"argument {index + 1} of the application of "
+                    f"{self.written_module_at(functor, location)} is not a module",
+                    location,
+                )
+            modules.append(self.value(module))
+        stamp = (
+            f"{module_display(context.identity)}{SITE_SEPARATOR}"
+            f"{location.line}:{location.column}"
+        )
+        return self.apply(self.value(functor), tuple(modules), stamp, location).identity
 
     def _is_template(self, identity: ModuleIdentity) -> bool:
         """Whether an identity names a computation with module parameters."""
@@ -6255,9 +9087,11 @@ class ModuleSystem:
             if not _unify(pattern, found, metavariables, solution):
                 raise module_error(
                     "signature-mismatch",
-                    f"argument {parameter.name} of {module_display(template_context.identity)} "
-                    f"is {_display_type(found)}, which does not fit its declared type "
-                    f"{_display_type(pattern)}",
+                    f"argument {parameter.name} of "
+                    f"{self.written_module_at(template_context.identity, location)} "
+                    f"is {_display_type(found, self.written_at(location))}, which "
+                    "does not fit its declared type "
+                    f"{_display_type(pattern, self.written_at(location))}",
                     location,
                 )
         missing = [name for name in names if name not in solution]
@@ -6265,7 +9099,7 @@ class ModuleSystem:
             raise module_error(
                 "implicit-missing",
                 f"the static argument(s) {', '.join(missing)} of "
-                f"{module_display(template_context.identity)} are not determined by the "
+                f"{self.written_module_at(template_context.identity, location)} are not determined by the "
                 "call's arguments, and the implicit module parameter(s) "
                 f"{', '.join(implicit)} need them; write them in brackets",
                 location,
@@ -6381,12 +9215,7 @@ class ModuleSystem:
                 value = self.value(argument.module)
                 for constraint in signature.constraints:
                     required = _as_type(
-                        self.realize_type(
-                            constraint.type_vid,
-                            constraint.written_in,
-                            constraint,
-                            "checking",
-                        )
+                        self.constraint_realization(constraint, "checking")
                     )
                     entry = value.interface.get(constraint.name)
                     if entry is None or not (
@@ -6404,13 +9233,16 @@ class ModuleSystem:
                         )
                     )
                     if not _unify(required, actual, metavariables, solution):
+                        location = self._identity_location(instance.functor)
+                        spell = self.written_at(location)
                         raise module_error(
                             "signature-mismatch",
-                            f"module {module_display(argument.module)} makes family "
-                            f"{constraint.name} {_display_type(actual)}, which does not "
-                            f"fit {_display_type(required)} in "
-                            f"{module_display(instance.functor)}",
-                            self._identity_location(instance.functor),
+                            f"module {self.written_module_at(argument.module, location)} "
+                            f"makes family {constraint.name} "
+                            f"{_display_type(actual, spell)}, which does not fit "
+                            f"{_display_type(required, spell)} in "
+                            f"{self.written_module_at(instance.functor, location)}",
+                            location,
                         )
         self._solutions[instance] = solution
         return solution
@@ -6457,7 +9289,9 @@ class ModuleSystem:
                             mentioned.add(_raw(tree, node))
                         stack.extend(edge.tgt for edge in tree.children.get(node, []))
         result: dict[str, QiecTypeExpr] = {
-            name: QiecTypeName(name=f"{module_display(template)}#{name}:type")
+            name: QiecTypeName(
+                name=module_qualified(f"{module_display(template)}#{name}", BINDER_ITEM)
+            )
             for name in sorted(mentioned)
         }
         self._binder_skolems[template] = result
@@ -6545,8 +9379,12 @@ class ModuleSystem:
                     self.context(linked.get(identity, identity)), mode, out, emitted
                 )
             files.append((identity, out))
+        declared: set[str] = set()
         if mode == "runtime":
-            return files, []
+            for identity, out in files:
+                if identity == self.root:
+                    self.tests = self._root_tests(out, emitted)
+            return self._with_type_objects(files, mode, declared), []
         self._read_requirements(files)
         for hole, link in sorted(
             self.graph.links.items(), key=lambda item: item[0].path
@@ -6557,7 +9395,95 @@ class ModuleSystem:
                 link.location,
                 parameter=".".join(hole.path),
             )
-        return files, self.skolem_statements()
+        skolems = self._declare_type_objects(self.skolem_statements(), mode, declared)
+        return self._with_type_objects(files, mode, declared), skolems
+
+    def _with_type_objects(
+        self,
+        files: list[tuple[ModuleIdentity, list[Statement]]],
+        mode: Mode,
+        declared: set[str],
+    ) -> list[tuple[ModuleIdentity, list[Statement]]]:
+        """Declare the objects of the type aliases each file names as objects.
+
+        Parameters
+        ----------
+        files : list[tuple[ModuleIdentity, list[Statement]]]
+            Each file's statements, dependencies first.
+        mode : Mode
+            The program being built.
+        declared : set[str]
+            The aliases whose objects are declared already; gains those
+            declared here.
+
+        Returns
+        -------
+        list[tuple[ModuleIdentity, list[Statement]]]
+            The files, with the declarations (`_declare_type_objects`).
+        """
+        return [
+            (identity, self._declare_type_objects(statements, mode, declared))
+            for identity, statements in files
+        ]
+
+    def _declare_type_objects(
+        self, statements: list[Statement], mode: Mode, declared: set[str]
+    ) -> list[Statement]:
+        """Declare the object of each type alias named in an object position.
+
+        A program's domain, codomain and step indices name objects, and an
+        alias named there denotes the object whose elements are its type's
+        values. The program declares that object under the alias's name,
+        before the first statement that names it, so every later reader
+        finds a declared object.
+
+        Parameters
+        ----------
+        statements : list[Statement]
+            Some statements of the program, aliases expanded.
+        mode : Mode
+            The program being built.
+        declared : set[str]
+            The aliases whose objects are declared already; gains those
+            declared here.
+
+        Returns
+        -------
+        list[Statement]
+            The statements, each preceded by the objects it is the first
+            to name, located at the statement.
+        """
+        types = {
+            self._type_origins[marker]: self._types[marker].type_expr
+            for (built, _denoted), marker in self._type_markers.items()
+            if built == mode and self._type_origins[marker] in self._object_aliases
+        }
+        if not types:
+            return statements
+        result: list[Statement] = []
+        for statement in statements:
+            named: list[str] = []
+
+            def collect(node: dx.Model) -> dx.Model | None:
+                if isinstance(node, TypeName):
+                    named.append(node.name)
+                return None
+
+            map_statement(statement, collect)
+            for name in named:
+                if name not in types or name in declared:
+                    continue
+                declared.add(name)
+                result.append(
+                    ObjectDecl(
+                        names=(name,),
+                        init=type_initializer(types[name]),
+                        line=getattr(statement, "line", 0),
+                        col=getattr(statement, "col", 0),
+                    )
+                )
+            result.append(statement)
+        return result
 
     def skolem_statements(self) -> list[Statement]:
         """The declarations of every abstract item the checking program names.
@@ -6570,8 +9496,13 @@ class ModuleSystem:
             computation as a postulate (a computation that calls itself, so
             it has its specified type and is never run), and every manifest
             item as stated. Families equal to a type and shared families
-            are not declared: their names stand for the type.
+            are not declared: their names stand for the type. Each
+            postulate's name is recorded in `abstract`, since the checking
+            program states those computations and does not define them, and
+            each family of a deduction parameter in `deduction_families`.
         """
+        self.abstract = []
+        self.deduction_families = []
         out: list[Statement] = [
             _skolem(QiecFamilySpec(name=rigid.name, result_kind=QiecTypeKind()))
             for rigids in self._binder_skolems.values()
@@ -6589,7 +9520,18 @@ class ModuleSystem:
                 if signature is None:
                     continue
                 if signature.deduction is not None:
-                    out.extend(self._deduction_skolem(signature, module))
+                    generated = self._deduction_skolem(signature, module)
+                    self.abstract.extend(
+                        statement.name
+                        for statement in generated
+                        if isinstance(statement, QiecComputationDecl)
+                    )
+                    self.deduction_families.extend(
+                        statement.name
+                        for statement in generated
+                        if isinstance(statement, QiecFamilyDecl)
+                    )
+                    out.extend(generated)
                     continue
                 seen: set[int] = set()
                 for name, statement in self.walk_items(
@@ -6605,6 +9547,7 @@ class ModuleSystem:
                         continue
                     seen.add(id(statement))
                     out.extend(_skolems(statement))
+                    self.abstract.extend(_postulated(statement))
 
     # -- implicit modules -----------------------------------------------------
 
@@ -6662,15 +9605,13 @@ class ModuleSystem:
         names, given = self._static_substitution(template_context, static_arguments)
         goal: dict[str, QiecTypeExpr] = {}
         for constraint in signature.constraints:
-            realized = self.realize_type(
-                constraint.type_vid, constraint.written_in, constraint, "checking"
-            )
+            realized = self.constraint_realization(constraint, "checking")
             mentioned = _type_names(realized) & names
             if mentioned and given is None:
                 raise module_error(
                     "implicit-missing",
                     f"the implicit module parameter {parameter} of "
-                    f"{module_display(template)} requires `with family "
+                    f"{self.written_module_at(template, location)} requires `with {constraint.form} "
                     f"{constraint.name} = ...` at the call's static argument(s) "
                     f"{', '.join(sorted(mentioned))}; write them in brackets",
                     location,
@@ -6686,7 +9627,7 @@ class ModuleSystem:
         goal: Mapping[str, QiecTypeExpr],
         context: Context,
         location: SourceLocation,
-        chain: tuple[str, ...],
+        chain: tuple[_Goal, ...],
     ) -> ModuleIdentity:
         """Solve one goal of implicit resolution (see `resolve_implicit`).
 
@@ -6700,7 +9641,7 @@ class ModuleSystem:
             The region instance the resolution happens in.
         location : SourceLocation
             Where the resolution was required.
-        chain : tuple[str, ...]
+        chain : tuple[_Goal, ...]
             The goals being solved around this one.
 
         Returns
@@ -6714,24 +9655,37 @@ class ModuleSystem:
             If there is no solution or more than one, or the instances form
             an unbounded chain.
         """
-        rendered = _render_goal(signature, goal)
-        key = rendered
+        value = self.signature(signature)
+        display = module_display(value.identity)
+        scope = self.spelling_at(location)
+        key = _render_goal(display, value, goal, as_stored)
+        rendered = _render_goal(
+            written_module(display, scope) or written_module(display),
+            value,
+            goal,
+            lambda name: written_item(name, scope),
+        )
         if key in self._solved:
             return self._solved[key]
         if len(chain) > _RESOLUTION_DEPTH:
             raise module_error(
                 "implicit-missing",
                 "implicit resolution does not terminate: "
-                + " -> ".join([*chain, rendered]),
+                + " -> ".join([*(item.written for item in chain), rendered]),
                 location,
             )
         solutions: dict[ModuleIdentity, str] = {}
         for candidate in self.candidates(context):
             solution = self._try_candidate(
-                candidate, signature, goal, context, location, (*chain, rendered)
+                candidate,
+                signature,
+                goal,
+                context,
+                location,
+                (*chain, _Goal(key=key, written=rendered)),
             )
             if solution is not None and solution not in solutions:
-                solutions[solution] = module_display(candidate)
+                solutions[solution] = self.written_module_at(candidate, location)
         if not solutions:
             raise module_error(
                 "implicit-missing",
@@ -6809,7 +9763,7 @@ class ModuleSystem:
         goal: Mapping[str, QiecTypeExpr],
         context: Context,
         location: SourceLocation,
-        chain: tuple[str, ...],
+        chain: tuple[_Goal, ...],
     ) -> ModuleIdentity | None:
         """The solution a candidate gives a goal, or ``None``."""
         candidate_context = self.context(candidate)
@@ -6821,8 +9775,10 @@ class ModuleSystem:
         if ascription is None:
             raise module_error(
                 "implicit-missing",
-                f"implicit module {module_display(candidate)} has no signature; an "
-                "implicit module is declared `implicit module M : S ...`",
+                f"implicit module "
+                f"{self.written_module_at(candidate, self._identity_location(candidate))} has no "
+                "signature; an implicit module is declared "
+                "`implicit module M : S ...`",
                 self._identity_location(candidate),
             )
         offered = self.signature_expr(ascription, candidate_context)
@@ -6832,10 +9788,12 @@ class ModuleSystem:
             value = self.value(candidate)
             for name, required in goal.items():
                 entry = value.interface.get(name)
-                if entry is None:
+                item = offered.item(name)
+                if entry is None or item is None:
                     return None
                 actual = _as_type(
-                    self.realize(
+                    self.item_realization(
+                        item,
                         Symbol(
                             module=entry.origin,
                             name=entry.origin_name,
@@ -6860,11 +9818,7 @@ class ModuleSystem:
             constraint = offered.constraint(name)
             if constraint is None:
                 return None
-            pattern = _as_type(
-                self.realize_type(
-                    constraint.type_vid, constraint.written_in, constraint, "checking"
-                )
-            )
+            pattern = _as_type(self.constraint_realization(constraint, "checking"))
             if not _unify(pattern, required, metavariables, solution):
                 return None
         arguments: list[ModuleValue] = []
@@ -6879,13 +9833,20 @@ class ModuleSystem:
             if parameter_signature.constraints:
                 raise module_error(
                     "implicit-missing",
-                    f"implicit functor {module_display(candidate)} constrains its "
-                    f"parameter {item.name}; state the constraint in its result "
+                    f"implicit functor "
+                    f"{self.written_module_at(candidate, self._identity_location(candidate))} "
+                    f"constrains its parameter {item.name}; state the constraint in "
+                    "its result "
                     "signature instead, where resolution reads it",
                     self._identity_location(candidate),
                 )
-            key = _render_goal(parameter_signature.identity, subgoal)
-            if key in chain:
+            key = _render_goal(
+                module_display(parameter_signature.identity),
+                parameter_signature,
+                subgoal,
+                as_stored,
+            )
+            if any(item.key == key for item in chain):
                 return None
             arguments.append(
                 self.value(
@@ -6971,23 +9932,116 @@ def _type_realization(
     return TypeRealization(type_expr=type_expr, binders=binders)
 
 
-def _display_realization(realization: Realization) -> str:
-    """A realization as people read it."""
+def _display_realization(realization: Realization, spell: Callable[[str], str]) -> str:
+    """A realization as people read it.
+
+    Parameters
+    ----------
+    realization : Realization
+        The realization.
+    spell : Callable[[str], str]
+        How a flat name is written (`ModuleSystem.written_at`), or kept
+        as stored for a value a law compiles.
+
+    Returns
+    -------
+    str
+        The name it denotes, or the type a family alias stands for.
+    """
     if isinstance(realization, NamedRealization):
-        return realization.name
+        return spell(realization.name)
     if isinstance(realization, TypeRealization):
-        return _display_type(realization.type_expr)
+        return _display_type(realization.type_expr, spell)
     return type(realization).__name__
 
 
-def _display_type(node: dx.Model) -> str:
-    """A rough rendering of a walked type for diagnostics."""
+def _mentions(type_: MemberType, name: str) -> bool:
+    """Whether a member type of the deduction interface mentions a family.
+
+    Parameters
+    ----------
+    type_ : MemberType
+        The type.
+    name : str
+        The family's name below the deduction.
+
+    Returns
+    -------
+    bool
+        Whether ``name`` occurs in ``type_``.
+    """
+    match type_:
+        case NamedMemberType(name=named):
+            return named == name
+        case MemberProductType(components=components):
+            return any(_mentions(component, name) for component in components)
+        case MemberFunctionType(parameter=parameter, result=result):
+            return _mentions(parameter, name) or _mentions(result, name)
+        case _:
+            return False
+
+
+def _member_mentions(member: InterfaceMember, name: str) -> bool:
+    """Whether an interface member takes or gives a value of a family.
+
+    Parameters
+    ----------
+    member : InterfaceMember
+        A member of the deduction interface.
+    name : str
+        The family's name below the deduction.
+
+    Returns
+    -------
+    bool
+        Whether a parameter or the result of ``member`` mentions ``name``.
+    """
+    return any(_mentions(parameter, name) for parameter in member.parameters) or (
+        member.kind != "family" and _mentions(member.result, name)
+    )
+
+
+def _listed(names: list[str]) -> str:
+    """Names joined as a sentence lists them: ``a``, ``a and b``, ``a, b and c``.
+
+    Parameters
+    ----------
+    names : list[str]
+        The names, at least one.
+
+    Returns
+    -------
+    str
+        The list.
+    """
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _display_type(node: dx.Model, spell: Callable[[str], str]) -> str:
+    """A rough rendering of a walked type for diagnostics.
+
+    Parameters
+    ----------
+    node : dx.Model
+        The type.
+    spell : Callable[[str], str]
+        How a flat name is written.
+
+    Returns
+    -------
+    str
+        The type, each name it mentions spelled.
+    """
     if isinstance(node, QiecTypeName):
-        return node.name
+        return spell(node.name)
     if isinstance(node, QiecTypeApplication):
-        arguments = ", ".join(_display_type(item) for item in node.static_arguments)
-        return f"{node.constructor}[{arguments}]"
-    children = [_display_type(item) for item in ast_children(node)]
+        arguments = ", ".join(
+            _display_type(item, spell) for item in node.static_arguments
+        )
+        return f"{spell(node.constructor)}[{arguments}]"
+    children = [_display_type(item, spell) for item in ast_children(node)]
     return f"{type(node).__name__.removeprefix('Qiec')}({', '.join(children)})"
 
 
@@ -7189,6 +10243,27 @@ def _skolems(statement: Statement) -> tuple[Statement, ...]:
     return (_skolem(statement),)
 
 
+def _postulated(statement: Statement) -> tuple[str, ...]:
+    """The computations the checking declarations of one item postulate.
+
+    Parameters
+    ----------
+    statement : Statement
+        The item's walked declaration.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The postulate of a specified computation or program, by name; none
+        for an item declared as stated or for an abstract family.
+    """
+    if isinstance(statement, ProgramSpec):
+        return (statement.name + PROGRAM_VALUE,)
+    if isinstance(statement, QiecComputationSpec):
+        return (statement.name,)
+    return ()
+
+
 def _program_skolem(spec: ProgramSpec) -> tuple[Statement, ...]:
     """A specified program's checking declarations.
 
@@ -7350,10 +10425,13 @@ def _skolem(statement: Statement) -> Statement:
             name=statement.name,
             parameters=statement.parameters,
             indices=statement.indices,
-            result_kind=statement.result_kind,
+            result_kind=QiecTypeKind(line=statement.line, col=statement.col),
             constructors=(
                 QiecFamilyConstructor(
-                    name=statement.name + ABSTRACT_CONSTRUCTOR,
+                    name=representative_name(
+                        statement.name,
+                        finite=isinstance(statement.result_kind, QiecFiniteKind),
+                    ),
                     binders=statement.indices,
                     result=result,
                     line=statement.line,
@@ -7397,12 +10475,85 @@ def _as_type(realization: Realization) -> QiecTypeExpr:
     raise TypeError(f"unknown realization {type(realization).__name__}")
 
 
-def _render_goal(signature: ModuleIdentity, goal: Mapping[str, QiecTypeExpr]) -> str:
-    """A resolution goal as people read it."""
+def _render_goal(
+    base: str,
+    signature: SignatureValue,
+    goal: Mapping[str, QiecTypeExpr],
+    spell: Callable[[str], str],
+) -> str:
+    """A resolution goal, each constraint under its item's keyword.
+
+    Parameters
+    ----------
+    base : str
+        The signature's name: its display for the goal's key, as the scope
+        writes it for a diagnostic.
+    signature : SignatureValue
+        The signature the goal requires.
+    goal : Mapping[str, QiecTypeExpr]
+        The types its sharing constraints fix, by item.
+    spell : Callable[[str], str]
+        How a flat name is written: as stored for the goal's key, as the
+        scope writes it for a diagnostic.
+
+    Returns
+    -------
+    str
+        The goal.
+    """
     constraints = "".join(
-        f" with family {name} = {_display_type(goal[name])}" for name in sorted(goal)
+        f" with {_sharing_keyword(signature.item(name))} {name} = "
+        f"{_display_type(goal[name], spell)}"
+        for name in sorted(goal)
     )
-    return module_display(signature) + constraints
+    return base + constraints
+
+
+def _refuse_unfinished_forms(tree: _Tree, vid: str, file: str) -> None:
+    """Refuse a signature item written with a form that has no meaning.
+
+    A signature's item is compared with a module's declaration and never
+    elaborated itself, so the refusals of elaboration do not reach it.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The signature's tree.
+    vid : str
+        The item's statement.
+    file : str
+        The file it is written in.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a syntax of the item extends another, or a scoped sort in it
+        carries more than one bound.
+    """
+    pending = [vid]
+    while pending:
+        node = pending.pop()
+        pending.extend(edge.tgt for edge in tree.children.get(node, ()))
+        kind = tree.kind(node)
+        extended = tree.fields(node, "extends") if kind == "syntax_decl" else []
+        bounds = tree.fields(node, "scope") if kind == "qiec_user_index_sort" else []
+        if not extended and len(bounds) < 2:
+            continue
+        name = tree.field(node, "name")
+        assert name is not None
+        parts = ", ".join(tree.text(part) for part in extended or bounds)
+        raise unfinished_form(
+            f"syntax {tree.text(name)} extends {parts}"
+            if extended
+            else f"{tree.text(name)}[{parts}]",
+            *tree.line_col(node),
+            file=file,
+        )
+
+
+def _sharing_keyword(item: SignatureItem | None) -> SharingForm:
+    """The keyword a sharing constraint on an item is written with."""
+    return "alphabet" if item is not None and item.form == "alphabet" else "family"
 
 
 def _unify(

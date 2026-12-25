@@ -185,7 +185,7 @@ def test_weighted_total_accepts_binary_and_exact_expansion_limit():
     for count in (2, 32):
         names = tuple(f"w{i}" for i in range(count))
         binders = ", ".join(f"{name} : Bool" for name in names)
-        types = " * ".join(("Bool",) * count)
+        types = ", ".join(("Bool",) * count)
         responses = ", ".join(("false", *("true",) * (count - 1)))
         arguments = ", ".join(("false", *("true",) * (count - 1)))
         source = (

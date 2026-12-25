@@ -45,6 +45,7 @@ from quivers.qiec.execution import (
     RuntimeProvider,
     RuntimeSelection,
     TraceObserver,
+    host_entries,
     run_named,
 )
 from quivers.qiec.distributions import DistributionBackend
@@ -363,7 +364,7 @@ def _build_wrapped_module(
             The declaration, scoring into the ``score`` instance.
         """
         return HandlerDef(
-            id=HandlerId.derive(module.module, "handler", handler_name),
+            id=HandlerId.owned(module.module, handler_name, "handler", handler_name),
             name=handler_name,
             effect=random.entry.effect,
             clauses=(
@@ -406,6 +407,9 @@ def _build_wrapped_module(
             structural_path=("programs", name, role, "call"),
             role="call",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     performed = {entry.instance for entry in computation.type.effects.entries}
@@ -501,7 +505,9 @@ def _build_wrapped_module(
         handlers.append(store)
     wrapper_name = f"__{role}_{name}"
     wrapper = NamedComputation(
-        id=ComputationId.derive(module.module, "computation", wrapper_name),
+        id=ComputationId.owned(
+            module.module, wrapper_name, "computation", wrapper_name
+        ),
         name=wrapper_name,
         telescope=computation.telescope,
         parameters=parameters,
@@ -514,6 +520,9 @@ def _build_wrapped_module(
             structural_path=("programs", name, role),
             role="computation",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     extended = module.with_(
@@ -759,6 +768,7 @@ def run_program(
     static_arguments: Sequence[StaticArgument] = (),
     fuel: int | None = None,
     observer: TraceObserver | None = None,
+    record_trace: bool = True,
     providers: tuple[RuntimeProvider, ...] = (),
     numbers: NumberDomain | None = None,
     distributions: DistributionBackend | None = None,
@@ -791,6 +801,11 @@ def run_program(
         A step budget for the run.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    record_trace : bool
+        Whether the result keeps every trace event. A run emits events in
+        proportion to its machine steps, so a caller that does not read
+        the trace passes ``False`` and the run holds only its live state;
+        an observer receives the events either way.
     providers : tuple[RuntimeProvider, ...]
         Additional typed providers used by computations the program calls.
     numbers : NumberDomain | None
@@ -837,6 +852,7 @@ def run_program(
         static_arguments=static_arguments,
         fuel=fuel,
         observer=observer,
+        record_trace=record_trace,
         providers=providers,
         numbers=numbers,
         distributions=distributions,
@@ -853,6 +869,7 @@ def sample_program(
     static_arguments: Sequence[StaticArgument] = (),
     fuel: int | None = None,
     observer: TraceObserver | None = None,
+    record_trace: bool = True,
     providers: tuple[RuntimeProvider, ...] = (),
     numbers: NumberDomain | None = None,
     distributions: DistributionBackend | None = None,
@@ -883,6 +900,11 @@ def sample_program(
         A step budget for the run.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    record_trace : bool
+        Whether the result keeps every trace event. A run emits events in
+        proportion to its machine steps, so a caller that does not read
+        the trace passes ``False`` and the run holds only its live state;
+        an observer receives the events either way.
     providers : tuple[RuntimeProvider, ...]
         Additional typed providers used by computations the program calls.
     numbers : NumberDomain | None
@@ -930,6 +952,7 @@ def sample_program(
         static_arguments=static_arguments,
         fuel=fuel,
         observer=observer,
+        record_trace=record_trace,
         providers=providers,
         numbers=numbers,
         distributions=distributions,
@@ -1002,6 +1025,34 @@ def passed_data_notes(module: QiecModule, name: str) -> dict[str, str]:
     return notes
 
 
+def program_computation(module: QiecModule, name: str) -> NamedComputation:
+    """The checked computation of a program.
+
+    Its parameters are the program's, at their checked types, and its
+    origin is the program's declaration, so a refusal of the program's
+    host data names a parameter and is located where the program is
+    declared.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module holding the program.
+    name : str
+        The program's name.
+
+    Returns
+    -------
+    NamedComputation
+        The computation the program's entry point runs.
+
+    Raises
+    ------
+    KeyError
+        If the module has no such program.
+    """
+    return _computation(module, program_entry(module, name).computation)
+
+
 def _refuse_unmapped_data(
     module: QiecModule, entry: ProgramEntry, data: Mapping[str, object]
 ) -> None:
@@ -1054,6 +1105,7 @@ def _run_wrapped(
     static_arguments: Sequence[StaticArgument],
     fuel: int | None,
     observer: TraceObserver | None,
+    record_trace: bool,
     providers: tuple[RuntimeProvider, ...],
     numbers: NumberDomain | None,
     distributions: DistributionBackend | None,
@@ -1084,6 +1136,11 @@ def _run_wrapped(
         A step budget for the run.
     observer : TraceObserver | None
         A callback receiving every trace event as it is emitted.
+    record_trace : bool
+        Whether the result keeps every trace event. A run emits events in
+        proportion to its machine steps, so a caller that does not read
+        the trace passes ``False`` and the run holds only its live state;
+        an observer receives the events either way.
     providers : tuple[RuntimeProvider, ...]
         Additional typed providers used by computations the program calls.
     numbers : NumberDomain | None
@@ -1148,6 +1205,7 @@ def _run_wrapped(
         runtime=runtime,
         fuel=fuel,
         observer=observer,
+        record_trace=record_trace,
         numbers=numbers,
         distributions=distributions,
     )
@@ -1354,13 +1412,14 @@ def run_deduction(
         raise ValueError(f"deduction {name!r} takes its axioms and their weights")
     extended, wrapper_name = _deduction_wrapper(module, computation)
     if takes_tokens:
-        assert tokens is not None
-        arguments: tuple[object, ...] = (tuple(tokens),)
-        extent = len(tokens)
+        given: tuple[object, ...] = (tokens,)
     else:
-        assert axioms is not None and axiom_weights is not None
-        arguments = (tuple(axioms), tuple(axiom_weights))
-        extent = len(axioms)
+        given = (axioms, axiom_weights)
+    arguments = tuple(
+        host_entries(computation, parameter.name, value)
+        for parameter, value in zip(computation.parameters, given, strict=True)
+    )
+    extent = len(arguments[0])
     binder = computation.telescope[0]
     assert isinstance(binder, IndexBinder)
     configured: dict[str, object] = {}
@@ -1532,11 +1591,16 @@ def _build_deduction_wrapper(
             structural_path=("deductions", computation.name, "wrapper", "call"),
             role="call",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     wrapper_name = f"__deduction_{computation.name}"
     wrapper = NamedComputation(
-        id=ComputationId.derive(module.module, "computation", wrapper_name),
+        id=ComputationId.owned(
+            module.module, wrapper_name, "computation", wrapper_name
+        ),
         name=wrapper_name,
         telescope=computation.telescope,
         parameters=parameters,
@@ -1552,6 +1616,9 @@ def _build_deduction_wrapper(
             structural_path=("deductions", computation.name, "wrapper"),
             role="computation",
             source_protocol=module.source_protocol,
+            file=computation.origin.file,
+            line=computation.origin.line,
+            column=computation.origin.column,
         ),
     )
     extended = module.with_(

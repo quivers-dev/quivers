@@ -30,6 +30,8 @@ POSITIONS = """\
 object Visit : FinSet 1
 object Position : FinSet 1
 
+object Values : Real 1
+
 program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> State
     let row = logits[k, z_prev]
     let before = scores[k, z_prev]
@@ -41,7 +43,7 @@ program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> St
 
 define step_chain = scan(step_cell, init=start)
 
-program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Position -> Visit
+program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Position -> Values
     let path <- apply step_chain [scores, logits, centers, start]
     let total = sum(start)
     return total
@@ -272,7 +274,7 @@ def test_an_entry_of_a_smaller_object_is_refused_where_the_cell_reads_it() -> No
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert str(raised.value).startswith("<source>:16:4: [qiec-program] ")
+    assert str(raised.value).startswith("<source>:18:4: [qiec-program] ")
     assert (
         "the scan passes 'logits' with extent Saccade at axis 0, but the cell "
         "'step_cell' reads it by 'k', an index of 'Position', whose extent is 1"
@@ -283,6 +285,8 @@ LITERAL_STATES = """\
 object Visit : FinSet 1
 object Steps : FinSet 3
 
+object Values : Real 1
+
 program step_cell[State : Nat](k, z_prev) : Steps * State -> State
     let row = logits[k, z_prev]
     marginalize z : State <- Categorical(logits=row)
@@ -292,7 +296,7 @@ program step_cell[State : Nat](k, z_prev) : Steps * State -> State
 
 define step_chain = scan(step_cell, init=start)
 
-program stepped_chain(start : Real[Fin 2], logits : Real[Fin 3, Fin 2, Fin 2], centers : Real[Fin 2]) : Steps -> Visit
+program stepped_chain(start : Real[Fin 2], logits : Real[Fin 3, Fin 2, Fin 2], centers : Real[Fin 2]) : Steps -> Values
     let path <- apply step_chain [logits, centers, start]
     let total = sum(start)
     return total
@@ -330,7 +334,7 @@ def test_a_literal_table_read_by_a_smaller_object_is_refused_at_the_read() -> No
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source).qiec
-    assert str(raised.value).startswith("<source>:5:4: [qiec-program] ")
+    assert str(raised.value).startswith("<source>:7:4: [qiec-program] ")
     assert (
         "'logits' is read at axis 0 by 'k', an index of 'Steps', whose extent is "
         "1, but that axis of 'logits' has extent 3"

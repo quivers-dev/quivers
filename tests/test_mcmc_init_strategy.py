@@ -19,7 +19,9 @@ from quivers.inference import MCMC, HMCKernel
 
 _MODEL = """
 object Obs : FinSet 5
-program p : Obs -> Obs
+object Values : Real 1
+
+program p : Obs -> Values
     let mu <- sample Normal(loc=2.0, scale=3.0)
     let sigma <- sample HalfNormal(scale=1.5)
     observe y : Obs <- Normal(loc=mu, scale=sigma)

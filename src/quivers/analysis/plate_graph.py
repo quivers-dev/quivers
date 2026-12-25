@@ -39,6 +39,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.let_expr_traversal import free_let_names
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -309,7 +310,8 @@ def _step_args(step: object) -> tuple[str, ...]:
         if isinstance(a, DrawArgIndex):
             if a.name:
                 out.append(a.name)
-            out.extend(a.indices)
+            for index in a.indices:
+                out.extend(free_let_names(index))
         elif isinstance(a, DrawArgName):
             out.append(a.text)
         elif isinstance(a, str):

@@ -58,7 +58,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.axes import erase_axes
+from quivers.qiec.axes import Declarations
 from quivers.qiec.checking import (
     CheckContext,
     KernelRegistry,
@@ -77,6 +77,12 @@ from quivers.qiec.effects import (
     ComputationType,
     RowSubstitution,
 )
+from quivers.qiec.erasure import (
+    FiniteLayout,
+    ModuleFamilies,
+    erase_axes,
+    open_applications,
+)
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -85,7 +91,9 @@ from quivers.qiec.identifiers import (
     StaticScopeId,
     StaticVariableId,
 )
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kinds import (
+    NAT,
     DATA_ROW,
     TYPE,
     EffectBinder,
@@ -118,6 +126,8 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.terms import (
+    FromOrdinal,
+    Ordinal,
     TensorKernel,
     Apply,
     Bind,
@@ -150,6 +160,7 @@ from quivers.qiec.terms import (
     TupleValue,
     Value,
     Var,
+    SumBranch,
     VariantBranch,
     VariantCase,
     VariantEmbed,
@@ -159,6 +170,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import (
     UNIT,
+    IndexLiteral,
     EffectVariable,
     FunctionType,
     IndexTerm,
@@ -587,7 +599,7 @@ def free_locals(term: object) -> tuple[Local, ...]:
             bound.add(node.parameter)
         elif isinstance(node, RecursiveBinding):
             bound.add(node.binder)
-        elif isinstance(node, VariantBranch | VariantRest):
+        elif isinstance(node, VariantBranch | VariantRest | SumBranch):
             bound.add(node.binder)
     return tuple(sorted(read - bound, key=lambda local: local.name))
 
@@ -641,6 +653,9 @@ def _declared_names(root: object) -> frozenset[str]:
 
 def _templates(
     computations: tuple[NamedComputation, ...],
+    declarations: Declarations,
+    *,
+    elements: bool,
 ) -> dict[ComputationId, frozenset[str]]:
     """The computations that have no first-order form of their own.
 
@@ -649,6 +664,8 @@ def _templates(
     before export exactly when it can reach one of them. A binder is
     *fixed* when it is a row binder, when it occurs in a function type of
     the computation's signature or body or in a row predicate it states,
+    when elements are to be held as ordinals and it decides whether a type
+    is (`_decides_layout`),
     or when it occurs in a static argument the computation passes at a
     fixed binder of a template it calls. Every other binder stays a
     binder of the first-order form: a value whose type mentions it is
@@ -663,12 +680,18 @@ def _templates(
     ----------
     computations : tuple[NamedComputation, ...]
         The module's computations.
+    declarations : Declarations
+        The module's families, which say what types may be finite.
+    elements : bool
+        Whether elements of finite families and sums are to be held as
+        ordinals.
 
     Returns
     -------
     dict[ComputationId, frozenset[str]]
         Each template's fixed binders, by name.
     """
+    layout = FiniteLayout(declarations)
     fixed: dict[ComputationId, set[str]] = {}
     by_rows: set[ComputationId] = set()
     calls: dict[ComputationId, tuple[Call, ...]] = {}
@@ -691,6 +714,8 @@ def _templates(
             if isinstance(node, FunctionType)
             for name in _declared_names(node)
         }
+        if names and elements:
+            found |= names & _decides_layout((*signature, computation.body), layout)
         fixed[computation.id] = found
         if computation.predicates or any(
             _open_effect_rows(type_) for type_ in signature
@@ -720,6 +745,50 @@ def _templates(
         for identity, names in fixed.items()
         if names or identity in by_rows
     }
+
+
+def _decides_layout(root: object, layout: FiniteLayout) -> frozenset[str]:
+    """The static names whose instances decide how a type is held.
+
+    ``Option[A]`` is held as an ordinal where ``A`` is finite and as itself
+    elsewhere, and the position of an element of ``A`` is computed by what
+    ``A`` is, so a computation stating either has one first-order form per
+    instance.
+
+    Parameters
+    ----------
+    root : object
+        A computation's signature and body.
+    layout : FiniteLayout
+        The layout of the module's finite types.
+
+    Returns
+    -------
+    frozenset[str]
+        The names occurring in a family or sum that some instance makes
+        finite, or in the element type of a position.
+    """
+    names: set[str] = set()
+    for application in open_applications(root):
+        variables = _declared_names(application)
+        smallest = StaticSubstitution(
+            types=tuple((name, UNIT) for name in variables),
+            # a size depends on an index only through the extent of a Fin
+            indices=tuple(
+                (node.name, IndexLiteral(value=1, sort=NAT))
+                for node in nodes(application)
+                if isinstance(node, IndexVariable) and node.sort == NAT
+            ),
+        )
+        if layout.size(substitute_type(application, smallest)) is not None:
+            names |= variables
+    for node in nodes(root):
+        if isinstance(node, Ordinal):
+            names |= _declared_names(node.axis)
+        elif isinstance(node, FromOrdinal):
+            shape = tensor_shape(node.result_type)
+            names |= _declared_names(node.result_type if shape is None else shape[0])
+    return frozenset(names)
 
 
 def _fixed_arguments(
@@ -784,16 +853,28 @@ class _Specializer:
     ----------
     computations : tuple[NamedComputation, ...]
         The module's computations.
+    declarations : Declarations
+        The module's families.
+    elements : bool
+        Whether elements of finite families and sums are to be held as
+        ordinals, which fixes the binders deciding it.
     """
 
-    def __init__(self, computations: tuple[NamedComputation, ...]) -> None:
+    def __init__(
+        self,
+        computations: tuple[NamedComputation, ...],
+        declarations: Declarations,
+        *,
+        elements: bool,
+    ) -> None:
         self.by_id = {computation.id: computation for computation in computations}
-        self.fixed = _templates(computations)
+        self.fixed = _templates(computations, declarations, elements=elements)
         self.templates = frozenset(self.fixed)
         self.names = {computation.name for computation in computations}
         self.made: dict[tuple[object, ...], NamedComputation] = {}
         self.pending: list[tuple[NamedComputation, tuple[tuple[object, ...], ...]]] = []
         self.sources: list[tuple[str, str]] = []
+        self.copies: dict[ComputationId, ComputationId] = {}
 
     def run(self) -> tuple[NamedComputation, ...]:
         """Specialize every template a non-template reaches.
@@ -977,8 +1058,10 @@ class _Specializer:
         """
         name = _fresh_name(f"{callee.name}__at", self.names)
         self.sources.append((name, callee.name))
+        identity = ComputationId.derive("specialized", *key)
+        self.copies[identity] = callee.id
         return NamedComputation(
-            id=ComputationId.derive("specialized", *key),
+            id=identity,
             name=name,
             telescope=telescope,
             parameters=tuple(
@@ -1276,6 +1359,8 @@ def _branch_scopes(body: Computation, registry: KernelRegistry) -> _BranchScopes
                 stack.append(
                     (branch.body, (*given, *given_equations(refinement.givens)))
                 )
+            if node.otherwise is not None:
+                stack.append((node.otherwise, given))
             continue
         stack.extend(
             (child, given)
@@ -2579,6 +2664,7 @@ class _FunctionSpecializer:
         self.constructors = closure_constructors
         self.names = names
         self.sources = sources
+        self.copies: dict[ComputationId, ComputationId] = {}
         self.made: dict[tuple[object, ...], NamedComputation] = {}
         self.pending: list[NamedComputation] = []
 
@@ -2813,8 +2899,10 @@ class _FunctionSpecializer:
                 static_arguments=own,
                 fields=tuple(Var(local=local) for local in captured),
             )
+        identity = ComputationId.derive("with-functions", *key)
+        self.copies[identity] = callee.id
         return callee.with_(
-            id=ComputationId.derive("with-functions", *key),
+            id=identity,
             name=name,
             telescope=tuple(telescope),
             parameters=tuple(parameters),
@@ -2827,8 +2915,12 @@ class _FunctionSpecializer:
 # ---------------------------------------------------------------------------
 
 
-_CACHE: dict[int, tuple[weakref.ref[QiecModule], dict[str, Elimination]]] = {}
-"""Each live module's translations, by strategy, keyed by the module's identity.
+_CACHE: dict[
+    int, tuple[weakref.ref[QiecModule], dict[tuple[Strategy, bool], Elimination]]
+] = {}
+"""Each live module's translations, keyed by the module's identity.
+
+A translation is kept by its strategy and by whether elements become ordinals.
 
 Two equal modules are distinct objects whose callers may compare or mutate
 what they are given by identity, so a translation is never shared between
@@ -2837,7 +2929,7 @@ still be the module, and dropped when the module is collected.
 """
 
 
-def _translations(module: QiecModule) -> dict[str, Elimination]:
+def _translations(module: QiecModule) -> dict[tuple[Strategy, bool], Elimination]:
     """The cached translations of this very module object.
 
     Parameters
@@ -2847,8 +2939,8 @@ def _translations(module: QiecModule) -> dict[str, Elimination]:
 
     Returns
     -------
-    dict[str, Elimination]
-        Its translations by strategy, empty for a module not seen before.
+    dict[tuple[Strategy, bool], Elimination]
+        Its translations by strategy and `elements`, empty for a module not seen before.
     """
     key = id(module)
     entry = _CACHE.get(key)
@@ -2859,7 +2951,8 @@ def _translations(module: QiecModule) -> dict[str, Elimination]:
         reference: weakref.ref[QiecModule],
         key: int = key,
         cache: dict[
-            int, tuple[weakref.ref[QiecModule], dict[str, Elimination]]
+            int,
+            tuple[weakref.ref[QiecModule], dict[tuple[Strategy, bool], Elimination]],
         ] = _CACHE,
     ) -> None:
         """Drop the entry of a collected module, unless already replaced.
@@ -2878,12 +2971,14 @@ def _translations(module: QiecModule) -> dict[str, Elimination]:
         if current is not None and current[0] is reference:
             del cache[key]
 
-    translations: dict[str, Elimination] = {}
+    translations: dict[tuple[Strategy, bool], Elimination] = {}
     _CACHE[key] = (weakref.ref(module, forget), translations)
     return translations
 
 
-def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimination:
+def eliminate(
+    module: QiecModule, *, strategy: Strategy = "specialize", elements: bool = True
+) -> Elimination:
     """Translate a checked module to the first-order core.
 
     Parameters
@@ -2895,6 +2990,11 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         ``"defunctionalize"`` keeps every function value a constructor and
         every application a ``case``, which is the translation a dynamic
         function always gets.
+    elements : bool
+        Whether the translation's elements of finite families and sums are
+        to become ordinals (`quivers.qiec.erasure.erase_axes`). A generic
+        computation then has one form per instance when an instance decides
+        whether a type is finite; otherwise it keeps its generic form.
 
     Returns
     -------
@@ -2914,16 +3014,19 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         translation.
     """
     translations = _translations(module)
-    cached = translations.get(strategy)
+    cached = translations.get((strategy, elements))
     if cached is not None:
         return cached
-    if is_first_order(module):
-        result = Elimination(module=module, strategy=strategy)
-        translations[strategy] = result
-        return result
-    specializer = _Specializer(module.computations)
+    specializer = _Specializer(
+        module.computations, ModuleFamilies(module), elements=elements
+    )
+    if is_first_order(module) and not specializer.templates:
+        # A first-order module is its own translation; the cache keeps no
+        # entry for it, since one would hold its own key alive.
+        return Elimination(module=module, strategy=strategy)
     computations = specializer.run()
     sources = list(specializer.sources)
+    copies = dict(specializer.copies)
     templates = tuple(
         computation.name
         for computation in module.computations
@@ -2949,9 +3052,11 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         for constructor, _, _ in family.constructors
     }
     if strategy == "specialize":
-        computations = _FunctionSpecializer(
+        function_specializer = _FunctionSpecializer(
             computations, closure_constructors, names, sources
-        ).run()
+        )
+        computations = function_specializer.run()
+        copies.update(function_specializer.copies)
     original = {computation.id for computation in module.computations}
     computations = _reachable(computations, original)
     families, constructors = _used_families(
@@ -2981,6 +3086,7 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         handlers=tuple(eraser.term(item) for item in module.handlers),
         computations=computations,
         entries=tuple(eraser.term(item) for item in module.entries),
+        abstract=module.abstract_among(computations, copies),
     )
     first_order = _weakened(draft, original)
     validate_module(first_order)
@@ -3004,17 +3110,20 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         sources=tuple(sources),
         templates=templates,
     )
-    translations[strategy] = result
+    translations[strategy, elements] = result
     return result
 
 
-def first_order_module(module: QiecModule) -> QiecModule:
+def first_order_module(module: QiecModule, *, elements: bool = True) -> QiecModule:
     """The first-order module every compiled or exported reader takes.
 
     Parameters
     ----------
     module : QiecModule
         A checked module.
+    elements : bool
+        Whether an element of a finite family or sum becomes its position,
+        as `erase_axes` states.
 
     Returns
     -------
@@ -3024,7 +3133,7 @@ def first_order_module(module: QiecModule) -> QiecModule:
         erased (`erase_axes`), so compiled and exported readers see
         positional arrays in canonical order.
     """
-    return eliminate(erase_axes(module)).module
+    return erase_axes(eliminate(module, elements=elements).module, elements=elements)
 
 
 def _reachable(

@@ -30,7 +30,9 @@ define affine(a : Real, b : Real, t : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program reg : Row -> Row
+object Values : Real 1
+
+program reg : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let t <- sample Normal(loc=0.0, scale=1.0)
@@ -107,7 +109,9 @@ define line(a : Real, b : Real, t : Real[Fin 8]) : Real[Fin 8] !{} =
 
 object Row : FinSet 8
 
-program regression : Row -> Row
+object Values : Real 1
+
+program regression : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu <- line(a, b, t)
@@ -151,12 +155,14 @@ define standardize(x : Real, location : Real, scale : Real) : Real !{} =
 
 object Row : FinSet 8
 
+object Values : Real 1
+
 program shifted (prior_scale : Real) : Row -> Real 1
     let location <- sample Normal(loc=0.0, scale=prior_scale)
     let z <- standardize(1.0, location, 2.0)
     return z
 
-program outer : Row -> Row
+program outer : Row -> Values
     let v <- program shifted(3.0)
     let w <- program shifted(0.5)
     let both = v + w
@@ -195,12 +201,14 @@ define twice_bumped(x : Real) : Real !{} =
 
 object Row : FinSet 4
 
+object Values : Real 1
+
 program part (tau : Real) : Row -> Real 1
     let effect <- sample Normal(loc=0.0, scale=tau)
     let lifted <- twice_bumped(effect)
     return lifted
 
-program caller : Row -> Row
+program caller : Row -> Values
     let a <- program part(0.7)
     observe y : Row <- Normal(loc=a, scale=1.0)
     return y
@@ -225,7 +233,9 @@ define half(n : Int) : Int !{} =
 
 object Row : FinSet 8
 
-program halving : Row -> Row
+object Values : Real 1
+
+program halving : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let k <- half(n0)
     let shift = a + k
@@ -261,7 +271,9 @@ define scaled_sum(x : Real, s : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program shadowing : Row -> Row
+object Values : Real 1
+
+program shadowing : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- scaled_sum(a, 2.0)
     let shift = m + w

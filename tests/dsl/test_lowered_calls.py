@@ -9,7 +9,8 @@ a fixed chain of steps:
 * a callee whose only requests are the program's ``Random`` and
   ``Score`` runs in place, its sites named ``binder$label``;
 * ``traverse`` maps a pure callee as a comprehension and a drawing
-  callee as one plated draw per site.
+  callee as one plated draw per site, and a draw from the laws a
+  traverse returns is one plated draw from them.
 
 Every newly fit form is checked against a float64 oracle written here
 by hand: the reference machine at rel 1e-9, the compiled runtime at rel
@@ -36,6 +37,7 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.effects.checked_program import CheckedProgram
 from quivers.inference import MCMC, NUTSKernel
 from quivers.inference.trace import trace
+from quivers.modeling import Model
 from quivers.qiec.execution import ExecutionFailure
 
 _F64 = torch.float64
@@ -83,7 +85,9 @@ define scaled_bump(x : Real, s : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program nested : Row -> Row
+object Values : Real 1
+
+program nested : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let s <- sample Normal(loc=1.0, scale=0.5)
     let m <- scaled_bump(a, s)
@@ -278,7 +282,9 @@ define line(x : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program nested_line : Row -> Row
+object Values : Real 1
+
+program nested_line : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- line(a)
     observe y : Row <- Normal(loc=m, scale=1.0)
@@ -347,7 +353,9 @@ define clamp(x : Real, low : Real, high : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program rectified : Row -> Row
+object Values : Real 1
+
+program rectified : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- leaky(a)
@@ -426,7 +434,9 @@ define leaky(x : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program leaky_mean : Row -> Row
+object Values : Real 1
+
+program leaky_mean : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- leaky(a)
     observe y : Row <- Normal(loc=m, scale=1.0)
@@ -470,7 +480,9 @@ define twice_noisy(x : Real) : Real !{random, score} =
     let second <- noisy(first)
     return second
 
-program drawn : Obs -> Obs
+object Values : Real 1
+
+program drawn : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     let d <- twice_noisy(c)
@@ -568,7 +580,9 @@ define jitter(x : Real) : Real !{random} =
     let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=0.5))
     return z
 
-program jittered : Row -> Row
+object Values : Real 1
+
+program jittered : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- jitter(a)
     observe y : Row <- Normal(loc=c, scale=1.0)
@@ -620,7 +634,9 @@ define noisy(x : Real) : Real !{random, score} =
     perform score.add(log_prob(Gamma(concentration=2.0, rate=1.0), z * z))
     return z
 
-program traversed : Obs -> Obs
+object Values : Real 1
+
+program traversed : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let theta : Obs <- sample Normal(loc=0.0, scale=1.0)
     let bumped <- traverse(theta, t -> bump(t))
@@ -737,7 +753,9 @@ define jitter(x : Real) : Real !{random} =
     let z <- perform random.sample[Real](site("z"), Normal(loc=x, scale=0.5))
     return z
 
-program grouped : Group -> Group
+object Values : Real 1
+
+program grouped : Group -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let base = factor k : Group in a
     let effects <- traverse(base, t -> jitter(t))
@@ -763,6 +781,93 @@ def test_nuts_recovers_the_posterior_through_a_drawing_traverse() -> None:
     # sum(y)/2/3, which the bound rejects.
     shared = float(y.to(_F64).sum()) / 6.0
     assert abs(float(result.samples["a"].to(_F64).mean()) - shared) > bound
+
+
+# ---------------------------------------------------------------------------
+# traverse over a computation returning a law
+# ---------------------------------------------------------------------------
+
+TRAVERSED_LAWS = """
+object Obs : FinSet 4
+
+object Values : Real 1
+
+module Laws
+    export define law(rate : Real) : Sampleable[Real] !{} =
+        return Gamma(concentration=2.0, rate=rate)
+
+program raced(rates : Real[Fin 4]) : Obs -> Values
+    let laws <- traverse(rates, r -> Laws.law(r))
+    observe y : Obs <- laws
+    return y
+
+export raced
+"""
+
+TRAVERSED_RECORD_LAWS = """
+object Obs : FinSet 4
+
+object Values : Real 1
+
+module Laws
+    record Rate {shape : Real, rate : Real}
+    export family Params : Type = Rate
+    export define law(p : Params) : Sampleable[Real] !{} =
+        return Gamma(concentration=p.shape, rate=p.rate)
+
+program raced(p : Laws.Params[Fin 4]) : Obs -> Values
+    let laws <- traverse(p, q -> Laws.law(q))
+    observe y : Obs <- laws
+    return y
+
+export raced
+"""
+
+_SHAPES = (2.0, 1.0, 4.5, 3.0)
+_RATES = (3.0, 0.5, 6.0, 1.5)
+_TIMES = (0.4, 1.3, 0.9, 2.2)
+
+
+def _traversed_laws_oracle(shapes: tuple[float, ...], shared: bool) -> torch.Tensor:
+    """The raced program's joint; ``shared`` draws every row from the first law."""
+    shape = torch.tensor(shapes, dtype=_F64)
+    rate = torch.tensor(_RATES, dtype=_F64)
+    if shared:
+        shape, rate = shape[:1].expand(4), rate[:1].expand(4)
+    law = torch.distributions.Gamma(shape, rate)
+    return law.log_prob(torch.tensor(_TIMES, dtype=_F64)).sum()
+
+
+def test_a_draw_from_traversed_laws_agrees_with_the_oracle_on_both_paths() -> None:
+    oracle = float(_traversed_laws_oracle((2.0,) * 4, False))
+    program = loads(TRAVERSED_LAWS)
+    assert isinstance(program.morphism, MonadicProgram)
+    reference = program.run("raced", _RATES, data={"y": _TIMES}, seed=0)
+    times = torch.tensor(_TIMES)
+    native = (
+        Model(TRAVERSED_LAWS)
+        .bind({"rates": torch.tensor(_RATES), "y": times})
+        .trace({})
+    )
+    assert native.log_joint is not None
+    assert float(reference.log_joint) == pytest.approx(oracle, rel=1e-9)
+    assert float(native.log_joint.sum()) == pytest.approx(oracle, rel=1e-5)
+    shared = float(_traversed_laws_oracle((2.0,) * 4, True))
+    assert float(native.log_joint.sum()) != pytest.approx(shared, rel=1e-3)
+
+
+def test_a_draw_from_traversed_laws_of_records_is_fit() -> None:
+    program = loads(TRAVERSED_RECORD_LAWS)
+    assert isinstance(program.morphism, MonadicProgram)
+    rates = [
+        {"shape": shape, "rate": rate}
+        for shape, rate in zip(_SHAPES, _RATES, strict=True)
+    ]
+    reference = program.run("raced", rates, data={"y": _TIMES}, seed=0)
+    oracle = float(_traversed_laws_oracle(_SHAPES, False))
+    assert float(reference.log_joint) == pytest.approx(oracle, rel=1e-9)
+    shared = float(_traversed_laws_oracle(_SHAPES, True))
+    assert oracle != pytest.approx(shared, rel=1e-3)
 
 
 # ---------------------------------------------------------------------------
@@ -824,7 +929,9 @@ def _refused(call: str) -> str:
     return (
         _REFUSED_HEAD
         + f"""
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let k <- {call}
     let m = a + k
@@ -942,13 +1049,15 @@ define triangle(n : Int) : Int !{} =
 
 object Row : FinSet 4
 
+object Values : Real 1
+
 program part (tau : Real) : Row -> Real 1
     let effect <- sample Normal(loc=0.0, scale=tau)
     let k <- triangle(3)
     let lifted = effect + k
     return lifted
 
-program caller : Row -> Row
+program caller : Row -> Values
     let a <- program part(0.7)
     observe y : Row <- Normal(loc=a, scale=1.0)
     return y
@@ -976,12 +1085,14 @@ define scale() : Real !{} =
 
 object Row : FinSet 4
 
-program inner : Row -> Row
+object Values : Real 1
+
+program inner : Row -> Values
     let s <- scale()
     let x : Row <- sample Uniform(low=0.0, high=s)
     return x
 
-program outer : Row -> Row
+program outer : Row -> Values
     let m <- program inner()
     return m
 
@@ -1005,7 +1116,9 @@ define standardize(x : Real, location : Real, scale : Real) : Real !{} =
 
 object Row : FinSet 8
 
-program standardized : Row -> Row
+object Values : Real 1
+
+program standardized : Row -> Values
     let location <- sample Normal(loc=0.0, scale=1.0)
     let scale <- sample HalfNormal(scale=1.0)
     let z <- standardize(x, location, scale)
@@ -1109,7 +1222,7 @@ def test_ordinary_and_static_program_tuple_returns_inline_at_source_binders(
     static = "[Row]" if header else ""
     source = f"""object Row : FinSet 3
 object Out : Real 1
-program pair{header} : Row -> Out
+program pair{header} : Row -> Out * Out
     let left <- sample Normal(loc=0.0, scale=1.0)
     let right <- sample Normal(loc=left, scale=0.5)
     return (left, right)
@@ -1146,7 +1259,9 @@ object Once : FinSet 1
 define pick[N : Nat](e : Real[Fin N], r : Real[Fin N]) : Real !{} =
     return min(e / r)
 
-program inner[N : Nat](r : Real[Fin N]) : Once -> Once
+object Values : Real 1
+
+program inner[N : Nat](r : Real[Fin N]) : Once -> Values
     let e : N <- sample Exponential(rate=1.0)
     let m <- pick(e, r)
     return m
@@ -1198,7 +1313,9 @@ distribution Flat(width : Real) [support=positive] : Real
 define density(x : Real) : Real !{} =
     return weight_value(log_prob(Flat(width=2.0), x))
 
-program scored() : Once -> Once
+object Values : Real 1
+
+program scored() : Once -> Values
     let d <- density(1.0)
     return d
 

@@ -49,7 +49,9 @@ define noisy(x : Real) : Real !{random, score} =
 instance random : Random
 instance score : Score
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)
@@ -349,7 +351,9 @@ handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=
     add(w : LogWeight) resumes 1 =>
         resume() with (total + weight_value(w))
 
-program coin(probs : Real[Fin 2], outcome : Bool) : Trial -> Trial
+object Flags : Bool
+
+program coin(probs : Real[Fin 2], outcome : Bool) : Trial -> Flags
     marginalize a : Pair <- Categorical(probs=probs)
         let heads = select(a == 1, 0.9, 0.2)
         observe outcome <- Bernoulli(probs=heads)

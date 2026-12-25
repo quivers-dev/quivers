@@ -27,22 +27,33 @@ them.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from functools import partial
-import math
 from typing import NamedTuple, cast
 from weakref import WeakKeyDictionary
 
 import torch
+from quivers.effects.host_layout import (
+    nested_arrays,
+    numbers_tensor,
+    structured_element,
+    structured_layout,
+)
 from torch import nn
-from torch.distributions import Distribution
 from torch._C._functorch import is_functorch_wrapped_tensor
+from torch.distributions import Distribution
 
 from quivers._positions import depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
 from quivers.continuous.morphisms import AnySpace
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
+from quivers.effects._observation_laws import (
+    ObservationLaws,
+    ScoreRoles,
+    observation_variant,
+)
 from quivers.effects.base import (
     Contribution,
     EffectHandler,
@@ -52,11 +63,6 @@ from quivers.effects.base import (
     fixed_site_values,
     handle_chain,
     run_entry_of,
-)
-from quivers.effects._observation_laws import (
-    ObservationLaws,
-    ScoreRoles,
-    observation_variant,
 )
 from quivers.effects.observation_scoring import observations_scored
 from quivers.effects.program_module import PARAM_INSTANCE, ProgramKernel
@@ -72,26 +78,27 @@ from quivers.qiec.builtins import (
     param_handler,
     score_handler,
 )
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
+from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.effects import (
     EMPTY_ROW,
     ComputationType,
     EffectRow,
     instantiate_effect,
 )
-from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.evaluator import Evaluator, RuntimeAttachments, RuntimeRequest
-from quivers.qiec.execution import CoreRuntimeProvider
+from quivers.qiec.execution import CoreRuntimeProvider, host_argument
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
     QiecModule,
+    declaration_registry,
     reached_handlers,
     validate_module,
 )
-from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.numbers import (
     NumberDomain,
     PositionDependentControl,
@@ -105,18 +112,19 @@ from quivers.qiec.program_runtime import (
     static_arguments_for,
 )
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.terms import (
-    Call,
-    Local,
-    Var,
-)
+from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.substitution import (
     instantiate_telescope,
     substitute_row,
     substitute_type,
 )
-from quivers.qiec.structured_sampleables import FiniteSampleable
-from quivers.qiec.types import IndexTerm, StaticArgument, TypeExpr
+from quivers.qiec.terms import (
+    Call,
+    Local,
+    Var,
+)
+from quivers.qiec.host_values import host_observations
+from quivers.qiec.types import STRING, IndexTerm, StaticArgument, TypeExpr
 
 RUN = "__checked_run"
 """The name of the computation a run wraps the program in."""
@@ -616,59 +624,16 @@ class CheckedProgram(MonadicProgram):
         """
         return {site.name for site in self._entry.sites if site.kind == "observe"}
 
-    @staticmethod
-    def _argument(
-        registry: KernelRegistry,
-        type_: TypeExpr,
-        name: str,
-        value: object,
-        numbers: NumberDomain,
-    ) -> object:
-        """One argument of a run as the machine holds it.
-
-        A number or a tensor of numbers is converted to the run's numbers;
-        any other value (a string, a record, a variant, a tuple, a family,
-        or a tensor of them) is read from its JSON form at its checked type,
-        its numbers converted too.
-
-        Parameters
-        ----------
-        registry : KernelRegistry
-            The module's declarations.
-        type_ : TypeExpr
-            The parameter's checked type.
-        name : str
-            The parameter's name, for a refusal.
-        value : object
-            The argument.
-        numbers : NumberDomain
-            The run's numbers.
-
-        Returns
-        -------
-        object
-            The machine value.
-
-        Raises
-        ------
-        ValueError
-            If a structured argument does not read at its type, naming the
-            path into it.
-        """
-        if number_kind(type_) is not None:
-            return machine_value(type_, value, numbers)
-        from quivers.qiec.host_values import typed_host_value
-
-        return typed_host_value(registry, type_, value, f"${name}", numbers)
-
-    def _numbers(self, x: torch.Tensor, given: Mapping[str, object]) -> NumberDomain:
+    def _numbers(
+        self, x: torch.Tensor, given: Mapping[str, GivenValue]
+    ) -> NumberDomain:
         """The numbers of a run.
 
         Parameters
         ----------
         x : torch.Tensor
             The input.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data and the values of the given sites.
 
         Returns
@@ -684,7 +649,7 @@ class CheckedProgram(MonadicProgram):
     def _split(
         self,
         x_row: torch.Tensor,
-        given: Mapping[str, object],
+        given: Mapping[str, GivenValue],
         numbers: NumberDomain,
         *,
         row: int,
@@ -701,7 +666,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x_row : torch.Tensor
             The run's input.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data by parameter name and the values of sites, by label
             or by ``"<label>@<n>"``.
         numbers : NumberDomain
@@ -1042,7 +1007,7 @@ class CheckedProgram(MonadicProgram):
     def _run(
         self,
         x_row: torch.Tensor,
-        given: Mapping[str, object],
+        given: Mapping[str, GivenValue],
         *,
         row: int,
         runs: int,
@@ -1054,7 +1019,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x_row : torch.Tensor
             The run's input.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data and the values of the given sites.
         row : int
             The run.
@@ -1074,6 +1039,10 @@ class CheckedProgram(MonadicProgram):
         ValueError
             If a parameter of the program is not given, or the program
             binds a static extent.
+        ExecutionFailure
+            With code ``qiec-run-argument``, at the program, naming the
+            parameter and its type, if a datum does not inhabit its
+            checked type (`host_argument`).
         """
         numbers = self._numbers(x_row, given)
         data, sites = self._split(x_row, given, numbers, row=row, runs=runs)
@@ -1117,9 +1086,17 @@ class CheckedProgram(MonadicProgram):
                 f"program {self._name!r} is not given its parameter(s) "
                 f"{', '.join(repr(name) for name in missing)}: {reasons}"
             )
+        program = _computation(self._module, self._entry)
         environment = {
-            parameter: self._argument(
-                registry, parameter.type, parameter.name, data[parameter.name], numbers
+            parameter: host_argument(
+                program,
+                parameter.name,
+                parameter.type,
+                data[parameter.name],
+                registry,
+                numbers,
+                self._provider.validator_for,
+                entry="program",
             )
             for parameter in wrapper.parameters
         }
@@ -1141,7 +1118,7 @@ class CheckedProgram(MonadicProgram):
     def _calls(
         self,
         x: torch.Tensor,
-        given: Mapping[str, object],
+        given: Mapping[str, GivenValue],
         *,
         joint: bool,
         apart: str | None,
@@ -1161,7 +1138,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x : torch.Tensor
             The input, one row per run.
-        given : Mapping[str, object]
+        given : Mapping[str, GivenValue]
             The data and the values of the given sites.
         joint : bool
             Whether to score the given values rather than run forward.
@@ -1180,6 +1157,7 @@ class CheckedProgram(MonadicProgram):
             If the program returns a value that is not a tensor.
         """
         runs = int(x.shape[0]) if x.dim() >= 1 else 1
+        given = self.laid_out(given, runs if x.dim() >= 1 else None)
         rows = x if x.dim() >= 1 else x.reshape(1)
         if (
             apart is None
@@ -1246,6 +1224,65 @@ class CheckedProgram(MonadicProgram):
         self._report(passes=runs, obstacle=obstacle)
         return torch.stack(outputs)
 
+    def laid_out(
+        self, given: Mapping[str, GivenValue], runs: int | None
+    ) -> dict[str, GivenValue]:
+        """The values given, each datum in the form its layout is read off.
+
+        Parameters
+        ----------
+        given : Mapping[str, GivenValue]
+            The data by parameter name and the values of sites.
+        runs : int or None
+            The number of runs; None for a call without an input batch.
+
+        Returns
+        -------
+        dict[str, GivenValue]
+            The values, each datum of numbers given as nested arrays read
+            as the tensor they spell, and each datum with no tensor form
+            the one value every run shares.
+
+        Raises
+        ------
+        ValueError
+            If the shape of a datum with no tensor form fits no layout.
+        ExecutionFailure
+            With code ``qiec-run-argument`` if such a datum inhabits no
+            layout or two, or is given one value per run for several runs
+            (`structured_layout`).
+        """
+        held = dict(given)
+        for parameter in self._entry.parameters:
+            value = held.get(parameter.name)
+            if structured_element(parameter.type) is not None:
+                value = nested_arrays(value)
+                if value is not None:
+                    held[parameter.name] = value
+            if not isinstance(value, list | tuple):
+                continue
+            split = tensor_shape(parameter.type)
+            element, dimensions = (parameter.type, ()) if split is None else split
+            if number_kind(element) is not None:
+                held[parameter.name] = numbers_tensor(value)
+            elif element != STRING:
+                layouts = [tuple(dimensions)]
+                if parameter.per_row and dimensions:
+                    layouts.append(tuple(dimensions[1:]))
+                per_run, _ = structured_layout(
+                    _computation(self._module, self._entry),
+                    declaration_registry(self._module),
+                    parameter.name,
+                    element,
+                    value,
+                    layouts,
+                    runs,
+                )
+                if per_run:
+                    # one value per run is one value for a call of one run
+                    (held[parameter.name],) = value
+        return held
+
     def _per_run(self, name: str, value: torch.Tensor, runs: int) -> bool:
         """Whether a given value is one value per run of a call.
 
@@ -1304,7 +1341,7 @@ class CheckedProgram(MonadicProgram):
         self,
         x: torch.Tensor,
         sample_shape: torch.Size = torch.Size(),
-        observations: Mapping[str, object] | None = None,
+        observations: Mapping[str, GivenValue] | None = None,
     ) -> torch.Tensor:
         """Run the program forward under the handler stack.
 
@@ -1315,7 +1352,7 @@ class CheckedProgram(MonadicProgram):
         sample_shape : torch.Size
             Additional leading sample dimensions; each element is one
             independent call.
-        observations : Mapping[str, object] or None
+        observations : Mapping[str, GivenValue] or None
             The program's data by parameter name, and the values of the
             sites the runs are given, by label or ``"<label>@<n>"``; a
             value leading with the run axis is one per run. Every other
@@ -1332,7 +1369,7 @@ class CheckedProgram(MonadicProgram):
         TypeError
             If the program returns a value that is not a tensor.
         """
-        given = dict(observations or {})
+        given = host_observations(observations)
         if not sample_shape:
             replayed = self._pure_forward(x, given)
             if replayed is not None:
@@ -1350,7 +1387,7 @@ class CheckedProgram(MonadicProgram):
         return stacked.reshape((*sample_shape, *stacked.shape[1:]))
 
     def _pure_forward(
-        self, x: torch.Tensor, given: dict[str, object]
+        self, x: torch.Tensor, given: dict[str, GivenValue]
     ) -> torch.Tensor | None:
         """Replay an eligible pure one-run forward at its current inputs.
 
@@ -1358,7 +1395,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x : torch.Tensor
             The input to the checked program.
-        given : dict[str, object]
+        given : dict[str, GivenValue]
             The values given under its parameter and site names.
 
         Returns
@@ -1474,7 +1511,7 @@ class CheckedProgram(MonadicProgram):
         )
 
     def log_joint(
-        self, x: torch.Tensor, intermediates: Mapping[str, object]
+        self, x: torch.Tensor, intermediates: Mapping[str, GivenValue]
     ) -> torch.Tensor:
         """The joint log density at given values for every site.
 
@@ -1482,7 +1519,7 @@ class CheckedProgram(MonadicProgram):
         ----------
         x : torch.Tensor
             Program input. Shape ``(batch, ...)``: one run per row.
-        intermediates : Mapping[str, object]
+        intermediates : Mapping[str, GivenValue]
             The program's data by parameter name and a value for every
             site the runs reach, by label, or by ``"<label>@<n>"`` for a
             site a run reaches more than once.
@@ -1529,7 +1566,7 @@ class CheckedProgram(MonadicProgram):
         return handler.total_log_joint(x.device)
 
     def _replay_score(
-        self, x: torch.Tensor, given: dict[str, object]
+        self, x: torch.Tensor, given: dict[str, GivenValue]
     ) -> torch.Tensor | None:
         """Reuse a checked score graph while its layout and validation mode hold."""
         operands = (x, *given.values())
@@ -1577,14 +1614,16 @@ class CheckedProgram(MonadicProgram):
         self._report(passes=1, obstacle=None)
         return scored
 
-    def _score_given(self, x: torch.Tensor, given: dict[str, object]) -> torch.Tensor:
+    def _score_given(
+        self, x: torch.Tensor, given: dict[str, GivenValue]
+    ) -> torch.Tensor:
         """Score one call without recording its sites.
 
         Parameters
         ----------
         x : torch.Tensor
             Program inputs, one per run.
-        given : dict[str, object]
+        given : dict[str, GivenValue]
             The data and the values of the given sites.
 
         Returns

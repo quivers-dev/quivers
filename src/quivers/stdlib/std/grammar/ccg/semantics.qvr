@@ -36,6 +36,7 @@
 
 import std.data as D
 import std.syntax.lambda as L
+import std.grammar as G
 import std.grammar.ccg as C
 
 #! A chart item written out: a category or a meaning by its parts, and an
@@ -44,11 +45,11 @@ import std.grammar.ccg as C
 #!     expect sign_category(s=Spanned(Over(Atom("S"), Atom("NP")), Atom("sees"))) == D.Some(C.Over(C.Atom("S"), C.Atom("NP")))
 export family Sign : Type deriving (Eq, Show)
     constructor Atom : String -> Sign
-    constructor Over : Sign * Sign -> Sign
-    constructor Under : Sign * Sign -> Sign
-    constructor Spanned : Sign * Sign -> Sign
-    constructor Apply : Sign * Sign -> Sign
-    constructor Abstract : Sign * Sign -> Sign
+    constructor Over : Sign, Sign -> Sign
+    constructor Under : Sign, Sign -> Sign
+    constructor Spanned : Sign, Sign -> Sign
+    constructor Apply : Sign, Sign -> Sign
+    constructor Abstract : Sign, Sign -> Sign
     constructor Variable : Sign -> Sign
     constructor Bound : Int -> Sign
 
@@ -87,7 +88,8 @@ meta define binding_quote : Morph !{} =
 
 #! The sentence category, slashes, chart items, and application of meanings.
 export deduction signature Semantic
-    atoms S, Fwd, Bwd, span, App
+    extends G.Chart
+    atoms Fwd, Bwd, App
 
 #! Abstraction and variables in meanings, for grammars with binders.
 export deduction signature Binding

@@ -58,7 +58,9 @@ deduction PCFG : Term -> Term [start=S, depth=4]
 PROGRAM = """\
 object Obs, Rows : FinSet 4
 
-program p : Obs -> Rows
+object Values : Real 1
+
+program p : Obs -> Values
     let theta <- sample Normal(loc=0.0, scale=1.0)
     let eta = theta * x
     observe y : Rows <- Normal(loc=eta, scale=1.0)
@@ -79,34 +81,43 @@ def corpus_files() -> list[Path]:
     return list(migration_gate.corpus_files(str(ROOT / root) for root in CORPUS))
 
 
-def test_every_corpus_structure_statement_decodes_to_itself() -> None:
-    checked = 0
-    for path in corpus_files():
-        try:
-            module = parse(path.read_text())
-        except Exception:  # noqa: BLE001 - a file the grammar refuses has no structures to check
-            continue
-        layer = structure_layer(module, module_name=path.stem)
-        expected = tuple(
-            single
-            for statement in module.statements
-            if isinstance(statement, STRUCTURE_STATEMENT_TYPES)
-            for single in split_statement(statement)
-        )
-        assert decode_structures(layer) == expected, path
-        checked += 1
-    assert checked >= 300
+def test_every_corpus_root_holds_sources() -> None:
+    """A root that moves away is an error and not a smaller corpus."""
+    for root in CORPUS:
+        assert migration_gate.corpus_files([str(ROOT / root)]), root
+
+
+@pytest.mark.parametrize(
+    "path", corpus_files(), ids=lambda path: str(path.relative_to(ROOT))
+)
+def test_every_corpus_structure_statement_decodes_to_itself(path: Path) -> None:
+    """Every source of the corpus parses, and its structures are exact.
+
+    Parameters
+    ----------
+    path : Path
+        The source.
+    """
+    module = parse(path.read_text())
+    layer = structure_layer(module, module_name=path.stem)
+    expected = tuple(
+        single
+        for statement in module.statements
+        if isinstance(statement, STRUCTURE_STATEMENT_TYPES)
+        for single in split_statement(statement)
+    )
+    assert decode_structures(layer) == expected
 
 
 def test_a_statement_declaring_several_names_declares_each() -> None:
     layer = structure_layer(parse(PROGRAM), module_name="m")
     objects = [item for item in layer.structures if item.kind == "object"]
-    assert [item.name for item in objects] == ["Obs", "Rows"]
+    assert [item.name for item in objects] == ["Obs", "Rows", "Values"]
     program = next(item for item in layer.structures if item.kind == "program")
     references = {
         item.target for item in walk_term(program.term) if isinstance(item, TermRef)
     }
-    assert references == {objects[0].id, objects[1].id}
+    assert references == {item.id for item in objects}
     decoded = decode_structures(layer)
     assert [type(item) for item in decoded[:2]] == [ObjectDecl, ObjectDecl]
     assert [item.names for item in decoded[:2]] == [("Obs",), ("Rows",)]

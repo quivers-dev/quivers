@@ -216,7 +216,7 @@ def _count_scipy():
 
 def test_count_mixture_matches_scipy_components_with_fixed_proportions():
     fitted = _count_mixture()
-    assert "{0 -> 0.25, 1 -> 0.75}" in fitted.qvr_source
+    assert "{0 => 0.25, 1 => 0.75}" in fitted.qvr_source
     log_lik, membership, means = _count_scipy()
     torch.testing.assert_close(
         fitted.log_likelihood()["count"].double(),
@@ -354,7 +354,7 @@ def test_brms_construction_pins_match_the_emitted_program():
     predicted_source = formula_to_qvr(
         "y ~ x", data=frame, family=same, distributional={"theta2": "~ z"}
     )
-    assert "{0 -> mixture_row_zero + 0.0, 1 -> mixture_row_zero + dpar_theta2_eta}" in (
+    assert "{0 => mixture_row_zero + 0.0, 1 => mixture_row_zero + dpar_theta2_eta}" in (
         predicted_source
     )
     assert "let mixture_weights = softmax(mixture_logits)" in predicted_source

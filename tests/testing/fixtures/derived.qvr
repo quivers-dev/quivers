@@ -2,7 +2,7 @@
 
 family Bits : Type
     constructor Empty : Bits
-    constructor Push : Bool * Bits -> Bits
+    constructor Push : Bool, Bits -> Bits
 
 #! Words of the requested size whose every bit is set.
 define Bits__arbitrary(size : Int) : Bits !{} =

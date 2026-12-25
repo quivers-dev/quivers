@@ -47,11 +47,12 @@ def test_an_arity_mismatch_across_a_package_import_is_a_located_error(
         package_manifest(
             "caller", "0.1.0", f'unary = {{ git = "{url}", rev = "v1.0.0" }}\n'
         ),
-        {"caller.lib": BINARY_CALL},
+        {"caller.lib": BINARY_CALL.replace("scale(1.0, 2.0)", "scale(1.0)")},
     )
     monkeypatch.chdir(root)
     assert main(["lock"]) == 0
     assert main(["fetch"]) == 0
+    (root / "caller" / "lib.qvr").write_text(BINARY_CALL, encoding="utf-8")
     capsys.readouterr()
     assert main(["build", "--offline"]) == 1
     err = capsys.readouterr().err

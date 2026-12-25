@@ -203,15 +203,17 @@ _PROGRAM = """object Dim : FinSet 2
 object Row : FinSet 2
 object Col : FinSet 2
 object One : FinSet 1
-program normal(mu : Complex[Fin Dim]) : One -> One
+object ComplexValues : Complex 1
+
+program normal(mu : Complex[Fin Dim]) : One -> ComplexValues
     let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
     return z
 
-program wishart(scale : Complex[Fin Row, Fin Col]) : One -> One
+program wishart(scale : Complex[Fin Row, Fin Col]) : One -> ComplexValues
     let w <- sample ComplexWishart(df=3.5, covariance_matrix=scale) [over=[Row, Col]]
     return w
 
-program wishart_factor(scale : Complex[Fin Row, Fin Col]) : One -> One
+program wishart_factor(scale : Complex[Fin Row, Fin Col]) : One -> ComplexValues
     let w <- sample ComplexWishart(df=3.5, scale_tril=scale) [over=[Row, Col]]
     return w
 export normal

@@ -38,7 +38,9 @@ distribution Arma[n : Nat](loc : Real[Fin n], ar : Real[Fin 2], ma : Real[Fin 1]
         return loc + lfilter(concat([1.0], ma), concat([1.0], 0.0 - ar), eps)
 
 object T : FinSet 6
-program score(y : Real[Fin T], eta : Real[Fin T]) : T -> T
+object Values : Real 1
+
+program score(y : Real[Fin T], eta : Real[Fin T]) : T -> Values
     let phi1 <- sample Normal(loc=0.0, scale=0.5)
     let ar = [phi1, -0.2]
     observe y <- Arma(loc=eta, ar=ar, ma=[0.3], scale=0.9)
@@ -65,7 +67,9 @@ distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
         return loc + scale * e
 
 object Row : FinSet 4
-program p(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Values
     let a <- sample Normal(loc=0.0, scale=2.0)
     observe y : Row <- Shifted(loc=a, scale=1.5) [cens=c, cens_upper=u]
     return a

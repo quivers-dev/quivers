@@ -840,6 +840,15 @@ def _render_qiec_kind(backend: str, tail: str) -> str:
             f"literal, a bound name, an indexed name, a list, or a "
             f"broadcast. Bind the value with a `let` before the draw."
         )
+    if reason == "family-let":
+        binder, line, column, program = name.split(":", 3)
+        where = f" (line {line}, column {column})" if line != "0" else ""
+        return (
+            f"the let `{binder}` of program `{program}`{where} binds a value of a "
+            f"declared family, and {_language(backend)} has no expression for one "
+            f"bound by a let. Build the value in the computation that takes it "
+            f"apart, and pass that computation the fields."
+        )
     if reason == "expression":
         term, _, program = name.partition(":")
         return (
@@ -1649,21 +1658,13 @@ def _render_program_kind(backend: str, tail: str, explained: bool) -> str:
             f"rendering requires a target plan for {backend}. "
             "Lower the program with target planning enabled."
         )
-    if reason == "undeclared-arg":
+    if reason == "undeclared-name":
         name, _, site = rest.partition(":")
         return (
-            f"an argument in program `{name}` names `{site}`, which "
-            f"the program never binds and never takes as an input, so "
-            f"{backend} would emit a reference to a free variable and "
-            f"score a different measure. Bind it with a `sample`, an "
-            f"`observe`, or a `let`, or take it as a program input."
-        )
-    if reason == "undeclared-kernel-input":
-        name, _, site = rest.partition(":")
-        return (
-            f"the Gaussian-process kernel in program `{name}` reads "
-            f"its input from `{site}`, which the program never binds "
-            f"and never takes as an input. Bind it, or take it as a "
+            f"program `{name}` reads `{site}`, which the program never "
+            f"binds before the read and never takes as an input, so "
+            f"{backend} would emit a reference to a free variable. Bind it "
+            f"with a `sample`, an `observe`, or a `let`, or take it as a "
             f"program input."
         )
     if reason == "model-bind":

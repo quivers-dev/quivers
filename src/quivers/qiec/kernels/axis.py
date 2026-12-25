@@ -31,11 +31,12 @@ stated before any entry is read.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import cast
+from typing import Literal, cast
 
 import torch
 
 from quivers.qiec import axis_kernels as K
+from quivers.qiec.axes import dimension_size, named_extent
 from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import (
     HostOption,
@@ -50,6 +51,7 @@ from quivers.qiec.tensor_kernels import (
     OptionSpec,
     TensorKernelSpec,
     literal_extent,
+    position_type,
     record,
     require_axis,
     split_tensor,
@@ -60,11 +62,17 @@ from quivers.qiec.types import (
     BOOL,
     INT,
     REAL,
+    AbstractAxisExtent,
+    AxisExtent,
     IndexLiteral,
     IndexTerm,
     TypeExpr,
+    add_indices,
+    fin_type,
     render_static,
+    sum_type,
 )
+from quivers.qiec.phrases import mention_static, phrase
 
 _FAMILY = "axis"
 
@@ -108,8 +116,11 @@ def _elements(
         names = " or ".join(sorted(render_static(item) for item in admitted))
         raise KernelTypeError(
             f"kernel:{kernel}:element",
-            f"{kernel} takes {operand} with {names} entries, not "
-            f"{render_static(element)}",
+            phrase(
+                f"{kernel} takes {operand} with {names} entries, not ",
+                mention_static(element),
+            ),
+            operand=element,
         )
     return element
 
@@ -579,7 +590,10 @@ _SPELLINGS: Mapping[str, Mapping[str, KernelSpelling]] = {
 # Reductions and scans along an axis
 # ---------------------------------------------------------------------------
 
-_REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] = {
+type _Result = TypeExpr | Literal["positions"] | None
+"""A result element: a type, the positions along the axis, or the operand's."""
+
+_REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], _Result]] = {
     "sum": (_NUMBERS, None),
     "prod": (_NUMBERS, None),
     "max": (_NUMBERS, None),
@@ -590,20 +604,21 @@ _REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] =
     "std": (frozenset({REAL}), None),
     "amax": (_NUMBERS, None),
     "amin": (_NUMBERS, None),
-    "argmax": (_NUMBERS, INT),
-    "argmin": (_NUMBERS, INT),
+    "argmax": (_NUMBERS, "positions"),
+    "argmin": (_NUMBERS, "positions"),
     "median": (frozenset({REAL}), None),
 }
-"""Each reduction's admitted elements and its result element (``None``: the operand's)."""
+"""Each reduction's admitted elements and its result element: ``"positions"``
+for positions along the axis, ``None`` for the operand's element."""
 
-_SCAN_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] = {
+_SCAN_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], _Result]] = {
     "cumsum": (_NUMBERS, None),
     "cumprod": (_NUMBERS, None),
     "cummax": (_NUMBERS, None),
     "cummin": (_NUMBERS, None),
     "flip": (frozenset({REAL, INT, BOOL}), None),
     "sort": (_NUMBERS, None),
-    "argsort": (_NUMBERS, INT),
+    "argsort": (_NUMBERS, "positions"),
     "softmax": (frozenset({REAL}), None),
     "softmin": (frozenset({REAL}), None),
     "log_softmax": (frozenset({REAL}), None),
@@ -651,7 +666,9 @@ def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], Type
         Raises
         ------
         KernelTypeError
-            If an axis is empty and the chosen reduction has no result there.
+            If an axis is empty and the chosen reduction has no result there,
+            or the reduction returns positions along an axis over an index
+            sort, whose terms are no values.
         """
         element, axes, position = _axis_of(kernel, typing)
         _elements(kernel, "x", element, admitted)
@@ -659,6 +676,10 @@ def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], Type
             raise KernelTypeError(
                 f"kernel:{kernel}:empty",
                 f"{kernel} of an empty axis has no value",
+            )
+        if result == "positions":
+            return tensor(
+                position_type(kernel, axes[position]), _without(axes, position)
             )
         return tensor(result or element, _without(axes, position))
 
@@ -740,12 +761,58 @@ def _scan_rule(operator: str, kernel: str) -> Callable[[KernelTyping], TypeExpr]
         -------
         TypeExpr
             A tensor with the same axes and the scan result element type.
+
+        Raises
+        ------
+        KernelTypeError
+            If the operation returns positions along an axis over an index
+            sort, whose terms are no values.
         """
-        element, axes, _ = _axis_of(kernel, typing)
+        element, axes, position = _axis_of(kernel, typing)
         _elements(kernel, "x", element, admitted)
+        if result == "positions":
+            return tensor(position_type(kernel, axes[position]), axes)
         return tensor(result or element, axes)
 
     return rule
+
+
+def _positions_along(
+    kernel: str, output: str
+) -> Callable[[KernelTyping], Mapping[str, IndexTerm]]:
+    """The axis a kernel's output holds positions along.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel.
+    output : str
+        The output that holds the positions, or the empty label for a
+        tensor result.
+
+    Returns
+    -------
+    Callable[[KernelTyping], Mapping[str, IndexTerm]]
+        Maps a checked call to the output and the operand's ``axis``.
+    """
+
+    def positions(typing: KernelTyping) -> Mapping[str, IndexTerm]:
+        """Locate the axis of a checked call.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The call.
+
+        Returns
+        -------
+        Mapping[str, IndexTerm]
+            The output and the axis.
+        """
+        _, axes, position = _axis_of(kernel, typing)
+        return {output: axes[position]}
+
+    return positions
 
 
 def _scan_implementation(operator: str) -> Callable[[KernelCall], KernelOutput]:
@@ -818,8 +885,13 @@ def _axis_kernel(
     Returns
     -------
     TensorKernelSpec
-        The declaration.
+        The declaration. An operation that returns positions along its axis
+        is computed by comparing entries, which the rationals order exactly,
+        so it accepts exact operands.
     """
+    positional = (_REDUCTION_ELEMENTS if reduction else _SCAN_ELEMENTS)[operator][
+        1
+    ] == "positions"
     options = [_AXIS]
     if operator in ("var", "std"):
         options.append(OptionSpec(name="correction", kind="int", default=1))
@@ -839,6 +911,8 @@ def _axis_kernel(
         gradient=gradient,
         surface=surface,
         spellings=_SPELLINGS.get(name, {}),
+        positions=_positions_along(operator, "") if positional else None,
+        exact=positional,
     )
 
 
@@ -962,8 +1036,11 @@ def _glu_rule(typing: KernelTyping) -> TypeExpr:
     if extent is None or extent % 2:
         raise KernelTypeError(
             "kernel:glu:extent",
-            f"glu halves its axis, whose extent {render_static(axes[position])} "
-            "is not an even literal",
+            phrase(
+                "glu halves its axis, whose extent ",
+                mention_static(axes[position]),
+                " is not an even literal",
+            ),
         )
     return tensor(
         REAL, _replaced(axes, position, IndexLiteral(value=extent // 2, sort=NAT))
@@ -1099,13 +1176,15 @@ def _topk_rule(typing: KernelTyping) -> TypeExpr:
     Returns
     -------
     TypeExpr
-        ``{indices : Int[...], values : T[...]}`` with the axis replaced by
-        ``Fin k``.
+        ``{indices : Fin s[...], values : T[...]}`` with the axis replaced
+        by ``Fin k``, for ``s`` the axis's size: the indices are positions
+        along it.
 
     Raises
     ------
     KernelTypeError
-        If ``k`` exceeds a statically known extent.
+        If ``k`` exceeds a statically known extent, or the axis ranges over
+        an index sort, whose terms are no values.
     """
     element, axes, position = _axis_of("topk", typing)
     _elements("topk", "x", element, _NUMBERS)
@@ -1117,7 +1196,10 @@ def _topk_rule(typing: KernelTyping) -> TypeExpr:
             f"topk keeps {known} of an axis of {available} entries",
         )
     kept = _replaced(axes, position, count)
-    return record(indices=tensor(INT, kept), values=tensor(element, kept))
+    return record(
+        indices=tensor(position_type("topk", axes[position]), kept),
+        values=tensor(element, kept),
+    )
 
 
 def _topk(call: KernelCall) -> KernelOutput:
@@ -1217,8 +1299,15 @@ def _scatter_rule(typing: KernelTyping) -> TypeExpr:
     if value_element != element:
         raise KernelTypeError(
             "kernel:scatter_add:element",
-            f"scatter_add adds {render_static(value_element)} values into a "
-            f"{render_static(element)} target",
+            phrase(
+                "scatter_add adds ",
+                mention_static(value_element),
+                " values into a ",
+                mention_static(element),
+                " target",
+            ),
+            expected=element,
+            actual=value_element,
         )
     if index_axes != value_axes:
         raise KernelTypeError(
@@ -1397,7 +1486,20 @@ _PARTS = 64
 
 
 def _concat_rule(typing: KernelTyping) -> TypeExpr:
-    """Join tensors along an axis whose extents add.
+    """Join tensors along an axis: the joined axis is the sum of theirs.
+
+    For parts ``E[F, A_0, G]``, ..., ``E[F, A_m, G]`` over one frame, the
+    join is ``E[F, A_0 + ... + A_m, G]``: its axis ranges over the
+    positional sum of the parts' axis types in their order, whose layout
+    is the parts' entries one part after another. A part's axis type is
+    the finite type that names its axis, or ``Fin e`` for a positional
+    extent ``e``. The sum's size is the size sum of the parts' sizes, and
+    the joined axis is named by it as every axis over a finite type is
+    (`named_extent`): by the number when the size is one, and otherwise
+    by the size polynomial, in static variables and in the size atoms of
+    abstract families. A join is thus the authored ``E[A + B]`` exactly,
+    and a definition generic in its parts' sizes has the one result type
+    each of its instances has.
 
     Parameters
     ----------
@@ -1407,16 +1509,17 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
     Returns
     -------
     TypeExpr
-        The first part's type with the axis's extent the sum of the parts'.
+        The first part's type with the axis the sum of the parts' axes.
 
     Raises
     ------
     KernelTypeError
-        If the parts differ in element, rank, or another axis, or an
-        extent along the axis is not known statically.
+        If the parts differ in element, rank, or another axis, an axis
+        along the join ranges over an index sort, or a positional extent
+        along it is not a size.
     """
     element, axes, position = _axis_of("concat", typing, "part0")
-    total = 0
+    dimensions: list[IndexTerm] = []
     for index, operand in enumerate(typing.operands):
         if operand is None:
             continue
@@ -1424,21 +1527,91 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
         if part_element != element:
             raise KernelTypeError(
                 "kernel:concat:element",
-                "concat joins tensors of one element type, not "
-                f"{render_static(element)} and {render_static(part_element)}",
+                phrase(
+                    "concat joins tensors of one element type, not ",
+                    mention_static(element),
+                    " and ",
+                    mention_static(part_element),
+                ),
+                expected=element,
+                actual=part_element,
             )
         _same_frame("concat", axes, part_axes, position, "the parts")
-        extent = literal_extent(part_axes[position])
-        if extent is None:
-            raise KernelTypeError(
-                "kernel:concat:extent",
-                f"concat adds the extents along its axis, and "
-                f"{render_static(part_axes[position])} is not a literal extent",
-            )
-        total += extent
-    return tensor(
-        element, _replaced(axes, position, IndexLiteral(value=total, sort=NAT))
+        dimensions.append(part_axes[position])
+    joined = joined_dimension("concat", tuple(dimensions))
+    return tensor(element, _replaced(axes, position, joined))
+
+
+def joined_dimension(kernel: str, dimensions: tuple[IndexTerm, ...]) -> IndexTerm:
+    """The dimension that lays axes end to end: the axis over their sum.
+
+    The joined axis ranges over the positional sum of the parts' axis
+    types, in their order, as one sum however many parts there are; its
+    size is the size sum of theirs, and it is named by that size as every
+    axis over a finite type is (`named_extent`).
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel or builtin that joins them, for the diagnostic.
+    dimensions : tuple[IndexTerm, ...]
+        The parts' dimensions along the join, at least two.
+
+    Returns
+    -------
+    IndexTerm
+        The joined dimension.
+
+    Raises
+    ------
+    KernelTypeError
+        If a dimension ranges over an index sort, or is a positional
+        extent that is not a size.
+    """
+    return named_extent(
+        sum_type(*(_summand(kernel, dimension) for dimension in dimensions)),
+        add_indices(*(dimension_size(dimension) for dimension in dimensions)),
     )
+
+
+def _summand(kernel: str, dimension: IndexTerm) -> TypeExpr:
+    """The finite type a tensor dimension ranges over, as a summand.
+
+    A dimension named by a finite type ranges over that type, and a
+    positional extent ``e`` over ``Fin e``.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    dimension : IndexTerm
+        The dimension.
+
+    Returns
+    -------
+    TypeExpr
+        The type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the dimension is a positional extent that is not a size.
+    """
+    if isinstance(dimension, AxisExtent | AbstractAxisExtent):
+        return dimension.axis
+    try:
+        add_indices(dimension)
+    except TypeError:
+        raise KernelTypeError(
+            f"kernel:{kernel}:extent",
+            phrase(
+                f"{kernel} joins the axes along its axis, and ",
+                mention_static(dimension),
+                " is not a size: write a literal, a "
+                "static Nat binder, or a sum or product of them",
+            ),
+        ) from None
+    return fin_type(dimension)
 
 
 def _concat(call: KernelCall) -> KernelOutput:
@@ -1494,9 +1667,11 @@ def _interpolate_rule(typing: KernelTyping) -> TypeExpr:
     if rank is None or not 1 <= rank <= len(grid_axes):
         raise KernelTypeError(
             "kernel:interpolate:coords",
-            f"interpolate reads coordinates whose last axis is a literal number of "
-            f"grid axes, at most {len(grid_axes)}, not "
-            f"{render_static(point_axes[-1])}",
+            phrase(
+                f"interpolate reads coordinates whose last axis is a literal number of "
+                f"grid axes, at most {len(grid_axes)}, not ",
+                mention_static(point_axes[-1]),
+            ),
         )
     return tensor(REAL, (*point_axes[:-1], *grid_axes[rank:]))
 
@@ -1726,6 +1901,8 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         rule=_topk_rule,
         implementation=_topk,
         outputs=("values", "indices"),
+        positions=_positions_along("topk", "indices"),
+        exact=True,
         canonical=_canonical_axis("topk"),
         gradient="the gradient passes to the kept entries",
         example=KernelExample(
@@ -1786,6 +1963,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         implementation=_concat,
         canonical=_canonical_axis("concat"),
         surface=False,
+        exact=True,
     ),
     TensorKernelSpec(
         name="interpolate",

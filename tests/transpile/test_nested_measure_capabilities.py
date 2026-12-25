@@ -27,7 +27,9 @@ def _source(family: str, plated: bool) -> str:
     )
     axis = " : Row" if plated else ""
     return f"""object Row : FinSet 3
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     observe y{axis} <- {expression}
     return y
 export model

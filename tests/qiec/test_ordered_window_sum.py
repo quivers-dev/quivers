@@ -17,7 +17,7 @@ define reduce(starts : Real[Fin 3], weights : Real[Fin 3], queries : Real[Fin 2]
     let config : {use : Bool, rate : Real} = {use = chosen, rate = scale}
     let basis = lag -> [select(config.use, config.rate, 1.0) * sqrt(lag)]
     let result = ordered_window_sum(starts, starts, weights, queries, 1.0, 0.0, 1.0, false, initial, basis)
-    return flatten(result)
+    return for q : Fin 2. result[q, 0]
 
 program run(starts : Real[Fin 3], weights : Real[Fin 3], queries : Real[Fin 2], scale : Real, chosen : Bool, initial : Real[Fin 1]) : Run -> Out
     let value <- reduce(starts, weights, queries, scale, chosen, initial)

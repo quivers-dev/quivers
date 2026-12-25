@@ -30,7 +30,7 @@ from tests.dsl.test_raw_lexical_outcome_plan import DATA, SOURCE as ITEM_SOURCE
 KEY_SOURCE = (
     NAMED_GRAMMAR
     + """
-program normalized_rows : Token -> Result
+program normalized_rows : Token -> Mix.classify.Outcomes
     let rows = parse_normalized_outcomes(Mix, sentence, classify)
     return rows
 

@@ -26,12 +26,13 @@ from quivers.qiec.entries import invoke_entry, json_value
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.host_values import HostValueError, stored_host_value
 from quivers.qiec.module import QiecModule, declaration_registry
+from quivers.qiec.program_runtime import run_deduction
 from quivers.qiec.serialization import JsonValue
 from quivers.qiec.types import INT, REAL
 
 SOURCE = """family Seq[A : Type] : Type
     constructor Stop : Seq[A]
-    constructor Push : A * Seq[A] -> Seq[A]
+    constructor Push : A, Seq[A] -> Seq[A]
 
 family Maybe[A : Type] : Type
     constructor Nothing : Maybe[A]
@@ -39,7 +40,7 @@ family Maybe[A : Type] : Type
 
 family Shape : Type
     constructor Dot : Shape
-    constructor Box : Int * Int -> Shape
+    constructor Box : Int, Int -> Shape
 
 record Ref {who : String, text : String}
 record Recording {hyp : String, refs : Seq[Ref], score : Maybe[Real]}
@@ -152,12 +153,20 @@ def test_families_strings_variants_and_products_read_from_json():
     assert _run("pair", [4, "n"]) == "n4"
 
 
-def test_null_reads_as_unit():
+def test_null_and_the_one_position_read_as_unit():
     assert _number("unit_and", None, 3) == 3
+    assert _number("unit_and", 0, 3) == 3
     with pytest.raises(ExecutionFailure) as error:
-        _run("unit_and", 0, 3)
+        _run("unit_and", 1, 3)
     assert (
-        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: 0 is not null"
+        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: 1 is not "
+        "a position of Unit, whose one element is at the integer position 0"
+        in str(error.value)
+    )
+    with pytest.raises(ExecutionFailure) as error:
+        _run("unit_and", "", 3)
+    assert (
+        "argument 0 (u) does not inhabit Unit: $u does not read as Unit: '' is not null"
         in str(error.value)
     )
 
@@ -303,3 +312,45 @@ def test_tensor_entries_read_by_their_dtype_and_keep_their_graph():
         invoke_entry(module, "total", ((y, torch.tensor(True)),))
     with pytest.raises(ExecutionFailure, match=r"\$ns\[1\].*is not an integer"):
         invoke_entry(module, "count", ((torch.tensor(1), torch.tensor(1.5)),))
+
+
+DEDUCTIONS = """import std.semiring
+
+object Term : FinSet 4
+deduction Words : Term -> Term [start=S, depth=1]
+    atoms S, span, a
+    lexicon
+        "a" : S = a
+
+deduction Facts : Term -> Term [start=B, depth=1]
+    atoms A, B
+    rule step : A |- B
+"""
+
+
+@cache
+def _deductions() -> QiecModule:
+    module = loads(DEDUCTIONS).qiec
+    assert module is not None
+    return module
+
+
+@pytest.mark.parametrize("tokens", [3, {"a": 1}, torch.tensor(1.0)])
+def test_tokens_without_a_length_are_refused_at_the_argument(tokens):
+    with pytest.raises(ExecutionFailure) as caught:
+        run_deduction(_deductions(), "Words", tokens=tokens)
+    assert caught.value.diagnostic.code == "qiec-run-argument"
+    assert "argument 0 (tokens) does not inhabit String[Fin" in str(caught.value)
+    assert "is not an array" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("axioms", "weights", "argument"),
+    [(3, [0.0], "argument 0 (axioms)"), ([], 3, "argument 1 (")],
+)
+def test_axioms_without_a_length_are_refused_at_the_argument(axioms, weights, argument):
+    with pytest.raises(ExecutionFailure) as caught:
+        run_deduction(_deductions(), "Facts", axioms=axioms, axiom_weights=weights)
+    assert caught.value.diagnostic.code == "qiec-run-argument"
+    assert argument in str(caught.value)
+    assert "3 is not an array" in str(caught.value)

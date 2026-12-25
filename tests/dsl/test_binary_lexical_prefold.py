@@ -37,7 +37,7 @@ deduction Scope : Token -> Token [start=S]
         "pronouns" : Wrap(S) = lex
 
 effect Referent
-    read : Unit -> Real
+    read : Real
     write : Real -> Unit
 
 instance cell : Referent

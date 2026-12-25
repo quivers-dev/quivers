@@ -44,11 +44,11 @@ define chart = parser(rules=[modal_application, modal_elimination], constructors
 """
 _SCOPE = """\
 effect Cell
-    read : Unit -> Bool
+    read : Bool
     write : Bool -> Unit
 
 effect Bias
-    rate : Unit -> Real
+    rate : Real
 
 instance cell : Cell
 instance other_cell : Cell
@@ -436,11 +436,15 @@ def _modal_map_source():
 
 
 _MAP_ENTRIES = """
-program enumerate : Token -> Out
+object Proofs : chart.Proofs
+
+program enumerate : Token -> Proofs
     let rows = parse_proofs(chart, sentence, 16)
     return rows
 
-program evaluate(proof : chart.SpanProof(0, 1, S), p : Real) : Token -> Out
+object Flags : Bool
+
+program evaluate(proof : chart.SpanProof(0, 1, S), p : Real) : Token -> Flags
     let value <- scoped[0, 1, S](proof, p)
     return value
 """

@@ -28,13 +28,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
+import hashlib
 import operator
 
-from typing import TypeIs, get_args
 
 import didactic.api as dx
 
 
+from quivers.dsl.ast_nodes.module import Module
 from quivers.dsl.ast_nodes.qiec import QiecConstructorValue
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
@@ -52,7 +53,14 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.dsl._row_elaboration import function_domain, match_static
-from quivers.dsl.emit import static_argument_to_source
+from quivers.dsl.emit import _emit_let_expr, static_argument_to_source
+from quivers.dsl.let_expr_traversal import free_let_names
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import _Elaborator
+from quivers.dsl.term_elaboration import checked_elaborator, elaborated_value
+from quivers.qiec.axes import product_components
+from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.checking import CheckContext
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
@@ -100,12 +108,18 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import (
     BOOL,
     INT,
+    NAT,
+    REAL,
     STRING,
     UNIT,
+    IndexLiteral,
+    product_type,
     FunctionType,
     StaticArgument,
     TypeApplication,
     TypeExpr,
+    fin_extent,
+    is_type,
     render_static,
 )
 from quivers.testing.values import (
@@ -125,9 +139,6 @@ type FunctionBody = Callable[
 ]
 """The body of a function a test term names, from the values of its
 parameters: the computation, its result type, and its effect row."""
-
-_TYPE_CLASSES: tuple[type, ...] = get_args(TypeExpr.__value__)
-"""The kernel classes a type is an instance of."""
 
 
 class HeldResult(ValueModel):
@@ -156,11 +167,18 @@ class TermError(ValueError):
         The 1-based source line, or 0 when unknown.
     col : int
         The 0-based source column.
+    code : str
+        The checker's diagnostic code, when the checker refuses the term;
+        ``""`` for any other refusal.
     """
 
-    def __init__(self, message: str, line: int = 0, col: int = 0) -> None:
+    def __init__(
+        self, message: str, line: int = 0, col: int = 0, code: str = ""
+    ) -> None:
         location = f"line {line}, col {col}: " if line else ""
-        super().__init__(location + message)
+        super().__init__(location + (f"[{code}] " if code else "") + message)
+        self.message = message
+        self.code = code
         self.line = line
         self.col = col
 
@@ -304,25 +322,9 @@ def type_argument(argument: StaticArgument) -> TypeExpr | None:
     TypeExpr | None
         The argument when it is a type; ``None`` otherwise.
     """
-    if _is_type(argument):
+    if is_type(argument):
         return argument
     return None
-
-
-def _is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
-    """Whether a static argument is a type.
-
-    Parameters
-    ----------
-    argument : StaticArgument
-        The argument.
-
-    Returns
-    -------
-    TypeIs[TypeExpr]
-        Whether it is an instance of one of the kernel's type classes.
-    """
-    return isinstance(argument, _TYPE_CLASSES)
 
 
 def _host_value(value: TestValue, term: LetExprNode) -> HostValue:
@@ -377,8 +379,193 @@ def _is_number(value: TestValue) -> bool:
     )
 
 
+type Typed = tuple[TestValue, TypeExpr | None]
+"""A test value with its type, when the term that gave it states one."""
+
+
+def _number_type(value: TestValue) -> TypeExpr | None:
+    """The type the test language gives a number it computes.
+
+    The term language's arithmetic keeps integers integral and divides in
+    the rationals, so an integer result is an ``Int`` and a rational or a
+    float one a ``Real``.
+
+    Parameters
+    ----------
+    value : TestValue
+        The result of an arithmetic operation.
+
+    Returns
+    -------
+    TypeExpr | None
+        ``Int``, ``Real``, or ``Bool`` for a comparison; ``None`` for any
+        other value.
+    """
+    if isinstance(value, bool):
+        return BOOL
+    if isinstance(value, int):
+        return INT
+    if isinstance(value, Fraction | float):
+        return REAL
+    return None
+
+
+def _computed_type(value: TestValue, expected: TypeExpr | None) -> TypeExpr | None:
+    """The type of a number the test computes, read where it is passed.
+
+    Parameters
+    ----------
+    value : TestValue
+        The result of a test's own arithmetic, comparison or connective.
+    expected : TypeExpr | None
+        The type it is passed at, where known.
+
+    Returns
+    -------
+    TypeExpr | None
+        ``expected`` when it is a type of numbers that holds the value, and
+        the type the value has by itself otherwise.
+    """
+    if (
+        expected is None
+        or tensor_shape(expected) is not None
+        or isinstance(value, bool)
+        or not isinstance(value, int | Fraction | float)
+    ):
+        return _number_type(value)
+    extent = fin_extent(expected)
+    if extent is not None:
+        return (
+            expected
+            if isinstance(extent, IndexLiteral)
+            and isinstance(extent.value, int)
+            and value == int(value)
+            and 0 <= value < extent.value
+            else _number_type(value)
+        )
+    kind = number_kind(expected)
+    if kind == "real" or kind == "integer" and value == int(value):
+        return expected
+    return _number_type(value)
+
+
+def _entry_type(type_: TypeExpr | None, index: int) -> TypeExpr | None:
+    """The type of an entry of a tuple or of a tensor's leading axis.
+
+    Parameters
+    ----------
+    type_ : TypeExpr | None
+        The type of the value indexed, where known.
+    index : int
+        The entry's position.
+
+    Returns
+    -------
+    TypeExpr | None
+        The component's type, or a tensor of the remaining axes; ``None``
+        when ``type_`` is unknown.
+    """
+    if type_ is None:
+        return None
+    components = product_components(type_)
+    if components is not None:
+        return components[index]
+    shape = tensor_shape(type_)
+    if shape is None or not shape[1]:
+        return None
+    element, axes = shape
+    return tensor_type(element, axes[1:]) if len(axes) > 1 else element
+
+
+def _list_type(types: Sequence[TypeExpr | None]) -> TypeExpr | None:
+    """The type of a list literal whose entries have the given types.
+
+    Parameters
+    ----------
+    types : Sequence[TypeExpr | None]
+        The entries' types.
+
+    Returns
+    -------
+    TypeExpr | None
+        A tensor with one more leading axis than its entries, when every
+        entry has one type; ``None`` otherwise.
+    """
+    if not types or any(item is None or item != types[0] for item in types):
+        return None
+    entry = types[0]
+    assert entry is not None
+    extent = IndexLiteral(value=len(types), sort=NAT)
+    split = tensor_shape(entry)
+    if split is None:
+        return tensor_type(entry, (extent,))
+    element, axes = split
+    return tensor_type(element, (extent, *axes))
+
+
+def _read_names(term: LetExprNode) -> frozenset[str]:
+    """The names a term reads, a projection ``r.f`` reading ``r``.
+
+    Parameters
+    ----------
+    term : LetExprNode
+        The term.
+
+    Returns
+    -------
+    frozenset[str]
+        The head of every free name the term writes, callees included.
+
+    Raises
+    ------
+    TermError
+        If the term holds a form the traversal does not read, as a form not
+        supported in a property.
+    """
+    try:
+        names = free_let_names(term, include_callees=True)
+    except TypeError as error:
+        raise TermError(
+            f"{_form(term)} is not supported in a property: {error}",
+            getattr(term, "line", 0),
+            getattr(term, "col", 0),
+        ) from error
+    return frozenset(name.partition(".")[0] for name in names)
+
+
+def _form(term: LetExprNode) -> str:
+    """How a refusal names the form of a term.
+
+    Parameters
+    ----------
+    term : LetExprNode
+        The term.
+
+    Returns
+    -------
+    str
+        ``the projection `r.f```, ``the call `f(...)```, or ``the
+        expression `...```, spelled as the source writes it.
+    """
+    spelled = _emit_let_expr(term)
+    if isinstance(term, LetExprVar):
+        return f"the projection `{spelled}`"
+    if isinstance(term, LetExprCall):
+        return f"the call `{spelled}`"
+    return f"the expression `{spelled}`"
+
+
 class TermEvaluator:
     """Evaluate test terms against one checked module.
+
+    A term the evaluator does not read itself (a projection ``r.f``, a call
+    of a builtin such as ``sum``, or any other form a definition body takes)
+    is elaborated by the module's checker in a context of the names in
+    scope, each at its type, and run on the reference machine in the test's
+    number domain. A name's type is the one its binding states: a property
+    variable's declared type (`declare`), the result type of the computation
+    a ``let`` calls, the type the checker gives an elaborated term, or the
+    type a literal, a list or a tuple of typed parts writes.
 
     Parameters
     ----------
@@ -386,11 +573,31 @@ class TermEvaluator:
         The checked module whose entry points and constructors terms name.
     settings : RunSettings
         The number domain, step budget and seed of each run.
+    syntax : Module | None
+        The source the module was checked from, which the checker reads an
+        elaborated term against; a term that needs the checker is refused
+        when ``None``, as it is for a law's generated cases, which name no
+        such term.
+    file_path : str
+        The source file, for diagnostics.
     """
 
-    def __init__(self, module: QiecModule, settings: RunSettings) -> None:
+    def __init__(
+        self,
+        module: QiecModule,
+        settings: RunSettings,
+        *,
+        syntax: Module | None = None,
+        file_path: str = "<test>",
+    ) -> None:
         self.module = module
         self.settings = settings
+        self.syntax = syntax
+        self.file_path = file_path
+        self.types: dict[str, TypeExpr] = {}
+        self._elaborator: _Elaborator | None = None
+        self._elaborations: dict[str, tuple[QiecModule, NamedComputation]] = {}
+        self._applications: dict[str, ConstructorValue] = {}
         self.computations: dict[str, NamedComputation] = {
             computation.name: computation for computation in module.computations
         }
@@ -416,6 +623,47 @@ class TermEvaluator:
     # ------------------------------------------------------------------
     # terms
     # ------------------------------------------------------------------
+
+    def declare(self, types: Mapping[str, TypeExpr]) -> None:
+        """State the types of a property's variables.
+
+        Parameters
+        ----------
+        types : Mapping[str, TypeExpr]
+            Each variable's declared type.
+        """
+        self.types.update(types)
+
+    def bind(
+        self, name: str, term: LetExprNode, scope: Mapping[str, TestValue]
+    ) -> TestValue:
+        """Evaluate the term a ``let`` binds, keeping the type it states.
+
+        Parameters
+        ----------
+        name : str
+            The bound name.
+        term : LetExprNode
+            The term.
+        scope : Mapping[str, TestValue]
+            The values of the names bound so far.
+
+        Returns
+        -------
+        TestValue
+            The value.
+
+        Raises
+        ------
+        TermError
+            If the term is not a test term, names nothing, or a run fails.
+        """
+        value, type_ = self.typed(term, scope)
+        if type_ is None:
+            self.types.pop(name, None)
+        else:
+            self.types[name] = type_
+        return value
 
     def evaluate(
         self,
@@ -444,27 +692,69 @@ class TermEvaluator:
         TermError
             If the term is not a test term, names nothing, or a run fails.
         """
+        return self.typed(term, scope, expected)[0]
+
+    def typed(
+        self,
+        term: LetExprNode,
+        scope: Mapping[str, TestValue],
+        expected: TypeExpr | None = None,
+    ) -> Typed:
+        """Evaluate one term, with the type it states.
+
+        Parameters
+        ----------
+        term : LetExprNode
+            The term.
+        scope : Mapping[str, TestValue]
+            The values of the names bound so far.
+        expected : TypeExpr | None
+            The type the value is passed at, when it is an argument.
+
+        Returns
+        -------
+        Typed
+            The value, and its type when the term states one.
+
+        Raises
+        ------
+        TermError
+            If the term is not a test term, names nothing, or a run fails.
+        """
         if isinstance(term, LetExprLiteral):
             if term.integral:
-                return int(term.value)
-            return decimal_fraction(float(term.value))
+                return int(term.value), INT
+            return decimal_fraction(float(term.value)), REAL
         if isinstance(term, LetExprBool):
-            return term.value
+            return term.value, BOOL
         if isinstance(term, LetExprString):
-            return term.value
+            return term.value, STRING
         if isinstance(term, LetExprUnit):
-            return ()
+            return (), UNIT
         if isinstance(term, LetExprTuple | LetExprList):
             components = self._component_types(expected, len(term.items))
-            return tuple(
-                self.evaluate(item, scope, component)
+            parts = tuple(
+                self.typed(item, scope, component)
                 for item, component in zip(term.items, components, strict=True)
+            )
+            value = tuple(part[0] for part in parts)
+            types = tuple(part[1] for part in parts)
+            if isinstance(term, LetExprList):
+                return value, _list_type(types)
+            known = tuple(item for item in types if item is not None)
+            return value, (
+                product_type(*known)
+                if len(known) == len(types) and len(types) > 1
+                else None
             )
         if isinstance(term, LetExprVar):
             if term.name in scope:
-                return scope[term.name]
+                return scope[term.name], self.types.get(term.name)
             if term.name in self.constructors:
-                return self._construct(term.name, (), (), expected, scope, term)
+                value = self._construct(term.name, (), (), expected, scope, term)
+                return value, self._data_type(value)
+            if "." in term.name and term.name.split(".", 1)[0] in scope:
+                return self._elaborated(term, scope, self.types)
             raise TermError(
                 f"{term.name!r} names no binding or constructor", term.line, term.col
             )
@@ -475,27 +765,245 @@ class TermEvaluator:
                     raise TermError(
                         "`not` applies to a truth value", term.line, term.col
                     )
-                return not operand
+                return not operand, BOOL
             if isinstance(operand, bool) or not isinstance(
                 operand, Fraction | float | int
             ):
                 raise TermError("`-` applies to a number", term.line, term.col)
-            return -operand
+            return -operand, _number_type(-operand)
         if isinstance(term, LetExprBinOp):
-            return self._binary(term, scope)
+            result = self._binary(term, scope)
+            return result, _number_type(result)
         if isinstance(term, LetExprIndex):
             return self._entry(term, scope)
         if isinstance(term, LetExprCall):
-            return self._call(term, scope, expected)
+            if term.func in self.programs or self._reading(term.func) is not None:
+                return self._call_typed(term, scope, expected)
+            return self._applied_builtin(term, scope)
         if isinstance(term, QiecConstructorValue):
-            return self._applied(term, scope, expected)
-        raise TermError(
-            f"a {type(term).__name__.removeprefix('LetExpr').lower()} expression is "
-            "not a test term; "
-            "compute it in a computation of the module and run that",
-            getattr(term, "line", 0),
-            getattr(term, "col", 0),
+            return self._applied_typed(term, scope, expected)
+        return self._elaborated(term, scope, self.types)
+
+    def _applied_builtin(
+        self, term: LetExprCall, scope: Mapping[str, TestValue]
+    ) -> Typed:
+        """A call of a name that is no computation, program or constructor.
+
+        Its arguments are test terms, evaluated as everywhere in a test, so
+        ``1/10`` is the rational it spells; the call itself, with each
+        argument a name at the type the argument states, is the checker's
+        to resolve, as a builtin such as ``sum`` or a refusal.
+
+        Parameters
+        ----------
+        term : LetExprCall
+            The call.
+        scope : Mapping[str, TestValue]
+            The bindings.
+
+        Returns
+        -------
+        Typed
+            The value and the type the checker gives it.
+
+        Raises
+        ------
+        TermError
+            If an argument's type is unknown, as a form not supported in a
+            property, or as `_elaborated` raises.
+        """
+        arguments: list[LetExprNode] = []
+        extended: dict[str, TestValue] = {}
+        types = dict(self.types)
+        for position, argument in enumerate(term.args):
+            value, type_ = self.typed(argument, scope)
+            if type_ is None:
+                raise TermError(
+                    f"{_form(term)} passes `{_emit_let_expr(argument)}`, whose "
+                    "type the test does not know, and is not supported in a "
+                    "property; bind it to a computation's result or a typed "
+                    "variable",
+                    term.line,
+                    term.col,
+                )
+            name = f"__argument_{position}"
+            extended[name] = value
+            types[name] = type_
+            arguments.append(LetExprVar(name=name, line=term.line, col=term.col))
+        return self._elaborated(
+            term.with_(args=tuple(arguments)), extended, types, shown=term
         )
+
+    def _data_type(self, value: TestValue) -> TypeExpr | None:
+        """The type of a data value, which carries it.
+
+        Parameters
+        ----------
+        value : TestValue
+            The value.
+
+        Returns
+        -------
+        TypeExpr | None
+            The family type a data value was built at; ``None`` for any
+            other value.
+        """
+        return value.result_type if isinstance(value, RuntimeConstructor) else None
+
+    def _checker(self, form: str, line: int, col: int) -> _Elaborator:
+        """The module's checker, which reads terms beside its declarations.
+
+        Parameters
+        ----------
+        form : str
+            The term it is to read, for the refusal.
+        line, col : int
+            The term's position.
+
+        Returns
+        -------
+        _Elaborator
+            The module's elaborator, one for every term of this evaluator.
+
+        Raises
+        ------
+        TermError
+            If the module was given without its source.
+        """
+        if self.syntax is None:
+            raise TermError(
+                f"{form} is not supported here: the module was given "
+                "without the source its checker reads a term against",
+                line,
+                col,
+            )
+        if self._elaborator is None:
+            self._elaborator = checked_elaborator(
+                self.module, self.syntax, self.file_path
+            )
+        return self._elaborator
+
+    def _elaborated(
+        self,
+        term: LetExprNode,
+        scope: Mapping[str, TestValue],
+        types: Mapping[str, TypeExpr],
+        shown: LetExprNode | None = None,
+    ) -> Typed:
+        """Evaluate a term the checker types and the reference machine runs.
+
+        The term is elaborated by the module's checker in a context of the
+        names it reads, each at its type, as a pure computation of them,
+        and run in the test's number domain.
+
+        Parameters
+        ----------
+        term : LetExprNode
+            The term.
+        scope : Mapping[str, TestValue]
+            The values of the names bound so far.
+        types : Mapping[str, TypeExpr]
+            The types their bindings state.
+        shown : LetExprNode | None
+            The term as the test writes it, for diagnostics; ``term`` when
+            ``None``.
+
+        Returns
+        -------
+        Typed
+            The value and the type the checker gives it.
+
+        Raises
+        ------
+        TermError
+            If the checker refuses the term, with its message; if the term
+            reads a name whose type no binding states, performs effects, or
+            returns a value a test cannot read, as a form not supported in a
+            property; or if the run fails.
+        """
+        line, col = getattr(term, "line", 0), getattr(term, "col", 0)
+        form = _form(term if shown is None else shown)
+        read = _read_names(term)
+        locals_: list[Local] = []
+        for name in scope:
+            if name not in read:
+                continue
+            type_ = types.get(name)
+            if type_ is None:
+                type_ = self._data_type(scope[name])
+            if type_ is None:
+                raise TermError(
+                    f"{form} reads {name!r}, whose binding states no "
+                    "type, and is not supported in a property; bind it to a "
+                    "computation's result or a typed variable",
+                    line,
+                    col,
+                )
+            locals_.append(Local(name=name, type=type_))
+        key = hashlib.sha256(
+            "\n".join(
+                (
+                    _emit_let_expr(term),
+                    f"{line}:{col}",
+                    *(f"{item.name}:{render_static(item.type)}" for item in locals_),
+                )
+            ).encode()
+        ).hexdigest()
+        cached = self._elaborations.get(key)
+        if cached is None:
+            try:
+                named = elaborated_value(
+                    self._checker(form, line, col),
+                    term,
+                    tuple(locals_),
+                    "test-term",
+                    key,
+                )
+            except QiecDiagnosticError as error:
+                raise TermError(
+                    error.message, error.line or line, error.column, error.code
+                ) from error
+            if named.type.effects.entries or named.type.effects.tail is not None:
+                raise TermError(
+                    f"{form} performs effects, and is not supported in a "
+                    "property; perform it in a computation of the module and "
+                    "call that",
+                    line,
+                    col,
+                )
+            cached = (
+                self.module.with_(computations=(*self.module.computations, named)),
+                named,
+            )
+            self._elaborations[key] = cached
+        extended, named = cached
+        arguments = tuple(
+            self.machine_argument(scope[local.name], local.type, term)
+            for local in named.parameters
+        )
+        try:
+            result, _ = run_drawing(
+                extended,
+                named.name,
+                arguments,
+                record_trace=False,
+                fuel=self.settings.fuel,
+                numbers=self.settings.numbers,
+            )
+        except ExecutionFailure as failure:
+            raise TermError(
+                f"{form} failed: {failure.diagnostic.message}", line, col
+            ) from failure
+        try:
+            value = read_value(_machine_held(result.value))
+        except UnreadableValue as error:
+            raise TermError(
+                f"{form} gives a value a test cannot read, and is not "
+                f"supported in a property: {error}",
+                line,
+                col,
+            ) from error
+        return value, named.type.result
 
     def _applied(
         self,
@@ -575,7 +1083,7 @@ class TermEvaluator:
             name, term.fields, (), expected, scope, term, statics=arguments
         )
 
-    def _entry(self, term: LetExprIndex, scope: Mapping[str, TestValue]) -> TestValue:
+    def _entry(self, term: LetExprIndex, scope: Mapping[str, TestValue]) -> Typed:
         """An entry of a tuple or tensor, ``xs[i]`` or ``xs[i, j]``.
 
         Parameters
@@ -587,8 +1095,9 @@ class TermEvaluator:
 
         Returns
         -------
-        TestValue
-            The entry, one index per axis read in order.
+        Typed
+            The entry, one index per axis read in order, and its type when
+            the value indexed has a known one.
 
         Raises
         ------
@@ -596,7 +1105,7 @@ class TermEvaluator:
             If a value indexed is not a tuple or tensor, an index is not an
             integer, or an index is outside the entries.
         """
-        value = self.evaluate(term.array, scope)
+        value, type_ = self.typed(term.array, scope)
         for index_term in term.indices:
             index = self.evaluate(index_term, scope)
             if not isinstance(value, tuple):
@@ -619,7 +1128,8 @@ class TermEvaluator:
                     term.col,
                 )
             value = value[index]
-        return value
+            type_ = _entry_type(type_, index)
+        return value, type_ or self._data_type(value) or _number_type(value)
 
     def _component_types(
         self, expected: TypeExpr | None, count: int
@@ -753,6 +1263,101 @@ class TermEvaluator:
             constructor=name in self.constructors,
             computation=name in self.computations,
         )
+
+    def _call_typed(
+        self,
+        term: LetExprCall,
+        scope: Mapping[str, TestValue],
+        expected: TypeExpr | None,
+        statics: Sequence[str] = (),
+    ) -> Typed:
+        """Run an entry point or build a data value, with its type.
+
+        Parameters
+        ----------
+        term : LetExprCall
+            The call.
+        scope : Mapping[str, TestValue]
+            The bindings.
+        expected : TypeExpr | None
+            The type the value is passed at.
+        statics : Sequence[str]
+            Static arguments given in brackets, as ``NAME=TERM`` text.
+
+        Returns
+        -------
+        Typed
+            The run's result at the computation's result type, or a data
+            value at its family type; a program's result is typed when it is
+            a data value, which carries its type.
+
+        Raises
+        ------
+        TermError
+            If the name is neither an entry point nor a constructor, or the
+            run fails.
+        """
+        if term.func not in self.programs and self._reading(term.func) == "computation":
+            computation = self.computations[term.func]
+            names = term.arg_names or ("",) * len(term.args)
+            held = self._run_held(computation, term, names, scope, statics)
+            try:
+                value = read_value(_machine_held(held.value))
+            except UnreadableValue as error:
+                raise TermError(
+                    f"{computation.name!r} returns a value a test cannot read: {error}",
+                    term.line,
+                    term.col,
+                ) from error
+            return value, held.type
+        value = self._call(term, scope, expected, statics)
+        return value, self._data_type(value)
+
+    def _applied_typed(
+        self,
+        term: QiecConstructorValue,
+        scope: Mapping[str, TestValue],
+        expected: TypeExpr | None,
+    ) -> Typed:
+        """A bracketed application, with its type.
+
+        Parameters
+        ----------
+        term : QiecConstructorValue
+            The application.
+        scope : Mapping[str, TestValue]
+            The bindings.
+        expected : TypeExpr | None
+            The type the value is passed at.
+
+        Returns
+        -------
+        Typed
+            The value, at the type its data value carries or the type a
+            computation's run returns.
+
+        Raises
+        ------
+        TermError
+            As `_applied` raises.
+        """
+        if term.constructor in self.constructors:
+            value = self._applied(term, scope, expected)
+            return value, self._data_type(value)
+        computation = self.computations.get(term.constructor)
+        if computation is None:
+            return self._applied(term, scope, expected), None
+        texts = tuple(static_argument_to_source(a) for a in term.static_arguments)
+        if len(texts) != len(computation.telescope):
+            return self._applied(term, scope, expected), None
+        call = LetExprCall(
+            func=term.constructor, args=term.fields, line=term.line, col=term.col
+        )
+        assignments = tuple(
+            f"{binder.name}={text}"
+            for binder, text in zip(computation.telescope, texts, strict=True)
+        )
+        return self._call_typed(call, scope, expected, assignments)
 
     def _call(
         self,
@@ -926,7 +1531,7 @@ class TermEvaluator:
                 failure.diagnostic.message, term.line, term.col
             ) from failure
         substitution = instantiate_telescope(computation.telescope, static_arguments)
-        arguments: list[TestValue | RuntimeClosure] = []
+        arguments: list[MachineValue | RuntimeClosure] = []
         for local in computation.parameters:
             parameter_type = substitute_type(local.type, substitution)
             if isinstance(parameter_type, FunctionType):
@@ -1032,8 +1637,8 @@ class TermEvaluator:
         computation, result, effects = body(values)
         return RuntimeClosure(
             function=Lambda(
-                code=ComputationId.derive(
-                    self.module.module, "test-function", term.name
+                code=ComputationId.owned(
+                    self.module.module, term.name, "test-function", term.name
                 ),
                 name=term.name,
                 parameter=argument,
@@ -1308,6 +1913,7 @@ class TermEvaluator:
                 tuple(positional),
                 data=data,
                 static_arguments=tuple(statics),
+                record_trace=False,
                 fuel=self.settings.fuel,
                 seed=self.settings.seed,
             )
@@ -1340,7 +1946,7 @@ class TermEvaluator:
 
     def machine_argument(
         self, value: TestValue, type_: TypeExpr, term: LetExprNode | None
-    ) -> TestValue:
+    ) -> MachineValue:
         """A test value as a run of the test's domain takes it at a type.
 
         Parameters
@@ -1355,9 +1961,10 @@ class TermEvaluator:
 
         Returns
         -------
-        TestValue
+        MachineValue
             The value: an integer for an ``Int``, a fraction for a real of
-            an exact run, a float for a real of a floating one.
+            an exact run, a float for a real of a floating one, and the
+            machine's unit for each part of type ``Unit``.
 
         Raises
         ------
@@ -1375,7 +1982,7 @@ class TermEvaluator:
             return int(value)
         if kind == "real" and not self.settings.numbers.is_exact:
             return self._host_argument(value)
-        return value
+        return _machine_units(value, type_)
 
     # ------------------------------------------------------------------
     # data values
@@ -1388,15 +1995,14 @@ class TermEvaluator:
         names: Sequence[str],
         expected: TypeExpr | None,
         scope: Mapping[str, TestValue],
-        term: LetExprNode,
-        statics: Sequence[StaticArgument] | None = None,
+        term: LetExprVar | LetExprCall | QiecConstructorValue,
+        statics: Sequence[StaticArgument] = (),
     ) -> RuntimeConstructor:
-        """Build a data value, checked against the type it is passed at.
+        """Build a data value, checked as a definition's body is.
 
-        The constructor's static binders, its family's parameters and then
-        its own telescope, are solved as the checker solves them: by
-        unifying the type the constructor builds with the type it is passed
-        at, and from the static arguments given in brackets.
+        The module's checker reads the application, each argument as what it
+        states (`_stated`), against the type it is passed at. It gives the
+        value's static arguments and type, or the refusal a definition gets.
 
         Parameters
         ----------
@@ -1407,16 +2013,14 @@ class TermEvaluator:
         names : Sequence[str]
             The field names given, ``""`` for a positional field.
         expected : TypeExpr | None
-            The type the value is passed at; needed for a constructor whose
-            static binders no bracketed argument gives, since its fields'
-            types depend on them.
+            The type the value is passed at, or ``None`` where it is passed
+            at none.
         scope : Mapping[str, TestValue]
             The bindings.
-        term : LetExprNode
-            The term, for diagnostics.
-        statics : Sequence[StaticArgument] | None
-            The static arguments given in brackets, one per binder, or
-            ``None`` when none are given.
+        term : LetExprVar | LetExprCall | QiecConstructorValue
+            The application.
+        statics : Sequence[StaticArgument]
+            The static arguments given in brackets, one per binder, or none.
 
         Returns
         -------
@@ -1426,69 +2030,12 @@ class TermEvaluator:
         Raises
         ------
         TermError
-            If the constructor does not build the type it is passed at, a
-            bracketed argument conflicts with that type, a static binder is
-            left unsolved, or the arguments do not match its fields.
+            If the arguments do not match the constructor's fields, an
+            argument states no type, or the checker refuses the application,
+            with its message, code and position.
         """
-        line, col = getattr(term, "line", 0), getattr(term, "col", 0)
+        line, col = term.line, term.col
         constructor = self.constructors[name]
-        family = self.families[constructor.family]
-        binders = (*family.parameters, *constructor.telescope)
-        metas = metavariables(binders, f"{constructor.name}@{line}:{col}.")
-        meta_substitution = instantiate_telescope(binders, metas)
-        built = TypeApplication(
-            constructor=family.type_constructor,
-            arguments=(
-                *metas[: len(family.parameters)],
-                *(
-                    substitute_static(index, meta_substitution)
-                    for index in constructor.result_indices
-                ),
-            ),
-        )
-        solution: Solution = {}
-        if isinstance(expected, TypeApplication):
-            if not unify(built, expected, solution):
-                raise TermError(
-                    f"constructor {name!r} does not build "
-                    f"{render_static(expected)}, the type it is passed at",
-                    line,
-                    col,
-                )
-        elif expected is not None and expected not in (BOOL, INT, STRING, UNIT):
-            raise TermError(
-                f"a value of {family.name!r} is passed where "
-                f"{render_static(expected)} is expected",
-                line,
-                col,
-            )
-        for binder, meta, value in zip(binders, metas, statics or (), strict=False):
-            (meta_name,) = unsolved(meta)
-            inferred = solution.get(meta_name)
-            if (
-                inferred is not None
-                and expected is not None
-                and apply(inferred, solution) != value
-            ):
-                raise TermError(
-                    f"static argument {binder.name!r} of constructor {name!r} is "
-                    f"given as {render_static(value)}, but the type it is passed "
-                    f"at, {render_static(expected)}, makes it "
-                    f"{render_static(apply(inferred, solution))}",
-                    line,
-                    col,
-                )
-            solution[meta_name] = value
-        solved = tuple(apply(meta, solution) for meta in metas)
-        if any(unsolved(argument) for argument in solved):
-            raise TermError(
-                f"a value of {family.name!r} needs the type it is passed at, since "
-                f"{name!r} has static binders; pass it as an argument, bind it with "
-                f"a property variable of that type, or give {name}[...] explicitly",
-                line,
-                col,
-            )
-        substitution = instantiate_telescope(binders, solved)
         fields = [field.name for field in constructor.fields]
         given: dict[str, LetExprNode] = {}
         for index, (field_name, argument) in enumerate(
@@ -1510,26 +2057,228 @@ class TermEvaluator:
                 line,
                 col,
             )
-        values = []
-        for field in constructor.fields:
-            field_type = substitute_type(field.type, substitution)
-            value = self.evaluate(given[field.name], scope, field_type)
-            values.append(self.machine_field(value, field_type, given[field.name]))
+        locals_: list[Local] = []
+        values: list[TestValue] = []
+        stated: list[LetExprNode] = []
+        for field, type_ in zip(
+            constructor.fields,
+            self._field_types(constructor, expected, statics),
+            strict=True,
+        ):
+            value, argument = self._stated(given[field.name], scope, type_, locals_)
+            values.append(value)
+            stated.append(argument)
+        checked = self._checked_application(
+            term.with_(fields=tuple(stated), field_names=())
+            if isinstance(term, QiecConstructorValue)
+            else term.with_(args=tuple(stated), arg_names=())
+            if isinstance(term, LetExprCall)
+            else term,
+            tuple(locals_),
+            expected,
+        )
+        family = self.families[constructor.family]
+        substitution = instantiate_telescope(
+            (*family.parameters, *constructor.telescope), checked.static_arguments
+        )
         return RuntimeConstructor(
             constructor=constructor.id,
-            static_arguments=solved,
-            fields=tuple(values),
-            result_type=TypeApplication(
-                constructor=family.type_constructor,
-                arguments=(
-                    *solved[: len(family.parameters)],
-                    *(
-                        substitute_static(index, substitution)
-                        for index in constructor.result_indices
-                    ),
+            static_arguments=checked.static_arguments,
+            fields=tuple(
+                self.machine_field(
+                    value,
+                    substitute_type(field.type, substitution),
+                    given[field.name],
+                )
+                for field, value in zip(constructor.fields, values, strict=True)
+            ),
+            result_type=checked.result_type,
+        )
+
+    def _field_types(
+        self,
+        constructor: ConstructorDecl,
+        expected: TypeExpr | None,
+        statics: Sequence[StaticArgument],
+    ) -> tuple[TypeExpr | None, ...]:
+        """The types a constructor's fields are read at, where known.
+
+        Parameters
+        ----------
+        constructor : ConstructorDecl
+            The constructor.
+        expected : TypeExpr | None
+            The type its value is passed at.
+        statics : Sequence[StaticArgument]
+            The static arguments given in brackets, one per binder, or none.
+
+        Returns
+        -------
+        tuple[TypeExpr | None, ...]
+            Each field's type, at the static arguments given or, for the
+            others, the ones ``expected`` fixes; ``None`` for a field whose
+            type neither fixes.
+        """
+        family = self.families[constructor.family]
+        binders = (*family.parameters, *constructor.telescope)
+        metas = metavariables(binders, f"{constructor.name}.")
+        substitution = instantiate_telescope(binders, metas)
+        built = TypeApplication(
+            constructor=family.type_constructor,
+            arguments=(
+                *metas[: len(family.parameters)],
+                *(
+                    substitute_static(index, substitution)
+                    for index in constructor.result_indices
                 ),
             ),
         )
+        solution: Solution = {}
+        if expected is not None and not unify(built, expected, solution):
+            solution = {}
+        for meta, value in zip(metas, statics, strict=False):
+            (meta_name,) = unsolved(meta)
+            solution[meta_name] = value
+        types: list[TypeExpr | None] = []
+        for field in constructor.fields:
+            type_ = apply(substitute_type(field.type, substitution), solution)
+            types.append(type_ if is_type(type_) and not unsolved(type_) else None)
+        return tuple(types)
+
+    def _stated(
+        self,
+        term: LetExprNode,
+        scope: Mapping[str, TestValue],
+        expected: TypeExpr | None,
+        locals_: list[Local],
+    ) -> tuple[TestValue, LetExprNode]:
+        """An argument's value, and the argument as the checker is given it.
+
+        A literal is given as written, a negative number included where it is
+        passed at its own type, and a tuple or list by its parts. Any
+        other term is a name at the type it states: its declared type, or
+        the result type of its call. A test computes with exact numbers, so
+        a sum or a quotient is a number of the type it is passed at, where
+        that type holds it.
+
+        Parameters
+        ----------
+        term : LetExprNode
+            The argument.
+        scope : Mapping[str, TestValue]
+            The bindings.
+        expected : TypeExpr | None
+            The type it is passed at, where known.
+        locals_ : list[Local]
+            The names given to the checker so far, which a term that is no
+            literal extends.
+
+        Returns
+        -------
+        tuple[TestValue, LetExprNode]
+            The value, and the term to check.
+
+        Raises
+        ------
+        TermError
+            If the term states no type, or as `typed` raises.
+        """
+        if isinstance(term, LetExprLiteral | LetExprBool | LetExprString | LetExprUnit):
+            return self.evaluate(term, scope, expected), term
+        if (
+            isinstance(term, LetExprUnaryOp)
+            and term.op == "-"
+            and isinstance(term.operand, LetExprLiteral)
+        ):
+            value, own = self.typed(term, scope)
+            if expected is None or _computed_type(value, expected) == own:
+                return value, term
+        if isinstance(term, LetExprTuple | LetExprList):
+            parts = tuple(
+                self._stated(item, scope, component, locals_)
+                for item, component in zip(
+                    term.items,
+                    self._component_types(expected, len(term.items)),
+                    strict=True,
+                )
+            )
+            return (
+                tuple(value for value, _ in parts),
+                term.with_(items=tuple(item for _, item in parts)),
+            )
+        value, type_ = self.typed(term, scope, expected)
+        if isinstance(term, LetExprUnaryOp | LetExprBinOp):
+            type_ = _computed_type(value, expected)
+        if type_ is None:
+            type_ = self._data_type(value) or _number_type(value)
+        line, col = getattr(term, "line", 0), getattr(term, "col", 0)
+        if type_ is None:
+            raise TermError(
+                f"`{_emit_let_expr(term)}` is passed to a constructor, and the "
+                "test does not know its type; bind it to a computation's result "
+                "or a typed variable",
+                line,
+                col,
+            )
+        name = f"__argument_{len(locals_)}"
+        locals_.append(Local(name=name, type=type_))
+        return value, LetExprVar(name=name, line=line, col=col)
+
+    def _checked_application(
+        self,
+        term: LetExprVar | LetExprCall | QiecConstructorValue,
+        locals_: tuple[Local, ...],
+        expected: TypeExpr | None,
+    ) -> ConstructorValue:
+        """The module's checker's reading of a constructor application.
+
+        Parameters
+        ----------
+        term : LetExprVar | LetExprCall | QiecConstructorValue
+            The application, its arguments as `_stated` gives them.
+        locals_ : tuple[Local, ...]
+            The names its arguments read.
+        expected : TypeExpr | None
+            The type it is passed at.
+
+        Returns
+        -------
+        ConstructorValue
+            The application, with its static arguments and type.
+
+        Raises
+        ------
+        TermError
+            If the checker refuses the application.
+        """
+        key = "\n".join(
+            (
+                _emit_let_expr(term),
+                f"{term.line}:{term.col}",
+                "" if expected is None else render_static(expected),
+                *(f"{item.name}:{render_static(item.type)}" for item in locals_),
+            )
+        )
+        checked = self._applications.get(key)
+        if checked is not None:
+            return checked
+        elaborator = self._checker(_form(term), term.line, term.col)
+        try:
+            value = elaborator._lower_value(
+                term,
+                (),
+                CheckContext(locals=locals_),
+                None,
+                ("test-term", key),
+                expected,
+            )
+        except QiecDiagnosticError as error:
+            raise TermError(
+                error.message, error.line or term.line, error.column, error.code
+            ) from error
+        assert isinstance(value, ConstructorValue)
+        self._applications[key] = value
+        return value
 
     def machine_field(
         self, value: TestValue, type_: TypeExpr, term: LetExprNode | None
@@ -1689,6 +2438,45 @@ def _static_text(term: LetExprNode) -> str:
     )
 
 
+def _machine_units(value: TestValue, type_: TypeExpr) -> MachineValue:
+    """A test value with each part of type ``Unit`` in the machine's form.
+
+    A test holds the unit value as the empty tuple, which is also a tensor
+    with no entries, so only the type tells the two apart. A data value or a
+    record already holds its fields in the machine's form
+    (`TermEvaluator.machine_field`).
+
+    Parameters
+    ----------
+    value : TestValue
+        The value.
+    type_ : TypeExpr
+        Its type.
+
+    Returns
+    -------
+    MachineValue
+        ``None`` at ``Unit``, a product's components and a tensor's entries
+        converted at their own types, and any other value itself.
+    """
+    if type_ == UNIT:
+        return None if value == () else value
+    if not isinstance(value, tuple):
+        return value
+    shape = tensor_shape(type_)
+    if shape is not None and shape[1]:
+        element, axes = shape
+        inner = tensor_type(element, axes[1:]) if len(axes) > 1 else element
+        return tuple(_machine_units(item, inner) for item in value)
+    if isinstance(type_, TypeApplication) and len(type_.arguments) == len(value):
+        parts = [type_argument(argument) for argument in type_.arguments]
+        return tuple(
+            item if part is None else _machine_units(item, part)
+            for item, part in zip(value, parts, strict=True)
+        )
+    return value
+
+
 def values_equal(left: TestValue, right: TestValue) -> bool:
     """Structural equality of two test values.
 
@@ -1732,6 +2520,41 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     if isinstance(left, bool) != isinstance(right, bool):
         return False
     return left == right
+
+
+def values_within(
+    left: TestValue, right: TestValue, tolerance: Fraction | float
+) -> bool:
+    """Equality up to an absolute tolerance, componentwise.
+
+    Parameters
+    ----------
+    left : TestValue
+        One value.
+    right : TestValue
+        The other.
+    tolerance : Fraction | float
+        The largest admitted absolute difference.
+
+    Returns
+    -------
+    bool
+        Whether every pair of numbers differs by at most ``tolerance`` and
+        everything else is equal.
+    """
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        return len(left) == len(right) and all(
+            values_within(a, b, tolerance) for a, b in zip(left, right, strict=True)
+        )
+    numbers = (Fraction, float, int)
+    if (
+        isinstance(left, numbers)
+        and isinstance(right, numbers)
+        and not isinstance(left, bool)
+        and not isinstance(right, bool)
+    ):
+        return abs(float(left) - float(right)) <= float(tolerance)
+    return values_equal(left, right)
 
 
 __all__ = [

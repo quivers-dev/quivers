@@ -17,6 +17,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec.builtins import RANDOM, SCORE
+from quivers.qiec.case_default import expanded_module
 from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module
 from quivers.qiec import QiecModule
@@ -226,6 +227,18 @@ class IRQiecTextSort(IRQiecIndexSort):
     kind: Literal["text"] = "text"
 
 
+class IRQiecIntSort(IRQiecIndexSort):
+    """The sort of integer indices.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"int"``.
+    """
+
+    kind: Literal["int"] = "int"
+
+
 class IRQiecShapeSort(IRQiecIndexSort):
     """The sort of shapes, optionally restricted to a fixed rank.
 
@@ -272,7 +285,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         Strictly increasing pairs of zero-based constructor and argument
         indices for natural-number fields.
     text_fields
-        The same pairs for string fields. Other fields recurse at this sort.
+        The same pairs for string fields.
+    int_fields
+        The same pairs for integer fields. Other fields recurse at this sort.
     binding_fields
         Triples of a constructor, a recursive argument, and how many
         variables the argument binds.
@@ -291,6 +306,7 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     arities: tuple[int, ...]
     nat_fields: tuple[tuple[int, ...], ...] = ()
     text_fields: tuple[tuple[int, ...], ...] = ()
+    int_fields: tuple[tuple[int, ...], ...] = ()
     binding_fields: tuple[tuple[int, ...], ...] = ()
     variable_constructors: tuple[int, ...] = ()
     reference_fields: tuple[tuple[int, ...], ...] = ()
@@ -2453,8 +2469,10 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
     Raises
     ------
     UnsupportedConstruct
-        If the value projects a field from a nominal record, which no
-        target represents.
+        If the value projects a field from a nominal record, converts
+        between a position and an element of a named type, or builds or
+        analyzes an element of a positional sum, which no target
+        represents.
     TypeError
         If the value is of a kind the IR has no model for, or is a
         computation that states row predicates.
@@ -2505,7 +2523,11 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             domain=cast(IRQiecKind, _convert(value.domain)),
             codomain=cast(IRQiecKind, _convert(value.codomain)),
         )
-    sort_map = {k.NatSort: IRQiecNatSort, k.TextSort: IRQiecTextSort}
+    sort_map = {
+        k.NatSort: IRQiecNatSort,
+        k.TextSort: IRQiecTextSort,
+        k.IntSort: IRQiecIntSort,
+    }
     if type(value) in sort_map:
         return sort_map[type(value)]()
     if isinstance(value, k.ShapeSort):
@@ -2519,6 +2541,7 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             arities=value.arities,
             nat_fields=value.nat_fields,
             text_fields=value.text_fields,
+            int_fields=value.int_fields,
             binding_fields=value.binding_fields,
             variable_constructors=value.variable_constructors,
             reference_fields=value.reference_fields,
@@ -2850,6 +2873,19 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             items=cast(tuple[IRQiecValue, ...], _convert(value.items)),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
+    if isinstance(value, tm.Ordinal | tm.FromOrdinal):
+        # Axis erasure holds an element of Fin e as its position and drops
+        # both terms there; what remains converts between a position and an
+        # element of a named type, a value the IR has no form for.
+        raise UnsupportedConstruct(
+            "qiec-ir", ["qiec:capability:named-type-position:module"]
+        )
+    if isinstance(value, tm.SumInjection | tm.SumCase):
+        # An element of a positional sum is a summand's element with its
+        # position, a value the IR has no form for.
+        raise UnsupportedConstruct(
+            "qiec-ir", ["qiec:capability:positional-sum-value:module"]
+        )
     if isinstance(value, tm.Projection):
         if isinstance(value.value, tm.Var):
             source = value.value.local.type
@@ -2931,6 +2967,11 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             scope=_id(value.scope),
         )
     if isinstance(value, tm.Case):
+        if value.otherwise is not None:
+            raise TypeError(
+                "a case with a default reaches the target representation as "
+                "its expansion"
+            )
         return IRQiecCase(
             scrutinee=cast(IRQiecValue, _convert(value.scrutinee)),
             motive=cast(IRQiecCaseMotive, _convert(value.motive)),
@@ -3201,13 +3242,37 @@ def lower_qiec_ir(module: QiecModule) -> IRQiecCheckedModule:
 
 
 def _lower_target_ir(module: QiecModule) -> IRQiecModule:
-    """Encode the selected renderer graph in the target node forms."""
+    """Encode the selected renderer graph in the target node forms.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module a target renders.
+
+    Returns
+    -------
+    IRQiecModule
+        Its declarations and computations in the target node forms.
+
+    Raises
+    ------
+    ValueError
+        If the module is a checking program, which is checked and never
+        run, so no target renders it.
+    """
+    if module.checking:
+        raise ValueError(
+            f"{module.module!r} is a checking program, which states abstract "
+            "computations and is never run, so no target renders it"
+        )
     if any(isinstance(item, m._WeakenedComputation) for item in module.computations):
         m.validate_module(module)
+    # The target form of a case has a branch for each constructor.
+    module = expanded_module(module)
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "structures")
+        if name not in ("tag", "structures", "checking", "abstract")
     }
     values["programs"] = tuple(
         _id(identity)
@@ -4437,7 +4502,9 @@ def _target_deduction_scope(module: QiecModule) -> QiecModule:
     computations = tuple(item for item in module.computations if item.id in retained)
     if len(computations) == len(module.computations):
         return module
-    return module.with_(computations=computations)
+    return module.with_(
+        computations=computations, abstract=module.abstract_among(computations)
+    )
 
 
 _OUTCOME_SEMANTICS = (
@@ -4588,15 +4655,17 @@ def _omit_target_declarations(
     module: QiecModule, affected: frozenset[StableId]
 ) -> QiecModule:
     """Omit declarations outside the selected target scope."""
+    computations = tuple(
+        computation
+        for computation in module.computations
+        if computation.id not in affected
+    )
     return module.with_(
         entries=tuple(
             entry for entry in module.entries if entry.computation not in affected
         ),
-        computations=tuple(
-            computation
-            for computation in module.computations
-            if computation.id not in affected
-        ),
+        computations=computations,
+        abstract=module.abstract_among(computations),
         handlers=tuple(
             handler for handler in module.handlers if handler.id not in affected
         ),
@@ -4919,6 +4988,7 @@ __all__ = [
     "IRQiecIndexSort",
     "IRQiecNatSort",
     "IRQiecTextSort",
+    "IRQiecIntSort",
     "IRQiecShapeSort",
     "IRQiecContextSort",
     "IRQiecUserIndexSort",

@@ -378,6 +378,77 @@ def test_a_run_that_lost_something_is_not_covered(mutate) -> None:
     assert coverage(suite, reports, _jobs(suite)) != []
 
 
+@pytest.mark.parametrize("reported", [True, False])
+def test_a_job_that_ran_nothing_is_reported_first_and_once(reported: bool) -> None:
+    """Its tests, which other jobs collected, are counted and not listed."""
+    suite = _suite()
+    reports = _reports(suite)
+    dead = next(item for item in reports if item["job"].startswith("library"))
+    lost = sum(
+        owner == dead["job"]
+        for owner in {
+            name: owner
+            for item in reports
+            if item is not dead
+            for name, owner in item["owners"].items()
+        }.values()
+    )
+    assert lost > 1
+    if reported:
+        dead.update(owners={}, ran={})
+    else:
+        reports.remove(dead)
+    first, *rest = coverage(suite, reports, _jobs(suite))
+    assert first == (
+        f"job {dead['job']!r} ran nothing: it holds {len(dead['files'])} test "
+        f"file(s), and other jobs collected {lost} of its tests"
+    )
+    assert rest == ([] if reported else [f"no report of job {dead['job']!r}"])
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_job_that_collected_too_little_is_reported_first(whole: bool) -> None:
+    """A file of which it collected nothing, or fewer tests than another job."""
+    suite = _suite()
+    reports = _reports(suite)
+    path = "tests/test_unit.py"
+    broken, *others = [item for item in reports if path in item["files"]]
+    assert others
+    held = [name for name in broken["owners"] if file_of(name) == path]
+    for name in held if whole else held[:1]:
+        del broken["owners"][name]
+        broken["ran"].pop(name, None)
+    first = coverage(suite, reports, _jobs(suite))[0]
+    assert first.startswith(f"job {broken['job']!r} collected too few tests in 1 of")
+    assert f"{path} ({0 if whole else len(held) - 1} of {len(held)})" in first
+
+
+def test_a_file_no_job_collected_a_test_of_is_reported() -> None:
+    suite = _suite()
+    reports = _reports(suite)
+    for item in reports:
+        for name in [name for name in item["owners"] if "test_other" in name]:
+            del item["owners"][name]
+            item["ran"].pop(name, None)
+    (problem,) = coverage(suite, reports, _jobs(suite))
+    assert "tests/test_other.py (0 of 0)" in problem
+
+
+def test_the_check_says_which_markers_it_does_not_see(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(verification, "check", lambda suite: [])
+    assert verification.main(["check"]) == 0
+    assert "conftest.py" in capsys.readouterr().out
+
+
+def test_a_job_whose_files_hold_none_of_its_tests_may_run_nothing() -> None:
+    suite = _suite()
+    reports = _reports(suite)
+    assert any(item["files"] and not item["ran"] for item in reports)
+    assert coverage(suite, reports, _jobs(suite)) == []
+
+
 def test_a_skip_for_a_declared_reason_is_covered() -> None:
     suite = _suite()
     reports = _reports(suite)
@@ -613,6 +684,58 @@ def test_every_gate_of_this_repository_depends_on_the_library_core() -> None:
 
 def test_the_declaration_fits_this_repository() -> None:
     assert check(Suite.load()) == []
+
+
+MARKED = """
+import pytest
+
+
+@pytest.mark.slow
+def test_decorated() -> None: ...
+
+
+@pytest.mark.parametrize("n", [1, pytest.param(2, marks=pytest.mark.slow)])
+def test_one_case(n: int) -> None: ...
+
+
+@pytest.mark.usefixtures("tmp_path")
+def test_ordinary() -> None: ...
+
+
+class TestHeld:
+    pytestmark = [pytest.mark.slow]
+
+    def test_method(self) -> None: ...
+
+
+@pytest.mark.slow
+class TestWhole:
+    async def test_method(self) -> None: ...
+"""
+
+
+def test_a_marked_test_that_no_gate_claims_is_a_problem_of_the_declaration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "tests/test_marked.py"
+    (tmp_path / "tests").mkdir()
+    (tmp_path / path).write_text(MARKED)
+    monkeypatch.setattr(verification, "ROOT", tmp_path)
+    marked = ["test_decorated", "test_one_case", "TestHeld::test_method"]
+    marked.append("TestWhole::test_method")
+
+    def unclaimed(tests: list[str]) -> list[str]:
+        gate = {"name": "slow", "marker": "slow", "tests": tests, "jobs": 1}
+        suite = Suite(
+            {"bucket": [{"name": "rest", "jobs": 1}], "gate": [gate]}, {}, [path]
+        )
+        return [problem for problem in check(suite) if "is marked" in problem]
+
+    assert unclaimed([path]) == []
+    assert unclaimed([f"{path}::{name}" for name in marked[1:]]) == [
+        f"{path}::test_decorated is marked ['slow'] and no gate claims it"
+    ]
+    assert len(unclaimed([])) == len(marked)
 
 
 def _declared() -> dict:

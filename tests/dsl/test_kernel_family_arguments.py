@@ -16,6 +16,7 @@ import pytest
 import torch
 
 from quivers.cli import check_file
+from quivers.continuous import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -91,6 +92,9 @@ def test_a_partial_argument_list_is_refused_rather_than_learned() -> None:
     )
     # Without the argument list the kernel is the learned one.
     learned = loads(_source("Normal", "[param_source=linear]")).morphism
+    assert isinstance(learned, MonadicProgram), (
+        f"the learned kernel's program compiled to {type(learned).__name__}"
+    )
     assert [name for name, _ in learned.named_parameters()]
 
 
@@ -108,9 +112,11 @@ def test_qvr_check_reports_the_refusal_without_a_traceback(
     path = tmp_path / "transition.qvr"
     path.write_text(source)
     diagnostics = check_file(path)
-    compile_errors = [d for d in diagnostics if d.code == "compile"]
-    assert len(compile_errors) == 1
-    (error,) = compile_errors
+    # The core and the compiler refuse the argument alike; that one cause is
+    # reported once, under the code the core's refusal carries, as `loads`
+    # reports it. The missing `loc` is another.
+    (error,) = [d for d in diagnostics if "`scale=q`" in d.message]
+    assert error.code == "qiec-program"
     assert error.severity == "error"
     assert "`scale=q`" in error.message
     assert (error.line, error.col) == (3, _argument_column(source, "scale=q"))
@@ -151,15 +157,21 @@ def _scored(family: str) -> tuple[torch.Tensor, float, list[str]]:
         the compiled program's parameter names.
     """
     program = loads(_FIXED.format(family=family))
+    morphism = program.morphism
+    assert isinstance(morphism, MonadicProgram), (
+        f"program 'p' compiled to {type(morphism).__name__}, not a MonadicProgram"
+    )
     recorded = trace(
-        program.morphism,
+        morphism,
         torch.zeros(1, 2),
         observations={"s": torch.tensor([_VALUE])},
     )
+    assert recorded.log_joint is not None, "the compiled trace recorded no log joint"
     reference = program.run(
         "p", data={"x": (0.0, 0.0)}, sites={"s": _VALUE}, seed=0
     ).log_joint
-    names = [name for name, _ in program.morphism.named_parameters()]
+    assert reference is not None, "the reference machine recorded no log joint"
+    names = [name for name, _ in morphism.named_parameters()]
     return recorded.log_joint, float(reference), names
 
 

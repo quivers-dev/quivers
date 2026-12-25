@@ -9,6 +9,7 @@ from functools import cache
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
+from quivers.qiec._ground_values import ground_application
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
@@ -46,11 +47,14 @@ from quivers.qiec.types import (
     IndexVariable,
     TypeApplication,
     TypeExpr,
+    scalar_sort_type,
 )
 from quivers.stochastic.indexed import IndexedChart
 
 _SPAN = "span"
 _TERM = "_term"
+
+type StructuralPlace = int | tuple[StructuralPlace, ...]
 
 
 class BooleanInference(QiecModel):
@@ -88,7 +92,7 @@ def chart_depth(term: Ground) -> int:
     """
     if isinstance(term, (int, str)):
         return 0
-    label, fields = _application(term)
+    label, fields = ground_application(term)
     if label == _SPAN:
         return chart_depth(fields[2])
     if label == "bound" or not fields:
@@ -265,7 +269,7 @@ def validate_boolean_chart(
         raise KernelError("indexed Boolean chart needs a lexical span judgment")
     for name, form in forms.items():
         expected = tuple(
-            INT if binder.sort == NAT else item_type for binder in form.indices
+            scalar_sort_type(binder.sort) or item_type for binder in form.indices
         )
         if (name != _TERM and fields(name) != expected) or (
             name == _TERM and expected != (item_type,)
@@ -282,11 +286,12 @@ def validate_boolean_chart(
         )
         for term in judgment.arguments
     ]
+    terms.extend(view.pattern for rule in presentation.rules for view in rule.views)
     while terms:
         term = terms.pop()
         if isinstance(term, IndexConstructor):
             if fields(term.name) != tuple(
-                INT if argument.sort == NAT else item_type
+                scalar_sort_type(argument.sort) or item_type
                 for argument in term.arguments
             ):
                 raise KernelError(
@@ -355,31 +360,6 @@ def validate_boolean_chart(
         raise KernelError("indexed Boolean chart has an invalid query signature")
 
 
-def _application(term: Ground) -> tuple[str, tuple[Ground, ...]]:
-    """Separate a ground item's head from its fields.
-
-    Parameters
-    ----------
-    term
-        A ground item or one of its subterms.
-
-    Returns
-    -------
-    tuple
-        The symbol and its arguments in order.
-
-    Raises
-    ------
-    InvalidHandlerError
-        If the value has no constructor head.
-    """
-    if isinstance(term, str):
-        return term, ()
-    if isinstance(term, tuple) and term and isinstance(term[0], str):
-        return term[0], term[1:]
-    raise InvalidHandlerError("indexed Boolean chart expected a ground item")
-
-
 def boolean_chart_handler(
     definition: HandlerDef,
     operation: OperationId,
@@ -417,6 +397,9 @@ def boolean_chart_handler(
     span = families[_SPAN]
     term_count = len(slots[by_name[_SPAN]]) - 2
     output = definition.output_type
+    positions = {
+        label: position for position, (label, _) in enumerate(adapter.item_constructors)
+    }
 
     def read(value: object) -> Ground:
         """Read one nominal item as a ground term.
@@ -474,7 +457,7 @@ def boolean_chart_handler(
         RuntimeConstructor
             The goal in the outer item family.
         """
-        label, fields = _application(value)
+        label, fields = ground_application(value)
         return RuntimeConstructor(
             constructor=by_name[label],
             static_arguments=(),
@@ -486,6 +469,25 @@ def boolean_chart_handler(
             ),
             result_type=adapter.item_type,
         )
+
+    def place(value: Ground) -> StructuralPlace:
+        """The place of a term in the structural order of items.
+
+        Parameters
+        ----------
+        value
+            A ground term.
+
+        Returns
+        -------
+        StructuralPlace
+            An integer itself, and an application its constructor's position
+            in the family followed by the places of its fields.
+        """
+        if isinstance(value, int):
+            return value
+        label, fields = ground_application(value)
+        return (positions[label], *(place(field) for field in fields))
 
     def query(
         request: RuntimeRequest, _resume: Resumption, context: ClauseContext
@@ -562,7 +564,7 @@ def boolean_chart_handler(
             item, truth, facts = facts.fields
             if decide(truth, "indexed Boolean chart fact"):
                 ground = read(item)
-                label, fields = _application(ground)
+                label, fields = ground_application(ground)
                 family = families.get(label)
                 if family is None:
                     family, fields = term_family, (ground,)
@@ -578,17 +580,20 @@ def boolean_chart_handler(
                 "indexed Boolean chart expected its nominal fact list"
             )
 
-        seen = [
-            item
-            for item, _ in boolean_discoveries(
-                chart,
-                inputs,
-                lambda item: (
-                    adapter.depth is None or chart_depth(term_of(item)) <= adapter.depth
-                ),
-                context.spend_step,
-            )
-        ]
+        # The agenda is first in, first out, so an item is discovered from
+        # premises of the earliest round that concludes it.
+        rounds: dict[Item, int] = {}
+        for item, source in boolean_discoveries(
+            chart,
+            inputs,
+            lambda item: (
+                adapter.depth is None or chart_depth(term_of(item)) <= adapter.depth
+            ),
+            context.spend_step,
+        ):
+            premises = () if source is None else source.premises
+            rounds[item] = 1 + max((rounds[premise] for premise in premises), default=0)
+        seen = sorted(rounds, key=lambda item: (rounds[item], place(term_of(item))))
 
         result = RuntimeConstructor(
             constructor=adapter.empty,
@@ -600,7 +605,7 @@ def boolean_chart_handler(
         truth = numbers.number("truth", True)
         for item in reversed(seen):
             ground = term_of(item)
-            label, fields = _application(ground)
+            label, fields = ground_application(ground)
             if label == _SPAN and fields[:2] != (0, len(tokens)):
                 continue
             if adapter.start not in (None, label) and not (

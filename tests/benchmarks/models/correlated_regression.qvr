@@ -10,7 +10,9 @@
 # the off-diagonal to zero; AutoMultivariateNormalGuide and HMC
 # recover it. Used as the Tier-3 algorithm-separation benchmark.
 object Obs : FinSet 50
-program correlated_regression : Obs -> Obs
+object Values : Real 1
+
+program correlated_regression : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b * x_design

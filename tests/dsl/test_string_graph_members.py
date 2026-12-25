@@ -45,9 +45,9 @@ def _relations(algebra: str, indexed: bool) -> str:
             "    output Sigma\n"
             "    state q\n"
             "    initial q [weight=one]\n"
-            "    for x in Sigma\n"
+            "    for x : Sigma\n"
             "        arc q -> q [labels=(x, x), weight=same[x]]\n"
-            "    for x in Sigma, y in Sigma when x != y\n"
+            "    for x : Sigma, y : Sigma when x != y\n"
             "        arc q -> q [labels=(x, y), weight=diff]\n"
             "    final q [weight=one]\n"
         )

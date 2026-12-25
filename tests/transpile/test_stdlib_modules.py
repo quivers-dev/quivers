@@ -36,6 +36,7 @@ MODULES = (
     "std.semiring",
     "std.syntax.lambda",
     "std.syntax.types",
+    "std.grammar",
     "std.grammar.ccg",
     "std.grammar.lambek",
     "std.grammar.ccg.semantics",

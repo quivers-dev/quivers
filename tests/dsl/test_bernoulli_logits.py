@@ -49,7 +49,9 @@ export p
 _LATENT = """\
 object One : FinSet 1
 
-program q : One -> One
+object Flags : Bool
+
+program q : One -> Flags
     let z <- sample Bernoulli(logits=2.0)
     return z
 

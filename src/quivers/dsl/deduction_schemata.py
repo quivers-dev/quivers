@@ -38,6 +38,7 @@ take, so instances that agree on that index read one weight; its key is
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator, Mapping
 from itertools import product
 
@@ -49,9 +50,13 @@ from quivers.dsl.ast_nodes import (
     LetExprNode,
     LetExprUnaryOp,
     LetExprVar,
+    ObjectCoproduct,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectFeatures,
+    ObjectNegated,
     ObjectOffset,
+    ObjectScope,
     ObjectSequence,
     ObjectSpine,
     OptionCall,
@@ -70,12 +75,18 @@ from quivers.dsl.ast_nodes import (
     SequentRule,
     TypeName,
 )
+from quivers.dsl.emit import _emit_object_expr
+from quivers.dsl.qiec_diagnostics import unfinished_form
 
 type SchemaValue = int | bool | str
 """A value of a schema parameter: a numeral, a Boolean, or an index value."""
 
 SHARED_OPTION = "shared"
 """The option key naming a rule's shared weight family."""
+
+USES_OPTION = "uses"
+"""The rule pragma naming a budget that bounds the rule's uses per derivation
+branch; a query supplies the budget's value."""
 
 
 class SchemaError(ValueError):
@@ -132,14 +143,25 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     -------
     tuple[QiecIndexBinder, ...]
         The binders whose sort carries a scope, in telescope order.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a sort carries more than one bound.
     """
-    return tuple(
-        binder
-        for binder in rule.parameters
-        if isinstance(binder, QiecIndexBinder)
-        and isinstance(binder.sort, QiecUserIndexSort)
-        and binder.sort.scope is not None
-    )
+    found: list[QiecIndexBinder] = []
+    for binder in rule.parameters:
+        if not isinstance(binder, QiecIndexBinder):
+            continue
+        sort = binder.sort
+        if not isinstance(sort, QiecUserIndexSort) or not sort.scopes:
+            continue
+        if len(sort.scopes) > 1:
+            raise unfinished_form(
+                f"{sort.name}[{', '.join(sort.scopes)}]", sort.line, sort.col
+            )
+        found.append(binder)
+    return tuple(found)
 
 
 def is_schema(rule: SequentRule) -> bool:
@@ -590,6 +612,14 @@ def _names(pattern: ObjectExpr) -> set[str]:
         return {pattern.argument, pattern.length}
     if isinstance(pattern, ObjectOffset):
         return {pattern.variable}
+    if isinstance(pattern, ObjectCoproduct):
+        return set().union(*map(_names, pattern.components))
+    if isinstance(pattern, ObjectNegated):
+        return _names(pattern.value)
+    if isinstance(pattern, ObjectScope):
+        return set(pattern.names) | _names(pattern.body)
+    if isinstance(pattern, ObjectFeatures):
+        return {pattern.atom}.union(*map(_names, pattern.features))
     return set()
 
 
@@ -603,6 +633,11 @@ def _spines(pattern: ObjectExpr) -> Iterator[ObjectSpine | ObjectSequence]:
     elif isinstance(pattern, ObjectEffectApply):
         for argument in pattern.args:
             yield from _spines(argument)
+    elif isinstance(pattern, ObjectScope):
+        yield from _spines(pattern.body)
+    elif isinstance(pattern, ObjectFeatures):
+        for feature in pattern.features:
+            yield from _spines(feature)
 
 
 def instantiate(
@@ -630,8 +665,9 @@ def instantiate(
         If a numeral or a Boolean heads an application or stands for a
         slash, a spine's or a name sequence's length is no numeral, two of
         them over one sequence variable differ in length, a name sequence
-        is not the first of an application's two arguments, or a sequence
-        variable's names would capture a name the rule already uses.
+        is not the first of an application's two arguments, a scope binds
+        a name of a parameter, or a sequence variable's names would capture
+        a name the rule already uses.
     """
     parameters = schema_parameters(rule)
     environment = {
@@ -754,6 +790,25 @@ def instantiate(
                 effect=head,
                 args=tuple(substitute(argument) for argument in pattern.args),
             )
+        if isinstance(pattern, ObjectCoproduct):
+            return pattern.with_(components=tuple(map(substitute, pattern.components)))
+        if isinstance(pattern, ObjectNegated):
+            return pattern.with_(value=substitute(pattern.value))
+        if isinstance(pattern, ObjectScope):
+            taken = next((name for name in pattern.names if name in environment), None)
+            if taken is not None:
+                raise SchemaError(
+                    f"rule schema {rule.name!r}: the scope "
+                    f"`{_emit_object_expr(pattern)}` binds {taken!r}, which is a "
+                    "parameter of the schema; rename the bound variable",
+                    pattern.line,
+                    pattern.col,
+                )
+            return pattern.with_(body=substitute(pattern.body))
+        if isinstance(pattern, ObjectFeatures):
+            return pattern.with_(
+                features=tuple(substitute(feature) for feature in pattern.features)
+            )
         if isinstance(pattern, ObjectSpine):
             slash = atom(pattern.slash, "a slash", pattern.line, pattern.col)
             result = substitute(pattern.head)
@@ -783,6 +838,7 @@ def instantiate(
         name="_".join((rule.name, *(render_value(value) for value in assignment))),
         premises=tuple(substitute(premise) for premise in rule.premises),
         conclusion=substitute(rule.conclusion),
+        readable=rule.readable,
         guard=rule.guard,
         schema=rule.name,
         parameters=scoped_binders(rule),
@@ -803,6 +859,10 @@ def _plain_names(pattern: ObjectExpr) -> set[str]:
         return found
     if isinstance(pattern, ObjectSpine):
         return _plain_names(pattern.head)
+    if isinstance(pattern, ObjectScope):
+        return set(pattern.names) | _plain_names(pattern.body)
+    if isinstance(pattern, ObjectFeatures):
+        return {pattern.atom}.union(*map(_plain_names, pattern.features))
     return set()
 
 
@@ -911,6 +971,12 @@ def family_parameter_key(key: str) -> str:
     )
 
 
+_PATTERN_TOKEN = re.compile(
+    r'"(?:[^"\\]|\\.)*"|(?P<name>[^\W\d][\w\']*(?:\.[^\W\d][\w\']*)*)'
+)
+"""A string, or an identifier."""
+
+
 def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
     """A rule's premises and conclusion up to the names of its variables.
 
@@ -930,22 +996,16 @@ def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
     """
     renaming: dict[str, str] = {}
 
+    def renamed(token: re.Match[str]) -> str:
+        """An identifier's canonical spelling; any other token's own."""
+        name = token["name"]
+        applied = token.string.startswith("(", token.end())
+        if name is None or name in atoms or applied:
+            return token[0]
+        return renaming.setdefault(name, f"_{len(renaming)}")
+
     def render(pattern: ObjectExpr) -> str:
-        if isinstance(pattern, TypeName):
-            if pattern.name not in atoms and not pattern.name.isdigit():
-                renaming.setdefault(pattern.name, f"_{len(renaming)}")
-                return renaming[pattern.name]
-            return pattern.name
-        if isinstance(pattern, ObjectEffectApply):
-            return (
-                pattern.effect
-                + "("
-                + ", ".join(render(argument) for argument in pattern.args)
-                + ")"
-            )
-        if isinstance(pattern, ObjectOffset):
-            return f"{render(TypeName(name=pattern.variable))} + {pattern.offset}"
-        return type(pattern).__name__
+        return _PATTERN_TOKEN.sub(renamed, _emit_object_expr(pattern))
 
     premises = ", ".join(render(premise) for premise in rule.premises)
     return f"{premises} |- {render(rule.conclusion)}"

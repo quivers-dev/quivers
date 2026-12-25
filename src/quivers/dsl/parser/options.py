@@ -10,9 +10,12 @@ every surface shape:
 * ``path="lex.tsv"`` -> OptionString
 * ``over=[a, b]`` -> OptionList
 * ``via=product(a, b)`` -> OptionCall
+* ``type=D.Option[Int]`` -> OptionType
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from quivers.dsl.ast_nodes import (
     OptionCall,
@@ -26,6 +29,10 @@ from quivers.dsl.ast_nodes import (
     OptionValue,
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
+
+OPTION_VALUE_WALKERS: dict[str, Callable[[_Tree, str], OptionValue]] = {}
+"""Walkers for option values whose parser modules register them on import,
+such as the applied type of `quivers.dsl.parser.qiec`."""
 
 
 def _walk_option_block(t: _Tree, vid: str) -> tuple[OptionEntry, ...]:
@@ -60,6 +67,9 @@ def _walk_option_entry(t: _Tree, vid: str) -> OptionEntry:
 def _walk_option_value(t: _Tree, vid: str) -> OptionValue:
     """Map a tree-sitter option-value vertex to the OptionValue union."""
     k = t.kind(vid)
+    registered = OPTION_VALUE_WALKERS.get(k)
+    if registered is not None:
+        return registered(t, vid)
     if k == "identifier":
         return OptionName(value=t.text(vid))
     if k == "signed_number":

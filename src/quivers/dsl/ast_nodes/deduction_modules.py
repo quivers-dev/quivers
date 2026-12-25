@@ -1,8 +1,9 @@
 """Declarations of composable deductions: signatures and lexicon modules.
 
-``deduction signature S`` declares atoms, binders, rules, and rule
-schemata with no lexicon: the core that deductions extend
-(`DeductionSignatureDecl`). ``lexicon L for S`` declares lexical entries
+``deduction signature S`` declares atoms, binders, rules, rule schemata,
+and the lexical declarations (category sets, semantics, templates,
+lexical rules, featured atoms) with no lexicon: the core that deductions
+extend (`DeductionSignatureDecl`). ``lexicon L for S`` declares lexical entries
 typed against a signature (`LexiconDecl`). Neither runs on its own;
 `quivers.dsl.deduction_composition` composes them into the monolithic
 deductions that extend and take them.
@@ -17,13 +18,24 @@ from quivers.dsl.ast_nodes.declarations import LexiconEntry, SequentRule
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionExtension,
     DeductionItemConstructor,
+    RuleAssertion,
     RuleInstantiation,
+)
+from quivers.dsl.ast_nodes.lexical import (
+    AtomFeatures,
+    CategorySetDecl,
+    LexicalRuleDecl,
+    LexicalTemplate,
+    SemanticsDecl,
 )
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 
 
 class DeductionSignatureDecl(Statement):
     """``deduction signature NAME``: atoms and rules with no lexicon.
+
+    A signature states every part of a deduction's body but the lexicon
+    and a ``refines`` line, and a deduction extending it takes each part.
 
     Parameters
     ----------
@@ -51,6 +63,18 @@ class DeductionSignatureDecl(Statement):
         The classes derived for its item family.
     opened
         The bare labels an ``open`` reads as imported constructors.
+    category_sets
+        Its ``categories`` lines.
+    semantics
+        Its ``semantics`` block, if any.
+    templates
+        Its ``template`` lines.
+    lexical_rules
+        Its ``lexical rule`` lines.
+    features
+        The atoms it declares with features.
+    assertions
+        Its static assertions, obligations of each deduction extending it.
     kind
         The discriminator; always ``"deduction_signature_decl"``.
     """
@@ -67,6 +91,12 @@ class DeductionSignatureDecl(Statement):
     col: int = 0
     deriving: tuple[DerivingClass, ...] = ()
     opened: tuple[OpenedName, ...] = ()
+    category_sets: tuple[CategorySetDecl, ...] = ()
+    semantics: SemanticsDecl | None = None
+    templates: tuple[LexicalTemplate, ...] = ()
+    lexical_rules: tuple[LexicalRuleDecl, ...] = ()
+    features: tuple[AtomFeatures, ...] = ()
+    assertions: tuple[RuleAssertion, ...] = ()
     kind: Literal["deduction_signature_decl"] = "deduction_signature_decl"
 
 

@@ -126,7 +126,9 @@ def test_a_gathered_table_row_is_one_vector_per_observation() -> None:
 
 def test_a_returned_outcome_keeps_its_class_count_in_generated_quantities() -> None:
     source = (_FIXTURES / "let_expressions/let_row_gather.qvr").read_text()
-    source = source.replace("    return a\n", "    return y\n")
+    source = source.replace("    return a\n", "    return y\n").replace(
+        "object Val : Real 1", "object Val : Int"
+    )
     program = transpile(parse(source), target="stan").decode()
     assert "array [4] int <lower = 0 , upper = 1> y;" in program
     assert "array [4] int <lower = 0 , upper = 1> y_value = y;" in program

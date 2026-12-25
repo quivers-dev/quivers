@@ -22,12 +22,12 @@ from quivers.qiec.module import _children
 
 _INTERFACES = """
 effect Env
-    ask : Unit -> Real
+    ask : Real
 
 instance env : Env
 
 effect Local
-    local : (Real -> Real) * (Unit -> Real !{env}) -> Real
+    local : (Real -> Real), (Unit -> Real !{env}) -> Real
 
 instance scoping : Local
 

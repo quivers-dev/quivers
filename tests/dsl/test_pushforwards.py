@@ -28,23 +28,25 @@ from quivers.qiec.execution import run_named
 from quivers.qiec.program_runtime import run_program, sample_program
 
 SOURCE = """object Row : FinSet 3
-program expo(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program expo(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=1.0), transforms=Exp)
     return mu
-program shifted(y : Real[Fin Row], t0 : Real) : Row -> Row
+program shifted(y : Real[Fin Row], t0 : Real) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Gamma(concentration=2.0, rate=1.5), transforms=Affine(loc=t0, scale=1.0))
     return mu
-program chain(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Row
+program chain(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=0.5), transforms=[Exp, Affine(loc=x, scale=2.0)])
     return mu
-program wald(y : Real[Fin Row], t0 : Real) : Row -> Row
+program wald(y : Real[Fin Row], t0 : Real) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=InverseGaussian(mu=0.8, shape=2.5), transforms=Affine(loc=t0, scale=1.0))
     return mu
-program draw() : Row -> Row
+program draw() : Row -> Values
     let v <- sample Transformed(base=Normal(loc=0.4, scale=0.3), transforms=[Exp, Affine(loc=1.0, scale=2.0)])
     return v
 export expo
@@ -223,7 +225,9 @@ export bad
 
 
 CENSORED = """object Row : FinSet 4
-program p(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Values
     let a <- sample Normal(loc=0.0, scale=2.0)
     observe y : Row <- Transformed(base=Normal(loc=a, scale=1.0), transforms=[Exp, Affine(loc=0.5, scale=2.0)]) [cens=c, cens_upper=u]
     return a
@@ -293,10 +297,12 @@ def test_a_pure_definition_scores_a_pushforward() -> None:
 
 SIMPLEX = """object K : FinSet 3
 object One : FinSet 1
-program draw() : One -> One
+object Values : Real 1
+
+program draw() : One -> Values
     let w <- sample Transformed(base=MultivariateNormal(loc=[0.3, -0.4], scale_tril=[[1.0, 0.0], [0.5, 0.8]]), transforms=StickBreaking)
     return w
-program score(y : Real[Fin K]) : One -> One
+program score(y : Real[Fin K]) : One -> Values
     observe y <- Transformed(base=MultivariateNormal(loc=[0.3, -0.4], scale_tril=[[1.0, 0.0], [0.5, 0.8]]), transforms=StickBreaking)
     return y
 export draw

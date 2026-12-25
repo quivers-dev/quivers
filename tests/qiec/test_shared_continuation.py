@@ -28,6 +28,7 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.qiec import shared_continuation
+from tests.qiec.content_digests import content_digest
 
 _HEAD = """\
 effect Fork
@@ -113,7 +114,7 @@ def test_closed_growth_retains_linear_code_and_executes_every_occurrence(depth):
     assert plan.computation == owner.id
     assert (plan.instance, plan.handler) == (owner.body.instance, owner.body.handler)
     assert plan.operation == module.handlers[0].clauses[0].operation
-    assert plan.source_digest == sha256(dumps(module).encode("utf-8")).hexdigest()
+    assert plan.source_digest == content_digest(module)
     assert len(plan.companions) == depth == len(set(plan.sites))
     assert (plan.request_count, plan.shot_count, plan.leaf_count) == (
         2**depth - 1,

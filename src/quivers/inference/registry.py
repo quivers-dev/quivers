@@ -747,7 +747,8 @@ def _latent_site(
     ------
     ValueError
         If the site is the response of a marginalized block, which has no
-        coordinates of its own: the block's score holds its density.
+        coordinates of its own: the block's score holds its density; or if
+        the site is discrete, which no bijector maps a vector onto.
     """
     if isinstance(morphism, MarginalizedFactor):
         raise ValueError(
@@ -758,6 +759,13 @@ def _latent_site(
     support, constrained_dim, plate_index_size, plate_shape, event_shape = (
         _site_geometry(morphism, names)
     )
+    if support.is_discrete:
+        raise ValueError(
+            f"the latent site {name!r} is discrete, and a posterior over a "
+            "continuous vector of latents has no coordinate for it; marginalize "
+            "it in the model, or sample it by MCMC with a GibbsKernel in a "
+            "CycleKernel or MixtureKernel"
+        )
     unconstrained_dim = _unconstrained_event_dim(support, constrained_dim)
     flat_length = (
         plate_index_size * unconstrained_dim if is_plate else unconstrained_dim

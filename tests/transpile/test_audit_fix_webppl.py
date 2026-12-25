@@ -94,7 +94,9 @@ def test_runtime_webppl_has_no_reassignment() -> None:
 
 _DATA_INPUT_PIVOT = """object Obs : FinSet 60
 
-program blr : Obs -> Obs
+object Values : Real 1
+
+program blr : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b * x_design
@@ -125,7 +127,9 @@ def test_webppl_data_input_pivot_let_does_not_graft_runtime() -> None:
 
 _ARRAY_PRIOR_BROADCAST = """object O : FinSet 4
 
-program g : O -> O
+object Values : Real 1
+
+program g : O -> Values
     let w : O <- sample Normal(loc=0.0, scale=1.0)
     let z = w * 2.0 + 1.0
     observe y : O <- Normal(loc=z, scale=0.5)
@@ -146,7 +150,9 @@ def test_webppl_array_prior_let_reads_the_prior_row_by_row() -> None:
 
 _ARRAY_SCORE = """object O : FinSet 4
 
-program g : O -> O
+object Values : Real 1
+
+program g : O -> Values
     let w : O <- sample Normal(loc=0.0, scale=1.0)
     score s = sum(w * w)
     return w
@@ -172,7 +178,9 @@ def test_webppl_array_score_grafts_qvr_bcast() -> None:
 
 _GAMMA = """object O : FinSet 8
 
-program g : O -> O
+object Values : Real 1
+
+program g : O -> Values
     let t <- sample Gamma(concentration=2.0, rate=5.0)
     return t
 

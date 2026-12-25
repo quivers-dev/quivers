@@ -55,7 +55,9 @@ def test_inline_scalar_law_retains_its_explicit_independent_array_axes():
     source = """object Row : FinSet 3
 object Col : FinSet 2
 object One : FinSet 1
-program p(mu:Real) : Row -> Row
+object Values : Real 1
+
+program p(mu:Real) : Row -> Values
     observe y : Row <- Normal(loc=mu,scale=1.0) [over=[Col,One]]
     return y
 export p

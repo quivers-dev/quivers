@@ -36,7 +36,7 @@ A variable with the type of its binder. Each `There` skips one binder.
 
 Constructors:
 
-- `App`: `constructor App[c : Ty, a : Ty, b : Ty] : Term(c, Arr(a, b)) * Term(c, a) -> Term(c, b)`
+- `App`: `constructor App[c : Ty, a : Ty, b : Ty] : Term(c, Arr(a, b)), Term(c, a) -> Term(c, b)`
 - `Const`: `constructor Const[c : Ty, a : Ty] : String -> Term(c, a)`
 - `Lam`: `constructor Lam[c : Ty, a : Ty, b : Ty] : Term(Extend(a, c), b) -> Term(c, Arr(a, b))`
 - `Var`: `constructor Var[c : Ty, a : Ty] : Bound(c, a) -> Term(c, a)`

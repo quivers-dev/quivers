@@ -44,7 +44,9 @@ SOURCE = (
 ).read_text()
 CALL = """\
 
-program exact : Token -> Token
+object Weights : LogWeight
+
+program exact : Token -> Weights
     let value = parse_linear(Linear, sentence, 64)
     return value
 """
@@ -161,7 +163,9 @@ deduction Both : Token -> Token [tolerance=0.15]
     lexicon
         "seed" : A = seed #[learnable]
 
-program exact : Token -> Token
+object Weights : LogWeight
+
+program exact : Token -> Weights
     let value = parse_linear(Both, sentence, 64)
     return value
 """
@@ -200,7 +204,9 @@ deduction Width : Token -> Token [start=S, tolerance=0.15]
         "seed" : A = first #[learnable]
         "seed" : A = second #[learnable]
 
-program exact : Token -> Token
+object Weights : LogWeight
+
+program exact : Token -> Weights
     let value = parse_linear(Width, sentence, 64)
     return value
 """
@@ -430,7 +436,9 @@ def test_target_refusal_is_located_and_unrelated_export_remains_available() -> N
         + CALL
         + """\
 
-program independent : Token -> Token
+object Values : Real 1
+
+program independent : Token -> Values
     let z <- sample Normal(loc=0.0, scale=1.0)
     return z
 """

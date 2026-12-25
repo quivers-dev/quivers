@@ -67,7 +67,11 @@ def test_migrated_law_values_have_the_verified_v3_encoding(name):
 
     The cross-version comparison accounted for the ABI change, nominal ID
     derivation, effect-row order, generated member names, the added source
-    structures, and empty computation predicates. The v2 digests still
+    structures, and empty computation predicates; for the identity of a
+    generated handler, which its declaring module gives; for an index of a
+    draw argument, held as the expression a `let` holds; and for an
+    observed mixture, a measure whose mass the step divides out.
+    The v2 digests still
     identify the original outputs of the pinned predecessor checker.
     """
     case = _PREDECESSOR_CASES[name]
@@ -375,7 +379,7 @@ define supplied() : Sampleable[Real] !{} =
     migrated = compose_migration("v0.71.0", "HEAD")(source)
     assert migrated == source.replace(
         b"Normal(0.0, 1.0)", b"Normal(loc=0.0, scale=1.0)"
-    )
+    ).replace(b"read_law : Unit -> Sampleable[Real]", b"read_law : Sampleable[Real]")
     result = run_named(lower_qvr_to_qiec(parse(migrated)), "supplied")
     assert isinstance(result.value, RuntimeDistribution)
     assert float(result.value.log_prob(0.0)) == pytest.approx(

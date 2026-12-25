@@ -34,7 +34,7 @@ syntax seq
         Seq : object [dim=64]
         L   : data   [dim=64]
     constructors
-        Nil  :        -> Seq
+        Nil  :        Seq
         Cons : L, Seq -> Seq
 """
 

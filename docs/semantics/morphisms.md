@@ -209,6 +209,43 @@ $x \mapsto p_{\mathrm{Family}}(- ; \theta(x))$, so for `~ Normal` every input re
 distribution. The learnable weights $\varphi$ of $\theta$ index a family of such kernels, and
 fitting selects one.
 
+The kernel's values are values of $\sigma$, so the family's support is read at $\sigma$. The
+[registry record][quivers.qiec.families.DistributionFamily] states the readings, and the
+declaration is checked against them once:
+
+| Family's samples | Codomain | The draw |
+| --- | --- | --- |
+| reals or complex numbers | `Real n`, `Complex n` of the same number type | a vector of `n` numbers |
+| a position among `K` classes (the record's `class_count`, as for `Categorical`) | `FinSet K` | an element of `Fin K`, held as the same position |
+| values of a type with an order, all of them listed in the record's `finite_support` (as for `Bernoulli`, `False` before `True`) | a finite set of as many elements | the element of `Fin K` at the value's position |
+| integers, from a discrete family | `Real n`, `Complex n` | the integers, embedded as numbers |
+| values of a type `T` | an object of one value of `T`, as in `object Flag : Bool` | the value itself |
+| reals or complex numbers | a finite set | a draw over the set as a plate, as for a finite program codomain |
+
+A literal class argument is one vector, with one entry per element of the codomain; a nested list
+is refused. The draw claims `Fin K` at the codomain's size, and the checker holds the construction
+to the number of classes its arguments state. Any other declaration is refused where it is
+written, with a message that names the codomain the family can be read at.
+
+The third and fourth rows convert the value drawn. The draw's site holds the family's own value, a
+`Bool` or an `Int`, and the name a step binds holds the value converted. The law at $\sigma$ is the
+[pushforward](https://en.wikipedia.org/wiki/Pushforward_measure) of the family's law along the
+conversion $\iota$, which is injective, so an observation $y$ at $\sigma$ is scored at its preimage:
+
+$$
+\log p(y ;\, \theta(x)) =
+\begin{cases}
+\log p_{\mathrm{Family}}\bigl(n ;\, \theta(x)\bigr) & \text{if } y = \iota(n), \\
+-\infty & \text{if } y \text{ is in no such form.}
+\end{cases}
+$$
+
+A `Poisson` kernel at `Real 1` thus gives $2.0$ the mass of the count $2$ and gives $2.5$ density
+zero. Both densities are taken with respect to
+[counting measure](https://en.wikipedia.org/wiki/Counting_measure), so the conversion carries no
+Jacobian term. A transpilation target scores the family's own value, and its observed data are
+given as integers.
+
 ### 2.2 Independent coordinates
 
 Most families have a density that factors over the coordinates of the output: for an output in

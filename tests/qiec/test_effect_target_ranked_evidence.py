@@ -96,7 +96,7 @@ def test_same_value_distinguishes_actual_ranked_and_ordinary_artifacts(monkeypat
     # The receipt covers the whole Pyro artifact, including mask routing
     # and the Python bridge's complex primitive helpers.
     assert sha256(dumps(receipt).encode()).hexdigest() == (
-        "ef46574c6bcff0c8a6d9f6f6b9a66ff186eb75096442fd1e4d3a41e63b0f3d41"
+        "0fc8f6f7bb3ba004bab3cdb880956db5410139f561f432b3f9946504ee0d9881"
     )
 
 

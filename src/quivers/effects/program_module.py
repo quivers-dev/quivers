@@ -59,7 +59,12 @@ from quivers.qiec.builtins import (
     SCORE_ADD,
     SCORE_EFFECT,
 )
-from quivers.qiec.canonical import LOG_WEIGHT, sampleable_type, site_type, tensor_type
+from quivers.qiec.canonical import (
+    LOG_WEIGHT,
+    sampleable_type,
+    site_type,
+    tensor_type,
+)
 from quivers.qiec.effects import (
     ComputationType,
     EffectRequest,
@@ -96,8 +101,10 @@ from quivers.qiec.types import (
     IndexLiteral,
     TypeExpr,
     product_type,
+    render_static,
 )
 from quivers.qiec.kinds import NAT
+from quivers.qiec.numbers import number_kind
 
 #: The source protocol the encoding claims; there is no source text.
 SOURCE_PROTOCOL = "quivers-program/host"
@@ -1623,6 +1630,43 @@ def _result(frame: _Frame, program: MonadicProgram) -> tuple[Value, TypeExpr]:
     ), type_
 
 
+def _refuse_untensored_outputs(program: MonadicProgram) -> None:
+    """Refuse a program whose host run would return a value with no tensor form.
+
+    A host run returns a tensor for each output, laid out over its runs
+    and samples: the returned value, or each value of a labelled or
+    several-name return. A number or a tensor of numbers has that form, as
+    does an element of a finite type, which a run holds as its position,
+    the integer its erased type ``Int`` states; a product, record, variant
+    or declared type does not, though the same
+    program may still be drawn by another program or called by a
+    computation, which receives the value itself. The types are the
+    checked ones the compiler attaches; a program built directly carries
+    none and is not judged.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program a host run is encoded for.
+
+    Raises
+    ------
+    TypeError
+        If an output's checked type has no tensor form.
+    """
+    for name, type_ in program.host_output_types:
+        if number_kind(type_) is not None:
+            continue
+        rendered = render_static(type_)
+        raise TypeError(
+            f"the program returns {name!r} of type {rendered}, which a host run "
+            "cannot return: a run returns a tensor for each output, laid out over "
+            f"its runs and samples, and {rendered} has no tensor form; return "
+            "tensors computed from it instead, as labelled outputs such as "
+            "`return (first: a, second: b)`"
+        )
+
+
 def program_kernel(program: MonadicProgram, data: Sequence[str] = ()) -> ProgramKernel:
     """Encode a program as a kernel module.
 
@@ -1638,7 +1682,13 @@ def program_kernel(program: MonadicProgram, data: Sequence[str] = ()) -> Program
     -------
     ProgramKernel
         The module and the record the runtime serves it by.
+
+    Raises
+    ------
+    TypeError
+        If an output of the program has no tensor form.
     """
+    _refuse_untensored_outputs(program)
     return _Builder(program, data).build()
 
 

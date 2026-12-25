@@ -31,12 +31,14 @@ import std.weights as weights
 
 object Trial : FinSet 1
 
-program observed : Trial -> Trial
+object Values : Real 1
+
+program observed : Trial -> Values
     observe y <- Normal(loc=0.0, scale=1.0)
     observe z <- Normal(loc=y, scale=2.0)
     return y
 
-program mixture : Trial -> Trial
+program mixture : Trial -> Values
     let probs = [0.25, 0.75]
     marginalize k <- Categorical(probs=probs)
         let center = 2.0 * real(k)
@@ -251,7 +253,7 @@ define misplaced() : Real * LogWeight !{} =
     handle random with weights.weigh in
         draw()
 """
-    with pytest.raises(QiecDiagnosticError, match="std.weights:weigh") as caught:
+    with pytest.raises(QiecDiagnosticError, match="handler 'weights.weigh'") as caught:
         loads(source)
     assert caught.value.code == "qiec-kind"
 
@@ -261,7 +263,9 @@ import std.weights as weights
 
 object Trial : FinSet 1
 
-program observed(y : Real) : Trial -> Trial
+object Values : Real 1
+
+program observed(y : Real) : Trial -> Values
     observe y <- Normal(loc=0.0, scale=1.0)
     return y
 

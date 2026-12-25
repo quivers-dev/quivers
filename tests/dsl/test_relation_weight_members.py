@@ -177,7 +177,7 @@ def test_a_member_weight_of_another_type_is_refused(member: str, fragment: str) 
 def test_an_indexed_member_weight_is_refused_at_the_arc() -> None:
     source = _SOURCE.replace(
         "        arc ready -> ready [labels=(offer, success), weight=Q.hit]",
-        "        for y in Response\n"
+        "        for y : Response\n"
         "            arc ready -> ready [labels=(offer, y), weight=Q.hit[y]]",
     ).replace(
         "        arc ready -> ready [labels=(offer, failure), weight=Q.miss]\n", ""

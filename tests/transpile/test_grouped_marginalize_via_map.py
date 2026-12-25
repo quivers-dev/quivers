@@ -56,7 +56,9 @@ _SHARED = """\
 object Cls : FinSet 2
 object Obs : FinSet 6
 
-program shared : Obs -> Obs
+object Values : Real 1
+
+program shared : Obs -> Values
     let pi <- sample Dirichlet(concentration=1.0) [over=Cls]
     let mu_low <- sample Normal(loc=-2.0, scale=1.0)
     let mu_diff <- sample HalfNormal(scale=1.0)
@@ -168,7 +170,7 @@ def _shared_joint(point: dict[str, float | list[float]], *, grouped: bool) -> fl
     mu_low, mu_diff = _f64(point["mu_low"]), _f64(point["mu_diff"])
     mu = torch.stack([mu_low, mu_low + mu_diff])
     y = _f64(_SHARED_DATA["y"])
-    groups = torch.tensor(_SHARED_DATA["g"])
+    groups = _tensor(_SHARED_DATA["g"])
     per_row = D.Normal(mu, _f64(0.5)).log_prob(y.unsqueeze(-1))
     if grouped:
         accumulated = torch.zeros(6, 2, dtype=torch.float64).index_add(
@@ -331,6 +333,26 @@ def test_product_group_index_remains_a_named_target_refusal(target: str) -> None
     assert failure.value.kinds == ["qiec:index_map:shared"]
 
 
+def _tensor(value: object) -> torch.Tensor:
+    """A host value as a tensor that holds it exactly.
+
+    Parameters
+    ----------
+    value : object
+        Integers, or numbers in double precision, nested in lists or not.
+
+    Returns
+    -------
+    torch.Tensor
+        The tensor, whose reals keep the precision they are written in, so
+        that a vector of probabilities still sums to one.
+    """
+    held = torch.as_tensor(value)
+    if held.is_floating_point():
+        return torch.as_tensor(value, dtype=torch.float64)
+    return held
+
+
 def _lda_values(
     point: dict[str, list[list[float]]],
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
@@ -346,8 +368,8 @@ def _lda_values(
     tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]
         The data, then the latents.
     """
-    data = {name: torch.tensor(value) for name, value in _LDA_DATA.items()}
-    latents = {name: torch.tensor(value) for name, value in point.items()}
+    data = {name: _tensor(value) for name, value in _LDA_DATA.items()}
+    latents = {name: _tensor(value) for name, value in point.items()}
     return data, latents
 
 
@@ -367,10 +389,10 @@ def _shared_values(
         The data, then the latents.
     """
     data = {
-        "y": torch.tensor(_SHARED_DATA["y"]),
-        "g": torch.tensor(_SHARED_DATA["g"]),
+        "y": _tensor(_SHARED_DATA["y"]),
+        "g": _tensor(_SHARED_DATA["g"]),
     }
-    latents = {name: torch.tensor(value) for name, value in point.items()}
+    latents = {name: _tensor(value) for name, value in point.items()}
     return data, latents
 
 

@@ -225,6 +225,7 @@ def validate_outcome_adapter(
         )
         for term in judgment.arguments[2:]
     ]
+    terms.extend(view.pattern for rule in presentation.rules for view in rule.views)
     while terms:
         term = terms.pop()
         if isinstance(term, IndexConstructor):

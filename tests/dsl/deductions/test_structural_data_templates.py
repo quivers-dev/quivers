@@ -32,7 +32,7 @@ family Direction : Type deriving (Eq, Show)
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Slash : Direction * Mode * Formula * Formula -> Formula
+    constructor Slash : Direction, Mode, Formula, Formula -> Formula
 
 theory NL
     sorts Structure
@@ -47,7 +47,7 @@ theory NLP
 deduction signature Lambek
     atoms need, sub, done
     constructor hyp : Formula -> Item
-    constructor node : Mode * Item * Item -> Item
+    constructor node : Mode, Item, Item -> Item
     rule demand : need(G, C) |- sub(G)
     rule left_part : sub(node(M, X, Y)) |- sub(X)
     rule right_part : sub(node(M, X, Y)) |- sub(Y)

@@ -28,6 +28,7 @@ from quivers.qiec.module import QiecModule, hole_observations
 from quivers.qiec.names import split_module
 from quivers.qiec.terms import Local, Value
 from quivers.qiec.types import TypeExpr, render_static
+from quivers.qiec.phrases import mention_static, phrase
 
 
 class HoleGoal(ValueModel):
@@ -181,8 +182,12 @@ def check_filling(goal: HoleGoal, filling: Value, registry: KernelRegistry) -> N
         ) from error
     if actual != goal.type:
         raise KernelError(
-            f"filling of {HOLE_SIGIL}{goal.name} has type {render_static(actual)}, "
-            f"but the hole's goal is {render_static(goal.type)}",
+            phrase(
+                f"filling of {HOLE_SIGIL}{goal.name} has type ",
+                mention_static(actual),
+                ", but the hole's goal is ",
+                mention_static(goal.type),
+            ),
             "qiec-hole-fill",
         )
 

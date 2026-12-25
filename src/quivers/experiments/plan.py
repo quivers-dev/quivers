@@ -61,7 +61,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentValue,
 )
 from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecRelationDecl
-from quivers.dsl.literate.tangle import module_stem, read_module_text
+from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.modules import (
     FlatProgram,
     HoleModule,
@@ -2168,7 +2168,7 @@ def _plan(
         wrapper = _wrapper(experiment, target, statements, file)
         entry_name = wrapper.name
         flat = flat.with_(module=flat.module.with_(statements=(*statements, wrapper)))
-    module_name = module_stem(path)
+    module_name = flat.root_name
     check_module_language(flat, module_name=module_name, file_path=file)
     fitted = experiment_method(experiment.infer.method)
     lowering: PlaceholderLowering | None = None

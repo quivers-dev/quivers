@@ -43,7 +43,6 @@ if TYPE_CHECKING:
         LAW_SEED,
         LAW_SIZE,
         LAW_SIZES,
-        Json,
         LawFailure,
         LawTest,
         LawUntestable,
@@ -99,7 +98,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BoolGenerator",
-    "Json",
     "LAW_CASES",
     "LAW_LIMIT",
     "LAW_SEED",

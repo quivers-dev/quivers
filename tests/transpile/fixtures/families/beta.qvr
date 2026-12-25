@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the Beta family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program beta_fixture : Obs -> Obs
+object Values : Real 1
+
+program beta_fixture : Obs -> Values
     let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     return theta
 export beta_fixture

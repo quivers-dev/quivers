@@ -54,18 +54,26 @@ from collections.abc import Callable, Iterable, Mapping
 
 from quivers.dsl.ast_nodes import (
     OpenedName,
+    RuleAssertion,
     DeductionCore,
     DeductionDecl,
     DeductionExtension,
     DeductionItemConstructor,
     DeductionSignatureDecl,
     DeductionStructure,
+    DeductionView,
     ExportDecl,
     ExprIdent,
     LexiconCategoryFixed,
     LexiconCategoryRestricted,
     LexiconDecl,
     LexiconEntry,
+    LetExprBinOp,
+    LetExprCall,
+    LetExprLiteral,
+    LetExprNode,
+    LetExprString,
+    LetExprVar,
     LexiconReference,
     Module,
     ObjectCoproduct,
@@ -73,30 +81,48 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     ObjectFeatures,
     ObjectInstantiation,
+    ObjectNegated,
     ObjectOffset,
     ObjectScope,
     ObjectProduct,
     ObjectSlash,
     ObjectSpine,
+    ObjectText,
     OptionEntry,
     OptionFlag,
     OptionName,
     QiecBinder,
+    QiecBindComputation,
+    QiecCallComputation,
+    QiecComputation,
     QiecComputationDecl,
     QiecEffectRow,
     QiecIndexBinder,
     QiecIndexDecl,
+    QiecLocalBinding,
     QiecReturnComputation,
+    QiecTypeExpr,
     QiecTypeName,
     QiecUserIndexSort,
     QiecValueParameter,
     RuleInstantiation,
     SchemaConstraint,
+    RuleView,
     SequentRule,
     Statement,
     SymbolOrigin,
+    SCALAR_FIELDS,
     TypeName,
     ViewDecl,
+)
+from quivers.dsl.ast_nodes.deduction_parts import WeightMode
+from quivers.dsl.ast_nodes.lexical import (
+    AtomFeatures,
+    CategorySetDecl,
+    LexicalRuleDecl,
+    LexicalTemplate,
+    SemanticClause,
+    SemanticsDecl,
 )
 from quivers.dsl.compiler._deduction_positions import (
     is_pattern_variable,
@@ -109,9 +135,22 @@ from quivers.dsl.deduction_data import (
     DataTypeError,
     data_constructors,
     data_families,
-    describe_data,
+    rule_variable_keys,
+)
+from quivers.dsl.bound_folds import (
+    fold_cases,
+    fold_definition,
+    signature_folds,
+    signature_probe,
+    written_folds,
 )
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
+from quivers.dsl.let_expr_traversal import (
+    free_let_callees,
+    free_let_names,
+    map_let_expr,
+    substitute_let_expr,
+)
 from quivers.dsl.deduction_structure import (
     StructureError,
     read_structural_view,
@@ -134,6 +173,7 @@ from quivers.dsl.deduction_schemata import (
     schema_parameters,
     shared_weight_key,
 )
+from quivers.dsl.step_resolution import located
 from quivers.qiec.names import member_name, split_module
 
 
@@ -180,15 +220,20 @@ class _Composition:
         views: Mapping[str, ViewDecl],
         domains: Callable[[ViewDecl], TheoryValue],
         families: DataFamilies,
+        computations: frozenset[str],
     ) -> None:
         self.owner = owner
+        self.computations = computations
         self.views = views
         self.families = families
         self.domains = domains
-        self.structural: list[tuple[ViewDecl, DeductionExtension]] = []
+        # each view taken, the entry naming it, and the signature whose
+        # ``extends`` line names it (None for the deduction composed)
+        self.structural: list[tuple[ViewDecl, DeductionExtension, str | None]] = []
         # the bare labels an open reads as constructors, of every signature
         # and view taken, each read in the module of its origin
         self.opened: list[OpenedName] = []
+        self.assertions: list[RuleAssertion] = []
         self.description = description
         self.signatures = signatures
         self.lexicons = lexicons
@@ -206,6 +251,11 @@ class _Composition:
         self.closures: dict[str, frozenset[str]] = {}
         self.restrictions: dict[str, list[SchemaConstraint]] = {}
         self.weights: dict[str, list[DeductionExtension]] = {}
+        self.lexical_rules: dict[str, tuple[LexicalRuleDecl, _Declared]] = {}
+        self.category_sets: dict[str, tuple[CategorySetDecl, _Declared]] = {}
+        self.templates: dict[str, tuple[LexicalTemplate, _Declared]] = {}
+        self.semantics: tuple[SemanticsDecl, _Declared] | None = None
+        self.features: dict[str, AtomFeatures] = {}
 
     # -- atoms and rules --------------------------------------------------
 
@@ -308,6 +358,199 @@ class _Composition:
             )
         self.rules[rule.name] = (rule, declared)
 
+    def add_part[P: (LexicalRuleDecl, CategorySetDecl, LexicalTemplate)](
+        self,
+        table: dict[str, tuple[P, _Declared]],
+        what: str,
+        name: str,
+        part: P,
+        declared: _Declared,
+    ) -> None:
+        """Add a lexical rule, category set or template, refusing a second of its name.
+
+        A signature reached along two paths is included once (`extend`), so
+        a second part of one name is a second declaration, of the same
+        origin or another.
+
+        Parameters
+        ----------
+        table : dict
+            The parts of its kind gathered so far, by name.
+        what : str
+            The kind, for the refusal.
+        name : str
+            The part's name.
+        part : LexicalRuleDecl or CategorySetDecl or LexicalTemplate
+            The part.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If a part of its kind and name is already declared.
+        """
+        existing = table.get(name)
+        if existing is not None:
+            raise CompositionError(
+                f"{self.description}: {what} {name!r} is declared by "
+                f"{existing[1].description} (line {existing[1].line}) and by "
+                f"{declared.description} (line {declared.line}); rename one of them",
+                declared.line,
+                declared.col,
+            )
+        table[name] = (part, declared)
+
+    def add_semantics(self, semantics: SemanticsDecl, declared: _Declared) -> None:
+        """Add a ``semantics`` block, refusing a second of another origin.
+
+        Parameters
+        ----------
+        semantics : SemanticsDecl
+            The block.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If another declaration already gives the semantic types, since
+            a deduction's categories have one semantic type each.
+        """
+        if self.semantics is not None:
+            raise CompositionError(
+                f"{self.description}: the semantic types of its categories are "
+                f"declared by {self.semantics[1].description} (line "
+                f"{self.semantics[1].line}) and by {declared.description} (line "
+                f"{declared.line}); a deduction has one semantics block",
+                declared.line,
+                declared.col,
+            )
+        self.semantics = (semantics, declared)
+
+    def add_lexical_parts(
+        self,
+        part: DeductionDecl | DeductionSignatureDecl,
+        origin: str,
+        description: str,
+    ) -> None:
+        """Add the lexical declarations of a signature or of the deduction composed.
+
+        Parameters
+        ----------
+        part : DeductionDecl or DeductionSignatureDecl
+            The declaration.
+        origin : str
+            Its name.
+        description : str
+            Its description, for refusals.
+
+        Raises
+        ------
+        CompositionError
+            If a lexical rule, category set or template is named like one
+            of another origin, or two origins give semantics.
+        """
+        for lexical_rule in part.lexical_rules:
+            self.add_part(
+                self.lexical_rules,
+                "lexical rule",
+                lexical_rule.name,
+                lexical_rule,
+                _Declared(origin, description, lexical_rule.line, lexical_rule.col),
+            )
+        for category_set in part.category_sets:
+            self.add_part(
+                self.category_sets,
+                "category set",
+                category_set.name,
+                category_set,
+                _Declared(origin, description, category_set.line, category_set.col),
+            )
+        for template in part.templates:
+            self.add_part(
+                self.templates,
+                "template",
+                template.name,
+                template,
+                _Declared(origin, description, template.line, template.col),
+            )
+        if part.semantics is not None:
+            self.add_semantics(
+                part.semantics,
+                _Declared(origin, description, part.semantics.line, part.semantics.col),
+            )
+        for featured in part.features:
+            self.features.setdefault(featured.atom, featured)
+
+    def composed_lexical_rules(self) -> tuple[LexicalRuleDecl, ...]:
+        """The lexical rules of the composition, hygienic and weighed.
+
+        Returns
+        -------
+        tuple of LexicalRuleDecl
+            Each lexical rule, its variables renamed apart from the
+            composed deduction's symbols (`_hygienic_lexical_rule`), and
+            ``learnable`` when an ``extends`` entry weighs its signature.
+
+        Raises
+        ------
+        CompositionError
+            If two ``extends`` entries weigh a lexical rule differently,
+            or its signature already weighs it.
+        """
+        composed = self.symbols()
+        found: list[LexicalRuleDecl] = []
+        for rule, declared in self.lexical_rules.values():
+            rule = _hygienic_lexical_rule(rule, self.visible(declared.origin), composed)
+            if self.weight_mode(
+                "lexical rule", rule.name, declared.origin, rule.options
+            ):
+                rule = rule.with_(
+                    options=(
+                        *rule.options,
+                        OptionEntry(key="learnable", value=OptionFlag()),
+                    )
+                )
+            found.append(rule)
+        return tuple(found)
+
+    def composed_semantics(self) -> SemanticsDecl | None:
+        """The semantics block of the composition, its clauses hygienic.
+
+        Returns
+        -------
+        SemanticsDecl or None
+            The block, each clause's pattern variables renamed apart from
+            the composed deduction's symbols, or None when no part gives
+            one.
+        """
+        if self.semantics is None:
+            return None
+        semantics, declared = self.semantics
+        visible = self.visible(declared.origin)
+        composed = self.symbols()
+        return semantics.with_(
+            clauses=tuple(
+                _hygienic_clause(clause, visible, composed)
+                for clause in semantics.clauses
+            )
+        )
+
+    def symbols(self) -> frozenset[str]:
+        """The atoms, binders and item constructors of the composition.
+
+        Returns
+        -------
+        frozenset of str
+            Every symbol.
+        """
+        return (
+            frozenset(self.atoms)
+            | frozenset(self.binders)
+            | frozenset(self.item_constructors)
+        )
+
     # -- signatures -------------------------------------------------------
 
     def extend(self, extension: DeductionExtension, path: tuple[str, ...]) -> None:
@@ -329,16 +572,7 @@ class _Composition:
         name = extension.name
         view = self.views.get(name)
         if view is not None:
-            if path:
-                raise CompositionError(
-                    f"deduction signature {path[-1]}: `extends {name}` names a "
-                    "view, and a deduction signature extends deduction signatures "
-                    "only; name the view on the `extends` line of the deduction "
-                    "that takes its laws",
-                    extension.line,
-                    extension.col,
-                )
-            self.extend_view(view, extension)
+            self.extend_view(view, extension, path[-1] if path else None)
             return
         if name in path:
             cycle = " -> ".join((*path[path.index(name) :], name))
@@ -393,16 +627,29 @@ class _Composition:
             )
         for rule in signature.rules:
             self.add_rule(rule, _Declared(name, description, rule.line, rule.col))
+        self.add_lexical_parts(signature, name, description)
         self.opened.extend(signature.opened)
+        self.assertions.extend(item.with_(origin=name) for item in signature.assertions)
         self.instantiations.extend((item, name) for item in signature.instantiations)
         self.closures[name] = frozenset({name}).union(
-            *(self.closures[inner.name] for inner in signature.extends)
+            *(
+                self.closures[inner.name]
+                for inner in signature.extends
+                if inner.name not in self.views
+            )
         )
         self.included.append(name)
         self._check_heads(signature, name)
 
-    def extend_view(self, view: ViewDecl, extension: DeductionExtension) -> None:
+    def extend_view(
+        self, view: ViewDecl, extension: DeductionExtension, owner: str | None
+    ) -> None:
         """Take the equations of a view's domain as structural laws.
+
+        A view is one part of the deduction or signature whose ``extends``
+        line names it: every deduction including that signature is taken
+        modulo its laws. A view reached along several paths is taken once,
+        since its laws are identified by the view that states them.
 
         Parameters
         ----------
@@ -410,6 +657,9 @@ class _Composition:
             A view whose codomain is a deduction signature.
         extension : DeductionExtension
             The ``extends`` entry naming it.
+        owner : str or None
+            The signature whose ``extends`` line names it, or None for the
+            deduction being composed.
 
         Raises
         ------
@@ -424,8 +674,8 @@ class _Composition:
                 extension.line,
                 extension.col,
             )
-        if all(item.name != view.name for item, _ in self.structural):
-            self.structural.append((view, extension))
+        if all(item.name != view.name for item, _, _ in self.structural):
+            self.structural.append((view, extension, owner))
             self.opened.extend(view.opened)
 
     def structure(self) -> tuple[DeductionStructure, ...]:
@@ -445,10 +695,17 @@ class _Composition:
         """
         structures: list[DeductionStructure] = []
         symbols = (*self.atoms, *self.binders, *self.item_constructors)
-        for view, extension in self.structural:
+        for view, extension, owner in self.structural:
+            # A signature is composed on its own first (`_check_signature`),
+            # so its views' codomains are checked against its own closure.
             if view.codomain not in self.closures:
+                taker = (
+                    f"deduction signature {owner}"
+                    if owner is not None
+                    else self.description
+                )
                 raise CompositionError(
-                    f"{self.description}: `extends {view.name}` takes laws on the "
+                    f"{taker}: `extends {view.name}` takes laws on the "
                     f"items of {view.codomain!r}, which it does not extend; add "
                     f"`extends {view.codomain}`",
                     extension.line,
@@ -469,7 +726,9 @@ class _Composition:
             merge_structures(structures)
         except StructureError as error:
             raise CompositionError(error.message, error.line, error.col) from error
-        for structure, (_, extension) in zip(structures, self.structural, strict=True):
+        for structure, (_, extension, _) in zip(
+            structures, self.structural, strict=True
+        ):
             for law in structure.laws:
                 if law.local in self.rules:
                     rule = self.rules[law.local][1]
@@ -523,9 +782,11 @@ class _Composition:
         """Refuse a signature rule applying a symbol the signature lacks.
 
         A rule may apply the atoms, binders and item constructors of the
-        signature and of those it extends, and the constructors of the data
-        their item constructors' slots hold; a deduction that extends the
-        signature types each data pattern by its slot.
+        signature and of those it extends, the constructors of the data
+        their item constructors' slots hold, and those of the codomains of
+        the views the rule reads such data through; a deduction that
+        extends the signature types each data pattern by its slot. A
+        conclusion's arguments may also call the program's computations.
 
         Parameters
         ----------
@@ -550,17 +811,33 @@ class _Composition:
                     if declared.origin in closure
                 ),
                 split_module(name)[0],
+                tuple(
+                    dict.fromkeys(
+                        view for rule in signature.rules for view in rule.readable
+                    )
+                ),
+                (signature.line, signature.col),
             )
         except DataTypeError as error:
             raise CompositionError(str(error), error.line, error.col) from error
         atoms = self.atoms_of(name) | data
         # a bare label an open reads as one of the data constructors
         opened = {item.name for item in signature.opened if item.reference in data}
+        called = self.computations | {
+            item.name
+            for item in signature.opened
+            if item.reference in self.computations
+        }
         for rule in signature.rules:
             parameters = {binder.name for binder in schema_parameters(rule)}
-            for pattern in (*rule.premises, rule.conclusion):
-                for head, line, col in _heads(pattern):
+            for pattern, computes in (
+                *((premise, False) for premise in rule.premises),
+                (rule.conclusion, True),
+            ):
+                for place, (head, line, col) in enumerate(_heads(pattern)):
                     if head in atoms or head in opened or head in parameters:
+                        continue
+                    if computes and place and head in called:
                         continue
                     raise CompositionError(
                         f"deduction signature {name}: rule {rule.name!r} applies "
@@ -727,11 +1004,7 @@ class _Composition:
                 instance = self._weighed(instance, rule, declared.origin)
                 self._check_shared(instance)
                 rules.append((instance, declared.origin))
-        composed = (
-            frozenset(self.atoms)
-            | frozenset(self.binders)
-            | frozenset(self.item_constructors)
-        )
+        composed = self.symbols()
         return [
             (_hygienic(rule, self.visible(origin), composed), origin)
             for rule, origin in rules
@@ -768,32 +1041,9 @@ class _Composition:
             If two ``extends`` entries reaching the rule weigh it
             differently, or the signature already gives it a weight.
         """
-        modes = {
-            extension.weights: extension
-            for signature, extensions in self.weights.items()
-            if origin in self.closures.get(signature, frozenset())
-            for extension in extensions
-        }
-        if not modes:
+        mode = self.weight_mode("rule", rule.name, origin, rule.options)
+        if mode is None:
             return instance
-        if len(modes) > 1:
-            shared, apart = modes["shared"], modes["per instance"]
-            raise CompositionError(
-                f"{self.description}: rule {rule.name!r} of {origin} is weighed "
-                f"shared by `extends {shared.name} shared` and per instance by "
-                f"`extends {apart.name} per instance`; give it one weight mode",
-                apart.line,
-                apart.col,
-            )
-        ((mode, extension),) = modes.items()
-        if any(entry.key in _WEIGHT_OPTIONS for entry in rule.options):
-            raise CompositionError(
-                f"{self.description}: `extends {extension.name} {mode}` weighs rule "
-                f"{rule.name!r}, which {origin} already weighs; a library's rules "
-                "are unweighted and the deduction extending it chooses",
-                extension.line,
-                extension.col,
-            )
         options = [OptionEntry(key="learnable", value=OptionFlag())]
         if mode == "shared":
             options.append(
@@ -802,6 +1052,66 @@ class _Composition:
                 )
             )
         return instance.with_(options=(*instance.options, *options))
+
+    def weight_mode(
+        self,
+        what: str,
+        name: str,
+        origin: str,
+        options: tuple[OptionEntry, ...],
+    ) -> WeightMode | None:
+        """The weight mode the deduction's ``extends`` entries give a part.
+
+        Parameters
+        ----------
+        what : str
+            The part's kind, for the refusals.
+        name : str
+            The part's name.
+        origin : str
+            The declaring signature or deduction.
+        options : tuple of OptionEntry
+            The options its declaration writes.
+
+        Returns
+        -------
+        WeightMode or None
+            ``shared`` or ``per instance``, or None when no entry
+            reaching its origin weighs it.
+
+        Raises
+        ------
+        CompositionError
+            If two ``extends`` entries reaching the part weigh it
+            differently, or its declaration already gives it a weight.
+        """
+        modes: dict[WeightMode, DeductionExtension] = {
+            extension.weights: extension
+            for signature, extensions in self.weights.items()
+            if origin in self.closures.get(signature, frozenset())
+            for extension in extensions
+        }
+        if not modes:
+            return None
+        if len(modes) > 1:
+            shared, apart = modes["shared"], modes["per instance"]
+            raise CompositionError(
+                f"{self.description}: {what} {name!r} of {origin} is weighed "
+                f"shared by `extends {shared.name} shared` and per instance by "
+                f"`extends {apart.name} per instance`; give it one weight mode",
+                apart.line,
+                apart.col,
+            )
+        ((mode, extension),) = modes.items()
+        if any(entry.key in _WEIGHT_OPTIONS for entry in options):
+            raise CompositionError(
+                f"{self.description}: `extends {extension.name} {mode}` weighs {what} "
+                f"{name!r}, which {origin} already weighs; a library's rules "
+                "are unweighted and the deduction extending it chooses",
+                extension.line,
+                extension.col,
+            )
+        return mode
 
     def _check_shared(self, rule: SequentRule) -> None:
         """Refuse a malformed ``shared`` pragma, or one with a parent."""
@@ -871,8 +1181,8 @@ def _hygienic(
     is a pattern variable or a bound name, which the rule binds. Composing
     the rule into a deduction that declares more symbols must not turn a
     variable into a constant, so a variable spelled like a symbol of the
-    composed deduction is renamed to a fresh name; the rule is the same
-    rule, its guards reading their arguments by position.
+    composed deduction is renamed to a fresh name, in its patterns and in
+    its guard alike, so the rule is the same rule.
 
     Parameters
     ----------
@@ -894,22 +1204,22 @@ def _hygienic(
         for name in _identifiers(pattern)
         if name not in visible and not name.isdigit()
     }
-    captured = sorted(variables & composed)
-    if not captured:
+    renaming = _renaming_apart(variables, composed)
+    if not renaming:
         return rule
-    taken = set(composed | variables)
-    renaming: dict[str, str] = {}
-    for name in captured:
-        suffix = 1
-        while f"{name}{suffix}" in taken:
-            suffix += 1
-        renaming[name] = f"{name}{suffix}"
-        taken.add(renaming[name])
     return rule.with_(
         premises=tuple(_renamed(premise, renaming) for premise in rule.premises),
         conclusion=_renamed(rule.conclusion, renaming),
         parameters=tuple(
             _renamed_binder(binder, renaming) for binder in rule.parameters
+        ),
+        guard=(
+            substitute_let_expr(
+                rule.guard,
+                {old: LetExprVar(name=new) for old, new in renaming.items()},
+            )
+            if rule.guard is not None
+            else None
         ),
     )
 
@@ -933,13 +1243,13 @@ def _renamed_binder(binder: QiecBinder, renaming: Mapping[str, str]) -> QiecBind
     if not (
         isinstance(binder, QiecIndexBinder)
         and isinstance(binder.sort, QiecUserIndexSort)
-        and binder.sort.scope is not None
+        and binder.sort.scopes
     ):
         return binder
     return binder.with_(
         name=renaming.get(binder.name, binder.name),
         sort=binder.sort.with_(
-            scope=renaming.get(binder.sort.scope, binder.sort.scope)
+            scopes=tuple(renaming.get(bound, bound) for bound in binder.sort.scopes)
         ),
     )
 
@@ -969,9 +1279,119 @@ def _parts(pattern: ObjectExpr) -> tuple[ObjectExpr, ...]:
         return pattern.features
     if isinstance(pattern, ObjectScope):
         return (pattern.body,)
+    if isinstance(pattern, ObjectNegated):
+        return (pattern.value,)
     if isinstance(pattern, ObjectInstantiation):
         return pattern.values
     return ()
+
+
+def _renaming_apart(
+    variables: Iterable[str], composed: frozenset[str]
+) -> dict[str, str]:
+    """Fresh names for the variables a composed deduction's symbols capture.
+
+    Parameters
+    ----------
+    variables : Iterable[str]
+        The variables of one declaration, as written where it is declared.
+    composed : frozenset[str]
+        The symbols of the composed deduction.
+
+    Returns
+    -------
+    dict of str to str
+        A fresh name for each variable spelled like a symbol, suffixed so
+        it is neither a symbol nor another variable.
+    """
+    variables = set(variables)
+    taken = set(composed | variables)
+    renaming: dict[str, str] = {}
+    for name in sorted(variables & composed):
+        suffix = 1
+        while f"{name}{suffix}" in taken:
+            suffix += 1
+        renaming[name] = f"{name}{suffix}"
+        taken.add(renaming[name])
+    return renaming
+
+
+def _hygienic_lexical_rule(
+    rule: LexicalRuleDecl, visible: frozenset[str], composed: frozenset[str]
+) -> LexicalRuleDecl:
+    """A lexical rule whose variables no atom of the composed deduction captures.
+
+    As `_hygienic` does for a rule: an identifier of the premise or the
+    conclusion naming no symbol visible where the lexical rule is written
+    is a variable, and one spelled like a symbol of the composed deduction
+    is renamed apart, so the lexical rule is the same rule.
+
+    Parameters
+    ----------
+    rule : LexicalRuleDecl
+        The lexical rule.
+    visible : frozenset[str]
+        The symbols in scope where it is written.
+    composed : frozenset[str]
+        The symbols of the composed deduction.
+
+    Returns
+    -------
+    LexicalRuleDecl
+        The lexical rule, its captured variables renamed apart.
+    """
+    renaming = _renaming_apart(
+        (
+            name
+            for pattern in (rule.premise, rule.conclusion)
+            for name in _identifiers(pattern)
+            if name not in visible and not name.isdigit()
+        ),
+        composed,
+    )
+    if not renaming:
+        return rule
+    return rule.with_(
+        premise=_renamed(rule.premise, renaming),
+        conclusion=_renamed(rule.conclusion, renaming),
+    )
+
+
+def _hygienic_clause(
+    clause: SemanticClause, visible: frozenset[str], composed: frozenset[str]
+) -> SemanticClause:
+    """A semantics clause whose pattern variables no atom of the deduction captures.
+
+    An identifier of the clause's category naming no symbol visible where
+    the clause is written is a pattern variable, standing in the type for
+    the semantic type of the category it matches; one spelled like a
+    symbol of the composed deduction is renamed apart in the category and
+    in the type alike.
+
+    Parameters
+    ----------
+    clause : SemanticClause
+        The clause.
+    visible : frozenset[str]
+        The symbols in scope where it is written.
+    composed : frozenset[str]
+        The symbols of the composed deduction.
+
+    Returns
+    -------
+    SemanticClause
+        The clause, its captured variables renamed apart.
+    """
+    renaming = _renaming_apart(
+        (name for name in _identifiers(clause.category) if name not in visible),
+        composed,
+    )
+    if not renaming:
+        return clause
+    return clause.with_(
+        category=_renamed(clause.category, renaming),
+        type_expr=_renamed(clause.type_expr, renaming),
+    )
 
 
 def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
@@ -1025,6 +1445,8 @@ def _renamed(pattern: ObjectExpr, renaming: Mapping[str, str]) -> ObjectExpr:
         return pattern.with_(result=parts[0], argument=parts[1])
     if isinstance(pattern, ObjectSpine):
         return pattern.with_(head=parts[0])
+    if isinstance(pattern, ObjectNegated):
+        return pattern.with_(value=parts[0])
     if isinstance(pattern, ObjectFeatures):
         return pattern.with_(features=parts)
     if isinstance(pattern, ObjectScope):
@@ -1048,6 +1470,9 @@ def _heads(pattern: ObjectExpr) -> Iterable[tuple[str, int, int]]:
     elif isinstance(pattern, ObjectSpine):
         yield pattern.slash, pattern.line, pattern.col
         yield from _heads(pattern.head)
+    elif isinstance(pattern, ObjectCoproduct | ObjectNegated):
+        for part in _parts(pattern):
+            yield from _heads(part)
 
 
 def _category_atoms(entry: LexiconEntry) -> tuple[str, ...]:
@@ -1072,8 +1497,40 @@ def _category_atoms(entry: LexiconEntry) -> tuple[str, ...]:
     return ()
 
 
+def _computation_names(module: Module) -> frozenset[str]:
+    """The flat names of a module's computations.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module.
+
+    Returns
+    -------
+    frozenset[str]
+        The name of each computation it declares.
+    """
+    return frozenset(
+        statement.name
+        for statement in module.statements
+        if isinstance(statement, QiecComputationDecl)
+    )
+
+
 def _needs_composition(statement: Statement) -> bool:
-    """Whether a statement is composed rather than passed through."""
+    """Whether a statement is composed rather than passed through.
+
+    Parameters
+    ----------
+    statement : Statement
+        The statement.
+
+    Returns
+    -------
+    bool
+        Whether it declares a part of a deduction, or a deduction that has
+        parts, a schema, a condition, or a view its rules read.
+    """
     if isinstance(statement, DeductionSignatureDecl | LexiconDecl):
         return True
     if isinstance(statement, DeductionDecl):
@@ -1082,7 +1539,8 @@ def _needs_composition(statement: Statement) -> bool:
             or statement.lexicons
             or statement.instantiations
             or any(
-                is_schema(rule) or rule.guard is not None for rule in statement.rules
+                is_schema(rule) or rule.guard is not None or rule.readable
+                for rule in statement.rules
             )
         )
     return False
@@ -1114,6 +1572,105 @@ def compose_deductions(module: Module) -> Module:
     """
     if not any(_needs_composition(statement) for statement in module.statements):
         return _described(module)
+    try:
+        written = written_folds(module)
+        if not written:
+            return reify_cores(_described(assemble_deductions(module)))
+        # The cases of a signature's fold are those its own rules and
+        # declarations fix, so each is composed alone beside the deductions.
+        probes = {
+            statement.name: signature_probe(statement.name)
+            for statement in module.statements
+            if isinstance(statement, DeductionSignatureDecl)
+        }
+        composed = _described(
+            assemble_deductions(
+                module.with_(statements=(*module.statements, *probes.values()))
+            )
+        )
+        return reify_cores(_with_signature_folds(composed, probes, written))
+    except ReificationError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
+
+
+def _with_signature_folds(
+    module: Module, probes: Mapping[str, DeductionDecl], written: frozenset[str]
+) -> Module:
+    """Define each fold a module writes of a deduction with a signature's cases.
+
+    Parameters
+    ----------
+    module : Module
+        The composed module, its signatures composed alone among its
+        deductions.
+    probes : Mapping[str, DeductionDecl]
+        Each signature as the deduction that composes it, by name.
+    written : frozenset[str]
+        The names the module writes that may name such a fold.
+
+    Returns
+    -------
+    Module
+        The module without the signatures' own deductions, each written
+        fold defined after its deduction.
+
+    Raises
+    ------
+    ReificationError
+        If a written fold names two signatures.
+    """
+    names = {probe.name: signature for signature, probe in probes.items()}
+    alone = {
+        names[statement.name]: statement
+        for statement in module.statements
+        if isinstance(statement, DeductionDecl) and statement.name in names
+    }
+    statements: list[Statement] = []
+    for statement in module.statements:
+        if isinstance(statement, DeductionDecl) and statement.name in names:
+            continue
+        statements.append(statement)
+        if isinstance(statement, DeductionDecl):
+            for name, core in signature_folds(statement, written).items():
+                signature = alone[core.name]
+                statements.append(
+                    fold_definition(
+                        name,
+                        statement,
+                        fold_cases(signature),
+                        {data.key: data.type for data in signature.data},
+                    )
+                )
+    return module.with_(statements=tuple(statements))
+
+
+def assemble_deductions(module: Module) -> Module:
+    """Compose every deduction from its parts, before its slots are typed.
+
+    Each deduction holds its own atoms, item constructors, rules and lexicon
+    and those of every part it extends or includes, with the declaration
+    each came from. Only a deduction whose rules have guards is typed, since
+    a guard's parameters take the types of the variables it reads.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module.
+
+    Returns
+    -------
+    Module
+        The module with every deduction composed, and its deduction
+        signatures, lexicon modules, and exports of them removed.
+
+    Raises
+    ------
+    CompositionError
+        If a part is unknown, atoms or rules of different origins share a
+        name, a lexicon entry's category uses an atom its signature lacks,
+        a signature rule applies an atom the signature lacks, or a schema
+        or its instantiation is ill-formed.
+    """
     signatures = {
         statement.name: statement
         for statement in module.statements
@@ -1140,9 +1697,18 @@ def compose_deductions(module: Module) -> Module:
         families = data_families(module.statements)
     except DataTypeError as error:
         raise CompositionError(str(error), error.line, error.col) from error
+    computations = _computation_names(module)
     for signature in signatures.values():
         _check_signature(
-            signature, signatures, lexicons, deductions, sorts, views, domains, families
+            signature,
+            signatures,
+            lexicons,
+            deductions,
+            sorts,
+            views,
+            domains,
+            families,
+            computations,
         )
     removed = frozenset((*signatures, *lexicons, *views))
     statements: list[Statement] = []
@@ -1167,18 +1733,22 @@ def compose_deductions(module: Module) -> Module:
                 views,
                 domains,
                 families,
+                computations,
             )
-            statement, guards = _lower_inline_guards(statement)
-            statements.extend(guards)
+            if any(rule.guard is not None or rule.readable for rule in statement.rules):
+                try:
+                    statement, kinds = rule_variable_keys(module.statements, statement)
+                except DataTypeError as error:
+                    raise CompositionError(str(error), error.line, error.col) from error
+                statement, guards = _lower_inline_guards(statement, kinds, computations)
+                statement, applied = _apply_views(statement, kinds, computations)
+                statements.extend((*guards, *applied))
         statements.append(statement)
-    try:
-        return reify_cores(_described(module.with_(statements=tuple(statements))))
-    except ReificationError as error:
-        raise CompositionError(str(error), error.line, error.col) from error
+    return module.with_(statements=tuple(statements))
 
 
 def _described(module: Module) -> Module:
-    """Record on each deduction the data types its item slots hold.
+    """Type each deduction's slots and give its computed values computations.
 
     Parameters
     ----------
@@ -1188,38 +1758,198 @@ def _described(module: Module) -> Module:
     Returns
     -------
     Module
-        The module with `describe_data` applied to every deduction not
-        yet described; the module itself when that changes nothing, so
-        composing a composed module returns it.
+        The module with the data types of every deduction not yet typed
+        recorded and its patterns typed (`rule_variable_keys`), and with a computation for
+        each expression a conclusion writes (`_apply_views`); the module
+        itself when that changes nothing, so composing a composed module
+        returns it.
 
     Raises
     ------
     CompositionError
-        If a data slot's type is not first-order data.
+        If a data slot's type is not first-order data, or an expression has
+        no value in the slot it fills.
     """
-    statements = module.statements
-    try:
-        described = tuple(
-            describe_data(statements, statement)
-            if isinstance(statement, DeductionDecl)
+    computations = _computation_names(module)
+    statements: list[Statement] = []
+    for statement in module.statements:
+        if (
+            isinstance(statement, DeductionDecl)
             and not statement.data
             and not statement.data_slots
-            else statement
-            for statement in statements
-        )
-    except DataTypeError as error:
-        raise CompositionError(str(error), error.line, error.col) from error
-    if described == statements:
+        ):
+            try:
+                statement, kinds = rule_variable_keys(module.statements, statement)
+            except DataTypeError as error:
+                raise CompositionError(str(error), error.line, error.col) from error
+            if any(
+                not view.computation for rule in statement.rules for view in rule.views
+            ):
+                statement, applied = _apply_views(statement, kinds, computations)
+                statements.extend(applied)
+        statements.append(statement)
+    described = tuple(statements)
+    if described == module.statements:
         return module
     return module.with_(statements=described)
 
 
+def _slot_type(
+    deduction: str,
+    data_types: Mapping[str, QiecTypeExpr],
+    position: bool,
+    kind: str | None,
+) -> QiecTypeExpr:
+    """The type of the slots a rule variable fills, as a guard parameter.
+
+    Parameters
+    ----------
+    deduction : str
+        The deduction's name.
+    data_types : Mapping[str, QiecTypeExpr]
+        Its data types by key.
+    position : bool
+        Whether the variable fills a position.
+    kind : str or None
+        The variable's kind from `rule_variable_keys`.
+
+    Returns
+    -------
+    QiecTypeExpr
+        ``Int`` for a position or an integer, ``String`` for a string,
+        the data type for a value of one, and the deduction's
+        ``Item`` type for an item.
+    """
+    if position:
+        return QiecTypeName(name="Int")
+    if kind is not None:
+        return QiecTypeName(name=kind) if kind in SCALAR_FIELDS else data_types[kind]
+    return QiecTypeName(name=member_name(deduction, "Item"))
+
+
+def _resolved_condition(
+    deduction: DeductionDecl, condition: LetExprNode, variables: frozenset[str]
+) -> LetExprNode:
+    """A rule's condition with each symbol of its deduction resolved.
+
+    A condition's identifiers are the rule's pattern variables and the
+    deduction's symbols (atoms and item constructors), as in its patterns.
+    The computation the condition becomes is declared beside the
+    deduction, where a symbol is a member of it, so each symbol the
+    condition names, as a value or applied, is spelled as that member.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The deduction.
+    condition : LetExprNode
+        The rule's condition as written.
+    variables : frozenset[str]
+        The rule's pattern variables.
+
+    Returns
+    -------
+    LetExprNode
+        The condition with its symbols spelled as members of the deduction.
+    """
+    symbols = frozenset(
+        (*deduction.atoms, *(item.name for item in deduction.item_constructors))
+    )
+    values = {
+        name: LetExprVar(name=member_name(deduction.name, name))
+        for name in free_let_names(condition)
+        if name in symbols and name not in variables
+    }
+    callees = {
+        name: member_name(deduction.name, name)
+        for name in free_let_callees(condition)
+        if name in symbols
+    }
+    if not values and not callees:
+        return condition
+    return substitute_let_expr(condition, values, callees=callees)
+
+
+def _matched_variables(rule: SequentRule, atoms: frozenset[str]) -> dict[str, None]:
+    """The variables a rule's patterns bind, in the order its telescope binds them.
+
+    A variable is bound where it first occurs, reading the premises, the
+    patterns read through views and then the conclusion left to right: a
+    variable written alone, the
+    variable of an offset ``K + 1``, and the variable of an instantiation
+    ``M[x]`` before its values. A guard's parameters take this order,
+    which is the order of the rule's telescope. The variable that holds
+    a value read through a view, or one the conclusion computes, has no
+    name in the rule, so no condition reads it and it is left out.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The rule.
+    atoms : frozenset[str]
+        The deduction's atoms and binders, which are no variables.
+
+    Returns
+    -------
+    dict of str to None
+        The variables, in order, each once.
+    """
+    variables: dict[str, None] = {}
+    hidden = {view.hidden for view in rule.views}
+    pending: list[ObjectExpr] = list(reversed(rule.patterns))
+    while pending:
+        pattern = pending.pop()
+        if isinstance(pattern, TypeName) and is_pattern_variable(pattern, atoms):
+            if pattern.name not in hidden:
+                variables.setdefault(pattern.name)
+        elif isinstance(pattern, ObjectOffset):
+            variables.setdefault(pattern.variable)
+        elif isinstance(pattern, ObjectInstantiation):
+            variables.setdefault(pattern.variable)
+            pending.extend(reversed(pattern.values))
+        else:
+            pending.extend(reversed(pattern_arguments(pattern)))
+    return variables
+
+
 def _lower_inline_guards(
     deduction: DeductionDecl,
+    kinds: Mapping[str, Mapping[str, str | None]],
+    computations: frozenset[str],
 ) -> tuple[DeductionDecl, tuple[QiecComputationDecl, ...]]:
-    """Give each inline condition the same checked ABI as a named guard."""
+    """Give each inline condition the same checked ABI as a named guard.
+
+    Each rule's condition becomes a computation of the variables its
+    patterns bind, each at the type of the slots it fills: ``Int`` for a
+    position or an integer field, ``String`` for a string, the declared
+    data type for a value of one, and the deduction's ``Item`` type for an
+    item. Each call of a computation in the condition is bound before the
+    value that reads it (`_sequenced_condition`).
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The deduction, composed and with its data described.
+    kinds : Mapping[str, Mapping[str, str | None]]
+        For each rule by name, the kind of each pattern variable, as
+        `rule_variable_keys` reads it.
+    computations : frozenset[str]
+        The flat names of the module's computations.
+
+    Returns
+    -------
+    tuple of DeductionDecl and tuple of QiecComputationDecl
+        The deduction with each condition replaced by a ``guard`` option
+        naming its computation, and those computations.
+
+    Raises
+    ------
+    CompositionError
+        If a rule gives both an inline condition and a named guard.
+    """
     if all(rule.guard is None for rule in deduction.rules):
         return deduction, ()
+    data_types = {data.key: data.type for data in deduction.data}
     atoms = frozenset((*deduction.atoms, *deduction.binders))
     slots = position_slots(deduction)
     guards: list[QiecComputationDecl] = []
@@ -1235,22 +1965,17 @@ def _lower_inline_guards(
                 rule.col,
             )
         positions = rule_position_variables(deduction, slots, rule)
-        variables: dict[str, None] = {}
-        pending = list(reversed((*rule.premises, rule.conclusion)))
-        while pending:
-            pattern = pending.pop()
-            if isinstance(pattern, TypeName) and is_pattern_variable(pattern, atoms):
-                variables[pattern.name] = None
-            else:
-                pending.extend(reversed(pattern_arguments(pattern)))
+        variables = _matched_variables(rule, atoms)
+        condition = _resolved_condition(deduction, rule.guard, frozenset(variables))
         guard = member_name(deduction.name, f"when_{rule.name}")
         parameters = tuple(
             QiecValueParameter(
                 name=name,
-                type_expr=QiecTypeName(
-                    name="Int"
-                    if name in positions
-                    else member_name(deduction.name, "Item")
+                type_expr=_slot_type(
+                    deduction.name,
+                    data_types,
+                    name in positions,
+                    kinds.get(rule.name, {}).get(name),
                 ),
             )
             for name in variables
@@ -1261,8 +1986,8 @@ def _lower_inline_guards(
                 parameters=parameters,
                 result_type=QiecTypeName(name="Bool"),
                 effects=QiecEffectRow(),
-                body=QiecReturnComputation(
-                    value=rule.guard, line=rule.line, col=rule.col
+                body=_sequenced_condition(
+                    condition, computations, frozenset(variables), rule
                 ),
                 line=rule.line,
                 col=rule.col,
@@ -1276,6 +2001,309 @@ def _lower_inline_guards(
     return deduction.with_(rules=tuple(rules)), tuple(guards)
 
 
+def _expression_value(expr: ObjectExpr) -> LetExprNode:
+    """An expression of a conclusion as a value expression.
+
+    Parameters
+    ----------
+    expr : ObjectExpr
+        The expression, in the syntax of patterns.
+
+    Returns
+    -------
+    LetExprNode
+        The value it denotes: a sum of its terms, a call or a construction
+        of its arguments, a numeral, a string or a name.
+
+    Raises
+    ------
+    CompositionError
+        If a part of it is no value, such as a slash category.
+    """
+    at = located(expr)
+    line, col = at.line, at.col
+    if isinstance(expr, TypeName):
+        if expr.name.isdigit():
+            return LetExprLiteral(
+                value=int(expr.name), integral=True, line=line, col=col
+            )
+        return LetExprVar(name=expr.name, line=line, col=col)
+    if isinstance(expr, ObjectText):
+        return LetExprString(value=expr.value, line=line, col=col)
+    if isinstance(expr, ObjectOffset):
+        return LetExprBinOp(
+            op="+",
+            left=LetExprVar(name=expr.variable, line=line, col=col),
+            right=LetExprLiteral(value=expr.offset, integral=True, line=line, col=col),
+            line=line,
+            col=col,
+        )
+    if isinstance(expr, ObjectCoproduct):
+        head, *rest = expr.components
+        value = _expression_value(head)
+        for item in rest:
+            taken = isinstance(item, ObjectNegated)
+            value = LetExprBinOp(
+                op="-" if taken else "+",
+                left=value,
+                right=_expression_value(item.value if taken else item),
+                line=line,
+                col=col,
+            )
+        return value
+    if isinstance(expr, ObjectNegated):
+        return LetExprBinOp(
+            op="-",
+            left=LetExprLiteral(value=0, integral=True, line=line, col=col),
+            right=_expression_value(expr.value),
+            line=line,
+            col=col,
+        )
+    if isinstance(expr, ObjectEffectApply):
+        return LetExprCall(
+            func=expr.effect,
+            args=tuple(map(_expression_value, expr.args)),
+            line=line,
+            col=col,
+        )
+    raise CompositionError(
+        f"`{_emit_object_expr(expr)}` is written in an expression a conclusion "
+        "computes, and it is no value: an expression is built of variables, "
+        "literals, sums, differences, constructors and calls",
+        line,
+        col,
+    )
+
+
+def _apply_views(
+    deduction: DeductionDecl,
+    kinds: Mapping[str, Mapping[str, str | None]],
+    computations: frozenset[str],
+) -> tuple[DeductionDecl, tuple[QiecComputationDecl, ...]]:
+    """Give each value a deduction's rules compute a computation of its own.
+
+    The computation of a pattern read through a view applies the view's
+    operation to the value a rule matched. The computation of an expression
+    a conclusion writes takes the expression's variables, each at the type
+    of the slots it fills, as a condition takes them (`_slot_type`). The
+    deduction carries each with the declarations it reads, as it carries a
+    condition, whether what it calls has a body to inline, is recursive, or
+    is abstract in the program being checked.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The deduction, its data described.
+    kinds : Mapping[str, Mapping[str, str | None]]
+        For each rule by name, the kind of each pattern variable, as
+        `rule_variable_keys` reads it.
+    computations : frozenset[str]
+        The flat names of the module's computations.
+
+    Returns
+    -------
+    tuple of DeductionDecl and tuple of QiecComputationDecl
+        The deduction with each `RuleView` naming its computation, its
+        rules' patterns typed and so no longer reading a view in scope,
+        and those computations: one per view some rule matches through, and
+        one per expression of a rule.
+
+    Raises
+    ------
+    CompositionError
+        If an expression is no value, or a sum fills a slot that holds
+        neither a position nor an integer.
+    """
+    names: dict[str, str] = {}
+    applied: list[QiecComputationDecl] = []
+    rules: list[SequentRule] = []
+    data_types = {data.key: data.type for data in deduction.data}
+    slots = (
+        position_slots(deduction)
+        if any(
+            view.expression is not None
+            for rule in deduction.rules
+            for view in rule.views
+        )
+        else {}
+    )
+
+    def view_computation(view: DeductionView, rule: SequentRule) -> str:
+        """The computation applying a view's operation, declared once."""
+        if view.operation not in names:
+            names[view.operation] = member_name(deduction.name, f"view_{len(names)}")
+            applied.append(
+                QiecComputationDecl(
+                    name=names[view.operation],
+                    parameters=(QiecValueParameter(name="value", type_expr=view.type),),
+                    result_type=view.codomain,
+                    effects=QiecEffectRow(),
+                    body=QiecCallComputation(
+                        callee=view.operation,
+                        arguments=(
+                            LetExprVar(name="value", line=rule.line, col=rule.col),
+                        ),
+                        line=rule.line,
+                        col=rule.col,
+                    ),
+                    line=rule.line,
+                    col=rule.col,
+                )
+            )
+        return names[view.operation]
+
+    def expression_computation(
+        item: RuleView, expression: ObjectExpr, rule: SequentRule, position: int
+    ) -> str:
+        """The computation of an expression's variables that gives its value."""
+        at = located(expression)
+        positions = rule_position_variables(deduction, slots, rule)
+        rule_kinds = kinds.get(rule.name, {})
+        if (
+            isinstance(expression, ObjectCoproduct | ObjectOffset | ObjectNegated)
+            and item.hidden not in positions
+            and rule_kinds.get(item.hidden) is None
+        ):
+            raise CompositionError(
+                f"rule {rule.name!r} writes `{_emit_object_expr(expression)}`, a "
+                "sum, in a slot that is not declared to hold a number or a string; "
+                "declare the item's constructor with `Nat` there for a position, "
+                "`Int` for an integer or `String` for a string",
+                at.line or rule.line,
+                at.col or rule.col,
+            )
+
+        def slot_type(name: str) -> QiecTypeExpr:
+            """The type of the slots one variable of the rule fills."""
+            return _slot_type(
+                deduction.name, data_types, name in positions, rule_kinds.get(name)
+            )
+
+        name = member_name(deduction.name, f"value_{rule.name}_{position}")
+        variables = frozenset(item.arguments)
+        applied.append(
+            QiecComputationDecl(
+                name=name,
+                parameters=tuple(
+                    QiecValueParameter(name=argument, type_expr=slot_type(argument))
+                    for argument in item.arguments
+                ),
+                result_type=slot_type(item.hidden),
+                effects=QiecEffectRow(),
+                body=_sequenced_condition(
+                    _resolved_condition(
+                        deduction, _expression_value(expression), variables
+                    ),
+                    computations,
+                    variables,
+                    rule,
+                ),
+                line=at.line or rule.line,
+                col=at.col or rule.col,
+            )
+        )
+        return name
+
+    for rule in deduction.rules:
+        views: list[RuleView] = []
+        for position, item in enumerate(rule.views):
+            if item.view is not None:
+                computation = view_computation(item.view, rule)
+            else:
+                assert item.expression is not None
+                computation = expression_computation(
+                    item, item.expression, rule, position
+                )
+            views.append(item.with_(computation=computation))
+        rules.append(rule.with_(readable=(), views=tuple(views)))
+    return deduction.with_(rules=tuple(rules)), tuple(applied)
+
+
+def _sequenced_condition(
+    condition: LetExprNode,
+    computations: frozenset[str],
+    variables: frozenset[str],
+    rule: SequentRule,
+) -> QiecComputation:
+    """A condition's body, each call of a computation bound before its use.
+
+    A value does not call a computation: a call is a step whose result a
+    later step reads. A guard is pure and total, which the guard check
+    establishes for the condition and every computation it reaches, so a
+    call may run before the value that reads it without changing what the
+    condition decides. Calls are bound innermost first, in the order the
+    condition writes them, and each is read in its place by a fresh local.
+
+    Parameters
+    ----------
+    condition : LetExprNode
+        The condition, its symbols resolved.
+    computations : frozenset[str]
+        The flat names of the module's computations.
+    variables : frozenset[str]
+        The variables the rule's patterns bind, which a fresh local avoids.
+    rule : SequentRule
+        The rule, blamed for a call that reads a name the condition binds.
+
+    Returns
+    -------
+    QiecComputation
+        The binds of the calls, ending in the return of the condition
+        with each call replaced by its result.
+
+    Raises
+    ------
+    CompositionError
+        If a call's arguments read a name the condition itself binds, so
+        the call cannot run before the value that binds it.
+    """
+    calls: list[tuple[str, LetExprCall]] = []
+    free = frozenset(free_let_names(condition))
+    taken = set(variables) | free
+
+    def sequenced(expr: LetExprNode) -> LetExprNode:
+        if not isinstance(expr, LetExprCall) or expr.func not in computations:
+            return expr
+        hoisted = {name for name, _ in calls}
+        bound = {
+            name
+            for argument in expr.args
+            for name in free_let_names(argument)
+            if name not in free and name not in hoisted
+        }
+        if bound:
+            raise CompositionError(
+                f"rule {rule.name!r}: its guard calls {expr.func!r} on "
+                f"{', '.join(sorted(bound))}, which the guard binds; a guard "
+                "calls a computation on the values its rule matched",
+                expr.line or rule.line,
+                expr.col or rule.col,
+            )
+        index = len(calls)
+        while f"__call{index}" in taken:
+            index += 1
+        name = f"__call{index}"
+        taken.add(name)
+        calls.append((name, expr))
+        return LetExprVar(name=name, line=expr.line, col=expr.col)
+
+    value = map_let_expr(condition, sequenced)
+    body: QiecComputation = QiecReturnComputation(
+        value=value, line=rule.line, col=rule.col
+    )
+    for name, call in reversed(calls):
+        body = QiecBindComputation(
+            binder=QiecLocalBinding(name=name, line=call.line, col=call.col),
+            first=QiecCallComputation(
+                callee=call.func, arguments=call.args, line=call.line, col=call.col
+            ),
+            then=body,
+            line=call.line,
+            col=call.col,
+        )
+    return body
+
+
 def _check_signature(
     signature: DeductionSignatureDecl,
     signatures: Mapping[str, DeductionSignatureDecl],
@@ -1285,6 +2313,7 @@ def _check_signature(
     views: Mapping[str, ViewDecl],
     domains: Callable[[ViewDecl], TheoryValue],
     families: DataFamilies,
+    computations: frozenset[str],
 ) -> None:
     """Compose a signature on its own, so its errors surface even unused."""
     composition = _Composition(
@@ -1297,6 +2326,7 @@ def _check_signature(
         views,
         domains,
         families,
+        computations,
     )
     composition.extend(
         DeductionExtension(name=signature.name, line=signature.line, col=signature.col),
@@ -1315,6 +2345,7 @@ def _compose(
     views: Mapping[str, ViewDecl],
     domains: Callable[[ViewDecl], TheoryValue],
     families: DataFamilies,
+    computations: frozenset[str],
 ) -> DeductionDecl:
     """Compose one deduction (see `compose_deductions`)."""
     composition = _Composition(
@@ -1327,6 +2358,7 @@ def _compose(
         views,
         domains,
         families,
+        computations,
     )
     for extension in deduction.extends:
         composition.extend(extension, ())
@@ -1366,6 +2398,7 @@ def _compose(
         composition.add_rule(
             rule, _Declared(deduction.name, own.description, rule.line, rule.col)
         )
+    composition.add_lexical_parts(deduction, deduction.name, own.description)
     rules = composition.instantiated(
         (item, deduction.name) for item in deduction.instantiations
     )
@@ -1411,6 +2444,11 @@ def _compose(
         ),
         binders=tuple(composition.binders),
         rules=tuple(rule for rule, _ in rules),
+        lexical_rules=composition.composed_lexical_rules(),
+        category_sets=tuple(part for part, _ in composition.category_sets.values()),
+        templates=tuple(part for part, _ in composition.templates.values()),
+        semantics=composition.composed_semantics(),
+        features=tuple(composition.features.values()),
         lexicon=(*composition.entries, *deduction.lexicon),
         extends=(),
         lexicons=(),
@@ -1420,6 +2458,7 @@ def _compose(
         cores=cores,
         structure=composition.structure(),
         opened=tuple(dict.fromkeys((*deduction.opened, *composition.opened))),
+        assertions=(*composition.assertions, *deduction.assertions),
     )
 
 
@@ -1482,4 +2521,8 @@ def structural_summary(module: Module, name: str) -> tuple[str, ...]:
     return tuple(lines)
 
 
-__all__ = ["CompositionError", "compose_deductions", "structural_summary"]
+__all__ = [
+    "CompositionError",
+    "compose_deductions",
+    "structural_summary",
+]

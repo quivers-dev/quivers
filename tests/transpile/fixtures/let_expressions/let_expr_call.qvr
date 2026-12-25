@@ -1,6 +1,8 @@
 # Exercises LetExprCall (builtin function call: log, exp, sqrt, ...).
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     let log_abs_x = log(exp(x))
     observe y <- Normal(loc=log_abs_x, scale=1.0)

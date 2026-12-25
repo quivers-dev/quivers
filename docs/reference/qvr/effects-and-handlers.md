@@ -16,7 +16,7 @@ dependencies:
 <!-- compile: qiec -->
 ```qvr
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 instance left : State[Int]
@@ -131,7 +131,7 @@ their first values, and `resume(v) with (e)` gives the values they have while th
 <!-- compile: qiec -->
 ```qvr
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 handler cell[S : Type, A : Type] for State[S] : A -> A with (s : S) [coverage=total, forwards=none, implementation=authored]
@@ -171,7 +171,7 @@ whose return clause answers an accumulated parameter is a
 <!-- compile: qiec -->
 ```qvr
 effect Reader[R : Type]
-    ask : Unit -> R
+    ask : R
 
 effect Writer
     tell : Real -> Unit
@@ -245,7 +245,7 @@ resumption.
 <!-- compile: qiec -->
 ```qvr
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 handler fixed_reply for State[Int] : Int -> Int [coverage=total, forwards=none, implementation=authored]
@@ -293,12 +293,12 @@ request, so the computation arguments run under the handlers in scope there
 <!-- compile: qiec -->
 ```qvr
 effect Env
-    ask : Unit -> Real
+    ask : Real
 
 instance env : Env
 
 effect Local
-    local : (Real -> Real) * (Unit -> Real !{env}) -> Real
+    local : (Real -> Real), (Unit -> Real !{env}) -> Real
 
 instance scoping : Local
 
@@ -411,7 +411,7 @@ performs on, exports an instance of each, and judges a sentence by performing on
 export family Sentence : Type
     constructor Fact : Int -> Sentence
     constructor Not : Sentence -> Sentence
-    constructor And : Sentence * Sentence -> Sentence
+    constructor And : Sentence, Sentence -> Sentence
 
 export effect World
     holds : Int -> Bool
@@ -510,7 +510,9 @@ import std.weights as weights
 
 object Trial : FinSet 1
 
-program mixture : Trial -> Trial
+object Values : Real 1
+
+program mixture : Trial -> Values
     let probs = [0.25, 0.75]
     marginalize k <- Categorical(probs=probs)
         let center = 2.0 * real(k)
@@ -576,8 +578,37 @@ define judge(f : Bool) : Bool !{} =
 `identity_world` answers every read of a fact the same way, so the law is checked for it. A handler
 that answered the second read differently from the first would be refused at compile time with
 `qiec-effect-law` and the counterexample. The `method` option selects the finite, polynomial, or
-rational check, as for a law with `handlers`. A law the method cannot decide for a handler is
-recorded as assumed for that handler, never as checked.
+rational check, as for a law with `handlers`. The finite method decides computations over `Bool`,
+`Unit` and their products, including primitives such as `==` and `not` applied to values of those
+types.
+
+A law is a claim wherever it is written. For each handler it is held to (those it lists in
+`handlers`, or every installed handler when it lists none) the checker establishes the law at
+compile time, or refutes it with a counterexample, or, when it can do neither, refuses it unless
+the law says `assumed`:
+
+```text
+effect_law stable_facts [instance=world, operations=[holds], left=read_twice, right=agreed, assumed]
+```
+
+A law marked `assumed` is an axiom the author takes on trust: where the method cannot decide it, for
+instance because a carrier it quantifies over is `Int`, it is recorded as assumed for that handler,
+never as checked, and `qvr check` and `qvr test` report it with its location and the reason:
+`qvr check` as a `note[assumed-effect-law]` at the law, and `qvr test` as a line beginning
+`assumed`. A handler interchange, `effect_law swap [interchange=[left, right]]`, is decided at
+compile time by the same rule with the finite method, and an `assumed` interchange is reported as a
+`note[assumed-effect-interchange]`. The
+marker never weakens a check: a law the method decides is decided whether or not it is marked, and
+refused when an installed handler refutes it. The refusal of an unmarked law names the remedy.
+
+A handler generic in its static parameters, `handler reading[A : Type, B : Type] for Reader[A] :
+B -> B`, is held to a law at the instantiation every installation for the instance runs. Its
+parameters that occur in the handled effect application are fixed by matching that application
+against the instance's (`A` is `Bool` for an instance `flag : Reader[Bool]`). Those that occur only
+in its answer type are fixed by the type of the law's sides (`B`). A handler generic in its answer
+type cannot inspect a value of that type, so one answer type checks all of them. A handler whose
+effect application has no instantiation at the instance's is refused, with both applications in
+the message.
 
 ## Discharged handlers
 
@@ -721,8 +752,11 @@ modules.
 - **Elaboration refused (`qiec-elaboration`).** End each elaborator clause in one tail resumption,
   give it no parameters and an identity return, and do not install a handler for the elaborated
   instance.
-- **Law refuted by an installed handler (`qiec-effect-law`).** Change the handler so the law holds
-  at the reported counterexample, or remove the law if the code does not rely on it.
+- **Law refuted by a handler (`qiec-effect-law`).** Change the handler so the law holds at the
+  reported counterexample, or remove the law if the code does not rely on it.
+- **Law the method cannot decide (`qiec-effect-law`).** Restate the law over carriers the method
+  decides, choose a method that decides it, or add `assumed` to its options to take it as an axiom,
+  which `qvr check` and `qvr test` then report.
 
 The [effects tutorial](../../tutorials/qvr/10-effects-and-handlers.md) builds and traces an authored
 handler.

@@ -94,7 +94,7 @@ define peek(module R : Reader, i : R.Item) : Int !{} =
 """
         )
     assert caught.value.code == "module-abstraction"
-    assert "main.peek#R:Item" in str(caught.value)
+    assert "got R.Item" in str(caught.value)
 
 
 def test_a_module_argument_must_match_the_signature() -> None:
@@ -139,7 +139,7 @@ define main(n : Int) : Int !{} =
 """
         )
     assert caught.value.code == "module-application"
-    assert "main.Numbers is a module" in str(caught.value)
+    assert ": Numbers is a module" in str(caught.value)
 
 
 def test_a_call_with_too_few_arguments_is_refused() -> None:

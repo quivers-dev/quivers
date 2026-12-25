@@ -44,7 +44,9 @@ BESIDE = (
     + """
 object Resp : FinSet 4
 
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 

@@ -151,7 +151,9 @@ def test_checked_logitnormal_trace_retains_density_and_pathwise_gradients():
     source = """\
 object Row : FinSet 1
 
-program projection(location : Real, scale : Real) : Row -> Row
+object Values : Real 1
+
+program projection(location : Real, scale : Real) : Row -> Values
     let p <- sample LogitNormal(mu=location, sigma=scale)
     return p
 
@@ -240,7 +242,7 @@ def test_logitnormal_batch_selection_preserves_the_unclipped_density():
     )
 
 
-@pytest.mark.parametrize("values", [0.5, [1, 3], (1.0, 3.0), torch.tensor(0.5)])
+@pytest.mark.parametrize("values", [0.5, [0.25, 0.75], (0.25, 0.75), torch.tensor(0.5)])
 def test_fixed_categorical_scalar_and_vector_literals_keep_native_law(values):
     actual = make_fixed_categorical(
         values, FinSet(name="Class", cardinality=2), parameterization="probs"
@@ -250,6 +252,15 @@ def test_fixed_categorical_scalar_and_vector_literals_keep_native_law(values):
     torch.testing.assert_close(
         actual.log_prob(torch.zeros(1, 1), value), torch.tensor([expected])
     )
+
+
+@pytest.mark.parametrize("values", [[1, 3], (1.0, 3.0)])
+def test_fixed_categorical_refuses_weights_off_the_simplex(values):
+    morphism = make_fixed_categorical(
+        values, FinSet(name="Class", cardinality=2), parameterization="probs"
+    )
+    with pytest.raises(ValueError, match="probability simplex: its entries sum to 4.0"):
+        morphism.log_prob(torch.zeros(1, 1), torch.tensor([1]))
 
 
 @pytest.mark.parametrize(
@@ -274,11 +285,11 @@ def test_real_numeric_scalar_protocol_preserves_optional_array_backend_inputs():
         literal = _literal_scalar(scalar, "test")
         assert literal == scalar
         actual = make_fixed_categorical(
-            [scalar, scalar],
+            [scalar, 1 - scalar],
             FinSet(name="Class", cardinality=2),
             parameterization="probs",
         )
         torch.testing.assert_close(
-            actual.log_prob(torch.zeros(1, 1), torch.tensor([1])),
-            torch.tensor([math.log(0.5)]),
+            actual.log_prob(torch.zeros(1, 1), torch.tensor([0])),
+            torch.tensor([math.log(float(scalar))]),
         )
