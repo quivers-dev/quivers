@@ -21,6 +21,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads, parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.transpile._entry import transpile
 from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
@@ -294,6 +295,13 @@ _LATENTS = (
     torch.tensor([0.1 - 0.4j, 0.7 + 0.2j], dtype=torch.complex128),
     torch.tensor([-1.3 + 0.9j, 0.05 - 2.0j], dtype=torch.complex128),
 )
+
+
+def test_real_matrix_literals_are_checked_in_the_complex_family() -> None:
+    """Real entries embed into complex matrices but still require symmetry."""
+    loads(_FAMILY)
+    with pytest.raises(QiecDiagnosticError, match="complex symmetric matrix"):
+        loads(_FAMILY.replace("[0.1, -0.2]", "[0.6, -0.2]"))
 
 
 def _family_score(z: torch.Tensor) -> float:

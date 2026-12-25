@@ -33,6 +33,7 @@ from quivers._positions import (
 from quivers._simplex import demand_simplex
 from quivers._values import ValueModel
 from quivers.continuous._complex import (
+    ComplexConstraint,
     complex_lower_cholesky,
     complex_symmetric,
     hermitian_positive_definite,
@@ -340,7 +341,12 @@ def demand_parameter(
             whole = (
                 value.to(torch.float64) if isinstance(value, RationalTensor) else value
             )
-            member = STRUCTURED_SETS[constraint].check(whole)
+            domain = STRUCTURED_SETS[constraint]
+            if isinstance(domain, ComplexConstraint) and not whole.is_complex():
+                # The complex families promote real matrix parameters before
+                # checking them. Apply the same embedding to literal matrices.
+                whole = whole.to(torch.promote_types(whole.dtype, torch.complex64))
+            member = domain.check(whole)
     else:
         with torch.no_grad():
             predicate = entrywise(constraint)
