@@ -551,6 +551,34 @@ class _Recording:
         return self.kept[key]
 
 
+@pytest.mark.parametrize(
+    ("source", "status"),
+    [
+        (ASSUMED_VIEW, "assumed"),
+        (
+            UNESTABLISHED_VIEW.replace("step(step(step(x)))", "step(step(x))"),
+            "established",
+        ),
+    ],
+)
+def test_view_obligations_keep_their_status_in_the_verdict_and_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], source: str, status: str
+) -> None:
+    path = _write(tmp_path, "subject.qvr", source)
+    recording = _Recording()
+    flat = interpret_source(source)
+    with using_checked_verdicts(recording):
+        first = check_flat_program(flat, module_name="m", file_path="m.qvr")
+        again = check_flat_program(flat, module_name="m", file_path="m.qvr")
+    assert recording.checks == 1
+    assert again.laws == first.laws
+    (law,) = first.laws
+    assert law.status == status
+    assert not law.exhaustive
+    assert main(["test", str(path)]) == 0
+    assert f"tie : Looped -> Stacked 'unfold' {status}" in capsys.readouterr().out
+
+
 def test_a_passed_check_is_kept_and_a_refused_one_is_not() -> None:
     recording = _Recording()
     lawful = interpret_source(LAWFUL_MODEL)

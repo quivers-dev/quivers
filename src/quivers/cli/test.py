@@ -43,7 +43,9 @@ def _print_tests(report: TestReport) -> None:
             continue
         for law in module.laws:
             how = (
-                "checked at every assignment"
+                law.status
+                if law.status in ("established", "assumed")
+                else "checked at every assignment"
                 if law.status == "checked"
                 else f"tested at {law.cases} "
                 f"{'exhaustive' if law.exhaustive else 'drawn'} cases, seed {law.seed}"
