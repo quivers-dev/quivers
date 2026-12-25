@@ -244,6 +244,21 @@ def test_host_interval_guard_reads_promoted_endpoints(shape, left, right) -> Non
     assert torch.equal(_call(cache, owner, branch, changed), branch(changed))
 
 
+def test_host_interval_guard_respects_a_narrower_nonscalar_bound() -> None:
+    """A rank-zero input rounds to the bounds' dtype before comparison."""
+    lower = torch.tensor([1.0], dtype=torch.float32)
+    upper = torch.tensor([2.0], dtype=torch.float32)
+
+    def branch(x: torch.Tensor) -> torch.Tensor:
+        inside = torch.logical_and(torch.lt(lower, x), torch.lt(x, upper))
+        return x if bool(inside) else -x
+
+    cache, owner = GraphCache(), _Owner()
+    for n in (1.5, 1.0 + 2.0**-36, 2.0 - 2.0**-36):
+        value = torch.tensor(n, dtype=torch.float64)
+        assert torch.equal(_call(cache, owner, branch, value), branch(value))
+
+
 def test_host_interval_guard_keeps_the_mask_for_tensor_consumers() -> None:
     """A returned predicate stays a tensor with the input's axes."""
     lower, upper = torch.tensor(0.0), torch.tensor(2.0)

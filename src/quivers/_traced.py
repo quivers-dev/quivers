@@ -2312,6 +2312,12 @@ def _lower_host_intervals(recorder: _Recorder, roots: set[str]) -> None:
             for t in (value, lower, upper)
         ):
             continue
+        # A rank-zero entry may itself round to the dtype of a bound.
+        # Keep the tensor comparisons whenever reading it would skip that cast.
+        if value.dtype == torch.float64 and any(
+            torch.result_type(value, bound) == torch.float32 for bound in (lower, upper)
+        ):
+            continue
         check = _interval_reader(
             value,
             lower,
@@ -2350,7 +2356,7 @@ def _interval_reader(
     """
     original_low, original_high = lower.item(), upper.item()
     formats = (value.dtype, lower.dtype, upper.dtype)
-    ranks = (value.ndim, lower.ndim, upper.ndim)
+    shapes = (value.shape, lower.shape, upper.shape)
     low = lower.to(torch.result_type(lower, value)).item()
     high = upper.to(torch.result_type(value, upper)).item()
     strict_left = torch.lt if open_left else torch.le
@@ -2361,7 +2367,7 @@ def _interval_reader(
             not torch._C._len_torch_dispatch_stack()
             and not torch.overrides.has_torch_function((entry, lower, upper))
             and (entry.dtype, lower.dtype, upper.dtype) == formats
-            and (entry.ndim, lower.ndim, upper.ndim) == ranks
+            and (entry.shape, lower.shape, upper.shape) == shapes
             and lower.item() == original_low
             and upper.item() == original_high
         ):
