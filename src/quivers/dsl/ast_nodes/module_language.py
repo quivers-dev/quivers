@@ -22,6 +22,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import Statement
+from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
@@ -301,6 +302,8 @@ class ModuleDecl(Statement):
         The bound module expression, for the ``=`` form.
     body : tuple[Statement, ...]
         The body's statements, for a structure or a functor.
+    tests : tuple[TestDecl, ...]
+        Tests run at each application of the functor.
     docs : tuple[str, ...]
         Doc-comment lines.
     line, col : int
@@ -313,6 +316,7 @@ class ModuleDecl(Statement):
     sealed: bool = False
     definition: ModuleExpr | None = None
     body: tuple[Statement, ...] = ()
+    tests: tuple[TestDecl, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

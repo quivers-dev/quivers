@@ -12,6 +12,8 @@ from collections.abc import Callable
 from typing import Literal, cast
 
 from quivers.dsl.ast_nodes import ExportDecl, ExprIdent, Statement
+from quivers.dsl.parser._test_kinds import TEST_KINDS
+from quivers.dsl.parser.testing import walk_test_decl
 from quivers.dsl.ast_nodes.module_language import (
     AlphabetSpec,
     DeductionSpec,
@@ -232,6 +234,7 @@ def _walk_module_decl(
     sealed = t.field(vid, "sealed")
     definition = t.field(vid, "definition")
     ascribed = signature if signature is not None else sealed
+    body = tuple(t.fields(vid, "body"))
     return ModuleDecl(
         name=_field_text(t, vid, "name"),
         parameters=tuple(
@@ -246,7 +249,14 @@ def _walk_module_decl(
         signature=walk_signature_expr(t, ascribed) if ascribed is not None else None,
         sealed=sealed is not None,
         definition=walk_module_expr(t, definition) if definition is not None else None,
-        body=_walk_body(t, t.fields(vid, "body"), walk_statement),
+        body=_walk_body(
+            t,
+            tuple(child for child in body if t.kind(child) not in TEST_KINDS),
+            walk_statement,
+        ),
+        tests=tuple(
+            walk_test_decl(t, child) for child in body if t.kind(child) in TEST_KINDS
+        ),
         docs=_docs(t, vid),
         line=line,
         col=col,

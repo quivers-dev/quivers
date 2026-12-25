@@ -3083,12 +3083,24 @@ def _emit_module_decl(decl: ModuleDecl, indent: int, prefix: str = "") -> str:
     if decl.definition is not None:
         lines.append(f"{_pad(indent)}{head} = {_emit_module_expr(decl.definition)}")
         return "\n".join(lines)
-    if not decl.body:
+    if not decl.body and not decl.tests:
         raise EmitError(
             f"emit: module {decl.name!r} has neither a body nor a definition"
         )
     lines.append(f"{_pad(indent)}{head}")
-    lines.extend(_emit_statement(item, indent + 1) for item in decl.body)
+    if not decl.tests:
+        lines.extend(_emit_statement(item, indent + 1) for item in decl.body)
+        return "\n".join(lines)
+    entries = [
+        (getattr(item, "line", 0), _emit_statement(item, indent + 1))
+        for item in decl.body
+    ]
+    for test in decl.tests:
+        text = "\n".join(
+            _pad(indent + 1) + line for line in _emit_test(test).splitlines()
+        )
+        entries.append((test.line, text))
+    lines.extend(text for _, text in sorted(entries, key=lambda entry: entry[0]))
     return "\n".join(lines)
 
 
