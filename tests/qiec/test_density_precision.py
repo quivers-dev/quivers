@@ -1534,6 +1534,7 @@ def test_reference_gp_and_lkj_factor_densities_match_fifty_digits():
     )
     assert abs(actual - gp) <= _tolerance(gp)
     factor = [[float(mp.mpf(v)) for v in row] for row in _L3]
-    unnormalized = float(_lkj_unnormalized(_L3, mp.mpf("2.5")))
-    actual = _family_log_prob("LKJCorrelationFactor", {"concentration": 2.5}, factor)
-    assert abs(actual - unnormalized) <= _tolerance(unnormalized)
+    eta = mp.mpf("2.5")
+    normalized = float(_lkj_unnormalized(_L3, eta) - _lkj3_log_mass(eta))
+    actual = _family_log_prob("LKJCholesky", {"concentration": 2.5}, factor)
+    assert abs(actual - normalized) <= _tolerance(normalized)

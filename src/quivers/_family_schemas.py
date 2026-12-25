@@ -95,7 +95,6 @@ _FAMILY_PARAMETERS: dict[str, tuple[str, ...]] = {
     "Normalize": ("base",),
     "PointMass": ("value",),
     "Pushforward": ("base", "bijector"),
-    "LKJCorrelationFactor": ("concentration",),
     "BetaBinomial": ("total_count", "concentration1", "concentration0"),
     "OrderedLogistic": ("predictor", "cutpoints"),
     "OrderedProbit": ("eta", "cutpoints"),

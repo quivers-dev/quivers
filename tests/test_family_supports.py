@@ -54,10 +54,7 @@ def test_every_reader_gives_the_declared_support(name: str) -> None:
     if isinstance(learned, constraints.Constraint) and not isinstance(
         learned, property
     ):
-        # its class draws and scores the Cholesky factor of the matrix its
-        # record describes
-        factor = name == "LKJCorrelationFactor"
-        assert repr(learned) == ("CorrCholesky()" if factor else stated)
+        assert repr(learned) == stated
     if FAMILIES[name].support != "dependent":
         assert repr(_resolve_support(FAMILY_META[name], (), None)) == stated
 
