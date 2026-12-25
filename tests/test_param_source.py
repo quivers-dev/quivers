@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from quivers._traced import GraphCache
 from quivers.continuous import (
     AttentionSource,
     ComposeSource,
@@ -62,6 +63,65 @@ def test_lookup_source_indexes_table() -> None:
     idx = torch.tensor([1, 3, 5, 7])
     y = lu(idx)
     assert y.shape == torch.Size([4, 5])
+
+
+def test_product_lookup_uses_one_row_per_tuple_and_accumulates_gradients() -> None:
+    rows = FinSet(name="Row", cardinality=3)
+    columns = FinSet(name="Column", cardinality=4)
+    source = make_param_source(rows * columns, 5)
+    assert isinstance(source, LookupSource)
+    x = torch.tensor([[1, 0, 2, 1], [1, 3, 0, 1]]).T
+    expected = torch.tensor([5, 3, 8, 5])
+    result = source(x)
+    assert torch.equal(result, source.table[expected])
+    assert torch.equal(source(expected), result)
+    assert torch.equal(source(expected[:, None]), result)
+    result.sum().backward()
+    counts = expected.bincount(minlength=12)
+    assert source.table.grad is not None
+    assert torch.equal(source.table.grad, counts[:, None].expand_as(source.table))
+
+
+def test_nested_product_lookup_uses_the_rightmost_factor_first() -> None:
+    a, b, c = (FinSet(name=str(n), cardinality=n) for n in (2, 3, 4))
+    source = make_param_source(a * (b * c), 2)
+    assert isinstance(source, LookupSource)
+    rows = torch.cartesian_prod(torch.arange(2), torch.arange(3), torch.arange(4))
+    assert torch.equal(source(rows), source.table)
+    assert torch.equal(source(rows.float()), source.table)
+    assert source(rows[:0]).shape == (0, 2)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        [1, 4],
+        [2, -1],
+        [1, 0.25],
+        [1, 2, 3],
+    ],
+)
+def test_product_lookup_checks_each_factor_before_flattening(row) -> None:
+    domain = FinSet(name="Row", cardinality=3) * FinSet(name="Column", cardinality=4)
+    source = make_param_source(domain, 2)
+    with pytest.raises(ValueError, match="index map|coordinate"):
+        source(torch.tensor([row]))
+
+
+def test_traced_product_lookup_rechecks_coordinates_after_an_update() -> None:
+    domain = FinSet(name="Row", cardinality=3) * FinSet(name="Column", cardinality=4)
+    source = make_param_source(domain, 2)
+    assert isinstance(source, LookupSource)
+    cache = GraphCache()
+    x = torch.tensor([[1, 1]])
+    with torch.no_grad():
+        assert torch.equal(cache.call_flat(source, (), source, (x,)), source.table[[5]])
+        assert isinstance(cache._graphs[source][()], list)
+        x[0, 1] = 2
+        assert torch.equal(cache.call_flat(source, (), source, (x,)), source.table[[6]])
+        x[0, 1] = 4
+        with pytest.raises(ValueError, match="index map 1"):
+            cache.call_flat(source, (), source, (x,))
 
 
 def test_embedding_source_pipes_through_head() -> None:
