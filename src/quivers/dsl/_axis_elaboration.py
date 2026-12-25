@@ -2473,7 +2473,7 @@ class _AxisElaboration:
             return value
         split = tensor_shape(type_)
         element = type_ if split is None else split[0]
-        if element in SCALAR_TYPES.values():
+        if element != UNIT and element in SCALAR_TYPES.values():
             return None
         if fin_extent(element) is not None:
             return self._ordinal(value, element, type_, context, argument)

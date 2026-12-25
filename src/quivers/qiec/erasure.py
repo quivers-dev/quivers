@@ -129,6 +129,10 @@ ERASURE_ORIGIN = SourceOrigin(
 """The origin of the arithmetic erasure writes, which no source line spells."""
 
 
+BOOL_POSITION = "bool_to_int"
+"""The primitive giving a ``Bool``'s position, which `Erasure.encode` applies."""
+
+
 class ElementAlternative(QiecModel):
     """One way to build an element of a type held as its ordinal.
 
@@ -983,7 +987,7 @@ class Erasure:
         if type_ == BOOL:
             if isinstance(value, LiteralValue):
                 return _number(1 if value.value else 0)
-            signature = primitive("bool_to_int")
+            signature = primitive(BOOL_POSITION)
             return PrimitiveApplication(
                 primitive=signature.id,
                 name=signature.name,
