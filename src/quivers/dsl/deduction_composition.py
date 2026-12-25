@@ -49,7 +49,7 @@ generic reader of any extension observes, and the domain of the inclusion
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 
 from quivers.dsl.ast_nodes import (
@@ -106,6 +106,7 @@ from quivers.dsl.ast_nodes import (
     QiecUserIndexSort,
     QiecValueParameter,
     RuleInstantiation,
+    SchemaCondition,
     SchemaConstraint,
     RuleView,
     SequentRule,
@@ -163,6 +164,7 @@ from quivers.dsl.emit import _emit_object_expr
 from quivers.dsl.theories import TheoryValue
 from quivers.dsl.deduction_schemata import (
     SchemaError,
+    SchemaValue,
     assignments,
     canonical_rule,
     constraint_names,
@@ -172,7 +174,21 @@ from quivers.dsl.deduction_schemata import (
     is_schema,
     schema_parameters,
     shared_weight_key,
+    spines,
 )
+from quivers.dsl.schema_restrictions import (
+    Alternative,
+    FixedVariable,
+    SequenceLength,
+    TermScope,
+    compares_terms,
+    conjuncts,
+    restricted,
+    restriction_name,
+    solve,
+    substituted,
+)
+from quivers.dsl.lexical.lazy import OPERATION_OPTIONS
 from quivers.dsl.step_resolution import located
 from quivers.dsl.syntax_extension import SyntaxExtensionError, compose_syntaxes
 from quivers.qiec.names import member_name, split_module
@@ -250,7 +266,7 @@ class _Composition:
         self.entries: list[LexiconEntry] = []
         self.included: list[str] = []
         self.closures: dict[str, frozenset[str]] = {}
-        self.restrictions: dict[str, list[SchemaConstraint]] = {}
+        self.restrictions: dict[str, list[tuple[SchemaConstraint, str]]] = {}
         self.weights: dict[str, list[DeductionExtension]] = {}
         self.lexical_rules: dict[str, tuple[LexicalRuleDecl, _Declared]] = {}
         self.category_sets: dict[str, tuple[CategorySetDecl, _Declared]] = {}
@@ -596,7 +612,10 @@ class _Composition:
                 extension.col,
             )
         if extension.constraints:
-            self.restrictions.setdefault(name, []).extend(extension.constraints)
+            writer = path[-1] if path else self.owner
+            self.restrictions.setdefault(name, []).extend(
+                (constraint, writer) for constraint in extension.constraints
+            )
         if extension.weights != "unweighted":
             if path:
                 raise CompositionError(
@@ -766,6 +785,59 @@ class _Composition:
             | frozenset(self.item_constructors)
         )
 
+    def constants(
+        self, origin: str, declared: _Declared, schema: SequentRule
+    ) -> dict[str, tuple[str, ...]]:
+        """The names a constraint on a schema reads as constants.
+
+        Parameters
+        ----------
+        origin : str
+            The signature or deduction whose text writes the constraint.
+        declared : _Declared
+            Where the schema is written.
+        schema : SequentRule
+            The schema, whose views read data at the constructors of their
+            codomains as well.
+
+        Returns
+        -------
+        dict[str, tuple[str, ...]]
+            Each name with the spelling that names the same symbol where the
+            schema is written: a symbol in scope at the constraint
+            (`visible`), and each constructor of the data the item
+            constructors in scope there hold. A name several types give a
+            constructor has a spelling for each.
+
+        Raises
+        ------
+        CompositionError
+            If a slot's data type is not first-order data.
+        """
+        visible = self.visible(origin)
+        module = split_module(origin)[0]
+        try:
+            data = data_constructors(
+                self.families,
+                tuple(
+                    constructor
+                    for name, (constructor, _) in self.item_constructors.items()
+                    if name in visible
+                ),
+                module,
+                tuple(dict.fromkeys(schema.readable)),
+                (schema.line, schema.col),
+                reader=split_module(declared.origin)[0],
+            )
+        except DataTypeError as error:
+            raise CompositionError(str(error), error.line, error.col) from error
+        opened = {
+            item.name: data[item.reference]
+            for item in self.opened
+            if split_module(item.origin)[0] == module and item.reference in data
+        }
+        return {**data, **opened, **{name: (name,) for name in visible}}
+
     def atoms_of(self, signature: str) -> frozenset[str]:
         """The atoms and binders a signature declares or includes."""
         closure = self.closures.get(signature, frozenset({signature}))
@@ -821,7 +893,7 @@ class _Composition:
             )
         except DataTypeError as error:
             raise CompositionError(str(error), error.line, error.col) from error
-        atoms = self.atoms_of(name) | data
+        atoms = self.atoms_of(name) | data.keys()
         # a bare label an open reads as one of the data constructors
         opened = {item.name for item in signature.opened if item.reference in data}
         called = self.computations | {
@@ -946,7 +1018,10 @@ class _Composition:
             if is_schema(rule)
         }
         produced: dict[str, list[SequentRule]] = {}
-        for instantiation, _ in (*self.instantiations, *own):
+        # The symbols a constraint writes into an instance, which need not be
+        # in scope where the schema is written.
+        named: dict[str, frozenset[str]] = {}
+        for instantiation, writer in (*self.instantiations, *own):
             entry = schemata.get(instantiation.schema)
             if entry is None:
                 what = (
@@ -961,20 +1036,27 @@ class _Composition:
                 )
             schema, declared = entry
             restrictions = tuple(
-                constraint
+                (constraint, self.constants(restricting, declared, schema))
                 for signature, constraints in self.restrictions.items()
                 if declared.origin in self.closures.get(signature, frozenset())
-                for constraint in constraints
+                for constraint, restricting in constraints
             )
             try:
-                for assignment in assignments(
-                    schema, instantiation, self.sorts, restrictions
+                for instance, symbols in _instances(
+                    schema,
+                    instantiation,
+                    self.constants(writer, declared, schema),
+                    restrictions,
+                    frozenset(self.constants(declared.origin, declared, schema)),
+                    self.sorts,
                 ):
-                    instance = instantiate(schema, assignment)
                     produced.setdefault(schema.name, []).append(instance)
+                    named[instance.name] = (
+                        named.get(instance.name, frozenset()) | symbols
+                    )
             except SchemaError as error:
                 raise CompositionError(str(error), error.line, error.col) from error
-        rules: list[tuple[SequentRule, str]] = []
+        rules: list[tuple[SequentRule, str, frozenset[str]]] = []
         names: dict[str, str] = {}
         for name, (rule, declared) in self.rules.items():
             instances = produced.get(name, []) if is_schema(rule) else [rule]
@@ -988,8 +1070,11 @@ class _Composition:
                         instance.line,
                         instance.col,
                     )
+                visible = self.visible(declared.origin) | named.get(
+                    instance.name, frozenset()
+                )
                 if is_schema(rule):
-                    shape = canonical_rule(instance, self.visible(declared.origin))
+                    shape = canonical_rule(instance, visible)
                     twin = seen.get(shape)
                     if twin is not None:
                         raise CompositionError(
@@ -1004,11 +1089,11 @@ class _Composition:
                 names[instance.name] = declared.origin
                 instance = self._weighed(instance, rule, declared.origin)
                 self._check_shared(instance)
-                rules.append((instance, declared.origin))
+                rules.append((instance, declared.origin, visible))
         composed = self.symbols()
         return [
-            (_hygienic(rule, self.visible(origin), composed), origin)
-            for rule, origin in rules
+            (_hygienic(rule, visible, composed), origin)
+            for rule, origin, visible in rules
         ]
 
     def _weighed(
@@ -1170,6 +1255,363 @@ def _weighed_entry(entry: LexiconEntry, reference: LexiconReference) -> LexiconE
     if reference.weights == "per instance":
         options.append(OptionEntry(key="per_instance", value=OptionFlag()))
     return entry.with_(options=(*entry.options, *options))
+
+
+def _schema_variables(
+    rule: SequentRule, visible: frozenset[str]
+) -> Callable[[str], bool]:
+    """Which names are pattern variables of some instance of a schema.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The schema.
+    visible : frozenset[str]
+        The symbols in scope where it is written.
+
+    Returns
+    -------
+    Callable[[str], bool]
+        Whether a name is one: an identifier of the patterns that is no
+        symbol, parameter or bound name, or a name ``Z_1`` of a sequence.
+    """
+    parameters = {binder.name for binder in schema_parameters(rule)}
+    plain = frozenset(_pattern_variables(rule, visible)) - parameters
+    sequences = {
+        spine.argument
+        for pattern in (*rule.premises, rule.conclusion)
+        for spine in spines(pattern)
+    }
+
+    def known(name: str) -> bool:
+        sequence, _, position = name.rpartition("_")
+        return name in plain or position.isdigit() and sequence in sequences
+
+    return known
+
+
+def _schema_names(rule: SequentRule, visible: frozenset[str]) -> Callable[[str], bool]:
+    """Which names a constraint may restrict a schema by.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The schema.
+    visible : frozenset[str]
+        The symbols in scope where it is written.
+
+    Returns
+    -------
+    Callable[[str], bool]
+        Whether a name is a parameter or a pattern variable of the schema.
+    """
+    parameters = {binder.name for binder in schema_parameters(rule)}
+    variable = _schema_variables(rule, visible)
+    return lambda name: name in parameters or variable(name)
+
+
+def _pattern_variables(rule: SequentRule, visible: frozenset[str]) -> tuple[str, ...]:
+    """The variables a rule's patterns match, in the order they bind.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The rule.
+    visible : frozenset[str]
+        The symbols in scope where it is written.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each variable once; a name a scope binds is none.
+    """
+    found: dict[str, None] = {}
+    bound: set[str] = set()
+
+    def visit(pattern: ObjectExpr) -> None:
+        if isinstance(pattern, TypeName):
+            found.setdefault(pattern.name)
+        elif isinstance(pattern, ObjectOffset):
+            found.setdefault(pattern.variable)
+        elif isinstance(pattern, ObjectFeatures):
+            found.setdefault(pattern.atom)
+        elif isinstance(pattern, ObjectScope):
+            bound.update(pattern.names)
+        for part in _parts(pattern):
+            visit(part)
+
+    for pattern in (*rule.premises, rule.conclusion):
+        visit(pattern)
+    return tuple(
+        name
+        for name in found
+        if name not in visible and name not in bound and not name.isdigit()
+    )
+
+
+def _instances(
+    schema: SequentRule,
+    instantiation: RuleInstantiation,
+    constants: Mapping[str, tuple[str, ...]],
+    restrictions: tuple[tuple[SchemaConstraint, Mapping[str, tuple[str, ...]]], ...],
+    visible: frozenset[str],
+    sorts: Mapping[str, QiecIndexDecl],
+) -> Iterator[tuple[SequentRule, frozenset[str]]]:
+    """The instances of a schema that a ``rules`` line admits.
+
+    An assignment of the parameters that the constraints on parameters
+    admit gives one instance for each way to satisfy the constraints on
+    terms (`quivers.dsl.schema_restrictions`), with the most general terms
+    that do so substituted for the variables.
+
+    Parameters
+    ----------
+    schema : SequentRule
+        The schema.
+    instantiation : RuleInstantiation
+        The ``rules`` line.
+    constants : Mapping[str, tuple[str, ...]]
+        The names it reads as constants, with their spellings in an instance.
+    restrictions : tuple of SchemaConstraint and Mapping[str, tuple[str, ...]]
+        The constraints an ``extends S[...]`` puts on the schema's
+        signature, each with the names it reads as constants. One
+        applies only when the schema has every parameter and variable it
+        mentions.
+    visible : frozenset[str]
+        The symbols in scope where the schema is written.
+    sorts : Mapping[str, QiecIndexDecl]
+        The module's index sorts.
+
+    Yields
+    ------
+    tuple of SequentRule and frozenset[str]
+        An instance, and the symbols the constraints write into it.
+
+    Raises
+    ------
+    SchemaError
+        If a constraint is ill-formed, a constraint replaces a variable no
+        term can, or two ways to satisfy the constraints have a common
+        instance.
+    """
+    values = index_values(sorts)
+    parameters = schema_parameters(schema)
+    names = frozenset(binder.name for binder in parameters)
+    known = _schema_variables(schema, visible)
+    where = (instantiation.schema, instantiation.line, instantiation.col)
+    written = [(constraint, constants) for constraint in instantiation.constraints]
+    if instantiation.condition is not None:
+        written.append(
+            (
+                SchemaCondition(
+                    condition=instantiation.condition,
+                    line=getattr(instantiation.condition, "line", 0),
+                    col=getattr(instantiation.condition, "col", 0),
+                ),
+                constants,
+            )
+        )
+    on_parameters: list[SchemaConstraint] = []
+    on_terms: list[tuple[SchemaCondition, Mapping[str, tuple[str, ...]]]] = []
+    for constraint, scope in (
+        *written,
+        *(
+            (constraint, scope)
+            for constraint, scope in restrictions
+            if all(
+                name in names or name in values or name in scope or known(name)
+                for name in constraint_names(constraint)
+            )
+            and any(
+                name in names or known(name) for name in constraint_names(constraint)
+            )
+        ),
+    ):
+        if not isinstance(constraint, SchemaCondition):
+            on_parameters.append(constraint)
+            continue
+        for conjunct in conjuncts(constraint.condition):
+            part = constraint.with_(condition=conjunct)
+            if compares_terms(conjunct, known):
+                on_terms.append((part, scope))
+            else:
+                on_parameters.append(part)
+    admitted = instantiation.with_(constraints=tuple(on_parameters), condition=None)
+    for assignment in assignments(schema, admitted, sorts):
+        instance = instantiate(schema, assignment)
+        if not on_terms:
+            yield instance, frozenset()
+            continue
+        environment = {
+            binder.name: value
+            for binder, value in zip(parameters, assignment, strict=True)
+        }
+        variables = _pattern_variables(instance, visible)
+        base = TermScope(
+            variables=variables,
+            sequences=_sequence_lengths(schema, environment),
+            fixed=_fixed_variables(instance, variables),
+        )
+        alternatives: tuple[Alternative, ...] = ((),)
+        for constraint, scope in on_terms:
+            location = (where[0], *constraint_location(constraint, *where[1:]))
+            branches = restricted(
+                constraint.condition,
+                environment,
+                values,
+                base.with_(constants=dict(scope)),
+                location,
+            )
+            alternatives = tuple(
+                (*one, *other) for one in alternatives for other in branches
+            )
+        solved: list[tuple[Alternative, dict[str, ObjectExpr]]] = []
+        for alternative in alternatives:
+            solution = solve(alternative, variables)
+            if solution is None:
+                continue
+            distinct = []
+            for other, earlier in solved:
+                common = solve((*other, *alternative), variables)
+                if common is not None and _same_terms(common, solution):
+                    # every instance of this one is an instance of an earlier one
+                    break
+                if common is not None and not _same_terms(common, earlier):
+                    raise SchemaError(
+                        f"rules {instantiation.schema}: the constraints admit "
+                        f"{_restriction(earlier)} and {_restriction(solution)}, "
+                        "which have a common instance, and a derivation by it would "
+                        "count twice; make the alternatives exclude each other",
+                        *where[1:],
+                    )
+                if common is None:
+                    distinct.append((other, earlier))
+            else:
+                solved = [*distinct, (alternative, solution)]
+        for _, solution in solved:
+            if not solution:
+                yield instance, frozenset()
+                continue
+            symbols = frozenset(
+                name
+                for term in solution.values()
+                for name in _identifiers(term)
+                if name not in variables
+            )
+            # a scope of the schema binds no symbol of a term put under it
+            apart = _hygienic(instance, visible, symbols)
+            yield _restricted_rule(apart, solution), symbols
+
+
+def _same_terms(one: Mapping[str, ObjectExpr], other: Mapping[str, ObjectExpr]) -> bool:
+    """Whether two solutions give the same variables the same terms."""
+    return _restriction(one) == _restriction(other)
+
+
+def _restriction(solution: Mapping[str, ObjectExpr]) -> str:
+    """A solution as a reader writes it, for a refusal."""
+    return (
+        " && ".join(
+            f"`{name} == {_emit_object_expr(term)}`" for name, term in solution.items()
+        )
+        or "every instance"
+    )
+
+
+def _sequence_lengths(
+    schema: SequentRule, environment: Mapping[str, SchemaValue]
+) -> tuple[SequenceLength, ...]:
+    """The length each variable sequence of a schema has at one assignment."""
+    lengths: dict[str, int] = {}
+    for pattern in (*schema.premises, schema.conclusion):
+        for spine in spines(pattern):
+            length = environment.get(spine.length, spine.length)
+            lengths[spine.argument] = int(length)
+    return tuple(
+        SequenceLength(name=name, length=length) for name, length in lengths.items()
+    )
+
+
+def _fixed_variables(
+    rule: SequentRule, variables: tuple[str, ...]
+) -> tuple[FixedVariable, ...]:
+    """The variables of a rule that no term can replace, each with the reason.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        An instance of a schema.
+    variables : tuple[str, ...]
+        Its variables.
+
+    Returns
+    -------
+    tuple[FixedVariable, ...]
+        A variable instantiated at terms, whose values are the bodies of
+        scopes; a variable with a bounded sort, which bounds the variables
+        of a matched term, and the variable that states the bound; and every
+        variable of a rule whose guard or
+        weight is a computation applied to them all.
+    """
+    found: dict[str, str] = {}
+    pending = [*rule.premises, rule.conclusion]
+    while pending:
+        pattern = pending.pop()
+        if isinstance(pattern, ObjectFeatures):
+            found[pattern.atom] = "which the schema instantiates at terms"
+        pending.extend(_parts(pattern))
+    for binder in rule.parameters:
+        if isinstance(binder, QiecIndexBinder):
+            found[binder.name] = "whose sort bounds the variables of what it matches"
+            if isinstance(binder.sort, QiecUserIndexSort):
+                for name in binder.sort.scopes:
+                    found[name] = f"which bounds the sort of {binder.name!r}"
+    for option in rule.options:
+        if option.key in OPERATION_OPTIONS:
+            for name in variables:
+                found.setdefault(
+                    name,
+                    f"and the schema's `{option.key}` option names a computation of "
+                    "all its variables; write the condition in the rule",
+                )
+    return tuple(
+        FixedVariable(name=name, reason=reason)
+        for name, reason in found.items()
+        if name in variables
+    )
+
+
+def _restricted_rule(
+    rule: SequentRule, solution: Mapping[str, ObjectExpr]
+) -> SequentRule:
+    """An instance at the terms some constraints give its variables.
+
+    Parameters
+    ----------
+    rule : SequentRule
+        The instance.
+    solution : Mapping[str, ObjectExpr]
+        The term of each replaced variable.
+
+    Returns
+    -------
+    SequentRule
+        The rule, named after the instance and the terms, with the terms
+        in its patterns and its condition.
+    """
+    return rule.with_(
+        name=f"{rule.name}_{restriction_name(solution)}",
+        premises=tuple(substituted(premise, solution) for premise in rule.premises),
+        conclusion=substituted(rule.conclusion, solution),
+        guard=(
+            None
+            if rule.guard is None
+            else substitute_let_expr(
+                rule.guard,
+                {name: _expression_value(term) for name, term in solution.items()},
+            )
+        ),
+    )
 
 
 def _hygienic(
@@ -1396,7 +1838,7 @@ def _hygienic_clause(
 
 
 def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
-    """Every identifier a pattern writes as a term, applied heads excluded.
+    """Every identifier a pattern writes as a term or binds, applied heads excluded.
 
     Parameters
     ----------
@@ -1406,7 +1848,7 @@ def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
     Yields
     ------
     str
-        The name of each `TypeName` in it.
+        The name of each `TypeName` in it, and each name a scope binds.
     """
     pending = [pattern]
     while pending:
@@ -1415,6 +1857,8 @@ def _identifiers(pattern: ObjectExpr) -> Iterable[str]:
             yield value.name
         if isinstance(value, ObjectOffset):
             yield value.variable
+        if isinstance(value, ObjectScope):
+            yield from value.names
         pending.extend(_parts(value))
 
 
@@ -2365,24 +2809,9 @@ def _compose(
         families,
         computations,
     )
+    composition.opened.extend(deduction.opened)
     for extension in deduction.extends:
         composition.extend(extension, ())
-    for constrained, constraints in composition.restrictions.items():
-        declared = {
-            binder.name
-            for rule, origin in composition.rules.values()
-            if origin.origin in composition.closures.get(constrained, frozenset())
-            for binder in schema_parameters(rule)
-        }
-        for constraint in constraints:
-            mentioned = constraint_names(constraint) - index_values(sorts)
-            if not mentioned & declared:
-                raise CompositionError(
-                    f"deduction {deduction.name}: `extends {constrained}[...]` "
-                    f"constrains {', '.join(sorted(mentioned))}, which no rule schema "
-                    f"of {constrained} has as a parameter",
-                    *constraint_location(constraint, deduction.line, deduction.col),
-                )
     for reference in deduction.lexicons:
         composition.take_lexicon(reference)
     own = _Declared(
@@ -2403,6 +2832,44 @@ def _compose(
         composition.add_rule(
             rule, _Declared(deduction.name, own.description, rule.line, rule.col)
         )
+    for constrained, constraints in composition.restrictions.items():
+        restricted_rules = [
+            (rule, origin)
+            for rule, origin in composition.rules.values()
+            if origin.origin in composition.closures.get(constrained, frozenset())
+            and is_schema(rule)
+        ]
+        meanings = [
+            _schema_names(
+                rule, frozenset(composition.constants(origin.origin, origin, rule))
+            )
+            for rule, origin in restricted_rules
+        ]
+        for constraint, writer in constraints:
+            mentioned = constraint_names(constraint) - index_values(sorts)
+            if not any(known(name) for known in meanings for name in mentioned):
+                raise CompositionError(
+                    f"deduction {deduction.name}: `extends {constrained}[...]` "
+                    f"constrains {', '.join(sorted(mentioned))}, which no rule schema "
+                    f"of {constrained} has as a parameter or a variable",
+                    *constraint_location(constraint, deduction.line, deduction.col),
+                )
+            unknown = sorted(
+                name
+                for name in mentioned
+                if not any(known(name) for known in meanings)
+                and not any(
+                    name in composition.constants(writer, origin, rule)
+                    for rule, origin in restricted_rules
+                )
+            )
+            if unknown:
+                raise CompositionError(
+                    f"deduction {deduction.name}: `extends {constrained}[...]` names "
+                    f"{unknown[0]!r}, which is no parameter or variable of a rule "
+                    f"schema of {constrained} and no symbol in scope",
+                    *constraint_location(constraint, deduction.line, deduction.col),
+                )
     composition.add_lexical_parts(deduction, deduction.name, own.description)
     rules = composition.instantiated(
         (item, deduction.name) for item in deduction.instantiations

@@ -237,7 +237,10 @@ A bare label is read in this order: a variable of the view's operation; a
 symbol of the deduction's vocabulary, its atoms, binders and item
 constructors, including those of a signature another module declares; a
 constructor the writing module declares; a constructor one `open` of the
-writing module brings into scope; and, in a rule, a pattern variable. A bare
+writing module brings into scope; and, in a rule, a pattern variable. A rule
+thus cannot spell a variable like a constructor in scope: such a variable must
+be renamed, whatever slot it fills. A name a scope of the pattern binds, and a
+variable the rule's brackets declare, come before all of these. A bare
 label that two opens bring in as different constructors is refused where it
 is written (`name-ambiguous`), with both constructors named, as any bare
 name two opens bring into scope is.
@@ -250,7 +253,9 @@ name two opens bring into scope is.
 | `P.Conj`, `P.Formula.Conj`, `Formula.Conj` with `Formula` opened | the imported constructor |
 | `Conj` with `Conj` opened from one import | the imported constructor |
 | `Conj` opened from two imports that declare different constructors | refused (`name-ambiguous`) |
-| any other capitalized name, in a rule | a pattern variable |
+| a constructor the writing module declares or opens, in a slot of another type | refused: the slot has no part in what a name denotes |
+| a constructor with arguments, written without them | refused |
+| any other name, in a rule | a pattern variable |
 
 Two items are one exactly when they are built alike: the same constructors,
 the same numbers, and equal strings, after each term in a `terms=normalized`
@@ -269,6 +274,8 @@ so two items render alike exactly when they are one.
 | `terms=normalized` over an equation written with `=` | ``item constructor 'hyp' states `terms=normalized`, and syntax 'Propositional' states the equation(s) 'swap' with `=`, which give a term no normal form; ...`` |
 | `terms=normalized` in a deduction whose rule concludes a variable no premise binds | ``item constructor 'hyp' states `terms=normalized`, and rule 'intro' concludes a term its premises do not bind, whose instances the search finds by unification; ...`` |
 | a `terms` option on a constructor no equation reaches | ``item constructor 'typed' states `terms=built`, and no slot of it holds terms of a sort an equation of its syntax reaches, ...`` |
+| a constructor in a slot of another type | `'Plain' is a constructor of Mode, written where a value of Formula is expected; a name in scope as a constructor is that constructor, never a variable, so rename the variable if one is meant` |
+| a constructor written without its arguments | `'Conj' takes 2 arguments and is written with none; ...` |
 | a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
 | a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |
 
@@ -1383,6 +1390,8 @@ signatures') and instantiates each at every assignment its constraints admit:
 - any other bracketed constraint, and the `where` condition, is a Boolean expression over the
   parameters and the index values, with `==`, `!=`, `<`, `<=`, `>`, `>=`, `+`, `-`, `*`,
   `&&`, `||`, and `not`;
+- an equation `Y == t` in any of these conditions restricts a variable of the schema to a term
+  ([Restricting a schema by terms](#restricting-a-schema-by-terms));
 - a `Nat` parameter is bounded by a bracketed `n <= k`, `n < k`, or `n == k`, and refused
   without one.
 
@@ -1399,10 +1408,59 @@ of the deduction. An instance named like another rule is refused, and so are two
 schema that are the same rule up to the names of their variables (above, `forward` at `n = 0`
 would otherwise be one rule for each slash), since the chart would count every derivation by it
 twice. `extends S[n <= 1]` keeps, of the instances of schemata declared in `S` or a signature it
-extends, those whose parameters satisfy the constraint; a constraint naming no parameter of
+extends, those that satisfy the constraint; a constraint naming no parameter or variable of
 those schemata is refused. A schema no `rules` line names contributes no rule.
 
 A slash spine is a pattern of a schema only; anywhere else it does not parse.
+
+### Restricting a schema by terms
+
+A grammar may apply a rule to some categories only. A condition that equates a variable of the
+schema with a term keeps the instances of that shape:
+
+```qvr
+index Dir = Fwd | Bwd
+
+object Word : FinSet 32
+
+deduction Restricted : Word -> Word [start=S]
+    atoms S, NP, PP, Fwd, Bwd, span
+    rule apply[e : Dir] : span(I, K, e(X, Y)), span(K, J, Y) |- span(I, J, X)
+    rules apply[e in {Fwd}] where Y == NP || Y == Fwd(PP, NP)
+    lexicon
+        "runs" : Fwd(S, NP) = S
+        "kim" : NP = NP
+```
+
+The line above gives two rules, `apply_Fwd_Y_NP` and `apply_Fwd_Y_Fwd_PP_NP`, and the first is
+
+```text
+span(I, K, Fwd(X, NP)), span(K, J, NP) |- span(I, J, X)
+```
+
+At each assignment of the parameters, the conditions of the `rules` line and of `extends S[...]`
+reduce to alternatives, each a set of equations. An alternative gives the instance with the most
+general solution of its equations put in its premises, its conclusion and its `when` condition; one
+that no terms satisfy, such as `X == Fwd(X, Y)`, gives none. An alternative whose instances another
+alternative also has adds no rule.
+
+A side of an equation is a term of the schema's patterns: a variable, a parameter, a symbol, a
+constructor of the data the items hold, either of these applied to terms, a number, a string, or a
+position `N + 1`. `Z_2` is the second name of a sequence `Z ... n`, and the instances too short to
+have it are dropped. The names are read where the constraint is written, so `extends S[Y == NP]`
+names an atom of the extending deduction.
+
+An instance's name ends in each variable the equations solve, in the order the patterns bind them,
+followed by its term with the symbols joined by underscores.
+
+| Refused | Diagnostic |
+| --- | --- |
+| a name that is no parameter, variable or symbol in scope | `'NQ' is no parameter or variable of the schema 'apply', and no symbol in scope` |
+| a name that is both a variable of the schema and a symbol | `'Y' is a variable of the schema and a symbol in scope at the constraint, so the constraint does not say which it means; rename one of them` |
+| a negated equation | `` `Y != NP` excludes a term, which no pattern states; write it in the schema's `when` condition, which is decided on each match `` |
+| two alternatives with a common instance, neither containing the other | ``the constraints admit `Y == NP` and `X == S`, which have a common instance, and a derivation by it would count twice; make the alternatives exclude each other`` |
+| a variable with a bounded sort, the variable that bounds it, one instantiated at terms, or any variable of a schema whose `guard` or `weight` option names a computation | `` `T == c` restricts 'T', whose sort bounds the variables of what it matches `` |
+| a term the variable's slot cannot hold | as in a rule, at the term |
 
 ### Name sequences
 

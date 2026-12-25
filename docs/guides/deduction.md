@@ -101,8 +101,8 @@ semiring without one), and the option block sets the start category, a bound
 `depth` on the constructor depth of categories, an optional `tolerance`, the
 stopping rule a cyclic deduction needs in an instance whose theory guarantees no
 fixpoint, and an optional cap `max_iterations`. The body lists the constructor symbols in `atoms` and then the
-rules. In a rule pattern, an identifier that is neither a declared atom nor a numeral
-is a pattern variable, whatever its spelling, so `I`, `K`, `X`, and `Y` above are
+rules. In a rule pattern, an identifier that is neither a declared atom, a constructor
+in scope nor a numeral is a pattern variable, whatever its spelling, so `I`, `K`, `X`, and `Y` above are
 variables and `span`, `Fwd`, and `NP` are constants.
 
 Slashes are not built-in syntax but constructors the grammar declares. The rules here

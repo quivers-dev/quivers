@@ -47,15 +47,16 @@ from quivers.dsl.parser._test_kinds import TEST_KINDS
 type Role = Literal["declaration", "binder", "reference", "label", "module"]
 """What an identifier token is, by its grammar position."""
 
-type Position = Literal["morphism", "value", "request", "module", "other"]
+type Position = Literal["morphism", "value", "request", "module", "pattern", "other"]
 """How trailing segments of a dotted reference are read.
 
 In a ``morphism`` position (a morphism expression) segments after a value
 are postfix forms; in a ``value`` position (a pure expression) they are
 method calls or projections; in a ``request`` position (``perform``) the
 last segment is the operation; in a ``module`` position (a module
-expression) the whole name may name a module; anywhere else a dotted name
-is a qualified reference.
+expression) the whole name may name a module; a ``pattern`` position is a
+label of a deduction's terms outside its patterns; anywhere else a dotted
+name is a qualified reference.
 """
 
 # ---------------------------------------------------------------------------
@@ -1410,6 +1411,8 @@ class _Walk:
             # resolver decides (`pattern_label`); the value position marks it,
             # as it marks an argument that may be a sort another module's
             # syntax declares.
+            # A name in a constraint on a schema's instances is a label of the
+            # terms the schema's patterns are written in.
             guard_call = (kind, field) == ("let_call", "func") and self.in_rule_guard(
                 vid
             )
@@ -1417,7 +1420,11 @@ class _Walk:
                 Occurrence(
                     role="label",
                     position=(
-                        "value" if guard_call or argument == "undecided" else "other"
+                        "value"
+                        if guard_call or argument == "undecided"
+                        else "pattern"
+                        if self.in_schema_condition(vid)
+                        else "other"
                     ),
                     **common,
                 )
@@ -1604,9 +1611,51 @@ class _Walk:
         bool
             True when an enclosing node fills a rule's ``guard`` field.
         """
+        return self.fills(vid, frozenset({("deduction_rule", "guard")}))
+
+    def in_schema_condition(self, vid: str) -> bool:
+        """Whether a token lies in a condition on a rule schema's instances.
+
+        Parameters
+        ----------
+        vid : str
+            The token.
+
+        Returns
+        -------
+        bool
+            True when an enclosing node is the ``where`` condition of a
+            ``rules`` line or a condition in brackets after a schema or a
+            signature.
+        """
+        return self.fills(
+            vid,
+            frozenset(
+                {
+                    ("rule_instantiation", "condition"),
+                    ("schema_constraint", "condition"),
+                }
+            ),
+        )
+
+    def fills(self, vid: str, positions: frozenset[tuple[str, str]]) -> bool:
+        """Whether a node or one enclosing it is at one of some positions.
+
+        Parameters
+        ----------
+        vid : str
+            The node.
+        positions : frozenset[tuple[str, str]]
+            Each position, a parent's kind and the field it fills.
+
+        Returns
+        -------
+        bool
+            Whether some ancestor-or-self is at one.
+        """
         current = vid
         while current in self.parents:
-            if self.position_of(current) == ("deduction_rule", "guard"):
+            if self.position_of(current) in positions:
                 return True
             current = self.parents[current][0]
         return False

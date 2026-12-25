@@ -81,7 +81,7 @@ def test_an_atom_in_a_lexicon_cell_keeps_its_name_beside_an_opened_constructor()
             'writes the string "k" in a category',
         ),
         ('Named("k")', 'Named("k")', 'writes the string "k" in a category'),
-        ("C.Plain", "Plain", "writes 'Plain', which is no atom of the deduction"),
+        ("w", "Plain", "writes 'Plain', which is no atom of the deduction"),
         ("X", "X", "writes 'X', which is no atom of the deduction"),
     ],
     ids=["qualified", "opened", "opened-nullary", "variable"],
