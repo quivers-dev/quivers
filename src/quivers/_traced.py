@@ -2566,11 +2566,14 @@ def _fuse_squared_product_means(
             or reduction.uses != {squared[1]}
         ):
             continue
+        # A compiled broadcast can use torch.mul and its caller the
+        # tensor method. Both calls must be pure two-tensor multiplies.
         multiply = recorder.namespace[pair[2]]
+        square_op = recorder.namespace[squared[2]]
         mean = recorder.namespace[average[2]]
         if (
             not any(multiply is operator for operator in multiplies)
-            or recorder.namespace[squared[2]] is not multiply
+            or not any(square_op is operator for operator in multiplies)
             or not any(mean is operator for operator in means)
         ):
             continue
