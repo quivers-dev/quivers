@@ -560,6 +560,11 @@ class MonadicProgram(ContinuousMorphism):
         order. The DSL compiler fills it from the program's checked
         elaboration, and a host run refuses an output with no tensor form.
         Empty for a program built directly.
+    host_held_types : dict[str, TypeExpr]
+        The type the compiled runtime holds each host datum at that names
+        an element of a finite type: the datum's checked type with each
+        such element an ``Int``, its position. Filled by the DSL compiler;
+        a datum absent from it is held at its checked type.
     host_data_shared : frozenset[str]
         The host data whose checked type leads with the plate of the
         draw they fill; each may also be supplied without that axis, as
@@ -614,6 +619,7 @@ class MonadicProgram(ContinuousMorphism):
         # downstream inference / dispatch code.
         self.effect_set: frozenset[str] | None = effect_set
         self.host_data_types: dict[str, TypeExpr] = {}
+        self.host_held_types: dict[str, TypeExpr] = {}
         self.host_output_types: tuple[tuple[str, TypeExpr], ...] = ()
         self._observed_host_inputs: frozenset[str] = frozenset()
         self.input_contract: ProgramEntry | None = None

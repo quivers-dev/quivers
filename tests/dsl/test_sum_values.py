@@ -54,6 +54,7 @@ from quivers.qiec.types import IndexLiteral, TypeExpr
 from quivers.qiec.kinds import NAT
 from quivers.transpile import transpile
 from quivers.transpile.qiec_ir import project_for_target
+from tests.dsl._checked_runtime import checked_program
 
 COLORS = """\
 family Color : Type
@@ -552,8 +553,7 @@ def test_a_compiled_computation_refuses_a_parameter_of_a_sum_at_its_entry(
 
 @pytest.mark.parametrize("position", range(5))
 def test_a_checked_program_reads_a_host_position_of_a_sum(position: int) -> None:
-    morphism = loads(HOST).morphism
-    assert isinstance(morphism, CheckedProgram)
+    morphism = checked_program(HOST)
     joint = morphism.log_joint(
         torch.zeros(1, 1), {"c": torch.tensor([position]), "y": torch.tensor([0.5])}
     )
@@ -563,14 +563,18 @@ def test_a_checked_program_reads_a_host_position_of_a_sum(position: int) -> None
     assert float(joint) == pytest.approx(float(expected))
 
 
+@pytest.mark.parametrize("compiled", ["checked", "native"])
 @pytest.mark.parametrize("entry", ["drawn", "ignored"])
 @pytest.mark.parametrize("position", range(5))
 def test_both_runtimes_read_an_element_of_a_sum_by_position_or_injection(
-    entry: str, position: int
+    entry: str, position: int, compiled: str
 ) -> None:
-    morphism = loads(HOST.replace("export drawn", f"export {entry}")).morphism
+    source = HOST.replace("export drawn", f"export {entry}")
+    morphism = (
+        checked_program(source) if compiled == "checked" else loads(source).morphism
+    )
     assert isinstance(morphism, MonadicProgram)
-    assert isinstance(morphism, CheckedProgram) is (entry == "drawn")
+    assert isinstance(morphism, CheckedProgram) is (compiled == "checked")
     loc = float(position) if entry == "drawn" else 0.0
     expected = torch.distributions.Normal(loc, 1.0).log_prob(torch.tensor(0.5))
     for given in (position, torch.tensor([position]), ELEMENTS[position]):

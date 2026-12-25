@@ -235,7 +235,7 @@ from quivers.dsl.compiler._deduction_terms import (
 )
 from quivers.dsl.compiler._call_lowering import (
     _value_type,
-    builds_data_values,
+    names_elements,
     draws_a_law,
     draws_a_parameter_law,
     has_structural_lets,
@@ -1324,18 +1324,23 @@ def _calls_a_computation(
 def _uses_checked_tensors(
     decl: ProgramDecl,
     *,
+    axis_is_open: Callable[[QiecTypeExpr], bool],
     has_finite_arrow_type: Callable[[], bool],
     has_checked_arrow_operations: Callable[[], bool],
 ) -> bool:
-    """Whether a program uses finite axes or finite arrow values.
+    """Whether a program needs checked tensor operations or arrow values.
 
-    Such a program runs as its checked computation, where elements of
-    finite types select axes and labeled data is aligned to them.
+    Such a program runs as its checked computation. A parameter over the
+    elements of a finite type is no reason to: the compiled steps hold the
+    axis by position, in the type's canonical order. An axis whose type an
+    interpretation settles has no positions yet.
 
     Parameters
     ----------
     decl : ProgramDecl
         The program.
+    axis_is_open : callable
+        Whether the elements of an axis are fixed only by an interpretation.
     has_finite_arrow_type : callable
         Whether ``Mor`` names the built-in finite arrow type here.
     has_checked_arrow_operations : callable
@@ -1344,23 +1349,30 @@ def _uses_checked_tensors(
     Returns
     -------
     bool
-        True when a body needs checked tensor operations or a parameter
-        has a named axis or a finite arrow type.
+        True when a body needs checked tensor operations, or a parameter
+        has an open axis or a finite arrow type.
     """
+
+    def is_open(axes: Iterable[QiecStaticArgument]) -> bool:
+        """Whether a named axis is open; the data give ``Fin n`` its length."""
+        return any(
+            isinstance(axis, QiecTypeExpr)
+            and not isinstance(axis, QiecFinType)
+            and axis_is_open(axis)
+            for axis in axes
+        )
+
     for parameter in decl.value_parameters:
         written = parameter.type_expr
         if isinstance(written, QiecTensorType):
-            return True
+            if is_open(written.axes):
+                return True
+            continue
         if not isinstance(written, QiecTypeApplication) or not written.static_arguments:
             continue
         if written.constructor == "Mor" and has_finite_arrow_type():
             return True
-        tensor = written.constructor in _ELEMENT_TYPES or any(
-            isinstance(argument, QiecFinType) for argument in written.static_arguments
-        )
-        if tensor and not all(
-            isinstance(argument, QiecFinType) for argument in written.static_arguments
-        ):
+        if written.constructor in _ELEMENT_TYPES and is_open(written.static_arguments):
             return True
     return _writes_checked_tensors(
         decl,
@@ -1466,33 +1478,6 @@ def _authored_nodes(decl: ProgramDecl) -> Iterator[dx.Model]:
         elif isinstance(node, dx.Model):
             yield node
             stack.extend(getattr(node, name) for name in type(node).__field_specs__)
-
-
-def _takes_positions(decl: ProgramDecl) -> bool:
-    """Whether a program's body writes ``int(...)``, in a let or a draw's argument.
-
-    Outside the tabulations and tensor parameters `_uses_checked_tensors`
-    reads, an element of a named finite type meets its position only in
-    ``int(...)``, whose position the checked computation alone evaluates.
-    Only such a body is decided by lowering the checked module
-    (`_has_named_positions`); any other body is decided without it, so a
-    refusal of the module does not preempt the compiled program's own.
-
-    Parameters
-    ----------
-    decl : ProgramDecl
-        The program.
-
-    Returns
-    -------
-    bool
-        True when the body writes ``int(...)``.
-    """
-    return any(
-        (isinstance(node, LetExprCall) and node.func == "int")
-        or (isinstance(node, DrawArgDist) and node.family == "int")
-        for node in _authored_nodes(decl)
-    )
 
 
 _ELEMENT_TYPES = frozenset({"Real", "Int", "Bool", "String", "LogWeight", "Unit"})
@@ -4713,7 +4698,7 @@ class _ProgramsMixin:
                     draws_a_law(
                         steps, frozenset(item.name for item in module.computations)
                     )
-                    or builds_data_values(module, program, steps)
+                    or names_elements(module, program, steps)
                 )
             )
         ):
@@ -4726,7 +4711,7 @@ class _ProgramsMixin:
             if isinstance(obj, FinSet)
         }
         lowered, refusal, site_plates, extents = lower_calls(
-            program, steps, module, cards, _names_in(steps)
+            program, steps, module, cards, _names_in(steps) | parameters
         )
         if refusal is not None:
             self._call_refusals[program] = refusal
@@ -6191,20 +6176,19 @@ class _ProgramsMixin:
             or parameter_law
             or ranges_over_open_axis
             or decl.name in self._call_refusals
-            or (_takes_positions(decl) and self._has_named_positions(decl.name))
             or self._draws_at_statics(decl.draws)
             or self._draws_checked_tensors(decl.draws, frozenset({decl.name}))
             or _uses_checked_tensors(
                 decl,
+                axis_is_open=self._axis_is_open,
                 has_finite_arrow_type=self._has_finite_arrow_type,
                 has_checked_arrow_operations=lambda: self._has_checked_arrow_operations(
                     decl.name
                 ),
             )
         ):
-            # Named calls, marginal draws, positions at named types, and
-            # draws whose law the compiled runtime has no steps for execute
-            # their checked computation.
+            # Named calls, marginal draws, and draws whose law the compiled
+            # runtime has no steps for execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)
             return None
         bound_vars: dict[str, AnySpace | None] = {}
@@ -8930,10 +8914,6 @@ class _ProgramsMixin:
     @abstractmethod
     def _has_checked_arrow_operations(self, program: str) -> bool:
         """Read whether a program's arrows or selections need its checked body."""
-        ...
-
-    def _has_named_positions(self, program: str) -> bool:
-        """Read whether a program's checked body takes positions at a named type."""
         ...
 
     def _refusal(self, error: StepResolutionError, line: int, col: int) -> CompileError:

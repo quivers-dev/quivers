@@ -107,7 +107,7 @@ from quivers.qiec.host_values import (
     host_observations,
     typed_host_value,
 )
-from quivers.qiec.axes import product_components
+from quivers.qiec.axes import element_ordinal, product_components
 from quivers.qiec.numbers import NumberDomain, NumberKind, host_index, number_kind
 from quivers.qiec.evaluator import (
     ClauseContext,
@@ -117,6 +117,7 @@ from quivers.qiec.evaluator import (
     RuntimeInjection,
     RuntimeRecord,
     RuntimeRequest,
+    element_tree,
 )
 from quivers.qiec.identifiers import SiteProvenance, SourceOrigin
 from quivers.qiec.kinds import NAT
@@ -2615,7 +2616,8 @@ def _compiled_datum(
     if number_kind(expected if split is None else split[0]) is not None:
         return value
     _, registry = host_entry(program)
-    return compiled_host_datum(expected, value, f"${name}", registry)
+    held = program.host_held_types.get(name, expected)
+    return compiled_host_datum(expected, value, f"${name}", registry, held)
 
 
 def compiled_host_datum(
@@ -2623,6 +2625,7 @@ def compiled_host_datum(
     value: GivenValue,
     path: str,
     registry: KernelRegistry,
+    held: TypeExpr,
 ) -> CompiledDatum:
     """A structured host datum in the form the compiled runtime reads.
 
@@ -2648,6 +2651,11 @@ def compiled_host_datum(
         The module's declarations, at which an element of a variant, a
         family or a sum is held as the machine value it denotes, whether
         it is given in its JSON form or by its position.
+    held : TypeExpr
+        The type the compiled runtime holds the datum at, ``type_`` once
+        its elements are erased: an element of a finite type held as an
+        ``Int`` is read at ``type_`` and given as its position, and a
+        tensor of them as the tensor of their positions.
 
     Returns
     -------
@@ -2706,9 +2714,15 @@ def compiled_host_datum(
             )
         fields = tuple(
             compiled_host_datum(
-                field.type, value[field.label], f"{path}.{field.label}", registry
+                field.type,
+                value[field.label],
+                f"{path}.{field.label}",
+                registry,
+                within,
             )
-            for field in type_.row.fields
+            for field, within in zip(
+                type_.row.fields, _held_parts(held, len(type_.row.fields)), strict=True
+            )
         )
         return fields[0] if len(fields) == 1 else fields
     if components is not None:
@@ -2718,9 +2732,9 @@ def compiled_host_datum(
                 f"{len(components)} components"
             )
         return tuple(
-            compiled_host_datum(component, item, f"{path}[{index}]", registry)
-            for index, (component, item) in enumerate(
-                zip(components, value, strict=True)
+            compiled_host_datum(component, item, f"{path}[{index}]", registry, within)
+            for index, (component, item, within) in enumerate(
+                zip(components, value, _held_parts(held, len(components)), strict=True)
             )
         )
     shape = tensor_shape(type_)
@@ -2731,16 +2745,61 @@ def compiled_host_datum(
                 f"host datum {path} is read at {rendered}, an array of its items"
             )
         inner = tensor_type(element, dimensions[1:]) if dimensions[1:] else element
-        return [
-            compiled_host_datum(inner, item, f"{path}[{index}]", registry)
+        held_shape = tensor_shape(held)
+        held_element = held if held_shape is None else held_shape[0]
+        within = (
+            tensor_type(held_element, dimensions[1:])
+            if dimensions[1:]
+            else held_element
+        )
+        items = [
+            compiled_host_datum(inner, item, f"{path}[{index}]", registry, within)
             for index, item in enumerate(value)
         ]
+        if held_element != INT:
+            return items
+        positions = [item for item in items if isinstance(item, torch.Tensor)]
+        assert len(positions) == len(items), "positions are held as tensors"
+        if positions:
+            return torch.stack(positions)
+        assert held_shape is not None, "a tensor's elements are held in a tensor"
+        inner = (
+            size.value if isinstance(size, IndexLiteral) else 0
+            for size in held_shape[1][1:]
+        )
+        return torch.zeros((0, *inner), dtype=torch.long)
     try:
-        return cast(CompiledDatum, typed_host_value(registry, type_, value, path))
+        element = typed_host_value(registry, type_, value, path, NumberDomain())
+        if held == INT:
+            tree = element_tree(type_, element, registry)
+            return torch.tensor(element_ordinal(type_, tree, registry))
+        return cast(CompiledDatum, element)
     except HostValueError as error:
         raise TypeError(
             f"host datum {error.path} is read at {error.expected}: {error.detail}"
         ) from error
+
+
+def _held_parts(held: TypeExpr, count: int) -> tuple[TypeExpr, ...]:
+    """The types a product's parts are held at.
+
+    Parameters
+    ----------
+    held : TypeExpr
+        The type the compiled runtime holds the product at.
+    count : int
+        The number of parts.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...]
+        The components of ``held``; ``held`` itself for a record of one
+        field, which is held as that field.
+    """
+    components = product_components(held)
+    if count == 1 or components is None:
+        return (held,) * count
+    return components
 
 
 def _string_shape(name: str, value: object, rendered: str) -> tuple[int, ...]:

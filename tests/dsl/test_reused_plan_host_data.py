@@ -23,6 +23,7 @@ from quivers.effects.host_layout import ValueRanges, untensored_value
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import IndexVariable, TypeApplication
+from tests.dsl._checked_runtime import checked_program
 
 HEAD = """\
 family Color : Type
@@ -357,13 +358,13 @@ def test_a_tensor_of_positions_is_the_nested_array_it_spells(
     assert messages[0] == messages[1]
 
 
+@pytest.mark.parametrize("compiled", ["checked", "native"])
 @FINITE
-def test_a_checked_program_reads_a_tensor_of_positions_as_its_nested_array(
-    type_: str, size: int
+def test_a_program_reads_a_tensor_of_positions_as_its_nested_array(
+    type_: str, size: int, compiled: str
 ) -> None:
     source = _colored(type_).replace("loc=0.0", "loc=real(int(c))")
-    program = loads(source).morphism
-    assert isinstance(program, CheckedProgram)
+    program = checked_program(source) if compiled == "checked" else _native(source)
     expected = torch.distributions.Normal(float(size - 1), 1.0).log_prob(
         torch.tensor(0.5)
     )
