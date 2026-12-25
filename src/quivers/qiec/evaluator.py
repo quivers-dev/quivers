@@ -5108,6 +5108,8 @@ class Evaluator:
         held = self._value(value.value, environment)
         if fin_extent(value.axis) is not None:
             return held
+        if value.axis == BOOL and isinstance(held, torch.Tensor):
+            return held.to(self.numbers.dtype("integer"))
         registry = self._finite_declarations(value.axis)
         shape = tensor_shape(value.result_type)
         rank = 0 if shape is None else len(shape[1])
@@ -5199,6 +5201,10 @@ class Evaluator:
         )
         if registry is None:
             return position
+        if element == BOOL:
+            # Booleans have a tensor representation even under a mapped
+            # index, where a host read of the selector is unavailable.
+            return selector.to(torch.bool)
 
         def decode(entry: object) -> object:
             """The elements at the positions one list entry has.

@@ -10,6 +10,7 @@ import pytest
 import torch
 
 from quivers._values import HeldValue
+from quivers.qiec.evaluator import EvaluationError
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -421,7 +422,11 @@ def test_dynamic_branching_active_partial_primitives_and_bounds_refuse(module):
     ):
         with pytest.raises(ValueError):
             axis.sample(bad_shared, bad_rows)
-    for p in (0.0, 1.0, 1.25):
+    # The law rejects an invalid probability before the JVP checks that
+    # each of the two possible outcomes has positive probability.
+    with pytest.raises(EvaluationError, match="Bernoulli probs"):
+        axis.sample(shared, _tensor(((1.25, 0), (0.5, 1))))
+    for p in (0.0, 1.0):
         with pytest.raises(JvpUnsupported, match="strictly between"):
             axis.sample(shared, _tensor(((p, 0), (0.5, 1))))
 
