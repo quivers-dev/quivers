@@ -96,7 +96,7 @@ def test_parameters_of_different_extents_are_refused_at_the_draw() -> None:
         "    let w <- sample Normal(loc=centre, scale=v)\n"
         "    return centre"
     )
-    message = "Normal draw of 'w' reads parameters of 4 and 3 entries, which do not"
+    message = "Normal draw of 'w' reads parameters over axes of 4 and 3 entries"
     with pytest.raises(QiecDiagnosticError, match=message) as checked:
         lower_qvr_to_qiec(parse(source), module_name="mismatch")
     assert (
