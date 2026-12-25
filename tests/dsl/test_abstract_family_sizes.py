@@ -134,7 +134,9 @@ def test_distinct_families_have_distinct_atoms() -> None:
     assert set(_atoms(words)).isdisjoint(_atoms(slots))
 
 
-def test_a_functor_applying_another_at_an_abstract_argument_runs_at_an_instance() -> None:
+def test_a_functor_applying_another_at_an_abstract_argument_runs_at_an_instance() -> (
+    None
+):
     """No atom of the inner functor's checking survives into the outer one.
 
     The outer body applies ``Inner`` at its own abstract parameter, so the

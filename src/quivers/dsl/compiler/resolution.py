@@ -337,9 +337,7 @@ class _ResolutionMixin:
         """
         if self.qiec_module is None or self._qiec_source is None:
             return False
-        size = axis_size(
-            self._lowered_type(axis), ModuleDeclarations(self.qiec_module)
-        )
+        size = axis_size(self._lowered_type(axis), ModuleDeclarations(self.qiec_module))
         return not isinstance(size, IndexLiteral)
 
     def _declared_axis(self, name: str) -> AxisType | None:

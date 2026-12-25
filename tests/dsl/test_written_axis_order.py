@@ -29,7 +29,9 @@ from quivers.packages.workspace import Workspace
 from quivers.qiec import render_static
 from quivers.transpile.axis_layout import index_map
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "axes" / "functor_axis_order"
+FIXTURES = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "axes" / "functor_axis_order"
+)
 TOLERANCE = 1e-12
 POOL = ("Rows", "Cols", "Alpha", "Beta", "Zeta", "Aardvark")
 """Family names whose alphabetical order disagrees with the declared order in
@@ -93,8 +95,7 @@ ARGUMENT = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
 
 def _run_reader(source: str, result: str) -> HeldValue:
     program = loads(
-        source
-        + f"\ndefine run() : {result} !{{}} =\n    F.apply({ARGUMENT!r})\n"
+        source + f"\ndefine run() : {result} !{{}} =\n    F.apply({ARGUMENT!r})\n"
     )
     return program.run("run").value
 
@@ -182,12 +183,13 @@ def test_renaming_the_families_changes_no_verdict_type_or_value(
 ) -> None:
     fin = loads(_reader(rows, cols, _small(rows, cols)))
     assert fin.qiec is not None
-    apply = next(
-        item for item in fin.qiec.computations if item.name.endswith("apply")
-    )
+    apply = next(item for item in fin.qiec.computations if item.name.endswith("apply"))
     assert render_static(apply.type.result) == "Real[Fin 3]"
     assert [render_static(p.type) for p in apply.parameters] == ["Real[Fin 3, Fin 2]"]
-    _close(_run_reader(_reader(rows, cols, _small(rows, cols)), "Real[Fin 3]"), [1.0, 3.0, 5.0])
+    _close(
+        _run_reader(_reader(rows, cols, _small(rows, cols)), "Real[Fin 3]"),
+        [1.0, 3.0, 5.0],
+    )
     named = _run_reader(_reader(rows, cols, _named(rows, cols)), "Real[Ar]")
     _close(named, [1.0, 3.0, 5.0])
 

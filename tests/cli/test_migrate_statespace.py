@@ -84,9 +84,7 @@ def test_the_kalman_calls_compute_one_step_of_the_filter() -> None:
 
 def test_the_gaussian_chain_scores_the_kalman_log_likelihood() -> None:
     probe = _PROBES["gaussian-marginalized-chain"].source
-    program = loads(
-        compose_migration(release.TARGET_REVISION, "HEAD")(probe).decode()
-    )
+    program = loads(compose_migration(release.TARGET_REVISION, "HEAD")(probe).decode())
     ys = torch.tensor([[1.0, -0.5], [0.3, 0.2], [-0.4, 0.9]], dtype=torch.float64)
     q = 0.7
     mean, variance, total = 0.0 * ys[0], torch.zeros(2, dtype=torch.float64), 0.0
