@@ -41,7 +41,7 @@ _CASES: dict[str, Case] = {
         (0.2, 0.9),
         (-0.1, 1.5),
     ),
-    "LogitNormal": ("LogitNormal(loc=0.2, scale=1.5)", (0.2, 0.9), (-0.1, 1.5)),
+    "LogitNormal": ("LogitNormal(mu=0.2, sigma=1.5)", (0.2, 0.9), (-0.1, 1.5)),
     "FisherSnedecor": ("FisherSnedecor(df1=5.0, df2=4.0)", (0.2, 3.0), (0.0, -0.5)),
     "BetaBinomial": (
         "BetaBinomial(total_count=5.0, concentration1=2.0, concentration0=3.0)",
@@ -90,7 +90,7 @@ def _source(family: str) -> str:
     str
         The program.
     """
-    codomain = "Int" if family in ("BetaBinomial", "Bernoulli") else "Real 1"
+    codomain = {"Bernoulli": "Bool", "BetaBinomial": "Int"}.get(family, "Real 1")
     return (
         "object Obs : FinSet 2\n"
         + f"object Values : {codomain}\n\n"
