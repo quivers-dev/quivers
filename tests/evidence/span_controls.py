@@ -297,6 +297,32 @@ def check_attachment() -> None:
     _require(evaluation.certified is True, "the span measure did not apply")
 
 
+def check_update() -> None:
+    """Require one plan to give the oracle's weight before and after an update.
+
+    Raises
+    ------
+    Mismatch
+        If a weight differs.
+    """
+    trees = _trees(fixture.GOAL)
+    kept = _plan(fixture.PRESENTATION, LOG_PROB)
+    inputs = _inputs(_log)
+    for weight in (fixture.WEIGHTS["vp-pp"], fixture.WEIGHTS["vp-pp"] / 3):
+        inputs[ParameterId.derive(fixture.NAME, "vp-pp")].fill_(_log(weight))
+        weights = {**fixture.oracle_weights(), "vp-pp": weight}
+        compare_number(
+            float(
+                kept.run(fixture.OCCURRENCES, inputs, like=LIKE).value(
+                    _item(*fixture.GOAL)
+                )
+            ),
+            _log(oracle.total(trees, weights, Fraction(0), Fraction(1))),
+            Accuracy(domain="log", operations=64),
+            f"goal with vp-pp at {weight}",
+        )
+
+
 def check_attachment_gradients() -> None:
     """Require the derivative in each log weight to be its expected uses (O7).
 
@@ -1195,6 +1221,7 @@ CHECKS: dict[str, Check] = {
         ("span/nullable", check_nullable),
         ("span/nullable-cycle", check_nullable_cycle),
         ("span/work", check_work),
+        ("span/update", check_update),
     )
 }
 """Every check of span plans by name."""
@@ -1210,6 +1237,7 @@ COLUMNS: dict[str, str] = {
     "span/unary-cycle": "Q8",
     "span/refusals": "Q3",
     "span/work": "Q3",
+    "span/update": "Q24",
     "span/nullable": "Q3",
     "span/nullable-cycle": "Q8",
 }

@@ -157,6 +157,22 @@ export mixture
 """
 """One draw shared by every row."""
 
+NESTED = """
+object K : FinSet 2
+object Obs : FinSet 4
+object V : Real 1
+program mixture : Obs -> V
+    let prior <- sample Dirichlet(concentration=1.0) [over=K]
+    marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
+        let row = [0.25 + 0.5 * real(a), 0.75 - 0.5 * real(a)]
+        marginalize b : K <- Categorical(probs=row) [reduction=logsumexp]
+            let rate = 0.125 + 0.25 * real(a) + 0.5 * real(b)
+            observe y : Obs <- Bernoulli(probs=rate)
+    return prior
+export mixture
+"""
+"""Two draws shared by every row, the second from a law the first picks."""
+
 HMM = """
 object State : FinSet 2
 object Symbol : FinSet 3
@@ -322,6 +338,7 @@ SOURCES: dict[str, str] = {
     "judgments": JUDGMENTS,
     "grouped": GROUPED,
     "ungrouped": UNGROUPED,
+    "nested": NESTED,
     "hmm": HMM,
     "conjugate": CONJUGATE,
     "beta": BETA,

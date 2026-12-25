@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 from functools import partial
 
@@ -42,6 +42,9 @@ ROWS = (1, 0, 1, 1)
 GROUPS = (0, 1, 1, 0)
 """The group of each row."""
 
+INNER = ((Fraction(1, 4), Fraction(3, 4)), (Fraction(3, 4), Fraction(1, 4)))
+"""The distribution of a nested block's inner draw at each outer draw."""
+
 INITIAL = (Fraction(1, 4), Fraction(3, 4))
 """The distribution of the state before the first symbol."""
 
@@ -78,7 +81,9 @@ def rate(value: int) -> Fraction:
     return Fraction(1, 8) + Fraction(value, 2)
 
 
-def mixture(draws: Draws, groups: Sequence[int]) -> int:
+def mixture(
+    draws: Draws, groups: Sequence[int], prior: Sequence[Fraction] = PRIOR
+) -> int:
     """The program of a mixture with one draw per group.
 
     Parameters
@@ -87,16 +92,93 @@ def mixture(draws: Draws, groups: Sequence[int]) -> int:
         The run.
     groups : Sequence of int
         The group of each row.
+    prior : Sequence of Fraction
+        The distribution of each draw.
 
     Returns
     -------
     int
         Always zero; the weight is what is read.
     """
-    values = {group: draws.choose(f"a{group}", PRIOR) for group in sorted(set(groups))}
+    values = {group: draws.choose(f"a{group}", prior) for group in sorted(set(groups))}
     for row, group in zip(ROWS, groups, strict=True):
         draws.score(rate(values[group]) if row else 1 - rate(values[group]))
     return 0
+
+
+def nested_rate(outer: int, inner: int) -> Fraction:
+    """The probability of a one under the two draws of a nested block.
+
+    Parameters
+    ----------
+    outer, inner : int
+        The draws.
+
+    Returns
+    -------
+    Fraction
+        The probability.
+    """
+    return Fraction(1, 8) + Fraction(outer, 4) + Fraction(inner, 2)
+
+
+def nested(draws: Draws) -> int:
+    """The program of a mixture whose class picks the law of a second draw.
+
+    Parameters
+    ----------
+    draws : Draws
+        The run.
+
+    Returns
+    -------
+    int
+        Always zero; the weight is what is read.
+    """
+    outer = draws.choose("a", PRIOR)
+    chance = nested_rate(outer, draws.choose("b", INNER[outer]))
+    for row in ROWS:
+        draws.score(chance if row else 1 - chance)
+    return 0
+
+
+def oracle(name: str) -> Callable[[Draws], int]:
+    """The enumerated program of a compiled mixture.
+
+    Parameters
+    ----------
+    name : str
+        ``"grouped"``, ``"ungrouped"``, or ``"nested"``.
+
+    Returns
+    -------
+    Callable[[Draws], int]
+        The program.
+    """
+    return nested if name == "nested" else partial(mixture, groups=groups_of(name))
+
+
+def chances(name: str, value: int) -> tuple[tuple[Fraction, Fraction], ...]:
+    """The rates of a one under a class, each with its probability.
+
+    Parameters
+    ----------
+    name : str
+        ``"grouped"``, ``"ungrouped"``, or ``"nested"``.
+    value : int
+        The class.
+
+    Returns
+    -------
+    tuple of (Fraction, Fraction)
+        The probability of each inner draw and the rate it gives, or the
+        class's one rate.
+    """
+    if name != "nested":
+        return ((Fraction(1), rate(value)),)
+    return tuple(
+        (weight, nested_rate(value, inner)) for inner, weight in enumerate(INNER[value])
+    )
 
 
 def chain(draws: Draws) -> int:
@@ -165,7 +247,7 @@ def log_joint(name: str, prior: torch.Tensor) -> torch.Tensor:
     Parameters
     ----------
     name : str
-        ``"grouped"`` or ``"ungrouped"``.
+        ``"grouped"``, ``"ungrouped"``, or ``"nested"``.
     prior : torch.Tensor
         The distribution of a draw.
 
@@ -191,7 +273,7 @@ def groups_of(name: str) -> tuple[int, ...]:
     Parameters
     ----------
     name : str
-        ``"grouped"`` or ``"ungrouped"``.
+        ``"grouped"``, ``"ungrouped"``, or ``"nested"``.
 
     Returns
     -------
@@ -207,13 +289,11 @@ def check_compiled(name: str) -> None:
     Parameters
     ----------
     name : str
-        ``"grouped"`` or ``"ungrouped"``.
+        ``"grouped"``, ``"ungrouped"``, or ``"nested"``.
     """
     with double_precision():
         value = log_joint(name, floats(PRIOR))
-    wanted = logarithm(
-        finite_effects.evidence(partial(mixture, groups=groups_of(name)))
-    )
+    wanted = logarithm(finite_effects.evidence(oracle(name)))
     compare_tensor(
         value,
         torch.tensor([wanted], dtype=torch.float64),
@@ -228,7 +308,7 @@ def check_machine(name: str) -> None:
     Parameters
     ----------
     name : str
-        ``"grouped"`` or ``"ungrouped"``.
+        ``"grouped"``, ``"ungrouped"``, or ``"nested"``.
     """
     module = program(name).qiec
     assert module is not None
@@ -246,7 +326,7 @@ def check_machine(name: str) -> None:
     assert run.log_joint.dtype == torch.float64 and run.log_joint.dim() == 0
     compare_number(
         float(run.log_joint),
-        logarithm(finite_effects.evidence(partial(mixture, groups=groups_of(name)))),
+        logarithm(finite_effects.evidence(oracle(name))),
         mixture_accuracy(),
         f"machine {name}",
     )
@@ -261,7 +341,7 @@ def check_compiled_gradient(name: str) -> None:
     Parameters
     ----------
     name : str
-        ``"grouped"`` or ``"ungrouped"``.
+        ``"grouped"``, ``"ungrouped"``, or ``"nested"``.
     """
     with double_precision():
         prior = floats(PRIOR).requires_grad_()
@@ -286,12 +366,13 @@ def check_compiled_gradient(name: str) -> None:
         for group in sorted(set(groups)):
             total = torch.zeros((), dtype=torch.float64)
             for value in (0, 1):
-                product = weights[f"p{value}"] / scale
-                for row, of in zip(ROWS, groups, strict=True):
-                    if of == group:
-                        chance = float(rate(value))
-                        product = product * (chance if row else 1 - chance)
-                total = total + product
+                for share, exact_chance in chances(name, value):
+                    chance = float(exact_chance)
+                    product = weights[f"p{value}"] / scale * float(share)
+                    for row, of in zip(ROWS, groups, strict=True):
+                        if of == group:
+                            product = product * (chance if row else 1 - chance)
+                    total = total + product
             answer = answer + total.log()
         return answer
 
@@ -686,8 +767,11 @@ def check_collapse_refusal(case: str) -> None:
 
 def _register() -> None:
     """Register every check of this module."""
-    for name in ("grouped", "ungrouped"):
-        row = f"marginalize-{name}"
+    for name, row in (
+        ("grouped", "marginalize-grouped"),
+        ("ungrouped", "marginalize-ungrouped"),
+        ("nested", "marginalize-ungrouped"),
+    ):
         add(f"mixture/compiled/{name}", row, "Q6", partial(check_compiled, name))
         add(f"mixture/machine/{name}", row, "Q1", partial(check_machine, name))
         add(

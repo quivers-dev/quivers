@@ -947,6 +947,14 @@ def _register() -> None:
     add("span/inside/counts", "inside", "Q11", check_inside_gradient)
     add("span/inside/precision", "inside", "Q3", check_inside_precision)
     add("span/inside/impossible_sentence", "inside", "Q2", check_impossible_sentence)
+    add("span/inside/accepted_sentences", "inside", "Q2", partial(check_inside, "none"))
+    add(
+        "span/chart-parser/convergent_unary",
+        "chart-parser",
+        "Q8",
+        partial(check_parser, "logprob", "cyclic"),
+    )
+    add("span/inside/convergent_unary", "inside", "Q8", partial(check_inside, "cyclic"))
     add("span/inside/impossible_score", "inside", "Q3", check_impossible_sentence)
     add("span/inside/zero_rule_derivative", "inside", "Q1g", check_zero_rule_derivative)
     add("span/inside/memory", "inside", "Q3", check_inside_memory)
