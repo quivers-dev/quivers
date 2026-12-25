@@ -432,7 +432,7 @@ class LocatedCodomain(dx.Model):
     fits: bool
 
 
-class LocatedCodomainDraw(dx.Model):
+class LocatedCodomainDraw(ValueModel):
     """A kernel draw the compiler reads at the kernel's codomain.
 
     A kernel whose family's samples are values of another type than its

@@ -863,7 +863,7 @@ CODOMAIN_DRAW_OBSERVER: ContextVar[CodomainDrawObserver | None] = ContextVar(
 
 The draw typing calls it once per step whose draw is read at its kernel's
 codomain, as an element of ``Fin K`` or through a conversion of its values
-([`draw_reading`][quivers.dsl._codomain_readings.draw_reading]), and never
+(`draw_reading`), and never
 for a draw that keeps its family's own type."""
 
 
