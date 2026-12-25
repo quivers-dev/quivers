@@ -1002,11 +1002,24 @@ def _stored(module: QiecModule) -> str:
     return _value(restored)
 
 
+def _identified(module: QiecModule) -> str:
+    """Whether each part of a match takes part in its content digest."""
+    pick = _named(module, "pick").body
+    (case,) = (node for node in nodes(pick) if isinstance(node, Case))
+    first = case.branches[0].body
+    changed = [
+        case.with_bodies(lambda body, part=part: first if body is part else body)
+        for part in case.bodies[1:]
+    ]
+    return str(all(alpha_hash(item) != alpha_hash(case) for item in changed))
+
+
 type Probe = Callable[[QiecModule], str]
 
 PROBES: Mapping[str, tuple[str, Probe]] = {
     "value": (_PLAIN, _value),
     "stored": (_PLAIN, _stored),
+    "identity": (_PLAIN, _identified),
     "discharge": (_HANDLED, _discharged),
     "discharge-meeting": (_HANDLED, _met),
     "discharge-known": (_PLAIN, _discharged),

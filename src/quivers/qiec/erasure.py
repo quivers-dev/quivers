@@ -801,6 +801,7 @@ class Erasure:
                     branch.constructor: (branch.fields, branch.body)
                     for branch in node.branches
                 },
+                node.otherwise,
             )
             if chosen is not None:
                 return chosen
@@ -1260,6 +1261,7 @@ class Erasure:
         self,
         scrutinee: Value,
         branches: Mapping[ConstructorId | int, tuple[tuple[Local, ...], Computation]],
+        otherwise: Computation | None = None,
     ) -> Computation | None:
         """The erasure of a case on an element held as its ordinal.
 
@@ -1269,6 +1271,8 @@ class Erasure:
             The source element.
         branches : Mapping
             The locals and body of each alternative considered.
+        otherwise : Computation or None
+            The body of every alternative without a branch.
 
         Returns
         -------
@@ -1280,9 +1284,11 @@ class Erasure:
         alternatives = self.layout.alternatives(_stated_type(scrutinee))
         if alternatives is None:
             return None
-        considered = [
-            item for item in alternatives if item.key in branches and item.size
-        ]
+        inhabited = [item for item in alternatives if item.size]
+        considered = [item for item in inhabited if item.key in branches]
+        default = None if len(considered) == len(inhabited) else otherwise
+        if default is not None and not considered:
+            return self.erase(default)
         if not considered:
             return None
         ordinal = self.erase(scrutinee)
@@ -1291,20 +1297,21 @@ class Erasure:
             for item in considered:
                 if item.offset <= known < item.offset + item.size:
                     return self._branch(item, branches[item.key], ordinal)
-            return None
+            return None if default is None else self.erase(default)
         if not isinstance(ordinal, Var):
             shared = self._fresh("scrutinee", INT)
             return Bind(
                 binder=shared,
                 first=Return(value=ordinal),
-                then=self._chain(considered, branches, Var(local=shared)),
+                then=self._chain(considered, branches, default, Var(local=shared)),
             )
-        return self._chain(considered, branches, ordinal)
+        return self._chain(considered, branches, default, ordinal)
 
     def _chain(
         self,
         considered: list[ElementAlternative],
         branches: Mapping[ConstructorId | int, tuple[tuple[Local, ...], Computation]],
+        default: Computation | None,
         ordinal: Var,
     ) -> Computation:
         """The comparisons selecting a branch by its ordinals.
@@ -1315,21 +1322,36 @@ class Erasure:
             The alternatives with a branch, in order.
         branches : Mapping
             Their locals and bodies.
+        default : Computation or None
+            The body of the alternatives without a branch.
         ordinal : Var
             The scrutinee's ordinal.
 
         Returns
         -------
         Computation
-            The chain, whose last branch needs no comparison.
+            The chain, whose last body needs no comparison: the default, or
+            the last branch when there is none. Without a default an earlier
+            comparison settles every smaller ordinal, so an alternative needs
+            only its upper bound; with one, it needs both.
         """
-        result = self._branch(considered[-1], branches[considered[-1].key], ordinal)
-        for item in reversed(considered[:-1]):
+        if default is None:
+            *compared, last = considered
+            result = self._branch(last, branches[last.key], ordinal)
+        else:
+            compared, result = considered, self.erase(default)
+        for item in reversed(compared):
             condition = (
                 _arithmetic("eq_int", ordinal, _number(item.offset))
                 if item.size == 1
                 else _arithmetic("lt_int", ordinal, _number(item.offset + item.size))
             )
+            if default is not None and item.size > 1:
+                condition = _arithmetic(
+                    "and",
+                    _arithmetic("ge_int", ordinal, _number(item.offset)),
+                    condition,
+                )
             result = If(
                 condition=condition,
                 then=self._branch(item, branches[item.key], ordinal),
