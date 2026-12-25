@@ -30,7 +30,7 @@ import didactic.api as dx
 import torch
 
 from quivers._lazy import lazy_module
-from quivers._positions import evaluating
+from quivers._positions import evaluating, everywhere
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.evaluator import (
@@ -3481,7 +3481,7 @@ def _position_validator(
         assert isinstance(value, torch.Tensor)
         if not isinstance(extent, IndexLiteral) or not isinstance(extent.value, int):
             return False
-        return bool(((value >= 0) & (value < extent.value)).all())
+        return everywhere((value >= 0) & (value < extent.value))
 
     return validate
 

@@ -342,7 +342,7 @@ object Trial : FinSet 1
 object Trials : FinSet 4
 object Side : FinSet 2
 
-program coin(bias : Real, y : Int) : Trial -> Trial
+program coin(bias : Real, y : Fin Side) : Trial -> Side
     let prior = [0.5, 0.5]
     marginalize z : Side <- Categorical(probs=prior)
         let first = select(z == 0, 1.0 - bias, 0.5)
@@ -351,12 +351,12 @@ program coin(bias : Real, y : Int) : Trial -> Trial
         observe y <- Categorical(probs=law)
     return y
 
-define weighed(bias : Real, y : Int) : Int * LogWeight !{} =
-    handle score with Weights.weigh[Int] in
+define weighed(bias : Real, y : Fin Side) : (Fin 2) * LogWeight !{} =
+    handle score with Weights.weigh[Fin 2] in
         coin(bias, y)
 
 define mass(bias : Real, y : Int) : Real !{} =
-    let run <- weighed(bias, y)
+    let run <- weighed(bias, from_int[Fin 2](y))
     return exp(weight_value(run[1]))
 
 distribution Flip(bias : Real) [bias=unit_interval, support=boolean] : Int
