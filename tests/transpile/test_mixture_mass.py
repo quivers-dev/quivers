@@ -30,7 +30,9 @@ from quivers.transpile._entry import available_targets, transpile
 _SOURCE = """object Row : FinSet 3
 object Component : FinSet 2
 
-program mix(w : Real[Fin Component], m : Real[Fin Component], s : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program mix(w : Real[Fin Component], m : Real[Fin Component], s : Real[Fin Component], y : Real[Fin Row]) : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- MixtureNormal(weights=w, loc=m, scale=s)
     return y
@@ -284,7 +286,9 @@ def test_each_target_divides_the_weights_by_their_sum(target: str) -> None:
 
 _SPREAD = """object Row : FinSet 2
 
-program spread(w : Real[Fin Row], y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program spread(w : Real[Fin Row], y : Real[Fin Row]) : Row -> Values
     let p = w / sum(w)
     observe y : Row <- Normal(loc=p, scale=1.0)
     return y
@@ -330,7 +334,9 @@ def test_a_plated_binding_reads_the_whole_vector_in_its_sum(target: str) -> None
 _DRAWN = """object Row : FinSet 3
 object Component : FinSet 2
 
-program drawn(m : Real[Fin Component], s : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program drawn(m : Real[Fin Component], s : Real[Fin Component], y : Real[Fin Row]) : Row -> Values
     let w <- sample Dirichlet(concentration=1.0) [over=Component]
     observe y : Row <- MixtureNormal(weights=w, loc=m, scale=s)
     return y

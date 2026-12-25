@@ -29,7 +29,9 @@ from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 _SOURCE = """\
 object Item : FinSet 4
 
-program log_space : Item -> Item
+object Values : Real 1
+
+program log_space : Item -> Values
     let log_rate <- sample LogGamma(concentration=0.002, rate=1.5)
     let weight <- sample LogitBeta(concentration1=0.01, concentration0=2.0)
     let centre = sigmoid(weight)

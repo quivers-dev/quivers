@@ -233,7 +233,9 @@ MIXED = (
     PURE
     + """\
 object Resp : FinSet 4
-program model_program : Resp -> Resp
+object Values : Real 1
+
+program model_program : Resp -> Values
     let coin <- sample Beta(concentration1=2.0, concentration0=2.0)
     return coin
 export model_program

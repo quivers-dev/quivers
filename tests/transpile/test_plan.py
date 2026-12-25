@@ -38,7 +38,9 @@ from tests.transpile._gallery_data import (
 
 REGRESSION = """\
 object Resp : FinSet 5
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let alpha <- sample Normal(loc=0.0, scale=5.0)
     let beta <- sample Normal(loc=0.0, scale=5.0)
     let mu = alpha + beta * x
@@ -51,7 +53,9 @@ export prog
 GROUPED = """\
 object Item : FinSet 8
 object Comp : FinSet 4
-program prog : Item -> Item
+object Values : Real 1
+
+program prog : Item -> Values
     let probs <- sample Dirichlet(concentration=1.0) [over=Comp]
     marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         observe r : Item <- Normal(loc=0.0, scale=1.0) [via=idx]
@@ -429,7 +433,9 @@ define noisy(x : Real) : Real !{random} =
 
 instance random : Random
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)

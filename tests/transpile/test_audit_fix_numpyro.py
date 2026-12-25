@@ -158,7 +158,7 @@ def test_logistic_normal_grafts_stick_breaking_helper() -> None:
     ``TransformedDistribution`` subclass is grafted."""
     out = _numpyro(
         "object K : FinSet 3\n"
-        "program p : K -> K\n"
+        "object Values : Real 1\n\nprogram p : K -> Values\n"
         "    let x : K <- sample LogisticNormal(loc=loc, scale=scale)\n"
         "    return x\n"
         "export p"
@@ -209,7 +209,7 @@ def test_helper_not_grafted_when_unused() -> None:
     grafted helper class or the extra ``jax.scipy.special`` import."""
     out = _numpyro(
         "object O : FinSet 4\n"
-        "program p : O -> O\n"
+        "object Values : Real 1\n\nprogram p : O -> Values\n"
         "    let x <- sample Normal(loc=0.0, scale=1.0)\n"
         "    return x\n"
         "export p"

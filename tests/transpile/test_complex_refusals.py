@@ -33,14 +33,18 @@ _TARGETS = (
 
 _FAMILY = """object Dim : FinSet 2
 object One : FinSet 1
-program p(scale : Complex[Fin Dim, Fin Dim]) : One -> One
+object ComplexValues : Complex 1
+
+program p(scale : Complex[Fin Dim, Fin Dim]) : One -> ComplexValues
     let w <- sample ComplexWishart(df=4.5, covariance_matrix=scale) [over=[Dim, Dim]]
     return w
 export p
 """
 
 _FILTER = """object One : FinSet 1
-program p(x : Real[Fin 8]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin 8]) : One -> Values
     let m = sum(convolve(x, [0.25, 0.5, 0.25]))
     observe y <- Normal(loc=m, scale=1.0)
     return y

@@ -60,7 +60,7 @@ _STUDENTT_QVR = (
 
 _LKJ_QVR = (
     "object Dim : FinSet 4\n"
-    "program correlation_model : Dim -> Dim\n"
+    "object Values : Real 1\n\nprogram correlation_model : Dim -> Values\n"
     "    let eta <- sample HalfNormal(scale=2.0)\n"
     "    let chol : Dim <- sample LKJCholesky(concentration=eta)\n"
     "    return chol\n"
@@ -77,7 +77,7 @@ _NEGBIN_QVR = (
 
 _GAMMA_QVR = (
     "object O : FinSet 8\n"
-    "program g : O -> O\n"
+    "object Values : Real 1\n\nprogram g : O -> Values\n"
     "    let t <- sample Gamma(concentration=2.0, rate=5.0)\n"
     "    return t\n"
     "export g\n"
@@ -85,7 +85,7 @@ _GAMMA_QVR = (
 
 _LOGNORMAL_QVR = (
     "object Obs : FinSet 8\n"
-    "program lognormal_fixture : Obs -> Obs\n"
+    "object Values : Real 1\n\nprogram lognormal_fixture : Obs -> Values\n"
     "    let theta <- sample LogNormal(loc=0.0, scale=1.0)\n"
     "    return theta\n"
     "export lognormal_fixture\n"

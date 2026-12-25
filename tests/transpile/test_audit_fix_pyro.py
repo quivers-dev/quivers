@@ -66,7 +66,9 @@ def _emit(source: str) -> tuple[str, str]:
 _LKJ_SOURCE = """
 object Dim : FinSet 4
 
-program correlation_model : Dim -> Dim
+object Values : Real 1
+
+program correlation_model : Dim -> Values
     let eta <- sample HalfNormal(scale=2.0)
     let chol : Dim <- sample LKJCholesky(concentration=eta)
     return chol
@@ -78,7 +80,9 @@ export correlation_model
 _LOGITNORMAL_SOURCE = """
 object Obs : FinSet 8
 
-program logitnormal_model : Obs -> Obs
+object Values : Real 1
+
+program logitnormal_model : Obs -> Values
     let theta <- sample LogitNormal(mu=0.0, sigma=1.0)
     return theta
 
@@ -89,7 +93,9 @@ export logitnormal_model
 _HALFSTUDENTT_SOURCE = """
 object Resp : FinSet 1
 
-program half_student_t_model : Resp -> Resp
+object Values : Real 1
+
+program half_student_t_model : Resp -> Values
     let sigma <- sample HalfStudentT(df=3.0, scale=1.0)
     return sigma
 
@@ -102,7 +108,9 @@ export half_student_t_model
 _INVERSEWISHART_SOURCE = """
 object Dim : FinSet 3
 
-program inverse_wishart_model : Dim -> Dim
+object Values : Real 1
+
+program inverse_wishart_model : Dim -> Values
     let sigma : Dim <- sample InverseWishart(df=7.0, scale_tril=[[1.0, 0.0, 0.0], [0.2, 1.0, 0.0], [0.1, 0.3, 1.0]]) [over=[Dim, Dim]]
     return sigma
 
@@ -124,7 +132,9 @@ _INVERSEWISHART_DF = 7.0
 _RELAXED_SOURCE = """
 object Obs : FinSet 4
 
-program relaxed_model : Obs -> Obs
+object Values : Real 1
+
+program relaxed_model : Obs -> Values
     let x <- sample RelaxedBernoulli(temperature=0.5, probs=0.3)
     let z : Obs <- sample RelaxedOneHotCategorical(temperature=0.25, probs=[0.1, 0.2, 0.3, 0.4]) [over=Obs]
     return z

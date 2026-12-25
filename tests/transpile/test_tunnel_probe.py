@@ -66,7 +66,9 @@ define caller() : Real !{} =
     handle robust with tenth in
         generic(shrunk)
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- caller()
     let c = a + m

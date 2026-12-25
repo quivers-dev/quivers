@@ -22,7 +22,9 @@ from quivers.transpile import available_targets
 
 _BETA_BERNOULLI_FIXTURE = """\
 object Resp : FinSet 1
-program flip : Resp -> Resp
+object Flags : Bool
+
+program flip : Resp -> Flags
     let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     observe y <- Bernoulli(probs=theta)
     return y

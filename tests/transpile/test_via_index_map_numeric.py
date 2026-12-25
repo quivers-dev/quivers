@@ -69,7 +69,9 @@ _DOUBLE = torch.float64
 _SUBJECT_MIX_SOURCE = """object Cls : FinSet 2
 object Group : FinSet 3
 object Obs : FinSet 12
-program subject_mix : Obs -> Obs
+object Values : Real 1
+
+program subject_mix : Obs -> Values
     let probs <- sample Dirichlet(concentration=1.0) [over=Cls]
     let mu_low <- sample Normal(loc=-2.0, scale=1.0)
     let mu_diff <- sample HalfNormal(scale=1.0)
