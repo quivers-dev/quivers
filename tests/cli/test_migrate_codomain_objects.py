@@ -458,10 +458,41 @@ def test_a_name_in_use_is_refused_at_the_factor(tmp_path: Path) -> None:
     )
 
 
-def test_a_report_that_does_not_match_the_source_is_refused(tmp_path: Path) -> None:
-    factor = _factor(REGRESSION, "regression", "Real").with_(object_name="Rows")
-    with pytest.raises(MigrationError, match="writes something else"):
+def test_a_report_at_no_written_factor_is_refused(tmp_path: Path) -> None:
+    factor = _factor(REGRESSION, "regression", "Real").with_(factor_column=0)
+    with pytest.raises(MigrationError, match="writes no factor"):
         _retargeted(tmp_path / "typing.qvr", REGRESSION, factor)
+
+
+def test_an_imported_codomain_is_retargeted_where_it_is_written() -> None:
+    """The compiler names the object ``spaces:Out`` and the source ``spaces.Out``."""
+    spaces = b"export object In : Real 1\nexport object Out : Real 1\n"
+    source = b"""import spaces
+
+program prog(n : Int) : spaces.In -> spaces.Out
+    let r = n + 1
+    return r
+"""
+    unit = MigrationUnit.of((("spaces.qvr", spaces), ("main.qvr", source)))
+    result = hop.migrate_unit(unit)
+    assert [item.source for item in result.files] == [
+        spaces,
+        source.replace(b"program", b"object Integers : Int\n\nprogram").replace(
+            b"spaces.Out", b"Integers"
+        ),
+    ]
+
+
+def test_a_codomain_of_a_module_s_own_object_is_retargeted() -> None:
+    source = b"""module M
+    export object Out : Real 1
+    export program prog(n : Int) : Out -> Out
+        let r = n + 1
+        return r
+"""
+    assert hop.migrate(source) == b"object Integers : Int\n\n" + source.replace(
+        b"-> Out", b"-> Integers"
+    )
 
 
 def test_a_space_written_in_the_arrow_is_refused_at_it(tmp_path: Path) -> None:

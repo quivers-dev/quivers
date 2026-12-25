@@ -584,20 +584,30 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
                 "program's return does not lie in the space written in its arrow; "
                 "write the codomain as a declared object"
             )
+        # The compiler reports the object's resolved name (``inner:Out``), and
+        # the source may write a path or an opened name for it, so the place
+        # of the report decides which factor it is.
         start = offset_of(view.source, factor.factor_line, factor.factor_column)
-        end = start + len(factor.object_name.encode("utf-8"))
-        if view.source[start:end].decode("utf-8") != factor.object_name:
+        written = next(
+            (
+                token
+                for token in _factor_tokens(view, program)
+                if view.span(token)[0] == start
+            ),
+            None,
+        )
+        if written is None:
             raise MigrationError(
                 f"line {factor.factor_line}, column {factor.factor_column + 1}: the "
                 f"compiler reports the codomain factor `{factor.object_name}` here, "
-                "and the source writes something else"
+                "and the source writes no factor"
             )
-        spans = [(start, end)]
+        spans = [view.span(written)]
         for header in headers:
             tokens = _factor_tokens(view, header)
             if factor.position < len(tokens):
                 token = tokens[factor.position]
-                if view.text(token) == factor.object_name:
+                if view.text(token) == view.text(written):
                     spans.append(view.span(token))
         for span in spans:
             edits[span] = Edit(
