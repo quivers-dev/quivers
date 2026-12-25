@@ -157,9 +157,8 @@ define bo(scores : Real[Item, Subject]) : Real !{} =
     return scores[Easy, Bo]
 ```
 
-The position of a run-time value of a family or a variant is read by a case analysis, which a pure
-expression does not perform, so selecting by one is refused. Select with a binder ranging over the
-type, or with a constructed value, instead. Elements compare with `==` and `!=` against a binder:
+A tensor is also selected by a value given at run time: with `s : Subject` a parameter,
+`ability[s]` is the entry at that subject, and `int(s)` is its position. Elements compare with `==` and `!=` against a binder:
 `for s : Subject. select(s == Bo, 1.0, 0.0)` is one at `Bo`.
 
 A symbol of an enumerated object may be written bare wherever a value of that object is expected:

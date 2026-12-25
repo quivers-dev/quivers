@@ -5,8 +5,8 @@ symbols in declared order, products lexicographically with the first
 component slowest. A binder over an axis has its position, abstract
 alphabets of a signature included, so a functor reads a tensor over an
 abstract alphabet positionally. On `Int` the conversion is the identity,
-exactly. Types with conversions of their own keep them, and a value whose
-position is not known where it is written is refused.
+exactly. Types with conversions of their own keep them, and a value of an
+infinite type has no position.
 """
 
 from __future__ import annotations
@@ -37,6 +37,15 @@ define pairs() : Int !{} =
 define reads(xs : Real[Letter]) : Real !{} =
     return sum over i : Letter. xs[i] * real(int(i))
 
+define position(x : Letter) : Int !{} =
+    return int(x)
+
+define pair_position(p : Letter * Bool) : Int !{} =
+    return int(p)
+
+define selects(xs : Real[Letter], x : Letter) : Real !{} =
+    return xs[x]
+
 define integers() : Int !{} =
     return sum over i : Fin 3. int(i)
 
@@ -48,6 +57,18 @@ test "the squares of the symbols' positions" =
 
 test "a symbol" =
     expect symbol() == 2
+
+test "the first symbol given at run time" =
+    expect position(Letter.a) == 0
+
+test "the last symbol given at run time" =
+    expect position(Letter.c) == 2
+
+test "a pair given at run time" =
+    expect pair_position((Letter.b, true)) == 3
+
+test "the entry at a symbol given at run time" =
+    expect selects([1.0, 10.0, 100.0], Letter.b) == 10.0 exactly
 
 test "a pair, the first component slowest" =
     expect pair() == 3
@@ -128,19 +149,15 @@ def test_a_functor_reads_an_abstract_alphabet_by_position(tmp_path: Path) -> Non
     ("body", "message"),
     [
         (
-            "define f(x : Letter) : Int !{} =\n    return int(x)\n",
-            "the position of a run-time value of Letter is read by a case analysis",
-        ),
-        (
             "family Peano : Type\n    constructor zero : Peano\n"
             "    constructor succ : Peano -> Peano\n\n"
             "define f(n : Peano) : Int !{} =\n    return int(n)\n",
             "builtin 'int' is not defined at (",
         ),
     ],
-    ids=["run-time-symbol", "infinite-type"],
+    ids=["infinite-type"],
 )
-def test_a_position_that_is_not_known_is_refused(body: str, message: str) -> None:
+def test_a_value_of_an_infinite_type_has_no_position(body: str, message: str) -> None:
     source = "object Letter : {a, b, c}\n\n" + body
     with pytest.raises(QiecDiagnosticError) as refused:
         loads(source)
