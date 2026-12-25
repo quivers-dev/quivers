@@ -3,8 +3,7 @@
 `qvr check` prints a diagnostic as ``file:line:col: severity[code]: message``
 and `check_file` returns it with the location and code in their own fields.
 The message is the refusal's own text: a refusal raised in a functor body's
-checking program, by the compiler while the checking program is built, at
-a program gap of the module itself, or by the compiler of a module with no
+checking program, at a program gap of that program or of the module itself, or by the compiler of a module with no
 QIEC surface, carries no location or code of its own in its message.
 """
 
@@ -28,7 +27,7 @@ module Pass(O : Order)
     export same
 """
 
-CHECKING_COMPILE = """\
+CHECKING_GAP = """\
 import std.weights as weights
 
 instance score : Score
@@ -53,7 +52,7 @@ module ArChain(O : Order)
 """
 
 PROGRAM_GAP = (
-    CHECKING_COMPILE
+    CHECKING_GAP
     + """\
     export define run[n : Nat](entries : Real[Fin n, Fin 2], residual : Real[Fin n]) : O.State * LogWeight !{} =
         handle score with weights.weigh in
@@ -73,9 +72,9 @@ morphism f : A -> Missing
 
 CASES = {
     "a refusal in a functor body's checking program": (FUNCTOR_BODY, "qiec-program"),
-    "a compile refusal while the checking program is built": (
-        CHECKING_COMPILE,
-        "compile",
+    "a program gap of a functor body's checking program": (
+        CHECKING_GAP,
+        "qiec-program-gap",
     ),
     "a program gap of the module itself": (PROGRAM_GAP, "qiec-program-gap"),
     "a compile refusal of a module with no QIEC surface": (LEGACY_COMPILE, "compile"),
