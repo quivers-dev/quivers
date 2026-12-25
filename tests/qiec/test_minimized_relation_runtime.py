@@ -1,13 +1,13 @@
 """Check static minimization through a named authored QVR score."""
 
 from fractions import Fraction
-from hashlib import sha256
 
 import didactic.api as dx
 import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import RelationLimitError
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -159,5 +159,5 @@ def test_static_request_rejects_same_typed_substitution_budgets_and_trainability
 
 def test_authored_static_request_leaves_legacy_observation_wire_stable():
     _, observation, _ = _fixture()
-    digest = sha256(dumps(observation).encode("utf-8")).hexdigest()
+    digest = encoding_digest(observation)
     assert digest == _LEGACY_OBSERVATION_DIGEST

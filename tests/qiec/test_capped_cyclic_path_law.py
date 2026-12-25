@@ -1,12 +1,12 @@
 """Independent geometric oracles for the tagged native path pushforward."""
 
 from fractions import Fraction
-from hashlib import sha256
 from math import log
 
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.algebras import (
     LOG_PROB,
     MARKOV,
@@ -342,7 +342,7 @@ def test_original_cyclic_path_wire_is_frozen():
     request, _ = _request()
     original = request.request
     assert (
-        sha256(dumps(original).encode()).hexdigest()
+        encoding_digest(original)
         == "1fd80cd2bd321f3121840d1f940dbc0504a40d6fa69de804673eb7e801c0427a"
     )
     assert original.result_type == original.request.result_type

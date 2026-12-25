@@ -495,8 +495,16 @@ from quivers.qiec.structures import (
 )
 
 
-QIEC_WIRE_FORMAT = "qiec-json/v3"
+QIEC_WIRE_FORMAT = "qiec-json/v4"
 """The format tag every encoded document carries, checked on decoding."""
+
+FINGERPRINT_FORMAT = "qiec-json/v3"
+"""The domain tag every [`fingerprint`][quivers.qiec.serialization.fingerprint]
+is computed under.
+
+A fingerprint identifies a value by its encoding, so its tag is a constant of
+its own: it does not follow ``QIEC_WIRE_FORMAT``, and renaming the wire format
+moves the fingerprint of no value whose encoding stays the same."""
 
 
 class SerializationError(ValueError):
@@ -1252,9 +1260,9 @@ def _decode(
 
 
 def _envelope(
-    value: HeldValue, encode: Callable[[HeldValue], JsonValue]
+    value: HeldValue, encode: Callable[[HeldValue], JsonValue], schema: str
 ) -> dict[str, JsonValue]:
-    """Encode a graph without typed holes in the versioned wire envelope.
+    """Encode a graph without typed holes under a format tag and the ABI.
 
     Parameters
     ----------
@@ -1262,6 +1270,8 @@ def _envelope(
         The graph to encode.
     encode : Callable[[HeldValue], JsonValue]
         How the graph is written.
+    schema : str
+        The tag the envelope carries.
 
     Returns
     -------
@@ -1278,7 +1288,7 @@ def _envelope(
         refuse_holes(value, action="serialization to stable QIEC")
     except HoleError as error:
         raise SerializationError(str(error)) from error
-    return {"$schema": QIEC_WIRE_FORMAT, "abi": QIEC_ABI, "root": encode(value)}
+    return {"$schema": schema, "abi": QIEC_ABI, "root": encode(value)}
 
 
 def to_data(value: object) -> dict[str, JsonValue]:
@@ -1303,7 +1313,30 @@ def to_data(value: object) -> dict[str, JsonValue]:
         typed hole: a module with holes has no stable form, and the message
         lists every hole.
     """
-    return _envelope(value, _encode)
+    return _envelope(value, _encode, QIEC_WIRE_FORMAT)
+
+
+def _other_format(kind: str, found: JsonValue, read: str) -> str:
+    """Say that a document is under another format than the one read.
+
+    Parameters
+    ----------
+    kind : str
+        Which of the module's formats the document has.
+    found : JsonValue
+        The document's ``$schema``.
+    read : str
+        The format tag this module reads.
+
+    Returns
+    -------
+    str
+        The refusal, naming the field, both tags, and the remedy.
+    """
+    return (
+        f"unsupported {kind} at '$schema': the document is {found!r} and only "
+        f"{read!r} is read; write the document again from its source"
+    )
 
 
 def from_data(data: object) -> object:
@@ -1332,7 +1365,9 @@ def from_data(data: object) -> object:
     typed = cast(dict[str, JsonValue], data)
     _exact_keys(typed, {"$schema", "abi", "root"}, "QIEC wire envelope")
     if typed["$schema"] != QIEC_WIRE_FORMAT:
-        raise SerializationError(f"unsupported QIEC wire format {typed['$schema']!r}")
+        raise SerializationError(
+            _other_format("QIEC wire format", typed["$schema"], QIEC_WIRE_FORMAT)
+        )
     if typed["abi"] != QIEC_ABI:
         raise SerializationError(
             f"QIEC ABI mismatch: expected {QIEC_ABI!r}, got {typed['abi']!r}"
@@ -1436,8 +1471,10 @@ def fingerprint(value: object) -> str:
     A source origin's file, line, and column are diagnostic metadata, and a
     structure term declares which of its fields are metadata; both are left
     out, so a program whose lines or columns move keeps the fingerprint of
-    everything in it. A value that holds neither has the digest of its
-    canonical serialization, ``dumps(value)``.
+    everything in it. What is digested is the value's encoding, with the
+    kernel ABI, under ``FINGERPRINT_FORMAT``. The name of the wire format is
+    no part of a value, so it is not digested, and the digest is not the one
+    of the text ``dumps(value)``.
 
     Parameters
     ----------
@@ -1456,7 +1493,9 @@ def fingerprint(value: object) -> str:
     SerializationError
         If the value may not cross the boundary.
     """
-    return digest_text(_canonical_text(_envelope(value, _encode_unplaced)))
+    return digest_text(
+        _canonical_text(_envelope(value, _encode_unplaced, FINGERPRINT_FORMAT))
+    )
 
 
 def loads(text: str | bytes | bytearray) -> object:
@@ -1485,7 +1524,7 @@ def loads(text: str | bytes | bytearray) -> object:
     return from_data(data)
 
 
-QIEC_SHARED_FORMAT = "qiec-json-shared/v1"
+QIEC_SHARED_FORMAT = "qiec-json-shared/v2"
 """The format tag of a graph written as a table of shared nodes."""
 
 
@@ -1569,8 +1608,8 @@ def to_shared_data(value: HeldValue) -> dict[str, JsonValue]:
     The canonical form (`to_data`) writes a graph as a tree, so a subterm
     it shares is written at every occurrence. This form writes each
     distinct tuple and record once, and it is the form for storing a large
-    graph. It is not canonical text for hashing: identities are digests of
-    `dumps`.
+    graph. It is not canonical text for hashing: a value's identity is its
+    `fingerprint`.
 
     Parameters
     ----------
@@ -1667,7 +1706,9 @@ def from_shared_data(data: JsonValue) -> HeldValue:
         raise SerializationError("QIEC shared envelope must be an object")
     _exact_keys(data, {"$schema", "abi", "nodes", "root"}, "QIEC shared envelope")
     if data["$schema"] != QIEC_SHARED_FORMAT:
-        raise SerializationError(f"unsupported QIEC shared format {data['$schema']!r}")
+        raise SerializationError(
+            _other_format("QIEC shared format", data["$schema"], QIEC_SHARED_FORMAT)
+        )
     if data["abi"] != QIEC_ABI:
         raise SerializationError(
             f"QIEC ABI mismatch: expected {QIEC_ABI!r}, got {data['abi']!r}"
@@ -1748,6 +1789,7 @@ def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
 
 
 __all__ = [
+    "FINGERPRINT_FORMAT",
     "JsonValue",
     "QIEC_SHARED_FORMAT",
     "QIEC_WIRE_FORMAT",

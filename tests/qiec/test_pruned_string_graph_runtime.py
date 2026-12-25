@@ -1,7 +1,6 @@
 """An authored graph through the typed approximate Compute boundary."""
 
 from fractions import Fraction
-from hashlib import sha256
 from math import exp, inf, log, log1p
 
 import didactic.api as dx
@@ -9,6 +8,7 @@ import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.qiec import (
     CoreRuntimeProvider,
     ExecutionFailure,
@@ -472,7 +472,7 @@ def test_native_raw_candidate_scale_keeps_gauge_and_local_gradients():
     request, module, weights, owners = _pruned_gauge_fixture(4)
     wire = dumps(request)
     assert (
-        sha256(wire.encode()).hexdigest()
+        encoding_digest(request)
         == "cd30aa8d96909a851305d5bcd737a5f68ee34e8c6a38d680019938843b5e19b3"
     )
     assert (

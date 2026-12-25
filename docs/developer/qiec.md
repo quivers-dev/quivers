@@ -301,7 +301,7 @@ handler that declares forwarding passes operations it does not cover to an outer
 ## Stable serialization
 
 [`quivers.qiec.dumps`](../api/qiec/serialization.md) and `quivers.qiec.loads` encode the
-stable core in the `qiec-json/v3` envelope under the ABI identifier `qiec-core/v1alpha2`. The
+stable core in the `qiec-json/v4` envelope under the ABI identifier `qiec-core/v1alpha2`. The
 codec is an allowlist over QIEC records, identifiers, enums, tuples, bytes, and JSON scalars. It
 rejects unknown node tags, malformed records, non-finite floats, runtime attachments, and Python
 callables. Encoding is deterministic: the same core graph yields the same JSON text, and thus
@@ -311,7 +311,7 @@ The envelope records the module's compilation-local custom distribution
 contracts and its [structure declarations](#structure-declarations). The
 contracts reuse the checked family parameter and dependent-shape records;
 native factories remain runtime bindings and never enter the wire graph.
-Readers require version 3 and every declared field. Other wire versions,
+Readers require version 4 and every declared field. Other wire versions,
 missing or unknown fields, and incompatible ABIs are errors, so checked JSON
 is regenerated from its authored source rather than read across versions;
 decoding never adds missing contracts or invents a native implementation from

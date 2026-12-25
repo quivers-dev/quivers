@@ -1,12 +1,12 @@
 """Independent exact and limited posterior checks through authored native QVR."""
 
 from fractions import Fraction
-from hashlib import sha256
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
     CertifiedPrunedStringGraphRequest,
@@ -133,7 +133,7 @@ def _report(raw):
 def test_actual_checked_pruned_rows_are_certified_and_refit_with_live_owners():
     request, parameters, owner = _fixture()
     legacy = request.query
-    assert sha256(dumps(legacy).encode()).hexdigest() == (
+    assert encoding_digest(legacy) == (
         "5492edf84219e651cf476cbcbe7ddb6c69d95b722507c9b64cda53213cd08564"
     )
     assert legacy.handler_name == (

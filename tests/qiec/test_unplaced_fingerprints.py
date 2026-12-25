@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-from hashlib import sha256
 
 import pytest
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.dsl import Compiler, parse
 from quivers.qiec import QiecModule, dumps, loads
 from quivers.qiec.serialization import fingerprint
@@ -90,6 +90,6 @@ def test_the_wire_form_keeps_positions() -> None:
     assert any(item.origin.line for item in module.computations)
 
 
-def test_a_value_without_positions_is_its_canonical_text() -> None:
+def test_a_value_without_positions_is_its_canonical_encoding() -> None:
     value = ("tag", 1, (2.5, None))
-    assert fingerprint(value) == sha256(dumps(value).encode()).hexdigest()
+    assert fingerprint(value) == encoding_digest(value)

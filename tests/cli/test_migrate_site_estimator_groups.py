@@ -1,17 +1,17 @@
 """Keep lexical ownership and ordered policies across the estimator cutover."""
 
-from hashlib import sha256
 import json
 from pathlib import Path
 
 import pytest
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.cli.migrations import compose_migration
 from quivers.cli.migrations._common import MigrationError
 from quivers.dsl import Compiler, parse
 from quivers.dsl.ast_nodes import QiecSiteEstimatorsDecl
 from quivers.dsl.emit import module_to_source
-from quivers.qiec import dumps
+from quivers.qiec import QIEC_WIRE_FORMAT, dumps
 
 
 def _migrate(source: bytes) -> bytes:
@@ -41,12 +41,12 @@ def test_migrated_policies_keep_the_verified_v3_module_and_order():
     checked = compiler.qiec_module
     assert checked is not None
     wire = dumps(checked)
-    assert json.loads(wire)["$schema"] == "qiec-json/v3"
-    assert sha256(wire.encode()).hexdigest() == corpus["migrated_v3_wire_sha256"]
+    assert json.loads(wire)["$schema"] == QIEC_WIRE_FORMAT
+    assert encoding_digest(checked) == corpus["migrated_v3_wire_sha256"]
     policies = compiler.authored_site_estimators("objective")
-    assert [
-        sha256(dumps(policy).encode()).hexdigest() for policy in policies
-    ] == corpus["ordered_policy_v3_wire_sha256"]
+    assert [encoding_digest(policy) for policy in policies] == corpus[
+        "ordered_policy_v3_wire_sha256"
+    ]
     (owner,) = [
         row for row in module.statements if isinstance(row, QiecSiteEstimatorsDecl)
     ]

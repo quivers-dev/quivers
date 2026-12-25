@@ -1,6 +1,5 @@
 """Run the original packed contextual model from authored QVR likelihood code."""
 
-from hashlib import sha256
 from itertools import product
 
 import didactic.api as dx
@@ -8,6 +7,7 @@ import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import RelationLimitError
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -303,7 +303,7 @@ def test_checked_global_neural_scores_and_refits_match_complete_raw_paths():
 
 def test_checked_global_uses_distinct_identity_and_exact_combined_limits():
     legacy = _request()
-    assert sha256(dumps(legacy).encode()).hexdigest() == (
+    assert encoding_digest(legacy) == (
         "cab35f0f12daea159b99620b78b12ea8930ee96859ea5ff550d1bb1c39777593"
     )
     assert legacy.handler_name == (

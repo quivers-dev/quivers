@@ -1,12 +1,12 @@
 """Native centered ratio certificates against exact rational-series oracles."""
 
 from fractions import Fraction
-from hashlib import sha256
 from math import inf
 
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import _centered_accuracy
 from quivers.core.relations.accuracy import _RationalBudget
 from quivers.core.relations.queries import _ActiveObservation
@@ -309,7 +309,7 @@ def test_frozen_legacy_identity_and_exact_native_observation_and_target():
     request, parameters, _ = _fixture()
     old = request.observation
     assert (
-        sha256(dumps(old).encode()).hexdigest()
+        encoding_digest(old)
         == "485e419ae3e63f47cd02333dc3ffaf94554a796cb2023fec5630f17a4310ec41"
     )
     assert (

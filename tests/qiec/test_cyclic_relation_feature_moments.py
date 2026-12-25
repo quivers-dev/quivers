@@ -1,13 +1,13 @@
 """Exact first-step oracles for live typed cyclic feature queries."""
 
 from fractions import Fraction
-from hashlib import sha256
 from math import log
 
 import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.algebras import DivergentClosureError
 from quivers.core.relations import ProductiveEpsilonCycleError, RelationLimitError
 from quivers.dsl import Compiler, parse
@@ -226,7 +226,7 @@ def test_cyclic_feature_budget_and_legacy_acyclic_wire():
     acyclic, _ = _request()
     wire = dumps(acyclic)
     assert (
-        sha256(wire.encode()).hexdigest()
+        encoding_digest(acyclic)
         == "f52093afdd34ddb49477971109eaa08dbadda3dc81c7d27f87dee6d084833b3f"
     )
     assert dumps(loads(wire)) == wire

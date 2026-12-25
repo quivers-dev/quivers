@@ -1,13 +1,13 @@
 """Checked paired MAP preserves an exact original trace for each factor."""
 
 from fractions import Fraction
-from hashlib import sha256
 from itertools import product
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import alignment_groups
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -336,10 +336,10 @@ def test_original_singleton_gap_and_paired_policy_wire_remain_frozen():
             "__joint_alignment_map_318783004ce4be26c74dc71934386b77472df1ae592f5ef1dc0fdde520b848bb",
         ),
     ):
-        assert sha256(dumps(request).encode()).hexdigest() == digest
+        assert encoding_digest(request) == digest
         assert request.handler_name == handler
     _, _, portable = _portable_fixture()
-    assert sha256(dumps(portable).encode()).hexdigest() == (
+    assert encoding_digest(portable) == (
         "c19b97b7dc1d1adcc194b4141422bb05f7f858999adb3de19909123dc99f9b14"
     )
 

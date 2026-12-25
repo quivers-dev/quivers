@@ -1,10 +1,10 @@
 """Native finite use of one isolated authored resumption token."""
 
 import json
-from hashlib import sha256
 
 import pytest
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     HandlerClauseDef,
@@ -379,7 +379,7 @@ def test_wire_retains_exact_legacy_grade_record(grade, frozen):
         operation=OperationId.derive("frozen-interval-wire"), grade=grade
     )
     encoded = dumps(clause)
-    assert sha256(encoded.encode()).hexdigest() == frozen
+    assert encoding_digest(clause) == frozen
     decoded = loads(encoded)
     assert isinstance(decoded, HandlerClauseDef)
     assert decoded.grade is grade
