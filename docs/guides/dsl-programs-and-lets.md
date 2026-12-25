@@ -279,7 +279,8 @@ program mixture1 : Row -> Values
     let probs <- sample Dirichlet(concentration=2.0) [over=Component]
     let mean : Component <- sample Normal(loc=0.0, scale=3.0)
     marginalize z : Component <- Categorical(probs=probs)
-        observe y : Row <- Normal(loc=mean[z], scale=1.0)
+        let z_position = int(z)
+        observe y : Row <- Normal(loc=mean[z_position], scale=1.0)
     return mean
 
 export mixture1
