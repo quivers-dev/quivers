@@ -11,8 +11,6 @@ rows, whose key type depends on the size of the proof.
 
 from __future__ import annotations
 
-from math import exp
-
 import pytest
 
 from quivers.dsl import loads
