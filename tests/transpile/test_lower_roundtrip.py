@@ -1,4 +1,4 @@
-"""Round-trip lowering test: every gallery `.qvr` with a
+"""Round-trip lowering test: every gallery example with a
 [`ProgramDecl`][quivers.dsl.ast_nodes.ProgramDecl] lowers without
 error, and the lowered IR's input list covers every free name in the
 source while the body step count matches the source's expanded step
@@ -8,12 +8,11 @@ Parameter maps and inlined computation calls can introduce intermediate
 deterministic bindings. These have names the source program never binds.
 The step count excludes them, and each is required to be read in the IR.
 
-Parameterised over `docs/examples/source/*.qvr`. Gallery files that
-do not declare a program (deduction-only files such as
-`ccg.qvr`) are skipped at collection time. Gallery files that
-exercise composition constructs the lowering does not yet handle
-(`scan`, `fan`, kernel composite-let chains) are reported as
-`xfail` with the reported `UnsupportedConstruct` kind.
+The cases are the gallery's examples, read from the tree, and each is
+loaded in its own test, so an example that does not load is a failure.
+An example the lowering has no form for (a deduction such as `ccg`, a
+module with no program, a `scan` or a `fan`) is pinned to the
+`UnsupportedConstruct` kind it reports.
 """
 
 from __future__ import annotations
@@ -22,14 +21,9 @@ import pytest
 
 from quivers.dsl.ast_nodes import (
     CallStep,
-    DecoderDecl,
-    DefineDecl,
     DrawArgName,
-    EncoderDecl,
-    ExprParser,
     LetExprVar,
     LetStep,
-    LossDecl,
     MarginalizeStep,
     Module,
     ObserveStep,
@@ -38,7 +32,6 @@ from quivers.dsl.ast_nodes import (
     ReturnStep,
     SampleStep,
     ScoreStep,
-    SyntaxDecl,
 )
 from quivers.dsl.ast_nodes.declarations import ExportDecl
 from quivers.dsl.program_templates import instantiate_program, template_bindings
@@ -66,33 +59,6 @@ from quivers.transpile.lower import (
 )
 from quivers.transpile.plan import Lower
 from tests._gallery import gallery_module, gallery_stems
-
-
-def _gallery_paths() -> list[str]:
-    """Return the stem of every executable gallery example."""
-    paths: list[str] = []
-    for stem in gallery_stems():
-        try:
-            module = gallery_module(stem)
-        except Exception:  # noqa: BLE001
-            continue
-        if any(
-            isinstance(statement, ProgramDecl)
-            or (
-                isinstance(statement, DefineDecl)
-                and isinstance(statement.expr, ExprParser)
-            )
-            or isinstance(
-                statement,
-                (SyntaxDecl, EncoderDecl, DecoderDecl, LossDecl),
-            )
-            for statement in module.statements
-        ):
-            paths.append(stem)
-    return paths
-
-
-GALLERY = _gallery_paths()
 
 
 #: Gallery examples the lowering refuses, and the kind each reports.
@@ -134,7 +100,7 @@ _EXPECTED_LOWER_REFUSAL: dict[str, str] = {
 }
 
 
-@pytest.mark.parametrize("stem", GALLERY)
+@pytest.mark.parametrize("stem", gallery_stems())
 def test_lower_roundtrip(stem: str) -> None:
     """Lower the gallery example and verify the structural invariants."""
     module = gallery_module(stem)
