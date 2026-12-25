@@ -18,6 +18,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A signature may require a finite family with `family T : FinSet`. A functor may share an alphabet between its arguments with `S with alphabet A = P`, use the cardinality of an abstract alphabet in a size expression, and pass a functor application as a module argument.
 - A program can use a type applied to static arguments as its domain or codomain. An object can be a space of complex vectors, written `Complex n`.
 - A law of a signature can state a condition and a tolerance. A module with parameters can declare tests and properties for its instances. `qvr test` reports the laws it checks and identifies assumptions.
+- First-order translation specializes generic handlers and translates their return and operation clauses. Operations with a function type that still depends on a declaration binder run on the reference machine. Translation reports `qiec-open-operation` at the request.
 - A handler may take static parameters. `declared_payloads` gives the payload types of instances of a unary effect in a closed effect row. An effect law may be marked `assumed`.
 - Rules of a deduction can compute the values in their conclusions. A guard can match products, refer to constructors and call a recursive computation whose termination the checker verifies. A deduction can impose a budget on applications of a rule and normalize terms using unit laws.
 - A lexical deduction exposes its span proofs. A syntax can inherit declarations by refinement. The constructors, sorts and guards of an inherited rule are interpreted in the extending declaration.
@@ -42,6 +43,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site. In 0.97.0 the compiled `prog` in the scan-binding migration test scored `prior >> likelihood` as one site and missed the given draw from `prior`.
 - The tensor compiler now scores every coordinate of a vector observation whose distribution parameter is computed in a `let` binding. In 0.97.0 the compiled `cell` in `scan_cell_reads_matrix_data.qvr` scored a single coordinate.
 - A draw or observation over independent axes uses the parameters at each position. A scan over a program cell includes the scores of the observations in the cell. Marginalization accounts for each observation in the scope of the latent variable.
+- A scalar pushforward assigns zero mass outside the image of any constituent transformation, including at exact observations in a censored batch.
+- Kumaraswamy log densities retain precision near zero and one in the reference machine and in compiled programs.
 - Edward2 uses `CholeskyLKJ` to score the factor. Its previous score omitted the Jacobian of the change of variables. The WebPPL density includes the normalizing term that varies with concentration.
 - An index passed to a generated model is checked against its finite type. For shared PyMC data the check runs when the model is evaluated. WebPPL draws from half-normal, half-Cauchy and half-Student distributions have nonnegative support.
 - The parser indexes line starts once per source. A build can reuse the checked bodies of imported modules, and the migrator shares the interpretation of a file across rewrites.
