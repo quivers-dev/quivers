@@ -779,10 +779,7 @@ def _spell_edward2(
     if family == "LKJCholesky":
         dimension = _dimension(record, event_shape, "edward2")
         (concentration,) = _require(record, arguments, "edward2", "concentration")
-        return (
-            f"{callee}(dimension={dimension}, concentration={concentration}, "
-            "input_output_cholesky=True)"
-        )
+        return f"{callee}(dimension={dimension}, concentration={concentration})"
     if family == "MatrixNormal":
         loc, rows, columns = _require(
             record, arguments, "edward2", "loc", "row_covariance", "col_covariance"

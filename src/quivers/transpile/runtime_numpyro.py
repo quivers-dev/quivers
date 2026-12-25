@@ -260,7 +260,9 @@ class ContinuousBernoulli(numpyro.distributions.Distribution):
         unnormalised = jss.xlogy(value, self.probs) + jss.xlog1py(
             1.0 - value, -self.probs
         )
-        return unnormalised + self._cont_bern_log_norm()
+        return jnp.where(
+            self.support(value), unnormalised + self._cont_bern_log_norm(), -jnp.inf
+        )
 
     def _icdf(self, u):
         cut_probs = self._cut_probs()
@@ -313,13 +315,18 @@ class FisherSnedecor(numpyro.distributions.Distribution):
             + jss.gammaln(0.5 * df2)
             - jss.gammaln(0.5 * (df1 + df2))
         )
-        return (
+        # The logarithms read one where the value is outside the support, so
+        # that no gradient there is NaN.
+        positive = self.support(value)
+        point = jnp.where(positive, value, 1.0)
+        log_density = (
             0.5 * df1 * jnp.log(df1)
             + 0.5 * df2 * jnp.log(df2)
-            + (0.5 * df1 - 1.0) * jnp.log(value)
-            - 0.5 * (df1 + df2) * jnp.log(df2 + df1 * value)
+            + (0.5 * df1 - 1.0) * jnp.log(point)
+            - 0.5 * (df1 + df2) * jnp.log(df2 + df1 * point)
             - log_beta
         )
+        return jnp.where(positive, log_density, -jnp.inf)
 
     def sample(self, key, sample_shape=()):
         beta = numpyro.distributions.Beta(0.5 * self.df1, 0.5 * self.df2).sample(
@@ -332,7 +339,8 @@ class OneHotCategorical(numpyro.distributions.Distribution):
     """Categorical whose draws are one-hot ``K``-vectors.
 
     ``log_prob`` of a one-hot ``value`` is ``sum(value * log probs)``,
-    i.e. the log-probability of the selected category.
+    i.e. the log-probability of the selected category. A vector that is
+    not one-hot has no mass.
     """
 
     arg_constraints = {
@@ -362,7 +370,11 @@ class OneHotCategorical(numpyro.distributions.Distribution):
         return jnp.eye(self.event_shape[0])[idx]
 
     def log_prob(self, value):
-        return jnp.sum(jnp.where(value == 0, 0.0, value * self.logits), axis=-1)
+        one_hot = jnp.all((value == 0) | (value == 1), axis=-1) & (
+            jnp.sum(value, axis=-1) == 1
+        )
+        selected = jnp.sum(jnp.where(value == 0, 0.0, value * self.logits), axis=-1)
+        return jnp.where(one_hot, selected, -jnp.inf)
 
 
 class OrderedProbit(numpyro.distributions.CategoricalProbs):

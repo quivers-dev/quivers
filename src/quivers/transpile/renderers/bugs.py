@@ -11,7 +11,7 @@ conversions come from ``FAMILY_META``.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Callable, Literal
+from typing import Callable, Literal, cast
 
 import didactic.api as dx
 import panproto
@@ -81,6 +81,7 @@ from quivers.transpile.renderers._python_helpers import (
 from quivers.transpile.renderers._one_based import is_class_code_family
 from quivers.transpile.renderers._gp_bugslike import bind_kernels
 from quivers.transpile.renderers._bugs_helpers import (
+    is_position_check,
     TRUNCATION_FINGERPRINT,
     CategoricalMixture,
     argument_event_plate,
@@ -207,10 +208,9 @@ _FAMILY_ALIAS_OVERRIDE: dict[str, dict[str, str]] = {
 #: distribution it maps to. ``HalfNormal(scale)`` maps to BUGS'
 #: ``dnorm(0, tau)``; the renderer prepends an ``IRArgNumber(0)``
 #: under the loc-position arg name so the alias-transform pipeline
-#: still rewrites the scale into ``tau = 1/(scale*scale)``.
-#: The constant ``log(2)`` offset that distinguishes HalfNormal from
-#: the full Normal is absorbed by the constant-spread tolerance in
-#: [`assert_log_density_match`][tests.transpile._equivalence.assert_log_density_match].
+#: still rewrites the scale into ``tau = 1/(scale*scale)``. The
+#: truncation `half_support_truncation` attaches folds the law onto the
+#: nonnegative reals.
 _PREPEND_ZERO: frozenset[str] = frozenset({"HalfNormal", "HalfCauchy"})
 
 #: BUGS-side argument injection for QVR families that map to BUGS'
@@ -378,6 +378,40 @@ class _BugsCtx(RenderContext):
         self.broadcast_helpers: dict[tuple[str, int], str] = {}
 
 
+def _uniform_over_positions(node: IRDeterministic) -> IRObserve:
+    """The law that holds an input to the positions of its finite type.
+
+    BUGS binds no constant in the model, so no observed one can carry an
+    indicator. The input is itself data, and observing it from the uniform law
+    whose bounds lie half a step outside the first and last position gives the
+    joint no density when it is out of range. In range the law adds
+    ``-log(n)`` per entry for ``n`` positions, a constant of the data.
+
+    Parameters
+    ----------
+    node : IRDeterministic
+        The check, an application of ``finite_position`` to the input.
+
+    Returns
+    -------
+    IRObserve
+        The observation of the input.
+    """
+    value, lower, upper = cast(LetExprCall, node.expr).args
+    return IRObserve(
+        name=cast(LetExprVar, value).name,
+        family="Uniform",
+        args=(
+            IRArgNumber(value=cast(LetExprLiteral, lower).value - 0.5),
+            IRArgNumber(value=cast(LetExprLiteral, upper).value + 0.5),
+        ),
+        arg_names=("low", "high"),
+        constraint=node.constraint,
+        plate=node.plate,
+        via=None,
+    )
+
+
 class BUGSRenderer(RendererBase):
     """Render an [`IRProgram`][quivers.transpile.ir.IRProgram] to BUGS.
 
@@ -502,6 +536,9 @@ class BUGSRenderer(RendererBase):
             self._emit_observe_node(ctx, node)
             return
         if isinstance(node, IRDeterministic):
+            if is_position_check(node):
+                self._emit_observe_node(ctx, _uniform_over_positions(node))
+                return
             if isinstance(node.expr, LetExprFactor):
                 self._emit_factor_deterministic_node(ctx, node)
                 return
@@ -1855,7 +1892,7 @@ class BUGSRenderer(RendererBase):
         """Open the for-loops over `plate.batch_dims`, then emit the
         `<lhs> ~ <dist>(args)` line."""
         if truncation is None:
-            truncation = half_support_truncation(family, observed=observed)
+            truncation = half_support_truncation(family)
         meta = self._lookup_family(family)
         args, arg_names = self._inject_bugs_specific_args(family, args, arg_names)
         args, arg_names = self._dmnorm_precision_args(

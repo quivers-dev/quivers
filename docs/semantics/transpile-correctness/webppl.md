@@ -33,7 +33,9 @@ recorded in `FAMILY_META.arg_aliases["webppl"]`:
 | `concentration` (Dirichlet) | `alpha` |
 | `probs` | `ps` |
 
-The renaming changes no value, so $c_{F, \mathsf{WebPPL}} = 0$ for every family WebPPL has.
+The renaming changes no value, so $c_{F, \mathsf{WebPPL}} = 0$ for every family WebPPL has. For a family it
+lacks, such as `HalfNormal`, `HalfCauchy`, and `HalfStudentT`, the renderer adds a sampler with a normalized
+density to the program, and $c_{F, \mathsf{WebPPL}} = 0$ there too.
 
 ## Emitted constructs
 

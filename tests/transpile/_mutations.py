@@ -30,6 +30,8 @@ equivalence tolerance.
 
 from __future__ import annotations
 
+import math
+
 import didactic.api as dx
 
 
@@ -77,7 +79,7 @@ class Mutation(dx.Model):
         Stem of the `docs/examples/source/<stem>.qvr` gallery
         example the mutation is anchored to.
     min_spread
-        Lower bound on the constant-spread deviation the mutant must
+        Lower bound on the equivalence deviation the mutant must
         produce, in nats. Set to roughly half the smallest spread
         measured across the mutation's backends when the catalogue
         was built.
@@ -93,18 +95,19 @@ class Mutation(dx.Model):
     mutants: tuple[BackendMutant, ...]
 
 
-class AcceptedRewrite(dx.Model):
-    """A rewrite the equivalence check must **not** reject.
+class ConstantShift(dx.Model):
+    """A rewrite that moves the log-density by one known constant.
 
-    Theorem 4.1 quotients by a point-independent additive constant,
-    so a mutant that shifts the log-density by a constant denotes the
-    same measure and has to pass. Without these the reject tests
-    would be satisfied by a check that fails on everything.
+    The check must reject it against the constant the program owes and
+    pass it once the shift is owed as well. The second half is the
+    positive control: a check that failed on everything would satisfy
+    the rejections alone.
     """
 
     name: str
     example: str
     backend: str
+    shift: float
     rationale: str
     rewrites: tuple[SourceRewrite, ...]
 
@@ -112,7 +115,7 @@ class AcceptedRewrite(dx.Model):
 class BlindSpot(dx.Model):
     """A rewrite the equivalence check provably does **not** reject.
 
-    Each entry is a defect the constant-spread contract cannot see,
+    Each entry is a defect a log-density comparison cannot see,
     pinned here as a measured fact rather than left as an assumption.
     The sensitivity suite asserts these stay invisible, so the day
     one of them starts failing is the day the check grew a capability
@@ -1465,21 +1468,19 @@ log-density.
 
 
 # ---------------------------------------------------------------------
-# Rewrites the check must accept, and rewrites it provably misses.
+# Rewrites that shift by a constant, and rewrites the check misses.
 # ---------------------------------------------------------------------
 
-ACCEPTED: tuple[AcceptedRewrite, ...] = (
-    AcceptedRewrite(
+CONSTANT_SHIFTS: tuple[ConstantShift, ...] = (
+    ConstantShift(
         name="constant_offset_added",
         example="ar1",
         backend="stan",
+        shift=3.7,
         rationale=(
-            "A point-independent constant added to the log-density "
-            "denotes the same measure. Theorem 4.1 quotients by "
-            "exactly this constant, so the check has to accept it; a "
-            "check that rejected it would be asserting equality "
-            "rather than measure equivalence and would fail on every "
-            "genuine base-measure difference between targets."
+            "A constant added to the log-density leaves the spread at "
+            "zero, so only a comparison against the constant owed "
+            "sees it."
         ),
         rewrites=(
             SourceRewrite(
@@ -1488,10 +1489,11 @@ ACCEPTED: tuple[AcceptedRewrite, ...] = (
             ),
         ),
     ),
-    AcceptedRewrite(
+    ConstantShift(
         name="constant_offset_added",
         example="ar1",
         backend="numpyro",
+        shift=3.7,
         rationale=(
             "Same constant-offset control on a target whose "
             "log-weight arrives through a factor site rather than a "
@@ -1501,6 +1503,24 @@ ACCEPTED: tuple[AcceptedRewrite, ...] = (
             SourceRewrite(
                 old="  mu = alpha+(phi*y_prev)",
                 new='  numpyro.factor("c" ,3.7)\n  mu = alpha+(phi*y_prev)',
+            ),
+        ),
+    ),
+    ConstantShift(
+        name="truncation_erased",
+        example="ar1",
+        backend="turing",
+        shift=-math.log(2.0),
+        rationale=(
+            "Dropping the truncation from a half-Cauchy prior widens "
+            "the law to the whole line. No evaluated point is "
+            "negative, so the trace of the change is the lost "
+            "`log 2`."
+        ),
+        rewrites=(
+            SourceRewrite(
+                old="truncated(Cauchy(0, 1) , 0, Inf)",
+                new="Cauchy(0, 1)",
             ),
         ),
     ),
@@ -1526,26 +1546,6 @@ BLIND_SPOTS: tuple[BlindSpot, ...] = (
             SourceRewrite(
                 old="real <lower = 0> sigma;",
                 new="real sigma;",
-            ),
-        ),
-    ),
-    BlindSpot(
-        name="truncation_erased",
-        example="ar1",
-        backend="turing",
-        why_invisible=(
-            "Dropping the truncation from a half-Cauchy prior changes "
-            "the density by `log 2`, a point-independent constant, "
-            "which Theorem 4.1's quotient absorbs. The support widens "
-            "from the positive half-line to the whole line, and no "
-            "point the harness evaluates sits in the difference, so "
-            "the only observable trace of the change is a constant "
-            "the contract is defined to ignore."
-        ),
-        rewrites=(
-            SourceRewrite(
-                old="truncated(Cauchy(0, 1) , 0, Inf)",
-                new="Cauchy(0, 1)",
             ),
         ),
     ),
@@ -1622,14 +1622,14 @@ def gallery_cells() -> list[tuple[str, str, str]]:
 
 
 __all__ = [
-    "ACCEPTED",
     "BLIND_SPOTS",
+    "CONSTANT_SHIFTS",
+    "ConstantShift",
     "CATALOGUE",
     "MARGINALIZE_ENUMERATION_MARKERS",
     "MARGINALIZE_MUTATION",
     "MARGINALIZE_POINTS",
     "MARGINALIZE_SOURCE",
-    "AcceptedRewrite",
     "BackendMutant",
     "BlindSpot",
     "EnumerationMarker",

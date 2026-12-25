@@ -871,20 +871,14 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "pymc": "HalfCauchy",
             "edward2": "HalfCauchy",
             "turing": "truncated",
-            "gen": "cauchy",
+            "gen": "half_cauchy",
             "church": "cauchy",
-            "webppl": "Cauchy",
+            "webppl": "HalfCauchy",
             "bugs": "dt",
             "jags": "dt",
         },
         arg_aliases={
             "pymc": {"scale": "beta"},
-            # WebPPL renders HalfCauchy as ``Cauchy({location: 0,
-            # scale: scale})``; the renderer prepends a ``loc=0``
-            # argument before this alias map is consulted, so the
-            # keyword for the injected zero is renamed `loc ->
-            # location` here.
-            "webppl": {"scale": "scale", "loc": "location"},
             # JAGS / BUGS `dt(mu, tau, k)` parameterise by precision
             # and degrees of freedom; the renderer prepends ``loc=0``
             # and the `_APPEND_DF_ONE` injection appends ``k=1`` after
@@ -907,19 +901,14 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "pymc": "HalfNormal",
             "edward2": "HalfNormal",
             "turing": "truncated",
-            "gen": "normal",
+            "gen": "half_normal",
             "church": "gaussian",
-            "webppl": "Gaussian",
+            "webppl": "HalfNormal",
             "bugs": "dnorm",
             "jags": "dnorm",
         },
         arg_aliases={
             "pymc": {"scale": "sigma"},
-            # WebPPL renders HalfNormal as ``Gaussian({mu: 0, sigma:
-            # scale})``; the renderer prepends a `loc=0` argument
-            # before this alias map is consulted, so the keyword for
-            # the injected zero is renamed `loc -> mu` here.
-            "webppl": {"scale": "sigma", "loc": "mu"},
             # JAGS / BUGS `dnorm(mu, tau)` parameterise by precision;
             # the renderer prepends ``loc=0`` and this alias renames
             # ``scale -> tau`` (triggering the inv_square arithmetic
@@ -1531,7 +1520,7 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "numpyro": "LKJCholesky",
             "pyro": "LKJCorrCholesky",
             "pymc": "LKJCholesky",
-            "edward2": "LKJ",
+            "edward2": "CholeskyLKJ",
             "turing": "LKJCholesky",
             "gen": "lkj_cholesky",
             "webppl": "LKJCholesky",

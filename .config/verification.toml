@@ -218,12 +218,14 @@ files = [
     "tests/transpile/test_equivalence_sensitivity.py",
     "tests/transpile/test_expected_offsets.py",
     "tests/transpile/test_export_equivalence.py",
+    "tests/transpile/test_finite_inputs_numeric.py",
     "tests/transpile/test_gallery_numeric_equivalence.py",
     "tests/transpile/test_grouped_per_group_prior_numeric.py",
     "tests/transpile/test_log_space_family_numeric.py",
     "tests/transpile/test_marginal_logit_weights_numeric.py",
     "tests/transpile/test_marginalize_numeric.py",
     "tests/transpile/test_marginalize_shared_prior_numeric.py",
+    "tests/transpile/test_lkj_cholesky_numeric.py",
     "tests/transpile/test_matrix_family_numeric.py",
     "tests/transpile/test_native_loops.py",
     "tests/transpile/test_numeric_equivalence.py",
@@ -241,6 +243,7 @@ files = [
     "tests/transpile/test_vector_location_numeric.py",
     "tests/transpile/test_vector_parameter_numeric.py",
     "tests/transpile/test_via_index_map_numeric.py",
+    "tests/transpile/test_written_density_supports_numeric.py",
 ]
 
 # The probe gates run emitted programs in the containers of the target

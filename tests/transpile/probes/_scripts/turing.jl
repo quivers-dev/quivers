@@ -104,10 +104,10 @@ function main()
 
     open("/io/result.json", "w") do io
         if isempty(export_names)
-            JSON3.write(io, (log_densities = log_densities,))
+            JSON3.write(io, (log_densities = log_densities,); allow_inf = true)
         else
             JSON3.write(
-                io, (log_densities = log_densities, exports = exports),
+                io, (log_densities = log_densities, exports = exports); allow_inf = true,
             )
         end
     end

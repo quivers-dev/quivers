@@ -23,14 +23,17 @@ def _continuous_bernoulli_logp(value, lam):
     The density is ``C(lam) * lam**x * (1 - lam)**(1 - x)`` with
     normaliser ``C(lam) = 2 * arctanh(1 - 2 * lam) / (1 - 2 * lam)``,
     which has a removable singularity at ``lam == 0.5`` where the
-    constant equals ``2``."""
+    constant equals ``2``. The log-density is negative infinity off the
+    unit interval."""
     z = 1.0 - 2.0 * lam
     log_norm = pt.switch(
         pt.lt(pt.abs(z), 1e-6),
         pt.log(2.0),
         pt.log(2.0 * pt.arctanh(z) / z),
     )
-    return value * pt.log(lam) + (1.0 - value) * pt.log(1.0 - lam) + log_norm
+    inside = pt.ge(value, 0.0) & pt.le(value, 1.0)
+    log_density = value * pt.log(lam) + (1.0 - value) * pt.log(1.0 - lam) + log_norm
+    return pt.switch(inside, log_density, -np.inf)
 
 
 def _continuous_bernoulli_random(lam, rng=None, size=None):
@@ -56,8 +59,10 @@ def _bernoulli_logit_logp(value, logit_p):
     ``value * l - softplus(l)``: PyTensor's ``softplus`` is the stable
     ``log(1 + exp(l))``, so the mass keeps its digits where the
     probability is within an ulp of zero or one, as reading the log of
-    the probability's complement would not."""
-    return value * logit_p - pt.softplus(logit_p)
+    the probability's complement would not. A value other than zero and
+    one has no mass."""
+    outcome = pt.eq(value, 0) | pt.eq(value, 1)
+    return pt.switch(outcome, value * logit_p - pt.softplus(logit_p), -np.inf)
 
 
 def _bernoulli_logit_random(logit_p, rng, size=None):
@@ -129,11 +134,21 @@ def _lkj_cholesky_logp(value, n, eta):
     factorisation contributes ``prod_i value[i, i] ** (n - i)``, so the
     density of the factor is proportional to
     ``prod_i value[i, i] ** (2 * eta - 2 + n - i)`` for one-based
-    ``i``."""
-    diag = pt.as_tensor(pt.diagonal(value, axis1=-2, axis2=-1))[..., 1:]
+    ``i``. It is zero at a matrix that is no such factor: one with an
+    entry above the diagonal, a diagonal entry that is not positive, or
+    a row that is not of unit length within the rounding of single
+    precision."""
+    diagonal = pt.as_tensor(pt.diagonal(value, axis1=-2, axis2=-1))
+    norms = pt.sum(pt.square(value), axis=-1)
+    factor = (
+        pt.all(pt.eq(pt.triu(value, k=1), 0.0), axis=(-2, -1))
+        & pt.all(pt.gt(diagonal, 0.0), axis=-1)
+        & pt.all(pt.le(pt.abs(norms - 1.0), 1.2e-6 * n), axis=-1)
+    )
     order = 2.0 * (eta - 1.0) + n - pt.arange(2, n + 1, dtype="float64")
-    unnormalized = pt.sum(order * pt.log(diag), axis=-1)
-    return unnormalized - _lkj_cholesky_log_normalizer(n, eta)
+    unnormalized = pt.sum(order * pt.log(diagonal[..., 1:]), axis=-1)
+    log_density = unnormalized - _lkj_cholesky_log_normalizer(n, eta)
+    return pt.switch(factor, log_density, -np.inf)
 
 
 def _lkj_cholesky_draw(n, eta, rng, size=None):

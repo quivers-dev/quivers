@@ -23,7 +23,7 @@ import torch
 
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence, _gallery_data
+from tests.transpile import _docker, _equivalence, _gallery_data, _offsets
 from tests.transpile._analytic_references import ANALYTIC_REFERENCES
 from tests.transpile.probes.qvr import QvrProbe
 
@@ -247,7 +247,7 @@ _SKIP_QVR_INCOMPATIBLE: frozenset[str] = frozenset()
 # 2. **Per point.** An entry pins the joint at every point of
 #    `points_from_dataset`, in schedule order, not only at the ground
 #    truth. A single-point pin cannot see a *data-dependent* oracle
-#    error, and neither can the constant-spread check when the same
+#    error, and neither can the equivalence check when the same
 #    error rides on both sides, so between them that class would be
 #    invisible.
 # 3. **Representable.** The comparison runs at `reference_pin_atol`,
@@ -598,7 +598,7 @@ def reference_pin_atol(reference: float) -> float:
 # Populate an entry only for a model whose every observation is an
 # index-valued covariate or a degenerate single-valued response, never
 # to quiet a data section the harness merely fails to perturb. A frozen
-# data section makes the constant-spread check blind to a backend that
+# data section makes the equivalence check blind to a backend that
 # drops a data-dependent term, which is the single failure mode the
 # multi-point set exists to catch.
 _NO_PERTURBABLE_OBSERVATION: dict[str, str] = {}
@@ -723,7 +723,7 @@ def test_gallery_qvr_reference_pin_holds_at_every_point(
     """The QVR reference reproduces its pinned value at **every**
         point of the set as well as at the ground truth.
 
-        A ground-truth-only pin and the constant-spread check have
+        A ground-truth-only pin and the equivalence check have
         complementary blind spots that overlap exactly on the class of
         error that matters most here. The pin at point 0 sees a constant
         offset but says nothing about points 1..5. The spread check sees a
@@ -889,7 +889,7 @@ def test_gallery_qvr_logdensity_finite(example: pathlib.Path) -> None:
     assert example.stem in reference_examples(), (
         f"{example.stem!r}: scores a finite QVR joint ({lp!r}) but has "
         f"no declared joint reference, so nothing checks that the "
-        f"value is *right*. Theorem 4.1's constant-spread quotient "
+        f"value is *right*. Theorem 4.1's equivalence quotient "
         f"cannot see a point-independent oracle error, which makes "
         f"this pin the only thing that can. Re-derive the joint from "
         f"raw `torch.distributions` (see "
@@ -936,7 +936,7 @@ def test_gallery_multipoint_set_is_in_support_and_varies(
            the data moves) and examples whose data is entirely
            integer-valued covariates (only the latents move).
         3. The **observed data** varies across the set. This is strictly
-           stronger than (2) and it is the property the constant-spread
+           stronger than (2) and it is the property the equivalence
            contract actually needs: a latents-only perturbation moves the
            joint while leaving every observation at ground truth, so (2)
            passes on a point set whose data section is byte-identical
@@ -960,7 +960,7 @@ def test_gallery_multipoint_set_is_in_support_and_varies(
     points = _gallery_data.points_from_dataset(dataset)
     labels = _gallery_data.perturbation_labels(len(points))
     assert len(points) >= 2, (
-        f"{example.stem!r}: {len(points)} point(s); the constant-spread "
+        f"{example.stem!r}: {len(points)} point(s); the equivalence "
         f"contract needs at least two to be testable."
     )
 
@@ -995,7 +995,7 @@ def test_gallery_multipoint_set_is_in_support_and_varies(
 
     assert len({round(lp, 6) for lp in lps}) > 1, (
         f"{example.stem!r}: every point scores the same QVR joint "
-        f"({lps[0]!r}), so no site moved and the constant-spread check "
+        f"({lps[0]!r}), so no site moved and the equivalence check "
         f"would pass unconditionally. Either the dataset captured "
         f"nothing perturbable, or a constraint this example needs is "
         f"missing from `_perturb_by_support`."
@@ -1008,7 +1008,7 @@ def test_gallery_multipoint_set_is_in_support_and_varies(
         assert moved, (
             f"{example.stem!r}: the observed data is byte-identical at "
             f"every point ({sorted(observed)} all frozen), so the "
-            f"constant-spread check for this example is a "
+            f"equivalence check for this example is a "
             f"latents-only test: a backend that drops a "
             f"data-dependent term would keep a constant offset and "
             f"pass. Give the data section a support the perturber can "
@@ -1036,8 +1036,8 @@ def test_gallery_multipoint_set_is_in_support_and_varies(
 def test_gallery_backend_logdensity_matches_qvr(
     example: pathlib.Path, backend: str
 ) -> None:
-    """Constant-spread equivalence between the QVR reference and the
-    backend's native log-density at the ground-truth (θ_true, y)
+    """Equivalence between the QVR reference and the backend's native
+    log-density, up to the constant the target owes, at the ground-truth (θ_true, y)
     point set for `example`."""
     image, ext, script_name = _BACKENDS_WITH_IMAGES[backend]
     if not _docker.docker_available():
@@ -1108,6 +1108,7 @@ def test_gallery_backend_logdensity_matches_qvr(
     _equivalence.assert_log_density_match(
         qvr_lps,
         backend_lps,
+        owed=_offsets.owed_offset(backend, parse(source.decode("utf-8")), emitted),
         context=f"{backend}@{example.stem}",
         labels=labels,
         min_points=2,

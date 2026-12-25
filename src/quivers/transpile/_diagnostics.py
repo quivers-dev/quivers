@@ -2211,6 +2211,11 @@ def _render_data_kind(backend: str, tail: str) -> str:
     """`data:per-row-vector-parameter:<name>: ...`: a data input that
     gives a vector-valued family parameter one vector per plate row.
 
+    The other forms are of an input whose type is finite.
+    `data:open-position:<name>` leaves the number of elements open,
+    `data:product-parameter:<name>` holds a product, and
+    `data:array-of-products:<name>` holds one per entry.
+
     Parameters
     ----------
     backend : str
@@ -2240,6 +2245,27 @@ def _render_data_kind(backend: str, tail: str) -> str:
             f"its plated draw takes one parameter vector shared by every "
             f"row. Pass one vector shared by every row, or transpile to "
             f"edward2, numpyro or pyro, which take one vector per row."
+        )
+    if form == "open-position":
+        return (
+            f"The data input `{name}` is an element of a finite type whose "
+            f"number of elements the program leaves to its data. An element "
+            f"reaches {_language(backend)} as its position, and the emitted "
+            f"program states the last position, so the type's size has to be "
+            f"written in the source."
+        )
+    if form == "product-parameter":
+        return (
+            f"The data input `{name}` is a product. "
+            f"{_has_no(backend, 'an input that holds several components')}, "
+            f"or a product inside a product. Declare one parameter for each "
+            f"component."
+        )
+    if form == "array-of-products":
+        return (
+            f"Each entry of the data input `{name}` is a product. "
+            f"{_has_no(backend, 'an array whose entries are products')}. "
+            f"Declare one array parameter for each component."
         )
     raise UnregisteredRefusalKind(f"data:{tail}")
 

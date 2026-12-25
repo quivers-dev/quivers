@@ -421,7 +421,16 @@ class InverseWishart(pyro.distributions.torch_distribution.TorchDistribution):
 
     def log_prob(self, value: torch.Tensor) -> torch.Tensor:
         dim = self._dim
-        value_tril = torch.linalg.cholesky(value)
+        # A matrix that is not positive definite has no density; it is
+        # scored as the identity, whose finite score is then discarded.
+        definite = self.support.check(value)
+        value_tril = torch.linalg.cholesky(
+            torch.where(
+                definite[..., None, None],
+                value,
+                torch.eye(dim, dtype=value.dtype, device=value.device),
+            )
+        )
         logdet_scale = 2.0 * torch.log(self.scale_tril.diagonal(dim1=-2, dim2=-1)).sum(
             -1
         )
@@ -432,13 +441,14 @@ class InverseWishart(pyro.distributions.torch_distribution.TorchDistribution):
         trace = (whitened * whitened).sum((-2, -1))
         half_df = 0.5 * self.df
         log_two = torch.log(torch.as_tensor(2.0, dtype=self.scale_tril.dtype))
-        return (
+        log_density = (
             half_df * logdet_scale
             - half_df * dim * log_two
             - self._log_multivariate_gamma(half_df)
             - 0.5 * (self.df + dim + 1.0) * logdet_value
             - 0.5 * trace
         )
+        return torch.where(definite, log_density, -torch.inf)
 
     def sample(self, sample_shape: torch.Size = torch.Size()) -> torch.Tensor:
         inverse_scale = torch.cholesky_inverse(self.scale_tril)

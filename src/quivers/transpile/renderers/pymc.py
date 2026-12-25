@@ -8,6 +8,7 @@ variables.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import pathlib
 
 import torch.distributions.constraints as c
@@ -1796,6 +1797,53 @@ def _unary_op(py: PyCtx, op: str, operand: str) -> str:
 _RUNTIME_PYMC_PATH = pathlib.Path(__file__).resolve().parent.parent / "runtime_pymc.py"
 
 
+def _in_source_order(
+    schema: panproto.Schema, vertices: Iterable[str]
+) -> tuple[str, ...]:
+    """Parsed vertices in the order their text has in the file.
+
+    A schema keeps its vertices in no order of their own, so a sequence read
+    off it differs from one process to the next.
+
+    Parameters
+    ----------
+    schema : panproto.Schema
+        The parsed schema.
+    vertices : Iterable[str]
+        The vertices.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The vertices by the byte each starts at, and by id where two start
+        together.
+    """
+
+    def position(vertex: str) -> tuple[int, str]:
+        """Where a vertex starts, and its id.
+
+        Parameters
+        ----------
+        vertex : str
+            The vertex.
+
+        Returns
+        -------
+        tuple[int, str]
+            The sort key.
+        """
+        return (
+            next(
+                int(item.value)
+                for item in schema.constraints_for(vertex)
+                if item.sort == "start-byte"
+            ),
+            vertex,
+        )
+
+    return tuple(sorted(vertices, key=position))
+
+
 def _load_runtime_pymc_helpers() -> tuple[panproto.Schema, tuple[str, ...]]:
     """Parse [`runtime_pymc.py`][quivers.transpile.runtime_pymc]
     through panproto's Python tree-sitter grammar at module-load time
@@ -1826,10 +1874,13 @@ def _load_runtime_pymc_helpers() -> tuple[panproto.Schema, tuple[str, ...]]:
         for edge in schema.edges
         if edge.src == module_id and edge.kind == "child_of"
     }
-    roots = tuple(
-        v.id
-        for v in schema.vertices
-        if v.kind == "function_definition" and v.id in children
+    roots = _in_source_order(
+        schema,
+        (
+            v.id
+            for v in schema.vertices
+            if v.kind == "function_definition" and v.id in children
+        ),
     )
     if not roots:
         raise RuntimeError(
@@ -1843,11 +1894,10 @@ def _load_runtime_pymc_helpers() -> tuple[panproto.Schema, tuple[str, ...]]:
 _RUNTIME_PYMC_SCHEMA, _RUNTIME_PYMC_ROOTS = _load_runtime_pymc_helpers()
 _RUNTIME_PYMC_REACHABLE = subtree_vertices(_RUNTIME_PYMC_SCHEMA, _RUNTIME_PYMC_ROOTS)
 
-#: The grafted vertices in the parsed schema's own vertex order, so a
-#: render assigns fresh ids, and the pretty printer emits the helper
-#: definitions, in a fixed sequence.
-_RUNTIME_PYMC_SUBTREE: tuple[str, ...] = tuple(
-    v.id for v in _RUNTIME_PYMC_SCHEMA.vertices if v.id in _RUNTIME_PYMC_REACHABLE
+#: The grafted vertices in source order, so a render assigns fresh ids, and
+#: the pretty printer emits the helper definitions, in a fixed sequence.
+_RUNTIME_PYMC_SUBTREE: tuple[str, ...] = _in_source_order(
+    _RUNTIME_PYMC_SCHEMA, _RUNTIME_PYMC_REACHABLE
 )
 
 
@@ -1941,6 +1991,7 @@ def _graft_runtime_pymc_helpers(py: PyCtx, *, probability_only: bool = False) ->
                         "_qvr_positive_parameter",
                         "_qvr_observation_status",
                         "_qvr_interval_upper",
+                        "_qvr_finite_position",
                         "_qvr_select",
                         "_qvr_bool_not",
                         "_qvr_index_fold",

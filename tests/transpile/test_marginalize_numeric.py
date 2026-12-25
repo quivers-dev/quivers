@@ -28,7 +28,7 @@ same deterministic grid of (parameter, data) points:
 * the Stan probe (in-container; the Stan renderer emits
   `log_sum_exp` per-group enumeration).
 
-Pairwise constant-spread agreement is asserted between every
+Pairwise agreement is asserted between every
 available pair. NumPyro / PyMC backends are skipped on these
 fixtures: their renderers lower `marginalize` to a *sampled* discrete
 latent and the in-container probes evaluate
@@ -51,7 +51,7 @@ from quivers.dsl.parser import parse
 from quivers.inference.trace import trace
 from quivers.qiec import BOOL, INT, tensor_shape
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.probes._protocol import Point
 
 
@@ -79,7 +79,7 @@ def _observation_count_marg(points: list[Point]) -> int:
 
 _DOUBLE = torch.float64
 """Both QVR-probe and analytic evaluations use float64. The
-constant-spread tolerance in
+equivalence tolerance in
 [`_equivalence._DEFAULT_ATOL`][tests.transpile._equivalence] is
 5e-4; per-fixture spreads sit comfortably below that floor in
 double precision when the model is in closed form."""
@@ -218,7 +218,7 @@ _ANALYTIC: dict[str, _AnalyticFn] = {
 #
 # Each fixture pins its observed data (`y`, `idx`) once; the
 # parameter grid varies the latent (probs, theta_k or mu_k) so the
-# constant-spread invariant is exercised across a non-trivial slice
+# equivalence invariant is exercised across a non-trivial slice
 # of parameter space. The grids are deliberately small (~6 points per
 # fixture) so each Stan probe call stays inside the per-cell budget
 # the harness allots.
@@ -277,7 +277,7 @@ def _normal_mix_points() -> list[Point]:
     # for the prior; Stan's `mu_diff ~ normal(0, 1)` plus the
     # lower-bound constraint with `jacobian=False` differs from the
     # half-normal density by the canonical `log 2` constant, which
-    # is absorbed by the constant-spread tolerance.
+    # is absorbed by the equivalence tolerance.
     grid = [
         ([0.5, 0.5], -2.0, 4.0),
         ([0.3, 0.7], -1.5, 3.0),
@@ -448,6 +448,7 @@ def test_marginalize_three_way_agreement(
     _equivalence.assert_log_density_match(
         lp_qvr,
         lp_analytic,
+        owed=0.0,
         atol=atol,
         context=f"qvr@{fixture_name} vs analytic",
     )
@@ -463,14 +464,16 @@ def test_marginalize_three_way_agreement(
             continue
         any_target_ran = True
         _equivalence.assert_log_density_match(
-            lp_target,
             lp_analytic,
+            lp_target,
+            owed=_offsets.owed_offset(backend, module, target_source),
             atol=atol,
             context=f"{backend}@{fixture_name} vs analytic",
         )
         _equivalence.assert_log_density_match(
-            lp_target,
             lp_qvr,
+            lp_target,
+            owed=_offsets.owed_offset(backend, module, target_source),
             atol=atol,
             context=f"{backend}@{fixture_name} vs qvr",
         )

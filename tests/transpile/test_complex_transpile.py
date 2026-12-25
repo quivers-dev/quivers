@@ -22,7 +22,7 @@ import torch
 
 from quivers.dsl import loads, parse
 from quivers.transpile._entry import transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 DTYPE = torch.float64
@@ -416,6 +416,9 @@ def test_target_scores_complex_programs_as_the_runtime_does(
     _equivalence.assert_log_density_match(
         expected,
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(
+            target, parse(source), transpile(parse(source), target=target)
+        ),
         atol=_equivalence.adaptive_atol(n_obs=1),
         context=f"{target}@complex-{case}",
     )

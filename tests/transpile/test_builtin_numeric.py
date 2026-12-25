@@ -38,7 +38,7 @@ from quivers.transpile._builtin_spellings import (
     Elaborated,
     Refusal,
 )
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.probes import _protocol
 from tests.transpile.probes.church import ChurchProbe
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
@@ -559,6 +559,9 @@ def test_target_scores_every_builtin_it_spells(
     _equivalence.assert_log_density_match(
         _reference(source, names),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(
+            target, parse(source), transpile(parse(source), target=target)
+        ),
         atol=_equivalence.adaptive_atol(n_obs=_STEPS),
         context=f"{target}@builtins",
     )
@@ -577,6 +580,7 @@ def test_church_scores_every_builtin_it_spells(scratch: pathlib.Path) -> None:
     _equivalence.assert_log_density_match(
         _reference(source, names),
         result.log_densities,
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=_STEPS),
         context="church@builtins",
     )
@@ -688,6 +692,7 @@ def test_stan_scores_every_builtin_a_named_computation_applies(
     _equivalence.assert_log_density_match(
         reference,
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset("stan", parse(source), rendered),
         atol=_equivalence.adaptive_atol(n_obs=_STEPS),
         context="stan@computation-builtins",
     )
