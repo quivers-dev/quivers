@@ -135,7 +135,7 @@ object Val : Real 1
 program p : Resp -> Val
     let w <- sample Dirichlet(concentration=1.0) [over=K]
     let m <- sample Normal(loc=0.0, scale=2.0) [over=K]
-    marginalize c : Resp <- Categorical(probs=w) [reduction=logsumexp]
+    marginalize c <- Categorical(probs=w) [reduction=logsumexp]
         let loc = m[c]
         observe y : Resp <- Normal(loc=loc, scale=1.0)
     return w
