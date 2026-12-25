@@ -16,6 +16,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.ast_nodes.deduction_parts import LABEL_SEPARATOR
 from quivers.dsl.ast_nodes import (
     LetExprCall,
     LetExprLiteral,
@@ -131,7 +132,7 @@ def from_object(
     if isinstance(expr, TypeName):
         if expr.name.isdigit():
             return Node(head=expr.name, form="integer")
-        if is_atom(expr.name):
+        if is_atom(expr.name) or LABEL_SEPARATOR in expr.name:
             return atom(expr.name)
         return Variable(name=expr.name)
     if isinstance(expr, ObjectEffectApply):

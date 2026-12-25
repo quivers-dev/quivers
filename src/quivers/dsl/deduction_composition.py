@@ -367,6 +367,62 @@ class _Composition:
             declared.col,
         )
 
+    def add_layout(self, part: DeductionSignatureDecl | DeductionDecl) -> None:
+        """Declare a base's sorts and constructors in the refining family.
+
+        A refinement can repeat a declaration from its base verbatim.
+        Resolve slot types in the new family before comparing them, and
+        compare spellings independently of source positions.
+        """
+        from quivers.dsl.emit import _emit_item_slot, _emit_options
+
+        refining = isinstance(part, DeductionDecl) and bool(part.refines)
+        kind = "deduction" if isinstance(part, DeductionDecl) else "deduction signature"
+        description = f"{kind} {part.name}"
+        for sort in part.sorts:
+            old = self.sorts.get(sort.name)
+            if (
+                refining
+                and old
+                and old.origin != part.name
+                and sort.kind == "object"
+                and sort.extends is None
+                and not sort.options
+            ):
+                continue
+            self.add_sort(sort, _Declared(part.name, description, sort.line, sort.col))
+        for atom in part.sorted_atoms:
+            existing = self.sorted.get(atom.atom)
+            if (
+                refining
+                and existing
+                and existing[1].origin != part.name
+                and not existing[0].slots
+                and existing[0].result == atom.sort
+            ):
+                continue
+            self.add_sorted_atom(
+                atom, _Declared(part.name, description, atom.line, atom.col)
+            )
+        for constructor in part.item_constructors:
+            declared = _Declared(
+                part.name, description, constructor.line, constructor.col
+            )
+            existing = self.item_constructors.get(constructor.name) or self.sorted.get(
+                constructor.name
+            )
+            if refining and existing and existing[1].origin != part.name:
+                prior = existing[0]
+                resolved = self.sorted_slots(constructor, declared)
+                if (
+                    prior.result == resolved.result
+                    and _emit_options(prior.options) == _emit_options(resolved.options)
+                    and tuple(map(_emit_item_slot, prior.slots))
+                    == tuple(map(_emit_item_slot, resolved.slots))
+                ):
+                    continue
+            self.add_item_constructor(constructor, declared)
+
     def add_item_constructor(
         self, constructor: DeductionItemConstructor, declared: _Declared
     ) -> None:
@@ -2408,6 +2464,8 @@ def _needs_composition(statement: Statement) -> bool:
             or statement.lexicons
             or statement.instantiations
             or statement.sorts
+            or statement.formers
+            or (statement.refines and not statement.declared_sorts)
             or any(
                 is_schema(rule) or rule.guard is not None or rule.readable
                 for rule in statement.rules
@@ -2555,11 +2613,12 @@ def assemble_deductions(module: Module) -> Module:
         for statement in module.statements
         if isinstance(statement, LexiconDecl)
     }
-    deductions = frozenset(
-        statement.name
+    written = {
+        statement.name: statement
         for statement in module.statements
         if isinstance(statement, DeductionDecl)
-    )
+    }
+    deductions = frozenset(written)
     sorts = {
         statement.name: statement
         for statement in module.statements
@@ -2600,6 +2659,7 @@ def assemble_deductions(module: Module) -> Module:
         if isinstance(statement, DeductionDecl) and _needs_composition(statement):
             statement, sort_families = _compose(
                 statement,
+                written,
                 signatures,
                 lexicons,
                 deductions,
@@ -3217,8 +3277,46 @@ def _check_signature(
     composition.structure()
 
 
+def _layout_parts(
+    deduction: DeductionDecl,
+    written: Mapping[str, DeductionDecl],
+    signatures: Mapping[str, DeductionSignatureDecl],
+    included: Iterable[str],
+) -> Iterator[DeductionDecl | DeductionSignatureDecl]:
+    """Read the declarations of a refinement's base before resolving slots.
+
+    Only the sorts and explicit constructors are inherited at this point.
+    The lexical phase determines which rules and entries the additional
+    features allow the refinement to retain. It also diagnoses cycles.
+    """
+    seen = set(included)
+
+    def signature_parts(name: str) -> Iterator[DeductionSignatureDecl]:
+        if name in seen or name not in signatures:
+            return
+        seen.add(name)
+        signature = signatures[name]
+        for inner in signature.extends:
+            yield from signature_parts(inner.name)
+        yield signature
+
+    ancestors: dict[str, DeductionDecl] = {}
+    current = deduction
+    while current.refines and current.refines in written:
+        if current.refines == deduction.name or current.refines in ancestors:
+            break
+        current = written[current.refines]
+        ancestors[current.name] = current
+    for parent in reversed(ancestors.values()):
+        for extension in parent.extends:
+            yield from signature_parts(extension.name)
+        yield parent
+    yield deduction
+
+
 def _compose(
     deduction: DeductionDecl,
+    written: Mapping[str, DeductionDecl],
     signatures: Mapping[str, DeductionSignatureDecl],
     lexicons: Mapping[str, LexiconDecl],
     deductions: frozenset[str],
@@ -3252,28 +3350,12 @@ def _compose(
     own = _Declared(
         deduction.name, f"deduction {deduction.name}", deduction.line, deduction.col
     )
-    for sort in deduction.sorts:
-        composition.add_sort(
-            sort, _Declared(deduction.name, own.description, sort.line, sort.col)
-        )
+    for part in _layout_parts(deduction, written, signatures, composition.included):
+        composition.add_layout(part)
     for atom in deduction.atoms:
         composition.add_atom(atom, own)
-    for sorted_atom in deduction.sorted_atoms:
-        composition.add_sorted_atom(
-            sorted_atom,
-            _Declared(
-                deduction.name, own.description, sorted_atom.line, sorted_atom.col
-            ),
-        )
     for binder in deduction.binders:
         composition.add_binder(binder, own)
-    for constructor in deduction.item_constructors:
-        composition.add_item_constructor(
-            constructor,
-            _Declared(
-                deduction.name, own.description, constructor.line, constructor.col
-            ),
-        )
     composition.add_formers(deduction.formers, deduction.name)
     for rule in deduction.rules:
         composition.add_rule(
@@ -3382,6 +3464,7 @@ def _compose(
         assertions=(*composition.assertions, *deduction.assertions),
         sorts=(),
         sorted_atoms=(),
+        formers=(),
         declared_sorts=tuple(
             DeductionSort(
                 name=sort,

@@ -4625,6 +4625,36 @@ class ModuleSystem:
             walked = self._walked(identity, "deduction")
             assert isinstance(walked, DeductionDecl)
             deduction = walked.with_(deriving=())
+            # Slot types in a refinement depend on the sorts of its base,
+            # including any sorts introduced by signatures the base extends.
+            parents = {identity}
+            owner, body = context, vid
+            while True:
+                source = self.tree(owner.region)
+                base = next(
+                    (
+                        source.field(child, "base")
+                        for child in source.positional(body)
+                        if source.kind(child) == "deduction_refines"
+                    ),
+                    None,
+                )
+                if base is None:
+                    break
+                parent = self._declaration_named(owner, base, "deduction", "deduction")
+                if parent in parents:
+                    break
+                parents.add(parent)
+                for core in self.deduction_closure(parent):
+                    inherited = self._walked(core, "deduction_signature")
+                    assert isinstance(inherited, DeductionSignatureDecl)
+                    parts.append(inherited.with_(deriving=()))
+                base_decl = self._walked(parent, "deduction")
+                assert isinstance(base_decl, DeductionDecl)
+                parts.append(base_decl.with_(deriving=(), lexicons=()))
+                located = self._declared_as(parent, frozenset({"deduction_decl"}))
+                assert located is not None
+                owner, body = located
         # A view the deduction or a signature it includes extends, with the
         # theories its domain is built from, composes its structure.
         structure: dict[NestedModule, Statement] = {}

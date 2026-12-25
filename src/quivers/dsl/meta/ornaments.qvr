@@ -14,12 +14,23 @@
 #! Derive the forgetful map of an ornament: the fold sending each
 #! constructor to its image under the table, with the same fields, each
 #! recursive field forgotten in turn.
-define Forget(d : Desc, instances : Seq[String], target : SynType, table : Morph) : Seq[SynDecl] !{refusal} =
-    case (d, table)
-        (Desc(_, _, _, constructors), Morph(images)) =>
-            let clauses <- ornament_clauses(constructors, images, target)
-            let declarations <- induced_fold(d, "forget", target, Morph(clauses))
+define Forget(sorts : Seq[Desc], instances : Seq[String], targets : Seq[SynType], table : Morph) : Seq[SynDecl] !{refusal} =
+    case table
+        Morph(images) =>
+            let clauses <- ornament_sorts(sorts, images, targets)
+            let declarations <- induced_folds(sorts, "forget", targets, Morph(clauses))
             return declarations
+
+#! Pair each sort with its base family in declaration order.
+define ornament_sorts(sorts : Seq[Desc], images : Seq[MorphClause], targets : Seq[SynType]) : Seq[MorphClause] !{refusal} =
+    case (sorts, targets)
+        (SeqCons(Desc(_, _, _, constructors), ds), SeqCons(target, ts)) =>
+            let here <- ornament_clauses(constructors, images, target)
+            let rest <- ornament_sorts(ds, images, ts)
+            let both <- seq_append[MorphClause](here, rest)
+            return both
+        _ =>
+            return SeqNil
 
 #! The clause of each constructor: its image applied to its own fields.
 define ornament_clauses(constructors : Seq[CtorDesc], images : Seq[MorphClause], target : SynType) : Seq[MorphClause] !{refusal} =
@@ -59,21 +70,22 @@ define ornament_fields(fields : Seq[FieldDesc]) : Seq[SynValue] !{} =
 #! the ornament: each refined constructor takes the clause of its image,
 #! so the fold keeps the base's algebra and recurs over the refined
 #! family (Dagand and McBride's transport of a fold).
-define TransportQuote(d : Desc, instances : Seq[String], target : SynType, q : Morph, table : Morph) : Seq[SynDecl] !{refusal} =
-    let morphism <- transported_morphism(d, q, table)
-    let declarations <- induced_fold(d, "quote", target, morphism)
+define TransportQuote(sorts : Seq[Desc], instances : Seq[String], targets : Seq[SynType], q : Morph, table : Morph) : Seq[SynDecl] !{refusal} =
+    let morphism <- transported_morphism(sorts, q, table)
+    let declarations <- induced_folds(sorts, "quote", targets, morphism)
     return declarations
 
 #! Derive `F.include` by transporting the base's inclusion the same way.
-define TransportInclude(d : Desc, instances : Seq[String], target : SynType, q : Morph, table : Morph) : Seq[SynDecl] !{refusal} =
-    let morphism <- transported_morphism(d, q, table)
-    let declarations <- induced_fold(d, "include", target, morphism)
+define TransportInclude(sorts : Seq[Desc], instances : Seq[String], targets : Seq[SynType], q : Morph, table : Morph) : Seq[SynDecl] !{refusal} =
+    let morphism <- transported_morphism(sorts, q, table)
+    let declarations <- induced_folds(sorts, "include", targets, morphism)
     return declarations
 
 #! The base's morphism with a clause for each refined constructor.
-define transported_morphism(d : Desc, q : Morph, table : Morph) : Morph !{refusal} =
-    case (d, q, table)
-        (Desc(_, _, _, constructors), Morph(clauses), Morph(images)) =>
+define transported_morphism(sorts : Seq[Desc], q : Morph, table : Morph) : Morph !{refusal} =
+    let constructors <- sort_constructors(sorts)
+    case (q, table)
+        (Morph(clauses), Morph(images)) =>
             let transported <- transported_clauses(constructors, clauses, images)
             return Morph(transported)
 

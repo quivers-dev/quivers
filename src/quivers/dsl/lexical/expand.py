@@ -52,6 +52,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.declarations import LexiconCategoryPolymorphic
 from quivers.dsl.ast_nodes._shared import OptionEntry, OptionName
 from quivers.dsl.ast_nodes.lexical import AtomImage, SpecializedWeight
+from quivers.dsl.ast_nodes.deduction_parts import LABEL_SEPARATOR
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.compiler._deduction_positions import pattern_symbol
 from quivers.dsl.compiler._options import find_option, get_option_name
@@ -76,6 +77,7 @@ from quivers.dsl.ast_nodes.plans import AgendaPlan
 from quivers.dsl.lexical.refinement import (
     Refinement,
     check_restriction,
+    sort_images,
     inherit,
     transport_guard,
     transport_weight,
@@ -89,7 +91,7 @@ from quivers.dsl.lexical.universe import (
 )
 from quivers.dsl.parser import parse
 from quivers.dsl.ast_nodes.qiec import QiecStaticArgument, QiecTypeName
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, target_identifier
 
 NORMALIZE_OPTION = "normalize"
 """The option whose ``lhs`` reading groups productions by left-hand side."""
@@ -423,7 +425,7 @@ class _Expander:
             refinement = Refinement(
                 name=declaration.name,
                 base=base.name,
-                atom_images=features.instances(),
+                atom_images={**features.instances(), **sort_images(declaration, base)},
                 rule_images={},
             )
         depth = _depth(declaration)
@@ -994,7 +996,7 @@ class _Expander:
         """
         refined_item = member_name(plain.name, "Item")
         base_item = member_name(base.name, "Item")
-        table = f"__lexical_{plain.name}_ornament"
+        table = f"__lexical_{target_identifier(plain.name)}_ornament"
         images = _constructor_images(plain, base.name, refinement)
         clauses = " ".join(
             f'SeqCons(MorphClause("{refined}", ValueVar("{image}")),'
@@ -1009,7 +1011,13 @@ class _Expander:
         classes: list[DerivingClass] = [
             DerivingClass(
                 name="Forget",
-                static_arguments=(_static(base_item, line, col),),
+                static_arguments=(
+                    _static(base_item, line, col),
+                    *(
+                        _static(member_name(base.name, sort.name), line, col)
+                        for sort in plain.declared_sorts
+                    ),
+                ),
                 morphisms=(table,),
                 line=line,
                 col=col,
@@ -1452,6 +1460,10 @@ def _constructor_images(
         constructors.
     """
     symbols: dict[str, None] = {atom: None for atom in plain.atoms}
+    symbols.update((ctor.name, None) for ctor in plain.item_constructors)
+    symbols.update(
+        (name, None) for sort in plain.declared_sorts for name in sort.symbols
+    )
     symbols["span"] = None
     symbols["bound"] = None
     for rule in plain.rules:
@@ -1468,6 +1480,7 @@ def _constructor_images(
             member_name(base, refinement.atom_images.get(symbol, symbol)),
         )
         for symbol in symbols
+        if LABEL_SEPARATOR not in symbol
     )
 
 
