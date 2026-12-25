@@ -768,9 +768,23 @@ def load_gallery_data(source_qvr: Path) -> GalleryDataset | None:
     """Run the example's `### Generating synthetic data` block and
     return its observations + captured ground-truth `true_*` params.
 
-    Returns None when the doc lacks the data block, the snippet
-    raises, or the resulting `observations` is not a dict of
-    tensors."""
+    Parameters
+    ----------
+    source_qvr : Path
+        The example's QVR source.
+
+    Returns
+    -------
+    GalleryDataset | None
+        The dataset, or None when the example has no page, the page has
+        no data block, or the block binds no observations.
+
+    Raises
+    ------
+    Exception
+        Whatever the block raises: a block that does not run is broken,
+        and is not an example without data.
+    """
     md = md_path_for(source_qvr)
     if not md.exists():
         return None
@@ -786,10 +800,7 @@ def load_gallery_data(source_qvr: Path) -> GalleryDataset | None:
         "__name__": "__gallery_data__",
         "torch": torch,
     }
-    try:
-        exec(compile(snippet, str(md), "exec"), ns)
-    except Exception:
-        return None
+    exec(compile(snippet, str(md), "exec"), ns)
 
     observations = ns.get("observations")
     if not isinstance(observations, dict):
@@ -814,10 +825,7 @@ def load_gallery_data(source_qvr: Path) -> GalleryDataset | None:
         if isinstance(v, torch.Tensor):
             obs_tensors[k] = v
         else:
-            try:
-                obs_tensors[k] = torch.as_tensor(v, dtype=torch.float64)
-            except TypeError, ValueError:
-                return None
+            obs_tensors[k] = torch.as_tensor(v, dtype=torch.float64)
 
     # Compiled MonadicProgram. The synthetic-data block may partially
     # apply a program through its named scalar-argument invoker and bind
