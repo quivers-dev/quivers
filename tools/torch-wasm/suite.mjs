@@ -191,6 +191,7 @@ try {
   const archives = [{url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"}];
   const migrations = ${JSON.stringify(args.some(path =>
     path === "tests" || path.startsWith("tests/cli/") || path.startsWith("tests/dsl/") ||
+    path.startsWith("tests/transpile/") || path.includes("gallery") ||
     path.includes("migrat") || path.includes("grammar")
   ))};
   const runtime = await workerRuntime.loadQuivers({beforeImport, archives, migrations});
