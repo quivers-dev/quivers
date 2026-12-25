@@ -116,6 +116,6 @@ program mine() : Twice -> Twice
     return u
 """
     )
-    with pytest.raises(QiecDiagnosticError, match="lender:random : Random") as refused:
+    with pytest.raises(QiecDiagnosticError, match="`L.random : Random`") as refused:
         load(importer, roots=(tmp_path,))
     assert refused.value.code == "qiec-program"
