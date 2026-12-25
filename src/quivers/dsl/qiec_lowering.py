@@ -12374,11 +12374,11 @@ class _Elaborator(
                     item_lambda.param: item,
                 },
             )
-            statement = self._function_body_step(body_expr, body_context)
             with (
                 self._lambda_definition_scope(accumulator),
                 self._function_body_scope(),
             ):
+                statement = self._function_body_step(body_expr, body_context)
                 lowered = self._lower_computation(
                     statement, scope, body_context, (*path, "step"), static_bindings
                 )
@@ -12761,12 +12761,12 @@ class _Elaborator(
                 context,
             )
             applied = substitute_let_expr(function.body, {function.param: item})
-            call_surface = self._traversal_step(applied, context)
             with (
                 self._lambda_definition_scope(function),
                 self._expect_result(item_type),
                 self._function_body_scope(),
             ):
+                call_surface = self._traversal_step(applied, context)
                 call = self._lower_computation(
                     call_surface,
                     scope,
@@ -12876,7 +12876,11 @@ class _Elaborator(
         static arguments ``f[n](x, ...)``, or a function value in scope,
         is that call, whose effects the application performs. Any other
         body is a value returned, whose applications are bound before it
-        (`_function_body_scope`).
+        (`_function_body_scope`). The step is a call statement, so its head
+        names what a call statement's callee names: a computation, though a
+        distribution family has the same name. It is read in the scope the
+        function is defined in, where a name the function is bound to is
+        not yet bound.
 
         Parameters
         ----------
@@ -12884,13 +12888,18 @@ class _Elaborator(
             The body with the arguments substituted for its parameters.
         context : CheckContext
             Value bindings in scope at the application.
+        statement : bool
+            Whether the expression is the whole body, the call statement an
+            application runs, rather than a value within it. A family and a
+            computation may share a name; the name is the computation at a
+            statement and the family at a value.
 
         Returns
         -------
         surface.QiecComputation
             The call, or the return of the body's value.
         """
-        call = self._function_body_call(applied, context)
+        call = self._function_body_call(applied, context, statement=True)
         if call is not None:
             return call
         return surface.QiecReturnComputation(
@@ -12900,7 +12909,11 @@ class _Elaborator(
         )
 
     def _function_body_call(
-        self, applied: surface.LetExprNode, context: CheckContext
+        self,
+        applied: surface.LetExprNode,
+        context: CheckContext,
+        *,
+        statement: bool = False,
     ) -> surface.QiecCallComputation | None:
         """The call a function value's body makes, when it is one call.
 
@@ -12945,7 +12958,7 @@ class _Elaborator(
             applied,
             self.computation_signatures,
             self._names_constructor,
-            self.distribution_families,
+            () if statement else self.distribution_families,
             self._lambda_macros,
             context=context,
         )
@@ -13055,7 +13068,8 @@ class _Elaborator(
             body_context,
         )
         applied = substitute_let_expr(function.body, {function.param: item})
-        call_surface = self._traversal_step(applied, body_context)
+        with self._lambda_definition_scope(function):
+            call_surface = self._traversal_step(applied, body_context)
         # Outside a clause body there is no grade, and a resume is refused
         # as having no continuation.
         if (
