@@ -356,7 +356,18 @@ def _check_guard_body(
 
 
 def _calls(body: Computation) -> Iterator[Call]:
-    """Visit calls in one body without following its dependencies."""
+    """Visit calls in one body without following its dependencies.
+
+    Parameters
+    ----------
+    body : Computation
+        The computation to inspect.
+
+    Yields
+    ------
+    Call
+        Each call made directly by the body.
+    """
     pending: list[HeldValue] = [body]
     while pending:
         node = pending.pop()
@@ -376,6 +387,24 @@ def _closed_callees(
     A call may choose a different instance on another path. On a cycle,
     require a return to the same static arguments, so that checking the
     instances terminates even before the size-change proof is checked.
+
+    Parameters
+    ----------
+    guard : NamedComputation
+        The guard whose calls to check.
+    total : Mapping[ComputationId, NamedComputation]
+        The computations reached from the guard, by identity.
+
+    Yields
+    ------
+    NamedComputation
+        Each computation instantiated at the static arguments of a call.
+
+    Raises
+    ------
+    RuleError
+        If a call fails to instantiate its telescope or changes static
+        arguments on a recursive cycle.
     """
     if not any(c.telescope for c in total.values()):
         yield from total.values()
