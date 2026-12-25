@@ -686,7 +686,16 @@ class WebPPLRenderer(RendererBase):
         )
         dist_obj = self._object_literal(ctx, rendered_args)
         dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
-        sample_call = self._call(ctx, self._ident(ctx, "sample"), (dist_call,))
+        sample_call = self._call(
+            ctx,
+            self._ident(
+                ctx,
+                "_qvr_sample"
+                if meta.qvr_name in _WEBPPL_RUNTIME_HELPER_FAMILIES
+                else "sample",
+            ),
+            (dist_call,),
+        )
         if webppl_name in _WEBPPL_TENSOR_SAMPLES:
             # Subsequent model expressions consume vectors as JavaScript arrays.
             unpack = self._fresh(ctx, "mem")
@@ -752,7 +761,12 @@ class WebPPLRenderer(RendererBase):
             dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
             observe_call = self._call(
                 ctx,
-                self._ident(ctx, "observe"),
+                self._ident(
+                    ctx,
+                    "_qvr_observe"
+                    if meta.qvr_name in _WEBPPL_RUNTIME_HELPER_FAMILIES
+                    else "observe",
+                ),
                 (dist_call, self._ident(ctx, name)),
             )
             self._emit_expression_statement(ctx, self._body_vid, observe_call)
@@ -792,7 +806,12 @@ class WebPPLRenderer(RendererBase):
             dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
             observe_call = self._call(
                 ctx,
-                self._ident(ctx, "observe"),
+                self._ident(
+                    ctx,
+                    "_qvr_observe"
+                    if meta.qvr_name in _WEBPPL_RUNTIME_HELPER_FAMILIES
+                    else "observe",
+                ),
                 (dist_call, self._ident(ctx, per_elem_var)),
             )
             lambda_body = self._fresh(ctx, "obody")

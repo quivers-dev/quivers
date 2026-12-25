@@ -5,8 +5,8 @@
 // object and returns a distribution object with `sample`, `score`,
 // and `support` methods, marked `qvr: true` so a reader can tell it
 // from a built-in distribution and score it through the transform.
-// WebPPL's `sample(dist)` and `observe(dist, value)` accept any
-// object exposing this triple.
+// Only native distributions pass WebPPL's distribution check. A law
+// defined here draws through a function and scores through factor.
 //
 // WebPPL compiles its source through a CPS transform that rejects
 // `while` / `for` loops, variable reassignment, and in-place array
@@ -306,6 +306,15 @@ var _qvr_poisson_score = function(params, value) {
   if (!_qvr_is_count(value)) { return -Infinity; }
   if (mu === 0) { return value === 0 ? 0 : -Infinity; }
   return value * Math.log(mu) - mu - _lgamma(value + 1);
+};
+var _qvr_sample = function(dist) {
+  var draw = dist.sample;
+  return draw();
+};
+var _qvr_observe = function(dist, x) {
+  var addScore = factor;
+  addScore(_qvr_score(dist, x));
+  return x;
 };
 var _qvr_score = function(dist, value) {
   // Score a value under a distribution declared in this prelude.
@@ -654,7 +663,7 @@ var HalfNormal = function(params) {
   return {
     qvr: true,
     sample: function() {
-      return Math.abs(_gaussian_sample(0, scale));
+      return Math.abs(sample(Gaussian({mu: 0, sigma: scale})));
     },
     score: function(x) {
       if (x < 0) { return -Infinity; }
@@ -668,12 +677,12 @@ var HalfNormal = function(params) {
 };
 
 var HalfCauchy = function(params) {
-  // |Z| for Z ~ Cauchy(0, scale), drawn by its inverse distribution function.
+  // |Z| for Z ~ Cauchy(0, scale).
   var scale = params.scale;
   return {
     qvr: true,
     sample: function() {
-      return scale * Math.tan(Math.PI / 2 * Math.random());
+      return Math.abs(sample(Cauchy({location: 0, scale: scale})));
     },
     score: function(x) {
       if (x < 0) { return -Infinity; }
@@ -692,8 +701,9 @@ var HalfStudentT = function(params) {
   return {
     qvr: true,
     sample: function() {
-      var z = _gaussian_sample(0, 1);
-      var u = _gamma_sample(df / 2, 2);
+      var draw = sample;
+      var z = draw(Gaussian({mu: 0, sigma: 1}));
+      var u = draw(Gamma({shape: df / 2, scale: 2}));
       var t = z / Math.sqrt(u / df);
       return Math.abs(t) * scale;
     },

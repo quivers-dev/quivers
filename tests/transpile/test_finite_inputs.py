@@ -406,6 +406,10 @@ def test_a_symbolic_pymc_input_is_checked_where_the_model_is_evaluated() -> None
     assert float(joint({})) == pytest.approx(expected(WEIGHTS[1]), abs=1e-6)
     c.set_value(np.asarray(-1, dtype=c.dtype))
     assert float(joint({})) == -math.inf
+    c.set_value(np.asarray(3, dtype=c.dtype))
+    assert float(joint({})) == -math.inf
+    c.set_value(np.asarray(2, dtype=c.dtype))
+    assert float(joint({})) == pytest.approx(expected(WEIGHTS[2]), abs=1e-6)
 
 
 def test_stan_declares_the_range_with_the_input() -> None:

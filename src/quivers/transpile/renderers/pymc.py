@@ -19,7 +19,11 @@ from quivers.dsl.ast_nodes import (
     MorphismDecl,
 )
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
-from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.dsl.ast_nodes import LetExprCall, LetExprVar
+from quivers.transpile._builtin_spellings import (
+    FINITE_POSITION,
+    _probability_builtins_used,
+)
 
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._pipeline import (
@@ -31,6 +35,7 @@ from quivers.qiec.tensor_kernels import KernelNative
 from quivers.transpile.renderers._ranks import name_rank_map, tensor_kernels_called
 from quivers.transpile.renderers._python_helpers import (
     MarginalizeBody,
+    _symbolic_index,
     folds_natively,
     PyCtx,
     arg_expr,
@@ -209,6 +214,9 @@ class PyMCRenderer(RendererBase):
             factor_towers=factor_tower_names(ir),
             name_plates=name_plate_map(ir),
         )
+        # A data argument can be shared (pymc.Data). Its value is known
+        # only when the model runs, just like the index of a native loop.
+        py.loop_indices.update(item.name for item in ir.inputs)
         bag = _PyMCCtx(ctx=ctx, py=py, ir=ir)
 
         # `module` root.
@@ -1601,7 +1609,17 @@ class PyMCRenderer(RendererBase):
         """Emit `<name> = <expr>` for a let-bound deterministic
         computation."""
         rhs = render_deterministic_python(ctx.py, node)
-        stmt = assignment(ctx.py, lhs_name=node.name, rhs=rhs)
+        name = node.name
+        if _symbolic_index(node.expr, ctx.py.loop_indices):
+            ctx.py.loop_indices.add(name)
+        if (
+            isinstance(node.expr, LetExprCall)
+            and node.expr.func == FINITE_POSITION
+            and isinstance(node.expr.args[0], LetExprVar)
+        ):
+            # The check returns an in-bounds index even off support.
+            name = node.expr.args[0].name
+        stmt = assignment(ctx.py, lhs_name=name, rhs=rhs)
         ctx.py.e(ctx.with_body, stmt, "child_of")
 
     def _emit_score_step(self, ctx: _PyMCCtx, node: IRScore) -> None:

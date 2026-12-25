@@ -134,6 +134,9 @@ def _qvr_finite_position(value, lower, upper):
         integer = value.dtype.startswith(("int", "uint"))
         if integer:
             pymc.Potential(f"{value.name}_in_range", pt.switch(inside, 0.0, -numpy.inf))
+            # The potential rejects the point, but PyTensor evaluates
+            # downstream indexing as well, even on zero-density inputs.
+            return pt.clip(value, lower, upper)
     else:
         held = numpy.asarray(value)
         integer = held.dtype.kind in "iu"

@@ -30,8 +30,8 @@ export p
 _DRAWN = """\
 object R : Real 1
 
-program p(l : Real) : R -> R
-    sample z <- Bernoulli(logits=l)
+program p(l : Real) : R -> Bool
+    let z <- sample Bernoulli(logits=l)
     return z
 
 export p

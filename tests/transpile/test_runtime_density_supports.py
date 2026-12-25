@@ -362,7 +362,8 @@ def test_a_folded_draw_is_never_negative(
     if target == "webppl":
         path = tmp_path / "draws.wppl"
         path.write_text(
-            program + "\nmap(function(i) { return model(); }, _.range(200));\n"
+            program
+            + "\ndisplay(JSON.stringify(map(function(i) { return model(); }, _.range(200))));\n"
         )
         command = [require_tool("webppl"), str(path)]
     else:
