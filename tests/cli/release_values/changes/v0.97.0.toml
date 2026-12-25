@@ -9,6 +9,7 @@ compared."4/8" = 158
 compared."5/8" = 170
 compared."6/8" = 143
 compared."7/8" = 152
+compared."8/8" = 158
 
 [[domain]]
 constraint = "simplex"
@@ -49,6 +50,13 @@ program = "prog"
 difference = "corrected compiled log joint density"
 reason = "The previous compiler interpreted row and column as two separate observations. The checked machine scores one conditional distribution at the row-major table index."
 changelog = "Conditional distributions over finite product domains now read each row of coordinates as one row-major table index."
+
+[[change]]
+file = "tests/transpile/fixtures/statements/let_decl.qvr"
+program = "prog"
+difference = "corrected compiled log joint density"
+reason = "The released tensor plan for prior >> likelihood redrew the intermediate value. Both machine scores and the corrected compiled score must agree at the recorded draw."
+changelog = "The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site."
 
 [[uncompared]]
 file = "embedded/tests/cli/test_migrate_named_law_values_line_135_0.qvr"
@@ -271,3 +279,15 @@ file = "embedded/tests/qiec/test_structured_sampleables_line_48_0.qvr"
 program = "recorded"
 cause = "no value of Sampleable[Meaning] is synthesized"
 reason = "The recorded trace also requires a QVR law over recursive meanings as an input."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_scores_line_32_0.qvr"
+program = "switch_step"
+cause = "it is no entry point"
+reason = "The finite scan wrapper binds the transition and emission parameters of this internal step."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_program_runtime_arguments_line_416_18.qvr"
+program = "sub"
+cause = "the declaration binds 1"
+reason = "The fixture specializes sub[Real] in another string. The previous validator refuses a standalone call to the open template."

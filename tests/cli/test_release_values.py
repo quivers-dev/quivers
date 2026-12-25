@@ -1283,3 +1283,60 @@ export model
         old, run.with_(log_joint=old.log_joint), 1e-12
     )
     assert not alias_scores.verified_alias(old, run.with_(value=old.value), 1e-12)
+
+
+def test_observed_gp_scores_are_checked_independently_at_recorded_locations() -> None:
+    from tests.cli.release_values.gp_scores import verified_gp
+    from tests.cli.release_values.records import DrawRecord
+
+    def scalar(value: float) -> str:
+        return encode(torch.tensor(value, dtype=torch.float64), {})
+
+    # v0.97.0, test_gp_targets.py's observed process at the first interval input.
+    points = "[0.375, 0.625, 0.25, 0.8125]"
+    run = RunRecord(
+        style="interval, counts, 3",
+        seed=0,
+        inputs={"x": points, "y": points},
+        draws=(DrawRecord(family="LogNormal", value=scalar(1.601367100670203)),),
+        log_joint=scalar(3.9170667084597195),
+        compiled=scalar(3.917066708425711),
+        runtime="compiled",
+    )
+    assert verified_gp(run)
+    assert not verified_gp(run.with_(compiled=scalar(3.91706671)))
+    assert not verified_gp(run.with_(inputs={"x": points, "y": "[0.5,0.5,0.5,0.5]"}))
+
+
+def test_learned_gp_checks_both_transformed_parameters_and_the_recorded_draw() -> None:
+    from tests.cli.release_values.gp_scores import verified_gp
+    from tests.cli.release_values.records import DrawRecord
+
+    # test_density_precision.py, the first simplex filling repeats a point.
+    def tensor(value: float | list[float]) -> str:
+        return encode(torch.tensor(value, dtype=torch.float64), {})
+
+    run = RunRecord(
+        style="simplex, counts, 3",
+        seed=0,
+        inputs={
+            "vals": "[0.16666666666666666, 0.3333333333333333, 0.5]",
+            "x": "[[0.3333333333333333, 0.6666666666666666], [0.6666666666666666, 0.3333333333333333], [0.3333333333333333, 0.6666666666666666]]",
+            "g_param_length_scale": "0.375",
+            "g_param_amplitude": "0.375",
+        },
+        draws=(
+            DrawRecord(
+                family="GP",
+                value=tensor(
+                    [0.8457771315823501, 0.12142938246500279, 0.8448120618626042]
+                ),
+            ),
+        ),
+        log_joint=tensor(3.081507571226043),
+        compiled=tensor(3.0815075712557007),
+        runtime="compiled",
+    )
+    assert verified_gp(run)
+    for name in ("g_param_amplitude", "g_param_length_scale"):
+        assert not verified_gp(run.with_(inputs={**run.inputs, name: "0.5"}))

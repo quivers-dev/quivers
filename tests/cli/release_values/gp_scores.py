@@ -1,6 +1,6 @@
-"""Independent scores for the two squared-exponential GP controls.
+"""Independent scores for the squared-exponential GP controls.
 
-Repeated locations make the covariance nearly singular. Even a correctly
+Nearby or repeated locations can make the covariance nearly singular. Even a correctly
 rounded covariance entry can affect the last several places of the joint.
 For these controls, evaluate the joint and its sensitivity at 65 digits.
 This leaves the comparison of the same backend across releases unchanged.
@@ -13,6 +13,7 @@ import math
 import mpmath as mp
 import torch
 
+from quivers.core._util import EPS
 from tests.cli.release_values.records import RunRecord, decode
 
 
@@ -25,18 +26,42 @@ def verified_gp(run: RunRecord) -> bool:
     for different inputs, returned values or draws across releases.
     """
     laws = tuple(draw.family for draw in run.draws)
-    if set(run.inputs) != {"x"} or laws not in (("GP",), ("LogNormal", "GP")):
+    observed = set(run.inputs) == {"x", "y"} and laws == ("LogNormal",)
+    learned = laws == ("GP",) and set(run.inputs) == {
+        "x",
+        "vals",
+        "g_param_length_scale",
+        "g_param_amplitude",
+    }
+    if observed:
+        values = torch.as_tensor(decode(run.inputs["y"]), dtype=torch.float64)
+    elif learned or (
+        set(run.inputs) == {"x"} and laws in (("GP",), ("LogNormal", "GP"))
+    ):
+        values = decode(run.draws[-1].value)
+    else:
         return False
     x = torch.as_tensor(decode(run.inputs["x"]), dtype=torch.float64)
-    values = decode(run.draws[-1].value)
     if not isinstance(values, torch.Tensor) or values.dtype != torch.float64:
         return False
     with mp.workdps(65):
         prior = mp.mpf(0)
-        if laws == ("GP",) and x.shape == (8,):
+        if learned and x.shape == (3, 2):
+
+            def positive(name: str) -> mp.mpf:
+                raw = mp.mpf(float(run.inputs[name]))
+                return mp.log1p(mp.exp(raw)) + mp.mpf(EPS)
+
+            length = positive("g_param_length_scale")
+            amplitude = positive("g_param_amplitude")
+        elif not learned and laws == ("GP",) and x.shape == (8,):
             x = x[:, None]
             amplitude = length = mp.mpf(1)
-        elif laws == ("LogNormal", "GP") and x.shape == (5, 2):
+        elif (laws == ("LogNormal", "GP") and x.shape == (5, 2)) or (
+            observed and x.shape == (4,)
+        ):
+            if observed:
+                x = x[:, None]
             ell = decode(run.draws[0].value)
             if (
                 not isinstance(ell, torch.Tensor)
