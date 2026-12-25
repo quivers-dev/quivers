@@ -118,6 +118,10 @@ class DerivingDecl(Statement):
         people do not write, such as a deduction signature's item family
         at one sort instantiation (``std.grammar.ccg.Categorial.Item``);
         empty to name it by ``family``.
+    sorts
+        The other families the classes are derived for with it, when the
+        family is the item family of a many-sorted deduction signature: one
+        per declared sort, in order.
     docs
         The doc comment lines attached to the declaration.
     line
@@ -131,6 +135,7 @@ class DerivingDecl(Statement):
     classes: tuple[DerivingClass, ...]
     family: str
     shown: str = ""
+    sorts: tuple[str, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

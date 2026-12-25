@@ -54,9 +54,11 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionDataSlot,
     DeductionDataType,
     DeductionItemConstructor,
+    DeductionSort,
     LexiconReference,
     RuleAssertion,
     RuleInstantiation,
+    SortedAtom,
     SymbolOrigin,
 )
 from quivers.dsl.ast_nodes.expressions import Expr
@@ -756,6 +758,11 @@ class DeductionDecl(Statement):
     deduction and, once composed, of every signature and view it takes.
     ``assertions`` holds the static assertions about its rules, its own and,
     once composed, those of every signature it takes.
+
+    ``sorts`` holds its ``sorts`` block and ``sorted_atoms`` the atoms it
+    declares with one; composition declares each sort as a family and
+    records it, with those of every signature it takes, in
+    ``declared_sorts``.
     """
 
     name: str
@@ -791,6 +798,9 @@ class DeductionDecl(Statement):
     refines: str = ""
     opened: tuple[OpenedName, ...] = ()
     assertions: tuple[RuleAssertion, ...] = ()
+    sorts: tuple[SortDecl, ...] = ()
+    sorted_atoms: tuple[SortedAtom, ...] = ()
+    declared_sorts: tuple[DeductionSort, ...] = ()
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 

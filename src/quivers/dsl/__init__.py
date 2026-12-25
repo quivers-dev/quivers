@@ -37,6 +37,15 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.deduction_symbols import (
+        ABSTRACT_OWNER,
+        DeductionSymbol,
+        DeductionSymbols,
+        abstract_sort,
+        deduction_signature_symbols,
+        owned_types,
+        shown_sort,
+    )
     from quivers.dsl.schema_restrictions import (
         Alternative,
         FixedVariable,
@@ -174,6 +183,13 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "ABSTRACT_OWNER",
+    "DeductionSymbol",
+    "DeductionSymbols",
+    "abstract_sort",
+    "deduction_signature_symbols",
+    "owned_types",
+    "shown_sort",
     "Alternative",
     "FixedVariable",
     "SequenceLength",

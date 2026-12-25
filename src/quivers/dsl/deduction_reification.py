@@ -32,6 +32,16 @@ extension's inclusion, copaired fold, and law where the deduction is
 declared, so a diagnostic names that declaration's file and line through
 the module graph's source map.
 
+A signature that declares sorts beside ``Item`` has one family per sort,
+``S.Item`` and ``S.Mode``, one inclusion per sort, ``G.include.S`` and
+``G.include.S.Mode``, and one law per sort. A class derived through
+morphisms is the homomorphism of the many-sorted algebra the morphisms give
+and takes one target per sort: ``Quote[Category, Mode via q]`` gives
+``G.Item.quote : G.Item -> Category`` and ``G.Mode.quote : G.Mode -> Mode``,
+each field of a sort replaced by its image in that sort's target. Its clauses
+form one morphism, since the constructors of a deduction are named once
+across its sorts.
+
 Binders take part like other constructors: a term's bound variables are
 items ``bound(k)`` numbered canonically in binding order, so the item term
 algebra is first-order, alpha-equivalent terms are equal items, and the
@@ -73,6 +83,8 @@ from quivers.dsl.ast_nodes import (
     DeductionCore,
     LABEL_SEPARATOR,
     INT_FIELD,
+    ITEM_FIELD,
+    ITEM_SORT,
     TEXT_FIELD,
     DeductionDecl,
     DerivingClass,
@@ -85,7 +97,10 @@ from quivers.dsl.ast_nodes import (
     Module,
     ObjectExpr,
     QiecComputationDecl,
+    QiecFamilyConstructor,
     QiecFamilyDecl,
+    QiecStaticArgument,
+    QiecTypeKind,
     QiecTypeExpr,
     QiecTypeName,
     Statement,
@@ -165,13 +180,17 @@ def is_fixed_sort(sort: str) -> bool:
     return sort in ("int", "item") or sort_data_key(sort) is not None
 
 
-def _sort_segment(sort: str) -> str:
+def _sort_segment(sort: str, declared: Mapping[str, str]) -> str:
     """A slot sort as part of an identifier.
 
     Parameters
     ----------
     sort : str
         ``"int"``, ``"item"``, or a data sort.
+    declared : Mapping[str, str]
+        The declared sort each family of the deduction's sorts is of. A slot
+        of one is spelled by the sort, so extensions of a signature that
+        differ only in their names share an instantiation.
 
     Returns
     -------
@@ -183,6 +202,8 @@ def _sort_segment(sort: str) -> str:
     key = sort_data_key(sort)
     if key is None:
         return sort
+    if key in declared:
+        sort = data_sort(declared[key])
     return re.sub(r"[^A-Za-z0-9]", lambda found: f"_{ord(found[0]):x}_", sort)
 
 
@@ -359,6 +380,51 @@ def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     return sorts
 
 
+def sort_tables(decl: DeductionDecl) -> dict[str, dict[str, tuple[str, ...]]]:
+    """The constructors of each sort of a deduction and the sorts of their slots.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        A composed deduction, its data described.
+
+    Returns
+    -------
+    dict[str, dict[str, tuple[str, ...]]]
+        By sort, ``Item`` first (`slot_sorts`) and then each declared sort in
+        order, its atoms and constructors with a slot sort per slot. A slot of
+        a declared sort holds data of the sort's family.
+    """
+    types = {data.key: data for data in decl.data}
+    tables = {ITEM_SORT: slot_sorts(decl)}
+    for sort in decl.declared_sorts:
+        tables[sort.name] = {
+            symbol: tuple(_field_sort(field) for field in constructor.fields)
+            for symbol, constructor in zip(
+                sort.symbols, types[sort.family].constructors, strict=True
+            )
+        }
+    return tables
+
+
+def _field_sort(field: str) -> str:
+    """The slot sort of a field of a declared sort's constructor.
+
+    Parameters
+    ----------
+    field : str
+        The field's key (`DeductionDataConstructor.fields`).
+
+    Returns
+    -------
+    str
+        ``"int"``, ``"item"`` or a data sort.
+    """
+    if field == ITEM_FIELD:
+        return "item"
+    return "int" if field == INT_FIELD else data_sort(field)
+
+
 def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     """The slot sorts a deduction signature fixes, and those it leaves open.
 
@@ -508,14 +574,14 @@ def _shown_class(item: DerivingClass) -> str:
     return f"{name}[{arguments}]" if arguments else name
 
 
-def _shown_family(owner: str) -> str:
-    """The item family of a signature or deduction, as people read it.
+def _shown_family(owner: str, sort: str = ITEM_SORT) -> str:
+    """The family of a sort of a signature or deduction, as people read it.
 
     A signature's item family is named by the signature whatever sorts an
     extension instantiates it at, since the extension the diagnostic or
     law concerns identifies the instantiation.
     """
-    return member_name(source_spelling(owner), "Item")
+    return member_name(source_spelling(owner), sort)
 
 
 def _member(item: DerivingClass) -> str:
@@ -700,15 +766,17 @@ def _spellings(origin: str, symbol: str) -> tuple[str, ...]:
     return (flat,) if local == flat else (flat, local)
 
 
-def _reaches(core: DeductionCore, symbol: str, binders: frozenset[str]) -> bool:
-    """Whether a signature's items include a constructor.
+def _reaches(
+    core: DeductionCore, symbol: str, origin: str, binders: frozenset[str]
+) -> bool:
+    """Whether a signature's terms, of any sort, include a constructor.
 
-    A signature reaches the atoms and binders it declares or extends, and
-    the bound-variable item when it reaches a binder.
+    A signature reaches the symbols it declares or extends, by their origins,
+    and the bound-variable item when it reaches a binder.
     """
     if symbol == BOUND_SYMBOL:
         return any(name in binders for name in core.symbols)
-    return symbol in core.symbols
+    return origin in core.includes
 
 
 def _paths(
@@ -781,6 +849,7 @@ def core_instantiation(
             rule for rule in deduction.rules if origins.get(rule.name) in included
         ),
     )
+    named = {sort.family: sort.name for sort in deduction.declared_sorts}
     assignment: dict[str, str] = {}
     unconstrained: list[str] = []
     for symbol, classes in slot_classes(probe).items():
@@ -797,7 +866,12 @@ def core_instantiation(
                 )
         if len(given) > len(classes):
             unconstrained.append(
-                "_".join((symbol, *map(_sort_segment, given[len(classes) :])))
+                "_".join(
+                    (
+                        symbol,
+                        *(_sort_segment(sort, named) for sort in given[len(classes) :]),
+                    )
+                )
             )
     if not assignment and not unconstrained:
         return core.name
@@ -807,7 +881,7 @@ def core_instantiation(
         "_".join(
             (
                 "at",
-                *(_sort_segment(assignment[name]) for name in ordered),
+                *(_sort_segment(assignment[name], named) for name in ordered),
                 *unconstrained,
             )
         ),
@@ -830,8 +904,12 @@ def _shape(family: QiecFamilyDecl) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _include_name(deduction: DeductionDecl, core: DeductionCore) -> str:
+def _include_name(
+    deduction: DeductionDecl, core: DeductionCore, sort: str = ITEM_SORT
+) -> str:
     """``G.include.S``, the inclusion of a core's items into an extension's.
+
+    The inclusion of a declared sort's terms is ``G.include.S.Mode``.
 
     A core of an imported module is named by its module path and name
     (``G.include.std.grammar.ccg.Categorial``), which no source name can
@@ -839,70 +917,82 @@ def _include_name(deduction: DeductionDecl, core: DeductionCore) -> str:
     """
     module, local = split_module(core.name)
     path = (*(module.split(".") if module is not None else ()), *local.split("."))
-    return member_name(deduction.name, "include", *path)
+    below = () if sort == ITEM_SORT else (sort,)
+    return member_name(deduction.name, "include", *path, *below)
 
 
 def _core_constructors(
-    core: DeductionCore, deduction: DeductionDecl
+    core: DeductionCore, deduction: DeductionDecl, sort: str = ITEM_SORT
 ) -> tuple[str, ...]:
-    """The constructors of a signature's item family.
+    """The constructors of a signature's family of one sort.
 
-    Its atoms and binders, and, when it has binders, the item of a bound
-    variable: a binder's first slot holds that item, numbered canonically
-    by binding order, so alpha-equivalent terms are one item and the
-    inclusion, which keeps every number, preserves binding.
+    Its items are built by its atoms and binders, and, when it has binders,
+    the item of a bound variable: a binder's first slot holds that item,
+    numbered canonically by binding order, so alpha-equivalent terms are one
+    item and the inclusion, which keeps every number, preserves binding. The
+    terms of a declared sort are built by the symbols the signature declares
+    or includes at that sort.
     """
+    if sort != ITEM_SORT:
+        origins = _origin_names(deduction)
+        return tuple(
+            symbol
+            for declared in deduction.declared_sorts
+            if declared.name == sort
+            for symbol in declared.symbols
+            if origins[symbol] in core.includes
+        )
     binders = frozenset(deduction.binders)
     if any(symbol in binders for symbol in core.symbols):
         return (*core.symbols, BOUND_SYMBOL)
     return core.symbols
 
 
+def _core_sorts(core: DeductionCore) -> tuple[str, ...]:
+    """The sorts of a signature: ``Item`` and its declared ones, in order."""
+    return (ITEM_SORT, *core.sorts)
+
+
 def _family(
     core: DeductionCore,
+    sort: str,
     sorts: Mapping[str, tuple[str, ...]],
     deduction: DeductionDecl,
     prefix: str,
 ) -> QiecFamilyDecl:
-    """The core's item family at one instantiation, ``prefix.Item``.
+    """A core's family of one sort at one instantiation, ``prefix.Item``.
 
     Its constructors, ``prefix.<atom>``, are typed as the extension types
-    them: a slot holding data holds the data type.
+    them: a slot holding data holds the data type, and a slot of a declared
+    sort the core's own family of that sort.
     """
-    types = {data.key: data.type for data in deduction.data}
-    family = member_name(prefix, "Item")
-    spelling = _Spelling()
-    spelled = spelling(family)
-    lines = [f"family {_FAMILY} : Type"]
-    for position, symbol in enumerate(_core_constructors(core, deduction)):
-        # A data slot is parsed as Int and given its type below.
-        fields = [
-            spelled if sort == "item" or sort.startswith("slot") else "Int"
-            for sort in sorts.get(symbol, ())
-        ]
-        signature = ", ".join(fields) + f" -> {spelled}" if fields else spelled
-        lines.append(f"    constructor __c{position} : {signature}")
-    (statement,) = _parse_statements(
-        "\n".join(lines) + "\n", deduction.line, deduction.col, spelling
+    types = {data.key: data.type for data in deduction.data} | {
+        declared.family: QiecTypeName(name=member_name(prefix, declared.name))
+        for declared in deduction.declared_sorts
+    }
+    item = QiecTypeName(name=member_name(prefix, ITEM_SORT))
+    family = member_name(prefix, sort)
+    line, col = deduction.line, deduction.col
+    return QiecFamilyDecl(
+        name=family,
+        result_kind=QiecTypeKind(line=line, col=col),
+        constructors=tuple(
+            QiecFamilyConstructor(
+                name=member_name(prefix, symbol),
+                arguments=tuple(
+                    _data_type(slot, types)
+                    or (QiecTypeName(name=INT_FIELD) if slot == "int" else item)
+                    for slot in sorts.get(symbol, ())
+                ),
+                result=QiecTypeName(name=family),
+                line=line,
+                col=col,
+            )
+            for symbol in _core_constructors(core, deduction, sort)
+        ),
+        line=line,
+        col=col,
     )
-    assert isinstance(statement, QiecFamilyDecl)
-    constructors = tuple(
-        constructor.with_(
-            name=member_name(prefix, symbol),
-            arguments=tuple(
-                _data_type(sort, types) or argument
-                for argument, sort in zip(
-                    constructor.arguments, sorts.get(symbol, ()), strict=True
-                )
-            ),
-            line=deduction.line,
-            col=deduction.col,
-        )
-        for constructor, symbol in zip(
-            statement.constructors, _core_constructors(core, deduction), strict=True
-        )
-    )
-    return statement.with_(name=family, constructors=constructors)
 
 
 def _data_type(sort: str, types: Mapping[str, QiecTypeExpr]) -> QiecTypeExpr | None:
@@ -929,18 +1019,31 @@ def _data_type(sort: str, types: Mapping[str, QiecTypeExpr]) -> QiecTypeExpr | N
 
 def _inclusion(
     core: DeductionCore,
+    sort: str,
     sorts: Mapping[str, tuple[str, ...]],
     deduction: DeductionDecl,
     prefix: str,
 ) -> QiecComputationDecl:
-    """``G.include.S``: each constructor of the core's instantiation to the extension's."""
+    """The inclusion of a core's terms of one sort into the extension's.
+
+    ``G.include.S`` sends each constructor of the core's instantiation to the
+    extension's, and a field that is a term of a sort to its own image.
+    """
     spelling = _Spelling()
-    name = _include_name(deduction, core)
-    core_item = spelling(member_name(prefix, "Item"))
-    item = spelling(member_name(deduction.name, "Item"))
-    recursion = spelling(name)
-    lines = [f"define __include(x : {core_item}) : {item} !{{}} =", "    case x"]
-    for symbol in _core_constructors(core, deduction):
+    name = _include_name(deduction, core, sort)
+    source_family = spelling(member_name(prefix, sort))
+    target_family = spelling(member_name(deduction.name, sort))
+    images_of = {"item": spelling(_include_name(deduction, core))} | {
+        data_sort(declared.family): spelling(
+            _include_name(deduction, core, declared.name)
+        )
+        for declared in deduction.declared_sorts
+    }
+    lines = [
+        f"define __include(x : {source_family}) : {target_family} !{{}} =",
+        "    case x",
+    ]
+    for symbol in _core_constructors(core, deduction, sort):
         fields = sorts.get(symbol, ())
         source = spelling(member_name(prefix, symbol))
         target = spelling(member_name(deduction.name, symbol))
@@ -950,13 +1053,12 @@ def _inclusion(
         names = [f"a{position}" for position in range(len(fields))]
         lines.append(f"        {source}({', '.join(names)}) =>")
         images: list[str] = []
-        for position, sort in enumerate(fields):
-            if sort == "int" or sort_data_key(sort) is not None:
+        for position, slot in enumerate(fields):
+            include = images_of.get("item" if slot.startswith("slot") else slot)
+            if include is None:
                 images.append(names[position])
                 continue
-            lines.append(
-                f"            let b{position} <- {recursion}({names[position]})"
-            )
+            lines.append(f"            let b{position} <- {include}({names[position]})")
             images.append(f"b{position}")
         lines.append(f"            return {target}({', '.join(images)})")
     (statement,) = _parse_statements(
@@ -964,6 +1066,205 @@ def _inclusion(
     )
     assert isinstance(statement, QiecComputationDecl)
     return statement.with_(name=name)
+
+
+def _targets(
+    item: DerivingClass, sorts: tuple[str, ...], owner: str, located: DeductionDecl
+) -> dict[str, QiecStaticArgument]:
+    """The target of each sort in a class derived through morphisms.
+
+    Parameters
+    ----------
+    item : DerivingClass
+        The class.
+    sorts : tuple[str, ...]
+        The sorts of the signature or deduction deriving it, in order.
+    owner : str
+        How a refusal names that signature or deduction.
+    located : DeductionDecl
+        The deduction, for the location of a class with none.
+
+    Returns
+    -------
+    dict[str, QiecStaticArgument]
+        The target by sort.
+
+    Raises
+    ------
+    ReificationError
+        If it has another number of targets than there are sorts.
+    """
+    if len(item.static_arguments) != len(sorts):
+        raise ReificationError(
+            f"{owner} derives {_shown_class(item)} through morphisms; a fold along "
+            "a signature morphism takes one target type per sort, and its sorts "
+            f"are {', '.join(sorts)}, in this order",
+            item.line or located.line,
+            item.col or located.col,
+        )
+    return dict(zip(sorts, item.static_arguments, strict=True))
+
+
+class _Fold(dx.Model):
+    """A class the items of a deduction derive through its cores' morphisms.
+
+    Parameters
+    ----------
+    item
+        The class as the first core deriving it states it.
+    morphisms
+        The ``via`` morphisms of every core deriving it, nearest first.
+    sorts
+        The sorts those cores give a target.
+    targets
+        The target of each, in the order of ``sorts``.
+    """
+
+    item: DerivingClass
+    morphisms: tuple[str, ...]
+    sorts: tuple[str, ...]
+    targets: tuple[QiecStaticArgument, ...]
+
+    def joined(
+        self,
+        item: DerivingClass,
+        targets: Mapping[str, QiecStaticArgument],
+        deduction: DeductionDecl,
+        earlier: bool = False,
+    ) -> _Fold:
+        """The class with another part's morphisms and targets.
+
+        Parameters
+        ----------
+        item : DerivingClass
+            The class as the other part states it.
+        targets : Mapping[str, QiecStaticArgument]
+            The targets that part gives.
+        deduction : DeductionDecl
+            The deduction, for a refusal.
+        earlier : bool
+            Whether the other part's clauses take precedence.
+
+        Returns
+        -------
+        _Fold
+            The class with the targets and morphisms of both.
+
+        Raises
+        ------
+        ReificationError
+            If the two give one sort different targets.
+        """
+        known = dict(zip(self.sorts, self.targets, strict=True))
+        for sort, target in targets.items():
+            other = known.setdefault(sort, target)
+            if static_argument_to_source(other) != static_argument_to_source(target):
+                raise ReificationError(
+                    f"deduction {source_spelling(deduction.name)} takes "
+                    f"{source_spelling(item.name)} with two targets for the sort "
+                    f"{sort}, {static_argument_to_source(other)} and "
+                    f"{static_argument_to_source(target)}; a sort has one target",
+                    item.line or deduction.line,
+                    item.col or deduction.col,
+                )
+        return self.with_(
+            item=item if earlier else self.item,
+            morphisms=(*item.morphisms, *self.morphisms)
+            if earlier
+            else (*self.morphisms, *item.morphisms),
+            sorts=tuple(known),
+            targets=tuple(known.values()),
+        )
+
+    def over(self, deduction: DeductionDecl) -> DerivingClass:
+        """The class with one target per sort of a deduction.
+
+        Parameters
+        ----------
+        deduction : DeductionDecl
+            The deduction.
+
+        Returns
+        -------
+        DerivingClass
+            The class, its targets in the deduction's order of sorts.
+
+        Raises
+        ------
+        ReificationError
+            If a sort of the deduction has no target.
+        """
+        known = dict(zip(self.sorts, self.targets, strict=True))
+        sorts = _deduction_sorts(deduction)
+        for sort in sorts:
+            if sort not in known:
+                raise ReificationError(
+                    f"deduction {source_spelling(deduction.name)} takes "
+                    f"{_shown_class(self.item)} from a signature it extends and has "
+                    f"the sort {sort}, for which it has no target; derive "
+                    f"{source_spelling(self.item.name)} in the deduction with one "
+                    f"target per sort, in the order {', '.join(sorts)}",
+                    self.item.line or deduction.line,
+                    self.item.col or deduction.col,
+                )
+        return self.item.with_(static_arguments=tuple(known[sort] for sort in sorts))
+
+
+def _deduction_sorts(deduction: DeductionDecl) -> tuple[str, ...]:
+    """The sorts of a deduction: ``Item`` and its declared ones, in order."""
+    return (ITEM_SORT, *(sort.name for sort in deduction.declared_sorts))
+
+
+def _fold_key(item: DerivingClass) -> str:
+    """What identifies a class derived through morphisms across its parts.
+
+    Two parts derive one class when they fold items into one type; each may
+    give targets for sorts the other does not have.
+    """
+    return _class_key(item.with_(static_arguments=item.static_arguments[:1]))
+
+
+def _inhabited(
+    core: DeductionCore,
+    tables: Mapping[str, Mapping[str, tuple[str, ...]]],
+    deduction: DeductionDecl,
+) -> frozenset[str]:
+    """The sorts of a core that have a finite term.
+
+    Parameters
+    ----------
+    core : DeductionCore
+        The core.
+    tables : Mapping[str, Mapping[str, tuple[str, ...]]]
+        Each sort's constructors with their slot sorts (`sort_tables`).
+    deduction : DeductionDecl
+        The deduction extending it.
+
+    Returns
+    -------
+    frozenset[str]
+        The least set of sorts each having a constructor whose every field
+        that is a term of a sort is of a sort in the set.
+    """
+    families = {
+        data_sort(sort.family): sort.name for sort in deduction.declared_sorts
+    } | {"item": ITEM_SORT}
+    found: frozenset[str] = frozenset()
+    while True:
+        grown = found | {
+            sort
+            for sort in _core_sorts(core)
+            if any(
+                all(
+                    slot not in families or families[slot] in found
+                    for slot in tables[sort].get(symbol, ())
+                )
+                for symbol in _core_constructors(core, deduction, sort)
+            )
+        }
+        if grown == found:
+            return found
+        found = grown
 
 
 def _algebra(
@@ -1240,17 +1541,39 @@ def _algebra(
 
 
 def _naturality(
-    item: DerivingClass, core: DeductionCore, deduction: DeductionDecl, prefix: str
+    item: DerivingClass,
+    core: DeductionCore,
+    deduction: DeductionDecl,
+    prefix: str,
+    sort: str,
 ) -> TestDecl:
-    """The law that a fold of an extension restricts to the core's fold."""
-    if len(item.static_arguments) != 1:
-        raise ReificationError(
-            f"deduction signature {source_spelling(core.name)} derives "
-            f"{_shown_class(item)} through morphisms; a fold along a signature morphism has one target type",
-            item.line or deduction.line,
-            item.col or deduction.col,
-        )
-    target = item.static_arguments[0]
+    """The law that a fold of an extension restricts to the core's fold.
+
+    Parameters
+    ----------
+    item : DerivingClass
+        The class, with one target per sort of the deduction.
+    core : DeductionCore
+        The core.
+    deduction : DeductionDecl
+        The extension.
+    prefix : str
+        The prefix of the core's families (`core_instantiation`).
+    sort : str
+        The sort of the terms the law is about.
+
+    Returns
+    -------
+    TestDecl
+        The property.
+
+    Raises
+    ------
+    ReificationError
+        If the sort's target is no named family.
+    """
+    targets = dict(zip(_deduction_sorts(deduction), item.static_arguments, strict=True))
+    target = targets[sort]
     if not isinstance(target, QiecTypeName):
         raise ReificationError(
             f"deduction signature {source_spelling(core.name)} derives "
@@ -1260,23 +1583,22 @@ def _naturality(
             item.line or deduction.line,
             item.col or deduction.col,
         )
-    target = target.name
     member = _member(item)
-    core_item = member_name(prefix, "Item")
-    item_family = member_name(deduction.name, "Item")
-    include = _include_name(deduction, core)
+    core_family = member_name(prefix, sort)
+    family = member_name(deduction.name, sort)
+    include = _include_name(deduction, core, sort)
     # The extension identifies the instantiation, so the title names the
     # family its signature declares.
     title = (
-        f"{member} of {_shown_family(core.name)} is natural along its inclusion "
-        f"into {_shown_family(deduction.name)}"
+        f"{member} of {_shown_family(core.name, sort)} is natural along its "
+        f"inclusion into {_shown_family(deduction.name, sort)}"
     )
     spelling = _Spelling()
     source = (
-        f"property {_string(title)} forall (x : {spelling(core_item)}) =\n"
-        f"    expect {spelling(member_name(target, 'eq'))}("
-        f"{spelling(member_name(core_item, member))}(x), "
-        f"{spelling(member_name(item_family, member))}({spelling(include)}(x)))\n"
+        f"property {_string(title)} forall (x : {spelling(core_family)}) =\n"
+        f"    expect {spelling(member_name(target.name, 'eq'))}("
+        f"{spelling(member_name(core_family, member))}(x), "
+        f"{spelling(member_name(family, member))}({spelling(include)}(x)))\n"
     )
     (test,) = parse(source).tests
     respelled = spelling.respelled(test.with_(line=deduction.line, col=deduction.col))
@@ -1304,7 +1626,7 @@ def reify_cores(module: Module) -> Module:
     ------
     ReificationError
         If two extensions type a core constructor differently, or a fold
-        names more than one target type.
+        has another number of target types than its signature has sorts.
     """
     if not any(
         isinstance(statement, DeductionDecl)
@@ -1312,7 +1634,7 @@ def reify_cores(module: Module) -> Module:
         for statement in module.statements
     ):
         return module
-    families: dict[str, tuple[QiecFamilyDecl, str]] = {}
+    families: dict[str, tuple[tuple[QiecFamilyDecl, ...], str]] = {}
     generated: list[Statement] = []
     laws: list[TestDecl] = []
     statements: list[Statement] = []
@@ -1324,7 +1646,8 @@ def reify_cores(module: Module) -> Module:
             statements.append(statement)
             continue
         deduction = statement
-        sorts = slot_sorts(deduction)
+        tables = sort_tables(deduction)
+        sorts = tables[ITEM_SORT]
         origins = _origin_names(deduction)
         cores = {core.name for core in deduction.cores}
         introducing = {
@@ -1338,7 +1661,15 @@ def reify_cores(module: Module) -> Module:
             for symbol, origin in origins.items()
         }
         binders = frozenset(deduction.binders)
-        symbol_fields = _constructor_fields(deduction, sorts, introducing)
+        symbol_fields = _constructor_fields(
+            deduction,
+            {
+                symbol: slots
+                for table in tables.values()
+                for symbol, slots in table.items()
+            },
+            introducing,
+        )
         # Each constructor's declaring parts; the bound-variable item
         # belongs to every part declaring a binder, and its description
         # names the first.
@@ -1367,22 +1698,43 @@ def reify_cores(module: Module) -> Module:
                 tuple(
                     core.name
                     for core in deduction.cores
-                    if _reaches(core, symbol, binders)
+                    if _reaches(core, symbol, parts[0], binders)
                 ),
             )
             for spelled in _spellings(part, symbol)
         }
         derived = {_class_key(item): item for item in deduction.deriving}
-        inherited: dict[str, list[str]] = {}
+        inherited: dict[str, DerivingClass] = {}
+        folded: dict[str, _Fold] = {}
         prefixes: dict[str, str] = {}
         for core in reversed(deduction.cores):
             if not core.deriving:
                 continue
             prefix = core_instantiation(core, deduction, sorts)
             prefixes[core.name] = prefix
-            family = _family(core, sorts, deduction, prefix)
+            family = tuple(
+                _family(core, sort, tables[sort], deduction, prefix)
+                for sort in _core_sorts(core)
+            )
+            constructors = tuple(
+                symbol
+                for sort in _core_sorts(core)
+                for symbol in _core_constructors(core, deduction, sort)
+            )
+            targets = {
+                _fold_key(item): _targets(
+                    item,
+                    _core_sorts(core),
+                    f"deduction signature {source_spelling(core.name)}",
+                    deduction,
+                )
+                for item in core.deriving
+                if item.morphisms
+            }
             known = families.get(prefix)
-            if known is not None and _shape(known[0]) != _shape(family):
+            if known is not None and tuple(map(_shape, known[0])) != tuple(
+                map(_shape, family)
+            ):
                 # One instantiation fixes the sort of every slot the core's
                 # rules leave open; the others are fixed by those rules, so
                 # an extension typing one otherwise is no extension of them.
@@ -1397,7 +1749,7 @@ def reify_cores(module: Module) -> Module:
                 )
             if known is None:
                 families[prefix] = (family, deduction.name)
-                generated.append(family)
+                generated.extend(family)
                 below = tuple(
                     part for part in deduction.cores if part.name in core.includes
                 )
@@ -1407,11 +1759,11 @@ def reify_cores(module: Module) -> Module:
                         "deduction signature "
                         f"{source_spelling(declaring[symbol][0])} introduces"
                     )
-                    for symbol in _core_constructors(core, deduction)
+                    for symbol in constructors
                 }
                 core_renaming = {
                     spelled: member_name(prefix, symbol)
-                    for symbol in _core_constructors(core, deduction)
+                    for symbol in constructors
                     for spelled in (
                         *(
                             spelled
@@ -1421,7 +1773,9 @@ def reify_cores(module: Module) -> Module:
                                 tuple(
                                     part.name
                                     for part in below
-                                    if _reaches(part, symbol, binders)
+                                    if _reaches(
+                                        part, symbol, declaring[symbol][0], binders
+                                    )
                                 ),
                             )
                             for spelled in _spellings(part, symbol)
@@ -1442,7 +1796,7 @@ def reify_cores(module: Module) -> Module:
                         core_constructors,
                         {
                             member_name(prefix, symbol): symbol_fields[symbol]
-                            for symbol in _core_constructors(core, deduction)
+                            for symbol in constructors
                         },
                         _shown_family(core.name),
                         position,
@@ -1459,35 +1813,70 @@ def reify_cores(module: Module) -> Module:
                         classes=tuple(core_classes),
                         family=member_name(prefix, "Item"),
                         shown=_shown_family(core.name),
+                        sorts=tuple(member_name(prefix, sort) for sort in core.sorts),
                         line=core_classes[0].line if core_classes else deduction.line,
                         col=core_classes[0].col if core_classes else deduction.col,
                     )
                 )
-            generated.append(_inclusion(core, sorts, deduction, prefix))
-            for item in core.deriving:
-                inherited.setdefault(_class_key(item), []).extend(item.morphisms)
-        classes: list[DerivingClass] = []
-        for position, (key, morphisms) in enumerate(inherited.items()):
-            own = derived.pop(key, None)
-            # An inherited class is derived for the deduction's items, so it
-            # is derived, and refused, where the deduction is declared.
-            template = (
-                own
-                if own is not None
-                else next(
-                    item
-                    for core in deduction.cores
-                    for item in core.deriving
-                    if _class_key(item) == key
-                ).with_(line=deduction.line, col=deduction.col)
+            generated.extend(
+                _inclusion(core, sort, tables[sort], deduction, prefix)
+                for sort in _core_sorts(core)
             )
-            if not morphisms and (own is None or not own.morphisms):
-                classes.append(template.with_(morphisms=()))
-                continue
-            parts = (*(own.morphisms if own is not None else ()), *morphisms)
+            for item in core.deriving:
+                if not item.morphisms:
+                    inherited.setdefault(_class_key(item), item)
+                    continue
+                key = _fold_key(item)
+                folded[key] = (
+                    folded[key].joined(item, targets[key], deduction)
+                    if key in folded
+                    else _Fold(
+                        item=item,
+                        morphisms=item.morphisms,
+                        sorts=tuple(targets[key]),
+                        targets=tuple(targets[key].values()),
+                    )
+                )
+        classes: list[DerivingClass] = []
+        # An inherited class is derived for the deduction's items, so it is
+        # derived, and refused, where the deduction is declared.
+        for key, item in inherited.items():
+            own = derived.pop(key, None)
+            classes.append(
+                item.with_(line=deduction.line, col=deduction.col)
+                if own is None
+                else own
+            )
+        for position, (key, fold) in enumerate(folded.items()):
+            own = next(
+                (
+                    item
+                    for item in deduction.deriving
+                    if item.static_arguments and _fold_key(item) == key
+                ),
+                None,
+            )
+            if own is None:
+                fold = fold.with_(
+                    item=fold.item.with_(line=deduction.line, col=deduction.col)
+                )
+            else:
+                derived.pop(_class_key(own))
+                fold = fold.joined(
+                    own,
+                    _targets(
+                        own,
+                        _deduction_sorts(deduction),
+                        f"deduction {source_spelling(deduction.name)}",
+                        deduction,
+                    ),
+                    deduction,
+                    earlier=True,
+                )
+            template = fold.over(deduction)
             algebra = _algebra(
                 template,
-                parts,
+                fold.morphisms,
                 deduction.name,
                 renaming,
                 own_constructors,
@@ -1508,18 +1897,19 @@ def reify_cores(module: Module) -> Module:
                 # deduction's laws are tests of the module declaring it.
                 continue
             for core in deduction.cores:
-                # A core whose every constructor holds an item has no finite
-                # item at all, so its law holds vacuously and has no case to
-                # test.
-                if any(
-                    _class_key(item) == key and item.morphisms for item in core.deriving
-                ) and any(
-                    "item" not in sorts.get(symbol, ())
-                    for symbol in _core_constructors(core, deduction)
+                if not any(
+                    item.morphisms and _fold_key(item) == key for item in core.deriving
                 ):
-                    laws.append(
-                        _naturality(template, core, deduction, prefixes[core.name])
-                    )
+                    continue
+                # A sort whose every constructor holds a term of a sort with
+                # no finite term has none either, so its law holds vacuously
+                # and has no case to test.
+                inhabited = _inhabited(core, tables, deduction)
+                laws.extend(
+                    _naturality(template, core, deduction, prefixes[core.name], sort)
+                    for sort in _core_sorts(core)
+                    if sort in inhabited
+                )
         classes.extend(derived.values())
         statements.append(
             deduction.with_(
@@ -1542,4 +1932,5 @@ __all__ = [
     "reify_cores",
     "slot_classes",
     "slot_sorts",
+    "sort_tables",
 ]

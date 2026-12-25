@@ -36,6 +36,8 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     INT_FIELD,
+    ITEM_FIELD,
+    ITEM_SORT,
     LABEL_SEPARATOR,
     NAT_FIELD,
     SCALAR_FIELDS,
@@ -328,11 +330,15 @@ class DataFamilies(dx.Model):
         Each presented family a slot cannot hold, with the reason.
     syntax_sorts : tuple[SyntaxSort, ...]
         The presented families, with their variables and binders.
+    item : str
+        The item family of the deduction whose slots are described, which a
+        field of a family may hold; empty when none is.
     """
 
     families: tuple[QiecFamilyDecl, ...] = ()
     refusals: tuple[DataRefusal, ...] = ()
     syntax_sorts: tuple[SyntaxSort, ...] = ()
+    item: str = ""
 
 
 def data_families(statements: Iterable[Statement]) -> DataFamilies:
@@ -688,6 +694,7 @@ class _Describer:
         self.families = {family.name: family for family in families.families}
         self.refusals = {refusal.family: refusal for refusal in families.refusals}
         self.syntax = {sort.family: sort for sort in families.syntax_sorts}
+        self.item = families.item
         self.described: dict[str, DeductionDataType] = {}
 
     def reached_refusals(self, key: str) -> tuple[DataRefusal, ...]:
@@ -759,7 +766,7 @@ class _Describer:
             if not isinstance(slot, DataSlot):
                 continue
             culprit = f"slot {position} of item constructor {constructor.name!r}"
-            key = self.field_key(_substituted(slot.type, {}), culprit, where)
+            key = self.field_key(substituted_type(slot.type, {}), culprit, where)
             refusals = self.reached_refusals(key)
             if refusals and reading is None:
                 raise DataTypeError(
@@ -867,7 +874,7 @@ class _Describer:
             for view in found:
                 pending.remove(view)
                 self.field_key(
-                    _substituted(view.codomain, {}),
+                    substituted_type(view.codomain, {}),
                     f"the codomain of view {view.member!r}",
                     where,
                 )
@@ -887,7 +894,8 @@ class _Describer:
         Returns
         -------
         str
-            ``"Int"``, ``"String"``, or the key of a described data type.
+            ``"Int"``, ``"String"``, `ITEM_FIELD` for the deduction's own
+            items, or the key of a described data type.
 
         Raises
         ------
@@ -899,6 +907,8 @@ class _Describer:
             TEXT_FIELD,
         ):
             return type_expr.name
+        if isinstance(type_expr, QiecTypeName) and type_expr.name == self.item:
+            return ITEM_FIELD
         if (
             isinstance(type_expr, QiecTypeName)
             and type_expr.name in _REFUSED_PRIMITIVES
@@ -1004,7 +1014,7 @@ class _Describer:
                     constructor.line,
                     constructor.col,
                 )
-            if _substituted(constructor.result, {}) != _substituted(
+            if substituted_type(constructor.result, {}) != substituted_type(
                 _applied(family), {}
             ):
                 raise DataTypeError(
@@ -1035,7 +1045,7 @@ class _Describer:
                         NAT_FIELD
                         if variable or (indexing and indexing[position - 1])
                         else self.field_key(
-                            _substituted(field, substitution),
+                            substituted_type(field, substitution),
                             f"field {position} of {owner}",
                             (constructor.line, constructor.col),
                         )
@@ -1081,8 +1091,10 @@ def _applied(family: QiecFamilyDecl) -> QiecTypeExpr:
     )
 
 
-def _substituted(
-    type_expr: QiecTypeExpr, substitution: Mapping[str, QiecTypeExpr]
+def substituted_type(
+    type_expr: QiecTypeExpr,
+    substitution: Mapping[str, QiecTypeExpr],
+    bare_names: Mapping[tuple[int, int], str] = MappingProxyType({}),
 ) -> QiecTypeExpr:
     """Replace type parameters by arguments and drop source positions.
 
@@ -1092,6 +1104,8 @@ def _substituted(
         A field type.
     substitution : Mapping[str, QiecTypeExpr]
         The family's parameters' arguments.
+    bare_names : Mapping[tuple[int, int], str]
+        Unqualified occurrences that first name sorts bound by the deduction.
 
     Returns
     -------
@@ -1100,13 +1114,14 @@ def _substituted(
         compare equal.
     """
     if isinstance(type_expr, QiecTypeName):
-        found = substitution.get(type_expr.name)
+        written = bare_names.get((type_expr.line, type_expr.col), type_expr.name)
+        found = substitution.get(written)
         return QiecTypeName(name=type_expr.name) if found is None else found
     if isinstance(type_expr, QiecTypeApplication):
         return QiecTypeApplication(
             constructor=type_expr.constructor,
             static_arguments=tuple(
-                _substituted(argument, substitution)
+                substituted_type(argument, substitution, bare_names)
                 if isinstance(argument, QiecTypeExpr)
                 else argument
                 for argument in type_expr.static_arguments
@@ -1131,7 +1146,7 @@ def slot_key(slot: QiecTypeExpr, where: _Where) -> str:
     str
         Its canonical key.
     """
-    return type_key(_substituted(slot, {}), where)
+    return type_key(substituted_type(slot, {}), where)
 
 
 def describe_data(
@@ -1189,7 +1204,9 @@ def rule_variable_keys(
     DataTypeError
         As `describe_data`.
     """
-    families = data_families(statements)
+    families = data_families(statements).with_(
+        item=member_name(deduction.name, ITEM_SORT)
+    )
     describer = _Describer(families)
     for constructor in deduction.item_constructors:
         describer.item_slots(constructor)
@@ -1373,15 +1390,16 @@ def _field_kind(field: str) -> _Kind:
     Parameters
     ----------
     field : str
-        ``"Nat"``, ``"Int"``, ``"String"``, or a data type's key.
+        ``"Nat"``, ``"Int"``, ``"String"``, `ITEM_FIELD`, or a data type's
+        key.
 
     Returns
     -------
     tuple[str, ...]
-        Plain for a variable's index, scalar for an integer or a string,
-        data otherwise.
+        Plain for a variable's index or an item, scalar for an integer or a
+        string, data otherwise.
     """
-    if field == NAT_FIELD:
+    if field in (NAT_FIELD, ITEM_FIELD):
         return _PLAIN
     if field in SCALAR_FIELDS:
         return ("scalar", field)
@@ -1520,6 +1538,15 @@ class _Typing:
         }
         self.declared = frozenset(self.items)
         self.atoms = frozenset((*deduction.atoms, *deduction.binders, *inherited))
+        # The atoms and constructors of the deduction's declared sorts, each
+        # with the constructor of the sort's family it is, and the keys of
+        # those families.
+        self.sorted = {
+            symbol: member_name(deduction.name, symbol)
+            for sort in deduction.declared_sorts
+            for symbol in sort.symbols
+        }
+        self.sorts = {sort.family: sort.name for sort in deduction.declared_sorts}
         # The bare labels an open reads as imported constructors, by the
         # module that writes them.
         self.opened: dict[tuple[str | None, str], str] = {
@@ -1631,7 +1658,8 @@ class _Typing:
         constructor is that constructor's flat name; any other label is as
         written. The typing reads the deduction's atoms, binders and item
         constructors before it asks for a constructor, so the vocabulary
-        takes a name first.
+        takes a name first. A symbol of a declared sort is vocabulary too,
+        and names the constructor of the sort's family it is.
 
         Parameters
         ----------
@@ -1645,6 +1673,8 @@ class _Typing:
         str
             The spelling `constructor_spellings` reads.
         """
+        if written in self.sorted:
+            return self.sorted[written]
         return self.opened.get((self.module(node), written), written)
 
     def named(
@@ -1699,6 +1729,8 @@ class _Typing:
             declared = ()
         if name in declared:
             return ()
+        if name in self.sorted:
+            return self.constructed[self.sorted[name]]
         module = self.module(node)
         flat = self.opened.get(
             (module, name),
@@ -1732,6 +1764,27 @@ class _Typing:
                 or bool(self.constructs(expr.name, node))
             )
         )
+
+    def described(self, types: Iterable[str]) -> str:
+        """What a constructor's name denotes, for a refusal.
+
+        Parameters
+        ----------
+        types : Iterable[str]
+            The keys of the data types it is a constructor of.
+
+        Returns
+        -------
+        str
+            ``of sort Mode`` for a declared sort, ``a constructor of KEY``
+            for other data.
+        """
+        keys = tuple(types)
+        sorts = [f"of sort {self.sorts[key]}" for key in keys if key in self.sorts]
+        data = [f"of {key}" for key in keys if key not in self.sorts]
+        if data:
+            data[0] = f"a constructor {data[0]}"
+        return " and ".join((*sorts, *data))
 
     def named_constructor(
         self, expr: TypeName, expected: _Kind | None, node: _Node
@@ -1788,8 +1841,7 @@ class _Typing:
                 else f"{_spell(expected)} is expected"
             )
             self.fail(
-                f"{name!r} is a constructor of {' and of '.join(types)}, written "
-                f"where {place}{advice}"
+                f"{name!r} is {self.described(types)}, written where {place}{advice}"
                 if types
                 else f"{name!r} is no symbol of the deduction and no constructor of "
                 "the data its items hold",
@@ -1966,8 +2018,10 @@ class _Typing:
 
         A lexical category is a closed term built from the deduction's atoms,
         so its labels name atoms and nothing else: no string, no constructor
-        of a data type, and no variable. A label is read as the deduction's
-        vocabulary first, so an atom keeps its name beside a constructor.
+        of a data type, and no variable. A symbol of a declared sort is one of
+        the atoms, written in a slot of that sort. A label is read as the
+        deduction's vocabulary first, so an atom keeps its name beside a
+        constructor.
 
         Parameters
         ----------
@@ -1990,6 +2044,7 @@ class _Typing:
             else f"{_written(expr)}, a value of {_spell(expected)},"
             if expected is not None
             and expected != _PLAIN
+            and expected[1] not in self.sorts
             and not (expected == _INT and _is_numeral(expr))
             else None
         )
@@ -2003,6 +2058,7 @@ class _Typing:
         if (
             isinstance(expr, TypeName)
             and not expr.name.isdigit()
+            and expr.name not in self.sorted
             and is_pattern_variable(expr, self.atoms)
         ):
             self.fail(
@@ -2073,9 +2129,8 @@ class _Typing:
             if types and all(name != other for other, _ in bound):
                 self.fail(
                     f"`{_emit_object_expr(expr)}` reads {name!r} as a variable, and "
-                    f"it is a constructor of {' and of '.join(types)}; a name in "
-                    "scope as a constructor is that constructor, so rename the "
-                    "variable",
+                    f"it is {self.described(types)}; a name in scope as a "
+                    "constructor is that constructor, so rename the variable",
                     node,
                     expr,
                 )
@@ -2189,7 +2244,8 @@ class _Typing:
                     )
                 if expr.name in self.atoms:
                     self.fail(
-                        f"{expr.name!r} is an atom, written where a {key} is expected",
+                        f"{expr.name!r} is an atom of sort {ITEM_SORT}, written where a "
+                        f"{key} is expected",
                         node,
                         expr,
                     )

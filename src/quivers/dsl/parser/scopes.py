@@ -294,6 +294,10 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("let_record_field", "label"),
         ("qiec_row_field", "label"),
         ("deduction_atoms", "atoms"),
+        ("deduction_atoms", "sort"),
+        ("deduction_item_constructor", "result"),
+        ("deduction_former_clause", "constructor"),
+        ("deduction_former_clause", "parameters"),
         ("deduction_item_constructor", "name"),
         ("deduction_binders", "binders"),
         # A deduction's category sets, templates, and featured atoms are
@@ -423,6 +427,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         # path resolved in module scope.
         ("sharing_constraint", "alphabet"),
         ("deduction_extension", "name"),
+        ("deduction_formers", "sort"),
         ("lexicon_reference", "name"),
         ("lexicon_decl", "signature"),
         ("bundle_decl", "rules"),
@@ -457,7 +462,6 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("judgment_sort", "argument"),
         ("judgment_sort", "name"),
         ("list_arg", "<child>"),
-        ("marginalize_step", "args"),
         ("marginalize_step", "morphism"),
         ("method_call", "args"),
         ("morphism_call", "args"),
@@ -474,7 +478,6 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("object_term_application", "head"),
         ("object_term_instantiation", "arguments"),
         ("object_term_instantiation", "head"),
-        ("observe_step", "args"),
         ("observe_step", "morphism"),
         ("option_call", "args"),
         ("option_call", "func"),
@@ -528,7 +531,6 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("relation_state_binder", "domain"),
         ("relation_unary_recipe", "source"),
         ("return_label_entry", "var"),
-        ("sample_step", "args"),
         ("sample_step", "morphism"),
         ("scan_expr", "init"),
         ("score_binding_decl", "graph"),
@@ -572,6 +574,7 @@ grammar is in exactly one of these tables, which
 CLOSED_KINDS: frozenset[str] = frozenset(
     {
         "deduction_atoms",
+        "deduction_former_clause",
         "deduction_binders",
         "deduction_lexicon",
         "deduction_lexicon_from_file",
