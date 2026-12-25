@@ -795,9 +795,6 @@ __all__ = [
     "instantiate_family_shapes",
     "legacy_family_shape_signature",
     "match_family_shapes",
-    "open_binders_text",
-    "undetermined_binders",
-    "unsolved_extent",
     "validate_family_shape_dimensions",
 ]
 

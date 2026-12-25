@@ -353,14 +353,4 @@ def signature_probe(signature: str) -> DeductionDecl:
     )
 
 
-__all__ = [
-    "FoldCase",
-    "fold_cases",
-    "fold_definition",
-    "fold_name",
-    "fold_parameters",
-    "has_fold",
-    "signature_folds",
-    "signature_probe",
-    "written_folds",
-]
+__all__: list[str] = []

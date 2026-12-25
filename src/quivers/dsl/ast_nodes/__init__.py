@@ -386,6 +386,7 @@ if TYPE_CHECKING:
         ExperimentValue,
     )
     from quivers.dsl.ast_nodes.testing import (
+        TestInstance,
         TestBinder,
         TestDecl,
         TestExpect,
@@ -510,6 +511,7 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "TestInstance",
     "DeductionSemiring",
     "SEMIRING_STATEMENT_TYPES",
     "SemiringDecl",
