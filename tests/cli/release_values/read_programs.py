@@ -24,6 +24,7 @@ import torch
 from quivers.dsl import load, parse
 from quivers.dsl.ast_nodes import ProgramDecl
 from quivers.dsl.literate.tangle import read_module_text
+from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.distributions import (
     DistributionBackend,
     RuntimeDistribution,
@@ -32,11 +33,13 @@ from quivers.qiec.distributions import (
 from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
+from tests.cli.release_values.law_domains import Laws, family_laws, outside_domain
 from tests.cli.release_values.program_inputs import (
     STYLES,
     InputError,
-    program_extents,
     program_inputs,
+    program_plans,
+    program_statics,
 )
 from tests.cli.release_values.records import (
     Decoded,
@@ -72,6 +75,9 @@ class Job(dx.Model):
         The file the records are written to.
     seconds
         The time allowed for loading a file, and for one program's runs.
+    laws
+        The constraint on each parameter of each family, by family and
+        parameter, that inputs are held to.
     """
 
     root: str
@@ -79,6 +85,7 @@ class Job(dx.Model):
     repeat: bool
     output: str
     seconds: int
+    laws: dict[str, dict[str, str]]
 
 
 class OutOfTime(BaseException):
@@ -102,14 +109,40 @@ class RecordingBackend:
         What samples and scores.
     constructors : dict[str, str]
         The name of each constructor, by its identity's digest.
+    laws : Laws
+        The constraints that the arguments of a distribution are held to.
     """
 
     def __init__(
-        self, inner: DistributionBackend, constructors: dict[str, str]
+        self, inner: DistributionBackend, constructors: dict[str, str], laws: Laws
     ) -> None:
         self._inner = inner
         self._constructors = constructors
+        self._laws = laws
         self.draws: list[DrawRecord] = []
+        self.outside = ""
+        self.constraint = ""
+
+    def _hold(self, distribution: RuntimeDistribution) -> None:
+        """Note the first argument that is outside the domain of its law.
+
+        Parameters
+        ----------
+        distribution : RuntimeDistribution
+            The distribution.
+
+        Raises
+        ------
+        ValueError
+            If its family states a constraint that is unknown.
+        """
+        if not self.outside:
+            found = outside_domain(
+                distribution.family, distribution.arguments, self._laws
+            )
+            if found is not None:
+                self.outside = f"{distribution.family} {found[0]}"
+                self.constraint = found[1]
 
     @property
     def differentiable(self) -> bool:
@@ -138,6 +171,7 @@ class RecordingBackend:
         UnwrittenValue
             If the draw is no tensor, which no record carries.
         """
+        self._hold(distribution)
         drawn = self._inner.sample(distribution, rng)
         if not isinstance(drawn, torch.Tensor):
             raise UnwrittenValue(f"a draw from {distribution.family} is no tensor")
@@ -167,6 +201,7 @@ class RecordingBackend:
         torch.Tensor
             The log density.
         """
+        self._hold(distribution)
         return self._inner.log_prob(distribution, value, keep_batch)
 
     def log_mass(
@@ -198,10 +233,14 @@ class RepeatingBackend(RecordingBackend):
         What scores.
     draws : Sequence[DrawRecord]
         The draws.
+    laws : Laws
+        The constraints that the arguments of a distribution are held to.
     """
 
-    def __init__(self, inner: DistributionBackend, draws: Sequence[DrawRecord]) -> None:
-        super().__init__(inner, {})
+    def __init__(
+        self, inner: DistributionBackend, draws: Sequence[DrawRecord], laws: Laws
+    ) -> None:
+        super().__init__(inner, {}, laws)
         self._given = draws
 
     def sample(
@@ -235,6 +274,7 @@ class RepeatingBackend(RecordingBackend):
             raise DrawMismatch(
                 f"draw {place} is from {distribution.family} and was from {given.family}"
             )
+        self._hold(distribution)
         self.draws.append(given)
         drawn = decode(given.value)
         assert isinstance(drawn, torch.Tensor)
@@ -296,10 +336,15 @@ class ProgramReader:
     ----------
     module : QiecModule
         The module.
+    laws : Laws
+        The constraints of the library's families. The families the module
+        states itself keep the constraints it gives them.
     """
 
-    def __init__(self, module: QiecModule) -> None:
+    def __init__(self, module: QiecModule, laws: Laws) -> None:
         self._module = module
+        stated = {family.name: family for family in module.distribution_families}
+        self._laws = {**family_laws(stated), **laws}
         self._constructors = {
             constructor.id.digest: constructor.name.rsplit(".", 1)[-1]
             for constructor in module.constructors
@@ -318,26 +363,31 @@ class ProgramReader:
         Returns
         -------
         ProgramRecord
-            Its runs under the first styles that run, or why none does. A
+            Its runs under the first styles that run inside the domains of
+            its laws, with one run outside for each constraint another style
+            broke; or its runs outside where no style runs inside, as for a
+            program that writes such an argument; or why nothing runs. A
             program whose time ends is unfinished, whatever ran before.
         """
         accepted: list[RunRecord] = []
+        outside: list[RunRecord] = []
+        aside: dict[str, RunRecord] = {}
         styles, seen, reason = 0, set[str](), "it has no runs"
+        declarations = ModuleDeclarations(self._module)
         try:
             with time_limit(seconds):
-                for style in STYLES:
-                    inputs = {
-                        name: encode(value, {})
-                        for name, value in program_inputs(entry, style).items()
-                    }
+                for place, style in enumerate(program_plans(entry)):
+                    if accepted and place >= len(STYLES):
+                        break
+                    given = program_inputs(entry, style, declarations)
+                    inputs = {name: encode(value, {}) for name, value in given.items()}
                     if json.dumps(inputs, sort_keys=True) in seen:
                         continue
                     seen.add(json.dumps(inputs, sort_keys=True))
-                    lengths = program_extents(entry, style.extent)
                     template = RunRecord(
-                        style=f"{style.reals}, {style.integers}, {style.extent}",
+                        style=style.described(),
                         seed=SEEDS[0],
-                        lengths=lengths,
+                        statics=program_statics(entry, style),
                         inputs=inputs,
                     )
                     runs = [self.run(entry, template, repeat=False)]
@@ -347,7 +397,14 @@ class ProgramReader:
                     for seed in SEEDS[1:]:
                         run = template.with_(seed=seed)
                         runs.append(self.run(entry, run, repeat=False))
-                    accepted.extend(run for run in runs if not run.failure)
+                    ran = [run for run in runs if not run.failure]
+                    broken = [run for run in ran if run.outside]
+                    for run in broken:
+                        aside.setdefault(run.constraint, run)
+                    if broken:
+                        outside = outside or ran
+                        continue
+                    accepted.extend(ran)
                     styles += 1
                     if styles == ACCEPTED_STYLES:
                         break
@@ -356,7 +413,11 @@ class ProgramReader:
         except OutOfTime as error:
             return ProgramRecord(name=entry.name, reason=str(error), unfinished=True)
         if accepted:
-            return ProgramRecord(name=entry.name, runs=tuple(accepted))
+            return ProgramRecord(
+                name=entry.name, runs=tuple(accepted), aside=tuple(aside.values())
+            )
+        if outside:
+            return ProgramRecord(name=entry.name, runs=tuple(outside))
         return ProgramRecord(name=entry.name, reason=reason)
 
     def repeated(self, record: ProgramRecord, seconds: int) -> ProgramRecord:
@@ -382,11 +443,14 @@ class ProgramReader:
         runs: list[RunRecord] = []
         try:
             with time_limit(seconds):
-                for run in record.runs:
+                for run in (*record.runs, *record.aside):
                     runs.append(self.run(entry, run, repeat=True))
         except OutOfTime as error:
             return ProgramRecord(name=record.name, reason=str(error), unfinished=True)
-        return ProgramRecord(name=record.name, runs=tuple(runs))
+        inside = len(record.runs)
+        return ProgramRecord(
+            name=record.name, runs=tuple(runs[:inside]), aside=tuple(runs[inside:])
+        )
 
     def run(self, entry: ProgramEntry, run: RunRecord, *, repeat: bool) -> RunRecord:
         """Run a program once.
@@ -413,20 +477,20 @@ class ProgramReader:
         """
         installed = distribution_backend()
         backend = (
-            RepeatingBackend(installed, run.draws)
+            RepeatingBackend(installed, run.draws, self._laws)
             if repeat
-            else RecordingBackend(installed, self._constructors)
+            else RecordingBackend(installed, self._constructors, self._laws)
         )
-        open_lengths = {binder.name for binder in entry.telescope}
+        open_names = {binder.name for binder in entry.telescope}
         try:
             done = invoke_entry(
                 self._module,
                 entry.name,
                 data={name: host_data(decode(v)) for name, v in run.inputs.items()},
                 static_arguments=[
-                    f"{name}={length}"
-                    for name, length in run.lengths.items()
-                    if name in open_lengths
+                    f"{name}={given}"
+                    for name, given in run.statics.items()
+                    if name in open_names
                 ],
                 seed=run.seed,
                 distributions=backend,
@@ -438,6 +502,8 @@ class ProgramReader:
                 )
             return run.with_(
                 draws=tuple(backend.draws),
+                outside=backend.outside,
+                constraint=backend.constraint,
                 value=encode(done.value, self._constructors),
                 log_joint=encode(done.log_joint, self._constructors),
             )
@@ -491,12 +557,14 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
                 if isinstance(statement, ProgramDecl)
             ]
         if module is None:
-            return FileRecord(path=file.path, reason="it has no checked module")
+            reason = "its file has no checked module"
+            programs = [ProgramRecord(name=name, reason=reason) for name in declared]
+            return FileRecord(path=file.path, programs=tuple(programs))
     except OutOfTime as error:
         return FileRecord(path=file.path, reason=str(error), unfinished=True)
     except Exception as error:  # noqa: BLE001 - every refusal is reported
         return FileRecord(path=file.path, reason=failure_text(error))
-    reader = ProgramReader(module)
+    reader = ProgramReader(module, job.laws)
     if job.repeat:
         programs = [reader.repeated(record, job.seconds) for record in file.programs]
     else:

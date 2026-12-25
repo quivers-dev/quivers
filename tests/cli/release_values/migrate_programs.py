@@ -12,12 +12,17 @@ import contextlib
 import io
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from unittest import mock
 
 import didactic.api as dx
 
 from quivers.cli import main as qvr
+from quivers.cli.migrations import _features
+from quivers.cli.migrations._common import MigrationError, SchemaView
+from quivers.cli.migrations._features import Feature
+from quivers.cli.migrations._unit import FileContext
 from tests.cli.release_values.read_programs import OutOfTime, time_limit
 from tests.cli.release_values.records import FileRecord
 
@@ -69,6 +74,90 @@ class MigratedUnit(dx.Model):
     refused: tuple[FileRecord, ...] = ()
 
 
+class Refusals:
+    """Keeps which row of a migration gives each refusal.
+
+    A row's collectors refuse a file with a message alone, so the rows are
+    read one at a time, as the migration itself reads them, and the row in
+    hand is kept with the message.
+    """
+
+    def __init__(self) -> None:
+        self._rows: dict[str, str] = {}
+
+    def row(self, reason: str) -> str:
+        """The row that gave a reason.
+
+        Parameters
+        ----------
+        reason : str
+            The reason a file is not migrated.
+
+        Returns
+        -------
+        str
+            The row, or empty where no row refused, as for a file that does
+            not parse.
+        """
+        return next((row for text, row in self._rows.items() if text in reason), "")
+
+    @contextlib.contextmanager
+    def kept(self) -> Iterator[None]:
+        """Keep the rows of the refusals raised by the enclosed work.
+
+        Yields
+        ------
+        None
+            Nothing.
+        """
+        syntax, units = _features.collect_edits, _features.collect_unit_edits
+
+        def collect_edits(
+            features: tuple[Feature, ...], view: SchemaView
+        ) -> tuple[_features.TaggedEdit, ...]:
+            found: list[_features.TaggedEdit] = []
+            for feature in features:
+                try:
+                    found.extend(syntax((feature,), view))
+                except MigrationError as error:
+                    self._keep(feature, error)
+                    raise
+            return tuple(found)
+
+        def collect_unit_edits(
+            features: tuple[Feature, ...], view: SchemaView, context: FileContext
+        ) -> tuple[tuple[_features.TaggedEdit, ...], tuple[MigrationError, ...]]:
+            found: list[_features.TaggedEdit] = []
+            refused: list[MigrationError] = []
+            for feature in features:
+                edits, errors = units((feature,), view, context)
+                found.extend(edits)
+                refused.extend(errors)
+                for error in errors:
+                    self._keep(feature, error)
+            return tuple(found), tuple(refused)
+
+        with (
+            mock.patch.object(_features, "collect_edits", collect_edits),
+            mock.patch.object(_features, "collect_unit_edits", collect_unit_edits),
+        ):
+            yield
+
+    def _keep(self, feature: Feature, error: MigrationError) -> None:
+        """Keep the row of one refusal, without the reason of a fault.
+
+        Parameters
+        ----------
+        feature : Feature
+            The row.
+        error : MigrationError
+            The refusal.
+        """
+        text = " ".join(str(error).splitlines()[:1])
+        if error.__cause__ is None and text:
+            self._rows[text] = feature.name
+
+
 def migrate_unit(
     root: Path, files: Sequence[str], revision: str, seconds: int
 ) -> tuple[FileRecord, ...]:
@@ -88,19 +177,22 @@ def migrate_unit(
     Returns
     -------
     tuple[FileRecord, ...]
-        The files that are not migrated, each with the reason. A reason that
+        The files that are not migrated, each with the reason and the row
+        that gives it. A reason that
         opens with another file of the unit is that file's. The others are
         migrated. Where the command ends without naming a file, or its time
         ends, every file left is unfinished.
     """
     refused: list[FileRecord] = []
     remaining = list(files)
+    rows = Refusals()
     while remaining:
         written = io.StringIO()
         paths = [str(root / file) for file in remaining]
         try:
             with (
                 time_limit(seconds),
+                rows.kept(),
                 contextlib.redirect_stderr(written),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -124,7 +216,10 @@ def migrate_unit(
             last = written.getvalue().strip().splitlines()[-1:] or ["no message"]
             reason = f"the migration ended with status {status}: {last[0]}"
             return (*refused, *unfinished(remaining, reason))
-        refused.extend(FileRecord(path=f, reason=why) for f, why in named.items())
+        refused.extend(
+            FileRecord(path=f, reason=why, row=rows.row(why))
+            for f, why in named.items()
+        )
         remaining = [file for file in remaining if file not in named]
     return tuple(refused)
 
