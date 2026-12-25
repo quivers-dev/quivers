@@ -4647,6 +4647,19 @@ def _raw_distribution_value(
         return _logitnormal_builder(
             [torch.as_tensor(canonical["loc"]), torch.as_tensor(canonical["scale"])]
         )
+    if family in _DIM_DEPENDENT_FAMILIES:
+        # The parameters of these laws do not fix the size of a draw, so the
+        # event does; a vector concentration states its own.
+        size = event_shape[-1] if event_shape else None
+        if size is None and family == "Dirichlet":
+            concentration = torch.as_tensor(values["concentration"])
+            size = concentration.shape[-1] if concentration.dim() else None
+        if size is None:
+            raise ValueError(f"{family} requires its checked intrinsic event shape")
+        builder = _dim_dependent_builder(
+            family, Euclidean(name="_measure_event", dim=size)
+        )
+        return builder([torch.as_tensor(value) for value in values.values()])
     spec = FAMILY_REGISTRY.get(family)
     if spec is not None:
         return spec.dist_class(
@@ -4657,13 +4670,6 @@ def _raw_distribution_value(
                 for name, value in values.items()
             }
         )
-    if family in _DIM_DEPENDENT_FAMILIES:
-        if not event_shape:
-            raise ValueError(f"{family} requires its checked intrinsic event shape")
-        builder = _dim_dependent_builder(
-            family, Euclidean(name="_measure_event", dim=event_shape[-1])
-        )
-        return builder([torch.as_tensor(value) for value in values.values()])
     selected = next(
         (
             key
