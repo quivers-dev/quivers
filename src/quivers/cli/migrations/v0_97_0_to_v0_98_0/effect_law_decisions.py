@@ -135,10 +135,34 @@ def decided_laws(view: SchemaView, context: FileContext) -> list[Edit]:
         does not check for another reason, so that its laws cannot be read.
     """
     laws = effect_laws(view)
-    if not laws:
+    # An imported law may first be tested by a handler installed here.
+    # Checking the law's own module cannot see that installation.
+    installs = [
+        vertex.id
+        for vertex in view.schema.vertices
+        if view.kind(vertex.id) == "qiec_handle_computation"
+    ]
+    if not laws and not (
+        installs and any(view.kind(v.id) == "import_decl" for v in view.schema.vertices)
+    ):
         return []
     checked = context.unit.checked(context.path)
     if checked.failure is None:
+        return []
+    if (
+        checked.failure_code in _CODES
+        and checked.failure_file is not None
+        and Path(checked.failure_file).resolve() != Path(context.path).resolve()
+        and installs
+    ):
+        line, column = line_column(view.source, min(view.span(v)[0] for v in installs))
+        raise MigrationError(
+            f"line {line}, column {column}: a handler in this module requires "
+            f"an imported effect law to hold: {checked.failure}; correct the "
+            "law or the handler. For an undecided law, review the declaration "
+            "in its own module before marking it `assumed`"
+        )
+    if not laws:
         return []
     law = _refused_law(view, laws, checked, context.path)
     if law is None:

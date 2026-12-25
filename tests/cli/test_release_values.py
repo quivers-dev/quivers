@@ -994,6 +994,9 @@ def test_a_type_without_a_synthesized_value_is_named() -> None:
 @pytest.mark.parametrize(
     "source",
     [
+        (
+            Path(__file__).parents[1] / "transpile/fixtures/axes/matrix_kronecker.qvr"
+        ).read_text(),
         """object Obs : Real 1
 morphism prior : Obs -> Obs [role=kernel] ~ Normal
 morphism likelihood : Obs -> Obs [role=kernel] ~ Normal
@@ -1153,3 +1156,197 @@ def test_deduction_input_uses_the_declared_lexicon() -> None:
     fit = next(p for p in record.programs if p.name == "fit")
     assert fit.runs, fit.reason
     assert "x" in fit.runs[0].inputs["sentence"]
+
+
+def test_index_maps_into_one_slice_can_use_the_zero_filling() -> None:
+    entry = _entry("""object Item : FinSet 1
+object Resp : FinSet 4
+object Class : FinSet 2
+program p : Resp -> Resp
+    let probs : Class <- sample HalfNormal(scale=1.0)
+    marginalize cls : Class <- Categorical(probs=probs) [over=Item]
+        observe r : Resp <- Normal(loc=0.0, scale=1.0) [via=idx]
+    return probs
+""")
+    assert program_inputs(entry, STYLES[0].with_(integers="zeros"))["idx"] == [0] * 4
+
+
+def test_class_data_of_a_chain_use_positions_in_the_enclosing_program() -> None:
+    child = _entry("""object Row : FinSet 4
+object Out : Int
+program p : Row -> Out
+    observe y : Row <- Categorical(probs=[0.25, 0.75])
+    let total = 1
+    return total
+""")
+    # As in a scan, only the generated row entry records the observation.
+    # The old release's enclosing entry has an Int vector as its datum.
+    parent = _entry("""object Row : FinSet 4
+object Out : Int
+program p : Row -> Out
+    observe y : Row <- Poisson(rate=1.0)
+    let total = sum(y)
+    return total
+""").with_(sites=())
+    assert program_inputs(parent, STYLES[0], entries=(child.with_(name="other.row"),))[
+        "y"
+    ] == [3, 1, 2, 5]
+    assert program_inputs(parent, STYLES[0], entries=(child.with_(name="p.row"),))[
+        "y"
+    ] == [1, 0, 1, 0]
+
+
+def test_partition_boundaries_start_at_zero_and_keep_event_times_in_range() -> None:
+    entry = _entry("""object Out : Real 1
+program survival[n:Nat,s:Nat,k:Nat](
+    breaks:Real[Fin nat_add(s,1)],
+    controls:Real[Fin s, Fin k],
+    eta:Real[Fin n],
+    t:Real[Fin n],
+):n->Out
+    observe t:n <- BernsteinHazard(breaks=breaks,controls=controls,log_rate=eta)
+    return t
+""")
+    style = next(
+        plan
+        for plan in program_plans(entry)
+        if plan.fillings.get("breaks") == "boundaries"
+    )
+    given = program_inputs(entry, style)
+    assert given["breaks"] == [0.0, 1.0, 2.0, 3.0]
+    assert given["t"] == [1 / 6, 1 / 3, 1 / 2]
+    assert given["controls"] == [
+        [1 / 6, 1 / 3, 1 / 2],
+        [1 / 3, 1 / 2, 1 / 6],
+        [1 / 2, 1 / 6, 1 / 3],
+    ]
+
+
+def test_latent_alias_compares_both_scores_before_and_after_the_width_fix(
+    tmp_path: Path,
+) -> None:
+    from tests.cli.release_values import alias_scores
+    from tests.cli.release_values.records import DrawRecord
+
+    source = """object Input:Real 2
+object Output:Real 1
+morphism net:Input->Output [weights=latent,prior_scale=0.5] ~ Normal
+define alias = net
+program model(x:Real[Fin 2]):Input->Output
+    let b <- sample alias(x)
+    return b
+export model
+"""
+    path = tmp_path / "model.qvr"
+    path.write_text(source)
+    module = loads(source).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, path, ["model"])
+
+    # v0.97.0, the first recorded run at the interval filling.
+    def tensor(value: float | list[float] | list[list[float]]) -> str:
+        return encode(torch.tensor(value, dtype=torch.float64), {})
+
+    draws = tuple(
+        DrawRecord(family="Normal", value=value)
+        for value in (
+            tensor(
+                [
+                    [0.4708577023403322, -0.6982890523505749],
+                    [-0.33985722403921054, 0.1852517837303299],
+                ]
+            ),
+            tensor([-0.5081744470940355, -0.036060011392535674]),
+            tensor([0.5541964872748568, -0.20609921527098818]),
+        )
+    )
+    old = RunRecord(
+        seed=0,
+        style="interval, counts, 3",
+        inputs={"input": "[0.375, 0.625]", "x": "[0.375, 0.625]"},
+        draws=draws,
+        value=draws[-1].value,
+        runtime="compiled",
+        log_joint=tensor(-5.791398477003052),
+        compiled=tensor(-6.469922515449061),
+    )
+    program = ProgramRecord(name="model", runs=(old,))
+    assert alias_scores.replay_inputs("other.qvr", program) == program
+    recorded = alias_scores.replay_inputs(alias_scores.FIXTURE, program)
+    result = reader.repeated(recorded, 60)
+    assert result.runs, result.reason
+    run = result.runs[0]
+    assert not run.failure
+    before = FileRecord(path=alias_scores.FIXTURE, programs=(program,))
+    after = before.with_(programs=(result,))
+    (finding,) = compare_file(before, after, None)
+    assert finding.detail.startswith("corrected latent alias width and density"), (
+        finding
+    )
+    assert not alias_scores.verified_alias(
+        old.with_(compiled=old.log_joint), run, 1e-12
+    )
+    assert not alias_scores.verified_alias(
+        old, run.with_(compiled=old.log_joint), 1e-12
+    )
+    assert not alias_scores.verified_alias(
+        old, run.with_(log_joint=old.log_joint), 1e-12
+    )
+    assert not alias_scores.verified_alias(old, run.with_(value=old.value), 1e-12)
+
+
+def test_observed_gp_scores_are_checked_independently_at_recorded_locations() -> None:
+    from tests.cli.release_values.gp_scores import verified_gp
+    from tests.cli.release_values.records import DrawRecord
+
+    def scalar(value: float) -> str:
+        return encode(torch.tensor(value, dtype=torch.float64), {})
+
+    # v0.97.0, test_gp_targets.py's observed process at the first interval input.
+    points = "[0.375, 0.625, 0.25, 0.8125]"
+    run = RunRecord(
+        style="interval, counts, 3",
+        seed=0,
+        inputs={"x": points, "y": points},
+        draws=(DrawRecord(family="LogNormal", value=scalar(1.601367100670203)),),
+        log_joint=scalar(3.9170667084597195),
+        compiled=scalar(3.917066708425711),
+        runtime="compiled",
+    )
+    assert verified_gp(run)
+    assert not verified_gp(run.with_(compiled=scalar(3.91706671)))
+    assert not verified_gp(run.with_(inputs={"x": points, "y": "[0.5,0.5,0.5,0.5]"}))
+
+
+def test_learned_gp_checks_both_transformed_parameters_and_the_recorded_draw() -> None:
+    from tests.cli.release_values.gp_scores import verified_gp
+    from tests.cli.release_values.records import DrawRecord
+
+    # test_density_precision.py, the first simplex filling repeats a point.
+    def tensor(value: float | list[float]) -> str:
+        return encode(torch.tensor(value, dtype=torch.float64), {})
+
+    run = RunRecord(
+        style="simplex, counts, 3",
+        seed=0,
+        inputs={
+            "vals": "[0.16666666666666666, 0.3333333333333333, 0.5]",
+            "x": "[[0.3333333333333333, 0.6666666666666666], [0.6666666666666666, 0.3333333333333333], [0.3333333333333333, 0.6666666666666666]]",
+            "g_param_length_scale": "0.375",
+            "g_param_amplitude": "0.375",
+        },
+        draws=(
+            DrawRecord(
+                family="GP",
+                value=tensor(
+                    [0.8457771315823501, 0.12142938246500279, 0.8448120618626042]
+                ),
+            ),
+        ),
+        log_joint=tensor(3.081507571226043),
+        compiled=tensor(3.0815075712557007),
+        runtime="compiled",
+    )
+    assert verified_gp(run)
+    for name in ("g_param_amplitude", "g_param_length_scale"):
+        assert not verified_gp(run.with_(inputs={**run.inputs, name: "0.5"}))

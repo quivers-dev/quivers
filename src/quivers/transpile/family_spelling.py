@@ -538,7 +538,7 @@ def _spell_pyro(
         callee = name
     else:
         callee = f"pyro.distributions.{name}"
-    if family in ("LKJCholesky", "LKJCorrelationFactor"):
+    if family == "LKJCholesky":
         dimension = _dimension(record, event_shape, "pyro")
         return _keywords(callee, arguments, leading=(str(dimension),))
     if family == "MixtureNormal":
@@ -614,7 +614,7 @@ def _spell_numpyro(
             f"{callee}(loc={loc}, scale_tril_row=jnp.linalg.cholesky({rows}), "
             f"scale_tril_column=jnp.linalg.cholesky({columns}))"
         )
-    if family in ("LKJCholesky", "LKJCorrelationFactor"):
+    if family == "LKJCholesky":
         dimension = _dimension(record, event_shape, "numpyro")
         return _keywords(callee, arguments, aliases, leading=(str(dimension),))
     if family == "MixtureNormal":

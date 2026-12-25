@@ -142,7 +142,6 @@ from quivers.continuous.families import (
     ConditionalVonMises,
     ConditionalWeibull,
     ConditionalWishart,
-    LKJCorrelationFactor,
     Truncated,
 )
 from quivers.continuous._zip_hurdle import (
@@ -448,24 +447,6 @@ class _Mixture(Distribution):
     ) -> None:
         self.weights = weights
         self.component = component
-        super().__init__(validate_args=validate_args)
-
-
-class _LKJCorrelationFactor(Distribution):
-    """LKJ on the full correlation matrix (non-Cholesky form)."""
-
-    arg_constraints: dict[str, c.Constraint] = {
-        "concentration": c.positive,
-    }
-    support: c.Constraint = c.positive_definite
-    has_rsample: bool = False
-
-    def __init__(
-        self,
-        concentration: torch.Tensor,
-        validate_args: bool | None = None,
-    ) -> None:
-        self.concentration = concentration
         super().__init__(validate_args=validate_args)
 
 
@@ -1661,18 +1642,6 @@ FAMILY_META: dict[str, FamilyMeta] = {
         qvr_name="PointMass",
         distribution_class=PointMass,
         target_names={},
-    ),
-    "LKJCorrelationFactor": FamilyMeta(
-        qvr_name="LKJCorrelationFactor",
-        event_rank=2,
-        distribution_class=_LKJCorrelationFactor,
-        quivers_class=LKJCorrelationFactor,
-        target_names={
-            "pymc": "LKJCorr",
-            "stan": "lkj_corr",
-            "numpyro": "LKJ",
-            "pyro": "LKJ",
-        },
     ),
     # ----- compound / shim families -----
     "BetaBinomial": FamilyMeta(

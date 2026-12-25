@@ -14,7 +14,8 @@ A draw reports a named argument or the vector itself. A family expression
 reports the vector. The latter may contain arithmetic, in which case the
 check is deferred until the program runs. For those expressions, the row
 reads the simplex constraint from the same family registry as the compiler.
-A list of rows is normalized one row at a time. For a weight vector sampled entry by entry, or a table of weights built by
+A list of rows is normalized one row at a time. For a weight vector
+sampled entry by entry, or a table of weights built by
 a factor, the hop makes the last-axis normalization explicit at the use.
 The draw and any other uses keep their original values. A parameter read
 directly from data is left for the runtime check.
@@ -243,7 +244,8 @@ def normalized_literals(view: SchemaView, context: FileContext) -> list[Edit]:
     Returns
     -------
     list[Edit]
-        The rewritten entries of the vector the compiler refuses.
+        The rewritten entries of the vector the compiler refuses and
+        explicit normalizations of computed weights.
 
     Raises
     ------
@@ -342,6 +344,7 @@ def _normalized_rows(view: SchemaView, vector: str, refused: bool) -> list[Edit]
 
 FEATURE = Feature(
     name="simplex_literals",
+    emits=("normalize",),
     unit_collectors=(normalized_literals,),
     site_bound=site_bound,
     semantic=(

@@ -320,7 +320,6 @@
     "InverseWishart"
     "Kumaraswamy"
     "LKJCholesky"
-    "LKJCorrelationFactor"
     "Laplace"
     "LogGamma"
     "LogNormal"

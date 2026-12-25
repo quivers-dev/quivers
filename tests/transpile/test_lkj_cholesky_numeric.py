@@ -34,7 +34,7 @@ object Values : Real 1
 
 program p : One -> Values
     let eta <- sample HalfNormal(scale=2.0)
-    let factor : Dim <- sample LKJCholesky(concentration=eta)
+    let chol : Dim <- sample LKJCholesky(concentration=eta)
     return eta
 
 export p
@@ -104,7 +104,7 @@ def test_both_execution_paths_score_the_factor(
         torch.zeros(1, 1),
         {
             "eta": torch.tensor([concentration]),
-            "factor": factor.to(torch.float32).unsqueeze(0),
+            "chol": factor.to(torch.float32).unsqueeze(0),
         },
     )
     assert float(joint.sum()) == pytest.approx(expected, rel=1e-5)
@@ -113,10 +113,23 @@ def test_both_execution_paths_score_the_factor(
         data={},
         sites={
             "eta": concentration,
-            "factor": tuple(tuple(row) for row in factor.tolist()),
+            "chol": tuple(tuple(row) for row in factor.tolist()),
         },
     )
     assert run.log_joint == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("backend", "call"),
+    [
+        ("gen", "lkj_cholesky(3,eta)"),
+        ("webppl", "LKJCholesky({dim:3,concentration:eta})"),
+    ],
+)
+def test_matrix_dimension_reaches_the_runtime(backend: str, call: str) -> None:
+    """The matrix extent belongs to the event, not the scalar concentration."""
+    source = transpile(parse(_SOURCE), target=backend).decode()
+    assert call in "".join(source.split())
 
 
 @pytest.mark.parametrize("backend", sorted(set(_BACKENDS_WITH_IMAGES) - _REFUSED))
@@ -133,15 +146,15 @@ def test_target_scores_the_factor(backend: str, scratch: pathlib.Path) -> None:
             {
                 "params": {
                     "eta": concentration,
-                    "factor": _factor(correlations).reshape(-1).tolist(),
+                    "chol": _factor(correlations).reshape(-1).tolist(),
                 },
                 "data": {},
             }
             for concentration, correlations in _POINTS
         ],
         scratch=scratch / backend,
-        shapes={"eta": [], "factor": [3, 3]},
-        dtypes={"eta": "float32", "factor": "float32"},
+        shapes={"eta": [], "chol": [3, 3]},
+        dtypes={"eta": "float32", "chol": "float32"},
     )
     _equivalence.assert_log_density_match(
         [

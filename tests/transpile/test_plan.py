@@ -8,7 +8,7 @@ import pytest
 
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from quivers.dsl.ast_nodes.let_expressions import LetExprBinOp, LetExprVar
+from quivers.dsl.ast_nodes.let_expressions import LetExprBinOp, LetExprCall, LetExprVar
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.program_runtime import run_program
 from quivers.transpile.ir import (
@@ -234,7 +234,11 @@ def test_categorical_logits_keep_the_target_parameterization(
 
 def test_categorical_morphism_init_keeps_its_named_parameterization() -> None:
     ir = Lower().forward(parse(CATEGORICAL_LOGITS_MORPHISM))
-    observe = ir.body[0]
+    guard, observe, returned = ir.body
+    assert isinstance(guard, IRDeterministic)
+    assert isinstance(guard.expr, LetExprCall)
+    assert guard.expr.func == "finite_position"
+    assert isinstance(returned, IRReturn)
     assert isinstance(observe, IRObserve)
     assert observe.arg_names == ("logits",)
     assert observe.args == (

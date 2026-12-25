@@ -1,7 +1,7 @@
 """An ungrouped marginalization's observation reads a latent-dependent parameter beside a literal.
 
 At each atom of the latent, a parameter that reads the latent, such as
-``mu[z]`` or ``real(z)``, is one value shared by every row of the
+``mu[z]`` or ``real(int(z))``, is one value shared by every row of the
 observation's plate, as a literal beside it is. The block scores the
 mixture over the atoms.
 """
@@ -23,7 +23,7 @@ program p : Step -> Val
     let mu : K <- sample Normal(loc=0.0, scale=1.0)
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize z : K <- Categorical(probs=prior) [reduction=logsumexp]
-        let value = real(z)
+        let value = real(int(z))
         observe y : Step <- Normal(loc={loc}, scale={scale})
     return mu
 
@@ -73,8 +73,8 @@ program p : Step -> Val
     let r <- sample HalfNormal(scale=1.0)
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize z : K <- Categorical(probs=prior) [reduction=logsumexp]
-        let shift = real(z)
-        let spread = real(z) + 0.5
+        let shift = real(int(z))
+        let spread = real(int(z)) + 0.5
         observe y : Step <- Normal(loc={loc}, scale={scale})
     return r
 

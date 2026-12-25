@@ -16,10 +16,17 @@ of that object. At v0.97.0 each of these names held the family's own value:
 Some reads of the new value are refused, as ``x % 2`` is, and some are
 accepted with another meaning: ``x / 2`` divided two integers and rounded
 down, and divides reals at the target; ``t[x]`` took the first axis free at
-the index, and takes the axis over the type of ``x``. So the row decides no
-read by what it does. It writes a ``let`` holding the released value,
-``let x_position = int(x)``, and every read of ``x`` in scope reads that
-name, whatever operator, index, computation, draw or lambda it stands in.
+the index, and takes the axis over the type of ``x``. The row writes a
+``let`` holding the released value, ``let x_position = int(x)``, and uses
+that name for reads of the position. A class indexing a vector directly
+keeps its type when the compiler reports that its sole axis is open.
+The choice of axis is then fixed and the type can constrain an open
+extent at a caller.
+
+For a marginalization whose annotation disagrees with the number of
+classes in a Categorical's argument, the released compiler enumerated the
+argument's classes. The target checks the annotation too. In this case
+the hop removes the inconsistent annotation and reports the change.
 
 Where the ``let`` stands follows what binds the name. It follows a sampled
 step, opens the block of a marginalized one, and is the first step of a
@@ -56,6 +63,8 @@ check of the migrated file
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from typing import Literal
 
 import didactic.api as dx
@@ -76,13 +85,16 @@ from quivers.cli.migrations._unit import (
     LocatedCodomainDraw,
     LocatedElementParameter,
 )
+from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import selections
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._refusals import NewRefusal, refused_at
+from quivers.dsl._axis_elaboration import SelectionObservation
 from quivers.dsl.ast_nodes import ProgramDecl
 from quivers.qiec.types import (
     BOOL,
     COMPLEX,
     INT,
     REAL,
+    IndexVariable,
     TypeExpr,
     fin_extent,
     render_static,
@@ -328,6 +340,77 @@ def _is_returned(view: SchemaView, parents: dict[str, str], use: str) -> bool:
     return view.kind(holder) == "return_step"
 
 
+def _inconsistent_class_count(
+    view: SchemaView, context: FileContext, checked: CheckedFile
+) -> list[Edit]:
+    """Keep the class count v0.97.0 inferred from the Categorical argument."""
+    if (
+        checked.failure_code != "qiec-program"
+        or checked.failure is None
+        or "'Categorical' draws one of " not in checked.failure
+        or "which names them, has" not in checked.failure
+        or checked.failure_file is None
+        or Path(checked.failure_file).resolve() != Path(context.path).resolve()
+    ):
+        return []
+    for step in _steps(view):
+        if view.kind(step) != "marginalize_step":
+            continue
+        line, col = line_column(view.source, view.span(step)[0])
+        if (line, col) != (checked.failure_line, checked.failure_column + 1):
+            continue
+        var, index = view.field(step, "var"), view.field(step, "index")
+        if var is None or index is None:
+            continue
+        start, end = view.span(var)[1], view.span(index)[1]
+        if view.source[start : view.span(index)[0]].strip() != b":":
+            continue
+        context.note(
+            line,
+            col,
+            f"removed ` : {view.text(index)}` from `{view.text(var)}`. "
+            "v0.97.0 used the number of Categorical weights, which differs "
+            "from the number of elements in this annotation",
+        )
+        return [Edit(start=start, end=end, replacement="")]
+    return []
+
+
+def _open_vector_index(
+    view: SchemaView,
+    parents: dict[str, str],
+    observed: dict[int, list[SelectionObservation]],
+    use: str,
+) -> bool:
+    """Whether every elaboration used this index for the sole open axis."""
+    value = parents[use]
+    if view.kind(value) != "let_var":
+        return False
+    selected = parents[value]
+    if view.kind(selected) != "let_index" or view.fields(selected, "indices") != [
+        value
+    ]:
+        return False
+    readings = observed.get(view.span(selected)[0])
+    # A draw argument can carry the step's location. Only associate it
+    # with that step's observation if the selection is unambiguous.
+    if not readings:
+        step = selected
+        while step in parents and view.kind(step) not in _BINDING_FIELDS:
+            step = parents[step]
+        if [v for v in _subtree(view, step) if view.kind(v) == "let_index"] != [
+            selected
+        ]:
+            return False
+        readings = observed.get(view.span(step)[0])
+    return bool(readings) and all(
+        len(item.dimensions) == len(item.indices) == 1
+        and isinstance(item.dimensions[0], IndexVariable)
+        and item.indices[0].position == 0
+        for item in readings or ()
+    )
+
+
 def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
     """Bind the released value of each name whose type changed, and read that.
 
@@ -354,6 +437,9 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
         observed at two types.
     """
     checked = context.unit.checked(context.path)
+    if changes := _inconsistent_class_count(view, context, checked):
+        return changes
+    observed = selections(view, checked)
     parents = {edge.tgt: edge.src for edge in view.schema.edges}
     bindings = _bindings(view, checked, parents)
     entered = _entered(view, context, checked)
@@ -389,6 +475,10 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
             for use in uses
             if use not in returned
             and not _is_conversion(view, parents, use, conversion)
+            and not (
+                _is_class(binding.element, binding.read)
+                and _open_vector_index(view, parents, observed, use)
+            )
         ]
         if not reads:
             continue

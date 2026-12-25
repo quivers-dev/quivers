@@ -23,10 +23,17 @@ import torch
 from torch.distributions import constraints
 
 from quivers._domain_errors import ParameterDomainError
-from quivers._positions import anywhere, demand, depends_on_position, reject_unless
+from quivers._positions import (
+    anywhere,
+    demand,
+    depends_on_position,
+    mapped_interval,
+    reject_unless,
+)
 from quivers._simplex import demand_simplex
 from quivers._values import ValueModel
 from quivers.continuous._complex import (
+    ComplexConstraint,
     complex_lower_cholesky,
     complex_symmetric,
     hermitian_positive_definite,
@@ -273,6 +280,23 @@ def _refusal(
     return ParameterDomainError(f"{message}, not {refused.tolist()}")
 
 
+_INTERVALS = frozenset(
+    {
+        "real",
+        "extended_real",
+        "positive",
+        "extended_positive",
+        "nonnegative",
+        "extended_nonnegative",
+        "unit_interval",
+        "unit_interval_open",
+        "unit_interval_half_open",
+        "unit_interval_open_left",
+    }
+)
+"""Supports for which membership of both extrema implies membership throughout."""
+
+
 def demand_parameter(
     value: torch.Tensor,
     family: str,
@@ -317,10 +341,18 @@ def demand_parameter(
             whole = (
                 value.to(torch.float64) if isinstance(value, RationalTensor) else value
             )
-            member = STRUCTURED_SETS[constraint].check(whole)
+            domain = STRUCTURED_SETS[constraint]
+            if isinstance(domain, ComplexConstraint) and not whole.is_complex():
+                # The complex families promote real matrix parameters before
+                # checking them. Apply the same embedding to literal matrices.
+                whole = whole.to(torch.promote_types(whole.dtype, torch.complex64))
+            member = domain.check(whole)
     else:
         with torch.no_grad():
-            member = entrywise(constraint)(value)
+            predicate = entrywise(constraint)
+            if constraint in _INTERVALS and mapped_interval(value, predicate):
+                return
+            member = predicate(value)
     (reject_unless if rejects else demand)(
         member, lambda: _refusal(family, parameter, constraint, value, member)
     )

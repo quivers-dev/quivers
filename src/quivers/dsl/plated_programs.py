@@ -22,6 +22,8 @@ written.
 
 from __future__ import annotations
 
+from typing import cast
+
 from quivers.dsl.ast_nodes import (
     CallStep,
     AxisSpec,
@@ -921,7 +923,10 @@ class _Copies:
         # An object of the module is read by its name in the copy. A static
         # parameter of the drawing program, or an object whose name the drawn
         # program binds, is passed to the copy as a static argument.
-        bound = {parameter.name for parameter in static_program_parameters(template)}
+        bound = {
+            cast(str, parameter.name)
+            for parameter in static_program_parameters(template)
+        }
         plate: list[TypeName] = []
         passed: dict[str, TypeName] = {}
         for axis in axes:

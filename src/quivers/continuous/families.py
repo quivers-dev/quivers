@@ -116,6 +116,7 @@ from quivers.continuous._complex import (
 )
 from quivers.continuous._matrix import InverseWishart, MatrixNormal
 from quivers.continuous._ordered import OrderedLogistic
+from quivers.continuous._ordinal import _log1mexp
 from quivers.continuous._truncated_normal import TruncatedNormal
 from quivers.core.objects import SetObject
 from quivers.continuous._zip_hurdle import (
@@ -1568,13 +1569,45 @@ ConditionalLogitBeta = _make_family(
 
 # -- (0, 1)-valued distributions ---------------------------------------------
 
+
+class _LogSpaceKumaraswamy(D.Kumaraswamy):
+    """Score a Kumaraswamy draw without inverting the chain of power transforms.
+
+    At a small positive point x, the inverse can round 1 - x**a to one
+    and lose the entire contribution from log(x). PyTorch still provides
+    the reparameterized sampler and batch expansion.
+    """
+
+    def log_prob(self, value: torch.Tensor) -> torch.Tensor:
+        """Evaluate the density on the open unit interval.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            Points to score.
+
+        Returns
+        -------
+        torch.Tensor
+            Log densities, with negative infinity off the open interval.
+        """
+        if self._validate_args:
+            self._validate_sample(value)
+        inside = (value > 0) & (value < 1)
+        log_x = torch.where(inside, value, 0.5).log()
+        a, b = self.concentration1, self.concentration0
+        score = a.log() + b.log() + (a - 1) * log_x + (b - 1) * _log1mexp(a * log_x)
+        # A missing concentration must propagate even at a support boundary.
+        return torch.where(inside | a.isnan() | b.isnan(), score, -torch.inf)
+
+
 ConditionalKumaraswamy = _make_family(
     "ConditionalKumaraswamy",
-    D.Kumaraswamy,
+    _LogSpaceKumaraswamy,
     [("concentration1", "softplus_shifted"), ("concentration0", "softplus_shifted")],
     "Conditional Kumaraswamy(a(x), b(x)). Beta-like on (0,1), closed-form CDF.",
     log_density=distribution_log_density(
-        D.Kumaraswamy, ("concentration1", "concentration0")
+        _LogSpaceKumaraswamy, ("concentration1", "concentration0")
     ),
     nan_propagating=frozenset({"concentration1", "concentration0"}),
 )

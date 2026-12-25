@@ -92,3 +92,14 @@ def test_a_bound_tied_to_an_item_cannot_be_repeated() -> None:
     )
     with pytest.raises(MigrationError, match="one bound for each"):
         _migrate(source.replace("start(M)", "start(N)"))
+
+
+def test_a_qualified_shift_in_a_bound_call_uses_the_imported_sort() -> None:
+    """The spelling of a call through the alias used in ccg.semantics."""
+    source = """import std.syntax.lambda as L
+
+export define compose(f : L.Lambda.Term, total : Int) : L.Lambda.Term !{} =
+    let primary <- L.Lambda.Term.shift(f, 0, total)
+    return primary
+"""
+    assert _migrate(source) == source.replace(".shift(", ".shift.Term(")

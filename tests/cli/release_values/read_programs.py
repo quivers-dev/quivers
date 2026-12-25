@@ -443,7 +443,10 @@ class ProgramReader:
                     if accepted and place >= len(STYLES):
                         break
                     given = program_inputs(
-                        entry, style.with_(words=self._words), declarations
+                        entry,
+                        style.with_(words=self._words),
+                        declarations,
+                        self._module.entries,
                     )
                     inputs = {name: encode(value, {}) for name, value in given.items()}
                     if json.dumps(inputs, sort_keys=True) in seen:

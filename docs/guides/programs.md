@@ -490,7 +490,7 @@ correlation structure per group follows the same pattern: a `PlateDraw` over an 
 prior on Cholesky factors draws one factor per group, whether the prior is the inline
 family
 ([`make_fixed_lkj_cholesky`](../api/continuous/inline.md#quivers.continuous.inline.make_fixed_lkj_cholesky))
-or the [`LKJCorrelationFactor`](../api/continuous/families.md#quivers.continuous.families.LKJCorrelationFactor)
+or the Python [`LKJCorrelationFactor`](../api/continuous/families.md#quivers.continuous.families.LKJCorrelationFactor)
 morphism [@lewandowski2009lkj]:
 
 ```python

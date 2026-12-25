@@ -249,9 +249,20 @@ class HostBijector(QiecModel):
         -------
         HostPoint
             Its preimage.
+
+        Raises
+        ------
+        ValueError
+            If the inverse requires a point in the open simplex.
         """
+        from quivers._simplex import open_simplex
+
         bijector = self.implementation()
         value = _tensor(point)
+        contract = self.entry.contract
+        image = contract.domain if self.inverted else contract.codomain
+        if image == "simplex" and not bool(open_simplex(value).all()):
+            raise ValueError("the inverse requires a point in the open simplex")
         return _host(
             bijector.forward(value) if self.inverted else bijector.inverse(value)
         )

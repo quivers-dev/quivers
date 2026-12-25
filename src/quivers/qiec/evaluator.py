@@ -1082,6 +1082,36 @@ class RuntimeHandler(QiecModel):
             raise InvalidHandlerError("a mutable duplicable handler needs fork_context")
 
 
+class _ParametricContexts(QiecModel):
+    """A provider's context factory for a handler with a static telescope.
+
+    Parameters
+    ----------
+    default
+        Original context factory, for callers working at the declaration.
+    specialize
+        Build the provider's prototype at the instantiated declaration. Its
+        own context factory then makes each fresh installation.
+    """
+
+    default: Callable[[], RuntimeHandler] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    specialize: Callable[[HandlerDef], RuntimeHandler] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def __call__(self) -> RuntimeHandler:
+        """Make a fresh context at the original declaration.
+
+        Returns
+        -------
+        RuntimeHandler
+            The installation the provider would make without specialization.
+        """
+        return self.default()
+
+
 class RuntimeAttachments(QiecModel):
     """Process-local values and handlers keyed by stable core identifiers.
 
@@ -7068,6 +7098,12 @@ class Evaluator:
             )
             if definition.implementation == "authored":
                 handler = self._authored_runtime(handler, definition)
+            elif isinstance(handler.context_factory, _ParametricContexts):
+                handler = handler.context_factory.specialize(definition)
+                if handler.definition != definition:
+                    raise InvalidHandlerError(
+                        f"specialization of {definition.name!r} changed its checked definition"
+                    )
             arguments = tuple(
                 self._value(argument, env) for argument in current.arguments
             )

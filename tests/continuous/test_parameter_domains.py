@@ -102,9 +102,6 @@ _OTHER_FORMS: dict[str, dict[str, Entry]] = {
 }
 """Forms the reference tables lack: an argument to add, or the arguments whole."""
 
-_WITHOUT_A_NAME = {"LKJCorrelationFactor"}
-"""Families no source writes: a law another family's record is stated by."""
-
 _LAWS: dict[str, tuple[str, dict[str, tuple[str, Entry]], Entry]] = {
     "Mixture": (
         "Mixture(weights=p_w, components="
@@ -303,9 +300,7 @@ def _cases() -> dict[str, _Case]:
         record = FAMILIES[name]
         if name in _CORE and name not in ALTERNATIVES:
             given = given[:1]
-        if name in _WITHOUT_A_NAME or any(
-            parameter.constraint == "sampleable" for parameter in record.parameters
-        ):
+        if any(parameter.constraint == "sampleable" for parameter in record.parameters):
             continue
         if name in _OTHER_FORMS:
             shared, point = given[0]
@@ -383,7 +378,6 @@ def test_every_parameter_of_every_family_is_in_the_table() -> None:
     expected = {
         (name, parameter.name)
         for name, record in FAMILIES.items()
-        if name not in _WITHOUT_A_NAME
         for parameter in record.parameters
         if is_numeric(parameter.constraint)
     }
@@ -399,14 +393,17 @@ _STATIC = {
 endpoints a law keeps, of which every value names a law."""
 
 
-@pytest.mark.parametrize("name", sorted(_WITHOUT_A_NAME))
-def test_a_family_no_source_writes_has_no_surface_name(name: str) -> None:
+def test_the_retired_factor_has_no_qvr_family() -> None:
+    name = "LKJCorrelationFactor"
+    assert name not in FAMILIES
     source = (
         "object One : FinSet 1\nobject D : FinSet 2\n\nprogram seen : One -> One\n"
         f"    let y <- sample {name}(concentration=1.0) [over=[D, D]]\n"
         "    return y\n\nexport seen\n"
     )
-    with pytest.raises(Exception, match="undefined morphism or distribution family"):
+    with pytest.raises(
+        QiecDiagnosticError, match="`LKJCorrelationFactor` names no family"
+    ):
         loads(source)
 
 

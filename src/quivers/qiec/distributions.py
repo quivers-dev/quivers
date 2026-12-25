@@ -105,7 +105,7 @@ from quivers.qiec.reference_support import (
 
 #: Families whose draw has a size no parameter fixes; the constructed type
 #: supplies it, and the backend receives it as the ``dimension`` argument.
-SHAPE_FROM_EVENT: frozenset[str] = frozenset({"LKJCholesky", "LKJCorrelationFactor"})
+SHAPE_FROM_EVENT: frozenset[str] = frozenset({"LKJCholesky"})
 
 
 def tensor_rank(value: object) -> int:

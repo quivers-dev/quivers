@@ -21,7 +21,7 @@ from quivers.qiec._schematic_search import (
     metavariable,
     metavariables,
 )
-from quivers.qiec.kinds import Scope, UserIndexSort
+from quivers.qiec.kinds import BinderDepths, UserIndexSort
 
 SORT = UserIndexSort(
     name="Term",
@@ -32,11 +32,11 @@ SORT = UserIndexSort(
     variable_constructors=((3, 1), (4, 0)),
     binding_fields=((1, 0, 0, 1), (2, 0, 1, 1)),
 )
-BINDS: dict[str, Scope] = {"Gen": (1, 0), "Imp": (0, 1)}
+BINDS: dict[str, BinderDepths] = {"Gen": (1, 0), "Imp": (0, 1)}
 X, Y = metavariable(0), metavariable(1)
 
 
-def _unifier(levels: dict[int, Scope]) -> tuple[Unifier, list[None]]:
+def _unifier(levels: dict[int, BinderDepths]) -> tuple[Unifier, list[None]]:
     """An empty unifier over two metavariables, and its record of giving up."""
     fresh = count(2)
     given_up: list[None] = []
@@ -96,7 +96,7 @@ def test_a_binder_of_another_sort_hides_nothing() -> None:
 
 
 @st.composite
-def _terms(draw: st.DrawFn, scope: Scope, size: int) -> binding.Ground:
+def _terms(draw: st.DrawFn, scope: BinderDepths, size: int) -> binding.Ground:
     """A ground term in a scope."""
     names = [n for n, s in (("tvar", 0), ("pvar", 1)) if scope[s]]
     label = draw(st.sampled_from([*names, "At", "Gen", "Imp"] if size else names))
@@ -111,10 +111,10 @@ def _terms(draw: st.DrawFn, scope: Scope, size: int) -> binding.Ground:
 def _patterns(
     draw: st.DrawFn,
     term: binding.Ground,
-    depth: Scope,
+    depth: BinderDepths,
     numbers: Iterator[int],
     values: dict[int, binding.Ground],
-    levels: dict[int, Scope],
+    levels: dict[int, BinderDepths],
 ) -> binding.Ground:
     """A term with some subterms made metavariables that can stand for them."""
     assert isinstance(term, tuple)
@@ -146,7 +146,7 @@ def test_unification_is_sound_and_gives_up_only_aloud(data: st.DataObject) -> No
     ground = data.draw(_terms((2, 2), 5))
     numbers = count()
     values: dict[int, binding.Ground] = {}
-    levels: dict[int, Scope] = {}
+    levels: dict[int, BinderDepths] = {}
     left = data.draw(_patterns(ground, (0, 0), numbers, values, levels))
     right = data.draw(_patterns(ground, (0, 0), numbers, values, levels))
     given_up: list[None] = []

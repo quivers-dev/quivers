@@ -1650,6 +1650,8 @@ def _kumaraswamy_density(a: Mapping[str, object], value: object) -> float:
     float
         The log density, ``-inf`` outside the open unit interval.
     """
+    from quivers.qiec.primitives import _log1mexp
+
     point = finite_value(value, "Kumaraswamy")
     first = real_parameter(a, "concentration1", "Kumaraswamy")
     second = real_parameter(a, "concentration0", "Kumaraswamy")
@@ -1659,7 +1661,7 @@ def _kumaraswamy_density(a: Mapping[str, object], value: object) -> float:
         math.log(first)
         + math.log(second)
         + (first - 1) * math.log(point)
-        + (second - 1) * math.log1p(-(point**first))
+        + (second - 1) * _log1mexp(first * math.log(point))
     )
 
 
@@ -4126,51 +4128,6 @@ def _lkjcholesky_density(a: Mapping[str, object], value: object) -> float:
     return unnormalized - _lkj_log_normalizer(size, concentration)
 
 
-def _lkjfactor_sample(a: Mapping[str, object], rng: random.Random) -> object:
-    """Draw one value from ``LKJCorrelationFactor``.
-
-    Parameters
-    ----------
-    a : Mapping[str, object]
-        The family's named parameters, with the matrix ``dimension`` the
-        construction fixes beside the ``concentration``.
-    rng : random.Random
-        The generator to draw from.
-
-    Returns
-    -------
-    object
-        The drawn Cholesky factor.
-    """
-    return _lkj_sample(
-        int(real_parameter(a, "dimension", "LKJCorrelationFactor")),
-        real_parameter(a, "concentration", "LKJCorrelationFactor"),
-        rng,
-    )
-
-
-def _lkjfactor_density(a: Mapping[str, object], value: object) -> float:
-    """The log density of ``LKJCorrelationFactor`` at a point.
-
-    Parameters
-    ----------
-    a : Mapping[str, object]
-        The family's named parameters.
-    value : object
-        The Cholesky factor evaluated.
-
-    Returns
-    -------
-    float
-        The LKJ log density up to its constant, which is what the torch
-        runtime's ``LKJCorrelationFactor`` scores.
-    """
-    point, _ = _lkj_dimension(value, "LKJCorrelationFactor")
-    return _lkj_unnormalized(
-        point, real_parameter(a, "concentration", "LKJCorrelationFactor")
-    )
-
-
 # ---------------------------------------------------------------------------
 # compositional families
 
@@ -6289,7 +6246,6 @@ SAMPLERS: Mapping[str, Sampler] = {
     "InverseWishart": _inversewishart_sample,
     "MatrixNormal": _matrixnormal_sample,
     "LKJCholesky": _lkjcholesky_sample,
-    "LKJCorrelationFactor": _lkjfactor_sample,
     "Mixture": _mixture_sample,
     "Independent": _independent_sample,
     "Transformed": _transformed_sample,
@@ -6345,7 +6301,6 @@ DENSITIES: Mapping[str, Density] = {
     "InverseWishart": _inversewishart_density,
     "MatrixNormal": _matrixnormal_density,
     "LKJCholesky": _lkjcholesky_density,
-    "LKJCorrelationFactor": _lkjfactor_density,
     "Mixture": _mixture_density,
     "Independent": _independent_density,
     "Transformed": _transformed_density,

@@ -25,6 +25,7 @@ def _source(family: str, grouped: bool) -> str:
         "Bernoulli(probs=q)" if family == "Bernoulli" else "Categorical(probs=weights)"
     )
     annotation = "" if family == "Bernoulli" else " : K"
+    index = "z" if family == "Bernoulli" else "int(z)"
     binding = (
         ""
         if family == "Bernoulli"
@@ -40,7 +41,7 @@ object Out : Real 1
 program p : Obs -> Out
     let a <- sample Normal(loc=0.0, scale=1.0)
 {binding}    marginalize z{annotation} <- {prior}{group}
-        let probability = real(z)
+        let probability = real({index})
         observe y : Obs <- Bernoulli(probs=probability){via}
     return a
 export p

@@ -45,13 +45,16 @@ type InputData = (
 )
 """One parameter's value: numbers, truth values and strings, nested by its type."""
 
-type RealFilling = Literal["interval", "simplex", "definite", "factor", "signed"]
+type RealFilling = Literal[
+    "interval", "simplex", "definite", "factor", "signed", "boundaries"
+]
 """How the numbers of a real or complex tensor are filled: ``interval`` gives
 numbers strictly between zero and one, ``signed`` numbers of both signs,
 ``simplex`` vectors that sum to one along the last axis, ``definite`` positive
 definite matrices over the last two axes and ``factor`` their lower triangular
 factors. The last two give ``interval`` numbers where the axes are not square,
-and the last three where there is no axis."""
+and the last three where there is no axis. A vector of ``boundaries``
+starts at zero and increases by one per coordinate."""
 
 type IntegerFilling = Literal["counts", "positions", "zeros", "steps"]
 """How the integers of a program's inputs are filled: ``counts`` gives small
@@ -196,6 +199,17 @@ def program_plans(entry: ProgramEntry) -> Iterator[InputStyle]:
         and shaped[1]
         and _name(shaped[0]) in ("Real", "Complex")
     ]
+    # Unit-width segments and three simplex rows of three controls
+    # integrate to one in a Bernstein hazard. Event times stay interior.
+    for item in entry.parameters:
+        shape = tensor_shape(item.type)
+        if item.name in tensors and shape is not None and len(shape[1]) == 1:
+            yield InputStyle(
+                reals="simplex",
+                integers="positions",
+                extent=3,
+                fillings={item.name: "boundaries"},
+            )
     if len(tensors) > 1:
         for given in islice(product(REALS, repeat=len(tensors)), MIXED):
             if len(set(given)) > 1:
@@ -211,6 +225,7 @@ def program_inputs(
     entry: ProgramEntry,
     style: InputStyle,
     declarations: ModuleDeclarations | None = None,
+    entries: tuple[ProgramEntry, ...] = (),
 ) -> dict[str, InputData]:
     """Synthesize a value for each parameter of a program.
 
@@ -223,6 +238,9 @@ def program_inputs(
     declarations : ModuleDeclarations or None
         The declarations of its module, for a parameter whose axes are named
         by types.
+    entries : tuple[ProgramEntry, ...]
+        The module's entries. Generated chain cells carry the observation
+        sites whose data the enclosing program takes.
 
     Returns
     -------
@@ -242,9 +260,11 @@ def program_inputs(
     # The previous release used Int for the positions observed under
     # Categorical. Its checker accepted counts outside the class axis.
     # Generate positions for those observations under both releases.
+    children = (child for child in entries if child.name.startswith(entry.name + "."))
     positions = {
         site.name
-        for site in entry.sites
+        for program in (entry, *children)
+        for site in program.sites
         if site.kind == "observe" and site.family == "Categorical"
     }
     return {
@@ -291,7 +311,7 @@ def _parameter_input(
         If the parameter's type gives no value to synthesize.
     """
     try:
-        if parameter.role == "index_map":
+        if parameter.role == "index_map" and style.integers != "zeros":
             style = style.with_(integers="positions")
         style = style.with_(reals=style.fillings.get(parameter.name, style.reals))
         shaped = tensor_shape(parameter.type)
@@ -470,6 +490,8 @@ def _entries(
     """
     name = "Real" if isinstance(element, TypeVariable) else _name(element)
     if name == "Real":
+        if style.reals == "boundaries":
+            return [float(index) for index in range(size)]
         cycle = _SIGNED if style.reals == "signed" else _INTERVAL
         return [cycle[at % len(cycle)] for at in range(size)]
     if name == "LogWeight":

@@ -54,6 +54,7 @@ from quivers.qiec.evaluator import (
     Resumption,
     UnhandledEffectError,
     _instantiate_computation,
+    _ParametricContexts,
 )
 from quivers.qiec.builtins import (
     BUILTIN_EFFECTS,
@@ -675,29 +676,84 @@ class CoreRuntimeProvider(QiecModel):
                     "Random",
                 )
             elif kind == "declared":
-                runtime = self._declared(definition, raw_options, numbers, module)
+                build = partial(
+                    self._declared, options=raw_options, numbers=numbers, module=module
+                )
+                runtime = (
+                    self._collector(definition, build)
+                    if isinstance(definition.foreign, SemiringProduct)
+                    else build(definition)
+                )
             elif kind == "param":
                 runtime = self._param(definition, raw_options, numbers)
             elif kind == "score":
-                runtime = self._prelude(
-                    definition,
-                    lambda **_: score_handler(
-                        identity=numbers.zero(),
-                        weight_validator=_require_core_handler_validator(
-                            LOG_WEIGHT, definition.name, "weight"
-                        ),
-                        answer_validator=_require_core_handler_validator(
-                            definition.input_type, definition.name, "input"
-                        ),
-                        expose_total=definition.output_type != definition.input_type,
-                    )[0],
-                    "Score",
+                runtime = self._collector(
+                    definition, partial(self._score, numbers=numbers)
                 )
             else:
                 raise ValueError(
                     f"core handler {handler_name!r} has unknown kind {kind!r}"
                 )
             attachments.bind_handler(runtime)
+
+    @staticmethod
+    def _collector(
+        definition: HandlerDef, build: Callable[[HandlerDef], RuntimeHandler]
+    ) -> RuntimeHandler:
+        """Make the answer validators of a collector at its installation.
+
+        Parameters
+        ----------
+        definition : HandlerDef
+            The declaration, possibly over an open static telescope.
+        build : Callable
+            Builds both the answer validator and its product with the
+            validator of the accumulated weight.
+
+        Returns
+        -------
+        RuntimeHandler
+            The collector, retaining its builder when an answer type
+            depends on the arguments of the handle expression.
+        """
+        runtime = build(definition)
+        if definition.telescope and runtime.context_factory is not None:
+            return runtime.with_(
+                context_factory=_ParametricContexts(
+                    default=runtime.context_factory, specialize=build
+                )
+            )
+        return runtime
+
+    def _score(self, definition: HandlerDef, numbers: NumberDomain) -> RuntimeHandler:
+        """Build a score collector using the answer type of this installation.
+
+        Parameters
+        ----------
+        definition : HandlerDef
+            The declaration to implement.
+        numbers : NumberDomain
+            The invocation's numerical representation.
+
+        Returns
+        -------
+        RuntimeHandler
+            The collector keyed to the declaration.
+        """
+        return self._prelude(
+            definition,
+            lambda **_: score_handler(
+                identity=numbers.zero(),
+                weight_validator=_require_core_handler_validator(
+                    LOG_WEIGHT, definition.name, "weight"
+                ),
+                answer_validator=_require_core_handler_validator(
+                    definition.input_type, definition.name, "input"
+                ),
+                expose_total=definition.output_type != definition.input_type,
+            )[0],
+            "Score",
+        )
 
     def _declared(
         self,

@@ -13304,6 +13304,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         if self._draws_law(step, scope):
             return self._law_distribution(step, scope, state, site, group)
+        # Resolve a nominal alias before choosing between family arguments
+        # and a kernel's learned heads. Both uses share the same parameters.
+        if isinstance(self._program_lets.get(step.morphism), ExprIdent):
+            try:
+                origin = resolve_step_dist(
+                    step.morphism,
+                    None,
+                    morphisms=self._program_morphisms,
+                    lets=self._program_lets,
+                    family_registry=frozenset(self.distribution_families)
+                    | frozenset(OPERATOR_ALIASES),
+                    target="qvr-qiec",
+                    native_kernel=True,
+                )
+            except StepResolutionError:
+                # Preserve the ordinary diagnostic for unresolved names.
+                pass
+            else:
+                if origin.original_morphism_name in self._program_morphisms:
+                    step = step.with_(morphism=origin.original_morphism_name)
         if step.static_args and not self._binds_statics(step.morphism):
             self._fail(
                 step,

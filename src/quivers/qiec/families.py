@@ -2652,25 +2652,6 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         targets={},
     ),
     DistributionFamily(
-        name="LKJCorrelationFactor",
-        parameters=(
-            FamilyParameter(name="concentration", constraint="positive", rank=0),
-        ),
-        support="positive_definite",
-        element=REAL,
-        event_rank=2,
-        event_sources=(),
-        discrete=False,
-        reparameterizable=False,
-        compositional=False,
-        targets={
-            "numpyro": "LKJ",
-            "pymc": "LKJCorr",
-            "pyro": "LKJ",
-            "stan": "lkj_corr",
-        },
-    ),
-    DistributionFamily(
         name="BetaBinomial",
         parameters=(
             FamilyParameter(

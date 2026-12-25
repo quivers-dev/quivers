@@ -1189,8 +1189,7 @@ class IRArgFamilyRef(IRArg):
     """A reference to a morphism whose `~ Family(...)` init clause
     names a distribution.
 
-    Wrappers (`Truncated`, `Mixture`, `Independent`, `Transformed`,
-    `LKJCorrelationFactor`) use this for their wrapped-distribution
+    Wrappers (`Truncated`, `Mixture`, `Independent`, `Transformed`) use this for their wrapped-distribution
     argument; the renderer reads the referenced morphism's
     declaration when emitting the wrapper call.
     """

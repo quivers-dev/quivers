@@ -1854,8 +1854,22 @@ def _beneath() -> Iterator[None]:
         _FRAME.reset(token)
 
 
-def _bulk_minimum(value: torch.Tensor) -> torch.Tensor | None:
-    """Read the minimum beneath a single implicit CPU position axis."""
+def _bulk_extrema(value: torch.Tensor, *, both: bool = False) -> torch.Tensor | None:
+    """Read the minimum or both extrema beneath one implicit position axis.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The entries at the mapped positions.
+    both : bool
+        Whether to read the maximum as well as the minimum.
+
+    Returns
+    -------
+    torch.Tensor or None
+        The minimum or the pair of extrema. Both reductions propagate
+        NaNs. Return None where the check must run per position.
+    """
     frame = _owner(value)
     if (
         frame is None
@@ -1874,13 +1888,54 @@ def _bulk_minimum(value: torch.Tensor) -> torch.Tensor | None:
     ):
         with _beneath():
             if maybe_current_level() is None:
-                return entries.detach().amin()
+                data = entries.detach()
+                if both:
+                    return torch.stack((data.amin(), data.amax()))
+                return data.amin()
     return None
 
 
+def mapped_interval(
+    value: torch.Tensor, member: Callable[[torch.Tensor], torch.Tensor]
+) -> bool:
+    """Certify an interval constraint at every mapped position.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The entries at each position.
+    member : Callable[[torch.Tensor], torch.Tensor]
+        The entrywise predicate of an interval. It must reject NaN.
+
+    Returns
+    -------
+    bool
+        True when both extrema satisfy the predicate. Otherwise the
+        caller checks each position, preserving its refusal and index.
+        A recorded scalar read guards this decision on replay.
+    """
+    bounds = _bulk_extrema(value, both=True)
+    if bounds is None:
+        return False
+    with _beneath():
+        return bool(member(bounds).all())
+
+
 def mapped_positive(value: torch.Tensor) -> bool:
-    """Certify all entries at once, leaving failed checks to the per-position path."""
-    minimum = _bulk_minimum(value)
+    """Certify positivity across the positions in one reduction.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The entries at each position.
+
+    Returns
+    -------
+    bool
+        True when the minimum is positive. Otherwise the caller checks
+        each position separately.
+    """
+    minimum = _bulk_extrema(value)
     if minimum is None:
         return False
     with _beneath():
@@ -1907,7 +1962,7 @@ def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bo
     frame = _owner(value)
     if frame is None or frame.explicit:
         return False
-    minimum = _bulk_minimum(value)
+    minimum = _bulk_extrema(value)
     if minimum is not None:
         with _beneath():
             # The ATen recorder guards scalar reads from tensors.

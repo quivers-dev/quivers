@@ -1045,8 +1045,8 @@ _NEGBIN_GATHER_SHIFTED = Mutation(
             backend="pymc",
             rewrites=(
                 SourceRewrite(
-                    old="b0 = beta_0[out_idx]",
-                    new="b0 = beta_0[(out_idx+1) % 3]",
+                    old="b0 = pymc.pytensorf.pt.as_tensor_variable(beta_0)[out_idx]",
+                    new="b0 = pymc.pytensorf.pt.as_tensor_variable(beta_0)[(out_idx+1) % 3]",
                 ),
             ),
         ),

@@ -54,7 +54,7 @@ def _joints(
         ],
         scratch=scratch,
         shapes={"r": [1], "w": [3]},
-        dtypes={"r": "float32", "c": "int64", "w": "float32", "y": "float32"},
+        dtypes={"r": "float32", "c": "int", "w": "float32", "y": "float32"},
     )
     return [float(value) for value in raw["log_densities"]]
 

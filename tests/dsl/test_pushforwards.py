@@ -277,6 +277,31 @@ def test_recorded_events_score_the_pushforward_tails() -> None:
     assert float(compiled.log_joint.sum()) == pytest.approx(expected, rel=1e-6)
 
 
+@pytest.mark.parametrize("exact", [True, False])
+def test_below_the_image_exact_rows_are_impossible_and_right_tails_are_certain(
+    exact: bool,
+) -> None:
+    """The final affine map shifts the lower endpoint of exp to 0.5."""
+    data = {
+        "y": (0.1, 0.2, 0.3, 0.4),
+        "c": (1, 0, 1, 0) if exact else (1, 1, 1, 1),
+        "u": (0.1, 0.2, 0.3, 0.4),
+    }
+    a = torch.tensor(1.8834308093613288, dtype=torch.float64, requires_grad=True)
+    lowered = lower_flat_to_qiec(
+        interpret_source(CENSORED), module_name="c", file_path="c.qvr"
+    )
+    reference = run_program(lowered, "p", data=data, sites={"a": a.item()})
+    expected = -math.inf if exact else float(_normal(a.item(), 0.0, 2.0))
+    assert float(reference.log_joint) == pytest.approx(expected)
+    trace = Model(CENSORED, entry="p").bind(data).trace({"a": a})
+    assert trace.log_joint is not None
+    score = trace.log_joint.sum()
+    assert score.item() == pytest.approx(expected)
+    (gradient,) = torch.autograd.grad(score, a)
+    torch.testing.assert_close(gradient, -a / 4)
+
+
 PURE = """define pushed_density(t : Real, y : Real) : LogWeight !{} =
     return log_prob(Transformed(base=Normal(loc=0.0, scale=1.0), transforms=[Exp, Affine(loc=t, scale=2.0)]), y)
 export pushed_density
@@ -341,3 +366,21 @@ def test_a_bijection_that_changes_the_event_shape_compiles_at_its_image() -> Non
     )
     reference = run_program(lowered, "score", data={"y": y}, sites={})
     assert float(reference.log_joint) == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "point", [(0.375, 0.625, 0.25), (0.1, 0.2, 0.3), (0.0, 0.5, 0.5)]
+)
+def test_stick_breaking_has_no_density_off_the_open_simplex(point) -> None:
+    """An impossible observation must not add an infinite Jacobian to -inf."""
+    y = torch.tensor(point, dtype=torch.float64, requires_grad=True)
+    compiled = Model(SIMPLEX, entry="score").bind({"y": y}).trace({})
+    assert compiled.log_joint is not None
+    assert compiled.log_joint.item() == -math.inf
+    (grad,) = torch.autograd.grad(compiled.log_joint.sum(), y)
+    assert torch.equal(grad, torch.zeros_like(y))
+    lowered = lower_flat_to_qiec(
+        interpret_source(SIMPLEX), module_name="s", file_path="s.qvr"
+    )
+    reference = run_program(lowered, "score", data={"y": y.detach()}, sites={})
+    assert float(reference.log_joint) == -math.inf

@@ -146,3 +146,27 @@ def test_the_row_rewrites_nothing() -> None:
     assert not FEATURE.rewrites
     assert FEATURE.semantic == ""
     assert not FEATURE.keywords
+
+
+@pytest.mark.parametrize("model", ["experiment_parity", "experiment_threshold"])
+def test_an_imported_law_is_checked_where_its_handler_is_installed(
+    tmp_path: Path, model: str
+) -> None:
+    modules = Path(__file__).parents[1] / "fixtures" / "effect_modules"
+    for name in (
+        "discourse.qvr",
+        "boolean_worlds.qvr",
+        "threshold_worlds.qvr",
+        "readouts.qvr",
+    ):
+        source = (modules / name).read_bytes()
+        (tmp_path / name).write_bytes(source.replace(b", assumed]", b"]"))
+    path = tmp_path / f"{model}.qvr"
+    program = (modules / path.name).read_bytes()
+    with pytest.raises(MigrationError, match="imported effect law") as caught:
+        _migrate(path, program)
+    assert "discourse.qvr" in str(caught.value)
+    assert "stable_facts" in str(caught.value)
+    assert b"assumed" not in (tmp_path / "discourse.qvr").read_bytes()
+    (tmp_path / "discourse.qvr").write_bytes((modules / "discourse.qvr").read_bytes())
+    assert _migrate(path, program) == program

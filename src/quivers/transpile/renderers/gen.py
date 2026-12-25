@@ -1657,6 +1657,12 @@ class GenRenderer(RendererBase):
                 inputs_by_name=gx.inputs_by_name,
             )
             arg_vids.append(rendered)
+        if family == "LKJCholesky":
+            if not event_dims:
+                raise UnsupportedConstruct(
+                    "qvr-gen", ["family:LKJCholesky:missing-event-dimension"]
+                )
+            arg_vids.insert(0, _dim_size_vid(gx, event_dims[-1]))
         arg_vids = _gen_transform_args(gx, arg_vids, family)
         return _distribution_call(
             gx, _ident(gx, callee_name), tuple(arg_vids), density_at

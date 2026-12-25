@@ -805,7 +805,9 @@ def _build_driver(
         f"{_PROBE_SCORE_HELPER}\n"
         f"{rewritten}\n"
         f"var __qvr_exported = model({call_args});\n"
-        "console.log(JSON.stringify({log_density: globalStore.lp, "
+        # JSON would turn a score of -Infinity into null. Preserve the
+        # score's sign and distinguish impossible draws from NaN.
+        "console.log(JSON.stringify({log_density: '' + globalStore.lp, "
         "exported: __qvr_exported}));\n"
         "};\n"
         f"var __qvr_probe_points = JSON.parse({points});\n"
