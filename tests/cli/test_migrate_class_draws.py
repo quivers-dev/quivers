@@ -304,3 +304,43 @@ export prog
         MigrationError, match="give the program the domain its cell reads"
     ):
         hop.migrate(source)
+
+
+def test_a_class_vector_index_retains_the_callers_single_open_extent() -> None:
+    text = """object Obs : FinSet 3
+program prog : Obs -> Obs
+    let probs <- sample Dirichlet(concentration=alpha)
+    marginalize z <- Categorical(probs=probs)
+        observe y <- Normal(loc=mu[z], scale=1.0)
+    return probs
+export prog
+define fixed(alpha : Real[Fin 3], mu : Real[Fin 3], y : Real) : Real[Fin 3] !{random, score} =
+    let inner <- prog[3](alpha, mu, y)
+    return inner
+"""
+    assert _migrated(text) == text
+
+
+def test_marginalization_enumerates_the_weights_when_a_class_size_was_ignored() -> None:
+    text = """object Resp : FinSet 5
+object K : FinSet 2
+object Val : Real 1
+program p : Resp -> Val
+    let w <- sample Dirichlet(concentration=1.0) [over=K]
+    let m <- sample Normal(loc=0.0, scale=2.0) [over=K]
+    marginalize c : Resp <- Categorical(probs=w) [reduction=logsumexp]
+        let loc = m[c]
+        observe y : Resp <- Normal(loc=loc, scale=1.0)
+    return w
+export p
+"""
+    migrated = _migrated(text)
+    assert "marginalize c <- Categorical" in migrated
+    assert "observe y : Resp" in migrated
+    assert _migrated(migrated) == migrated
+    # v0.97.0, tests/test_input_runs.py MIXTURE, interval filling at seed 0.
+    run = loads(migrated).run(
+        "p", data={"y": [0.375, 0.625, 0.25, 0.8125, 0.5]}, seed=0
+    )
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(-8.526202053043555, abs=1e-12)
