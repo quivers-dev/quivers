@@ -332,12 +332,22 @@ def test_matrix_normal_uses_row_major_kronecker() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_flip_is_numeric_distribution() -> None:
+def test_flip_is_numeric_distribution(tmp_path: pathlib.Path) -> None:
     """`flip` draws and scores numeric 0/1 so an observed integer scores
     against the same coding rather than a boolean comparison."""
     assert "(define (flip p)" in _RUNTIME_TEXT
     assert "(if (< (uniform-random) p) 1 0)" in _RUNTIME_TEXT
-    assert "(if (> x 0.5) (log p) (log (- 1.0 p)))" in _RUNTIME_TEXT
+    program = (
+        _RUNTIME_TEXT
+        + """
+(let ((coin (flip 0.25)))
+  (display (and (= (dist-score coin 0) (log 0.75))
+                (= (dist-score coin 1) (log 0.25))
+                (= (dist-score coin 0.7) -inf.0)
+                (= (dist-score coin 2) -inf.0))))
+"""
+    )
+    assert _run_scheme(_scheme_interpreter(), program, tmp_path).strip() == "#t"
 
 
 def test_bernoulli_observe_scores_numeric_data() -> None:
