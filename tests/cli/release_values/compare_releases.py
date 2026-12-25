@@ -60,6 +60,7 @@ from pathlib import Path
 import didactic.api as dx
 
 from tests.cli.release_values.compiled_densities import REFUSED
+from tests.cli.release_values.gp_scores import verified_gp
 from tests.cli.release_values.migrate_programs import (
     MigratedUnit,
     MigrationJob,
@@ -962,6 +963,11 @@ def runtimes_disagree(runs: Iterable[RunRecord]) -> str:
         if run.failure or not run.runtime:
             continue
         found = difference(run.compiled, run.log_joint, tolerance=TOLERANCE)
+        if found and verified_gp(run):
+            print(
+                f"Independent GP check passed at 65 digits ({run.style}, seed {run.seed}): {found}"
+            )
+            continue
         if found:
             found = found.replace("the value", f"the {run.runtime} log joint density")
             return f"{found} on the machine (inputs {run.style}; seed {run.seed})"
