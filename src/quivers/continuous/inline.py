@@ -97,8 +97,15 @@ from quivers.continuous.parameter_parts import (
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.bijectors import BijectorEntry, find_bijector
-from quivers.qiec.families import FAMILIES, DistributionFamily
+from quivers.qiec.families import (
+    FAMILIES,
+    STRUCTURAL_CONSTRAINTS,
+    DistributionFamily,
+    ParameterConstraint,
+    constraint_element,
+)
 from quivers.qiec.family_shapes import ENTRYWISE_CONSTRAINTS, literal_extent_sources
+from quivers.qiec.types import REAL
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -684,6 +691,11 @@ class MixedInlineDistribution(ContinuousMorphism):
     param_integers : tuple[bool, ...], optional
         Parameters constrained to integers. Literal and constant counts
         retain float64 precision independently of the input's dtype.
+    param_domains : tuple[ParameterConstraint | None, ...], optional
+        The constraint the family's record states on each parameter, or
+        ``None`` where no record states one, as by default. An input that
+        packs a real parameter beside a complex one is complex, and the real
+        parameter is its real part.
     param_constraints : tuple[str | None, ...] or None
         Checked custom parameter constraints, distinguishing signed integers
         and Boolean values from finite trial counts before numeric packing.
@@ -721,6 +733,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         param_event_ranks: tuple[int, ...] | None = None,
         param_shapes: tuple[tuple[int, ...] | None, ...] | None = None,
         param_integers: tuple[bool, ...] | None = None,
+        param_domains: tuple[ParameterConstraint | None, ...] | None = None,
         param_constraints: tuple[str | None, ...] | None = None,
         param_batch_ndims: tuple[int | None, ...] | None = None,
         structural_batch_ndims: int = 0,
@@ -742,6 +755,15 @@ class MixedInlineDistribution(ContinuousMorphism):
         self._support = support if support is not None else _constraints.real
         self._param_integers = (
             param_integers if param_integers is not None else (False,) * len(param_spec)
+        )
+        self._param_domains = param_domains or (None,) * len(param_spec)
+        if len(self._param_domains) != len(param_spec):
+            raise ValueError("parameter domains must match the parameter packing")
+        self._param_reals = tuple(
+            domain is not None
+            and domain not in STRUCTURAL_CONSTRAINTS
+            and constraint_element(domain) == REAL
+            for domain in self._param_domains
         )
         self._param_constraints = param_constraints or (None,) * len(param_spec)
         if len(self._param_constraints) != len(param_spec):
@@ -840,6 +862,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             param_event_ranks=self._param_event_ranks,
             param_shapes=self._param_shapes,
             param_integers=self._param_integers,
+            param_domains=self._param_domains,
             param_constraints=self._param_constraints,
             param_batch_ndims=self._param_batch_ndims,
             structural_batch_ndims=self._structural_batch_ndims,
@@ -1002,8 +1025,8 @@ class MixedInlineDistribution(ContinuousMorphism):
         )
         params: list[torch.Tensor] = []
         supplied = iter(variables)
-        for (kind, value), integer in zip(
-            self._param_spec, self._param_integers, strict=True
+        for (kind, value), integer, real in zip(
+            self._param_spec, self._param_integers, self._param_reals, strict=True
         ):
             dtype_ = torch.float64 if integer else literal_dtype
             if kind == "lit":
@@ -1016,7 +1039,12 @@ class MixedInlineDistribution(ContinuousMorphism):
                 constant = value.to(device=device, dtype=dtype_)
                 params.append(constant.expand(rows, *constant.shape))
             else:
-                params.append(next(supplied))
+                supplied_value = next(supplied)
+                params.append(
+                    supplied_value.real
+                    if real and supplied_value.is_complex()
+                    else supplied_value
+                )
         # A literal filling a tensor parameter is that number at every
         # entry, at the extents the parameters its axes are tied to carry.
         for position, axes in enumerate(self._literal_axes):
@@ -3790,6 +3818,7 @@ def _make_dynamic_operator_distribution(
         One mixed morphism and its ordinary source-value arguments.
     """
     specs, ranks, shapes, integers, names, consumed_ranks = [], [], [], [], [], []
+    domains: list[ParameterConstraint | None] = []
     parameter_constraints = []
     references = {} if sampleable_references is None else sampleable_references
     context_positions = {}
@@ -3821,6 +3850,7 @@ def _make_dynamic_operator_distribution(
             ranks.append(0)
             shapes.append(None)
             integers.append(False)
+            domains.append(None)
             parameter_constraints.append(None)
             consumed_ranks.append(None)
             names.append(input_name)
@@ -3997,6 +4027,7 @@ def _make_dynamic_operator_distribution(
         ranks.append(packing_rank)
         shapes.extend(own_shapes)
         integers.append(integer)
+        domains.append(_registry_constraint(owner, name, families))
         parameter_constraints.append(
             families[owner].parameter(name).constraint
             if families is not None and families.is_custom(owner)
@@ -4192,6 +4223,7 @@ def _make_dynamic_operator_distribution(
         param_event_ranks=tuple(ranks),
         param_shapes=tuple(shapes),
         param_integers=tuple(integers),
+        param_domains=tuple(domains),
         param_constraints=tuple(parameter_constraints),
         param_batch_ndims=tuple(consumed_ranks),
         structural_batch_ndims=len(prototype.batch_shape),
@@ -4819,6 +4851,9 @@ def make_inline_distribution(
         param_event_ranks=fam_event_ranks,
         param_shapes=tuple(param_shapes),
         param_integers=_registry_integer_parameters(family, param_names, families),
+        param_domains=tuple(
+            _registry_constraint(family, name, families) for name in param_names
+        ),
         param_constraints=tuple(
             families[family].parameter(name).constraint for name in param_names
         )
@@ -4947,18 +4982,55 @@ def _literal_axes(
     return tuple(axes)
 
 
-def _registry_integer_parameters(
-    family: str, parameters: tuple[str, ...], families: FamilyCatalog | None = None
-) -> tuple[bool, ...]:
-    """Identify integer parameters from their checked family constraints."""
+def _registry_constraint(
+    family: str, parameter: str, families: FamilyCatalog | None = None
+) -> ParameterConstraint | None:
+    """The constraint a family's record states on one of its parameters.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameter : str
+        The parameter's source name.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    ParameterConstraint | None
+        The constraint, or ``None`` when no record names the parameter.
+    """
     record = (families if families is not None else FAMILIES).get(
         FAMILY_ALIASES.get(family, family)
     )
-    aliases = PARAMETER_ALIASES.get(family, {})
+    semantic = PARAMETER_ALIASES.get(family, {}).get(parameter, parameter)
+    if record is None or semantic not in record.parameter_names:
+        return None
+    return record.parameter(semantic).constraint
+
+
+def _registry_integer_parameters(
+    family: str, parameters: tuple[str, ...], families: FamilyCatalog | None = None
+) -> tuple[bool, ...]:
+    """Identify integer parameters from their checked family constraints.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameters : tuple[str, ...]
+        The parameters' source names.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    tuple[bool, ...]
+        Whether each parameter's constraint is an integer one.
+    """
     return tuple(
-        record is not None
-        and aliases.get(name, name) in record.parameter_names
-        and "integer" in record.parameter(aliases.get(name, name)).constraint
+        "integer" in (_registry_constraint(family, name, families) or "")
         for name in parameters
     )
 

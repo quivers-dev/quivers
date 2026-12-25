@@ -74,15 +74,21 @@ COMPLEX_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
 ``Complex`` element, or a ``Real`` one read as complex."""
 
 
+STRUCTURAL_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
+    {"sampleable", "bijection", "numeric"}
+)
+"""The constraints of a compositional family's parameters, which take a law,
+a bijection, or an atom's value, and so state no element type."""
+
+
 def constraint_element(constraint: ParameterConstraint) -> TypeApplication:
     """The element type a parameter under a value constraint takes.
 
     Parameters
     ----------
     constraint : ParameterConstraint
-        A constraint on a parameter's values, not one of the structural
-        ``"sampleable"``, ``"bijection"`` or ``"numeric"`` constraints of a
-        compositional family.
+        A constraint on a parameter's values, not one of the
+        `STRUCTURAL_CONSTRAINTS` of a compositional family.
 
     Returns
     -------

@@ -46,8 +46,9 @@ def log_mass(distribution: Distribution, *, batch_axes: int = 0) -> Tensor:
     else:
         # Stored parameters preserve zero derivatives without forcing cached
         # transformations such as log(0) for categorical probability zeros.
+        # A mass is real, so a complex parameter anchors it by its real part.
         parameters = [
-            value
+            value.real if value.is_complex() else value
             for name in distribution.arg_constraints
             if isinstance(value := distribution.__dict__.get(name), Tensor)
         ]

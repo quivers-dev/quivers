@@ -303,3 +303,123 @@ def test_programs_score_complex_draws_in_both_runtimes(
     draw = compiled.rsample(torch.zeros(1, 1), observations=dict(parameters))
     assert isinstance(draw, torch.Tensor)
     assert draw.is_complex()
+
+
+_DEGREES = """object Dim : FinSet 2
+object One : FinSet 1
+
+program wishart(df : Real, scale : Complex[Fin 2, Fin 2], w : Complex[Fin 2, Fin 2]) : One -> One
+    observe w <- LAW
+    return w
+
+export wishart
+"""
+
+
+@pytest.mark.parametrize(
+    "law",
+    [
+        "{0}",
+        "Normalize(base={0})",
+        "Mixture(weights=[0.3, 0.7], components=[{0}, {0}])",
+        "Normalize(base=Mixture(weights=[0.3, 0.7], components=[{0}, {0}]))",
+    ],
+    ids=["plain", "normalized", "mixture", "normalized-mixture"],
+)
+@pytest.mark.parametrize("parameter", ["covariance_matrix", "scale_tril"])
+def test_a_computed_degrees_of_freedom_scores_beside_a_complex_scale(parameter, law):
+    """A real parameter read beside a complex one is a real number."""
+    scale = torch.tensor(_SCALE, dtype=torch.complex128)
+    given = scale if parameter == "covariance_matrix" else torch.linalg.cholesky(scale)
+    point = torch.tensor(((3.0, 0.4 + 1.1j), (0.4 - 1.1j, 2.5)), dtype=torch.complex128)
+    df = torch.tensor(3.5, dtype=torch.float64, requires_grad=True)
+    expected = ComplexWishart(df, covariance_matrix=scale).log_prob(point)
+    (slope,) = torch.autograd.grad(expected, df)
+
+    written = law.format(f"ComplexWishart(df=df, {parameter}=scale)")
+    compiled = loads(_DEGREES.replace("LAW", written))
+    program = compiled.morphism
+    assert isinstance(program, MonadicProgram)
+    data = {"df": df, "scale": given, "w": point}
+    native = program.log_joint(torch.zeros(1, 1), data)
+    assert not native.is_complex()
+    assert native.item() == pytest.approx(expected.item(), abs=1e-12)
+    (native_slope,) = torch.autograd.grad(native.sum(), df)
+    assert float(native_slope) == pytest.approx(float(slope), abs=1e-12)
+
+    reference = compiled.run("wishart", data={**data, "df": df.detach()}, sites={})
+    assert reference.log_joint is not None
+    assert float(reference.log_joint) == pytest.approx(expected.item(), abs=1e-12)
+
+
+def test_degrees_of_freedom_per_law_score_beside_a_batch_of_complex_scales():
+    """An independent product reads one real parameter for each of its laws."""
+    scale = torch.tensor(_SCALE, dtype=torch.complex128)
+    scales = torch.stack([scale, 2 * scale])
+    point = torch.tensor(((3.0, 0.4 + 1.1j), (0.4 - 1.1j, 2.5)), dtype=torch.complex128)
+    points = torch.stack([point, 1.5 * point])
+    df = torch.tensor([3.5, 4.25], dtype=torch.float64)
+    expected = ComplexWishart(df, covariance_matrix=scales).log_prob(points).sum()
+    compiled = loads(
+        "object One : FinSet 1\n\n"
+        "program wishart(df : Real[Fin 2], scale : Complex[Fin 2, Fin 2, Fin 2], "
+        "w : Complex[Fin 2, Fin 2, Fin 2]) : One -> One\n"
+        "    observe w <- Independent(base=ComplexWishart(df=df, "
+        "covariance_matrix=scale), reinterpreted_batch_ndims=1)\n"
+        "    return w\n\nexport wishart\n"
+    )
+    program = compiled.morphism
+    assert isinstance(program, MonadicProgram)
+    data = {"df": df, "scale": scales, "w": points}
+    native = program.log_joint(torch.zeros(1, 1), data)
+    assert not native.is_complex()
+    assert native.item() == pytest.approx(expected.item(), abs=1e-12)
+    reference = compiled.run("wishart", data=data, sites={})
+    assert reference.log_joint is not None
+    assert float(reference.log_joint) == pytest.approx(expected.item(), abs=1e-12)
+
+
+def test_weights_read_beside_a_complex_scale_are_real():
+    """The weights of a mixture are real though its components read a complex scale."""
+    scale = torch.tensor(_SCALE, dtype=torch.complex128)
+    point = torch.tensor(((3.0, 0.4 + 1.1j), (0.4 - 1.1j, 2.5)), dtype=torch.complex128)
+    weights = torch.tensor([0.3, 0.7], dtype=torch.float64)
+    degrees = torch.tensor([3.5, 5.0], dtype=torch.float64)
+    expected = torch.logsumexp(
+        torch.stack(
+            [
+                weights[0].log()
+                + ComplexWishart(degrees[0], covariance_matrix=scale).log_prob(point),
+                weights[1].log()
+                + ComplexWishart(degrees[1], covariance_matrix=scale).log_prob(point),
+            ]
+        ),
+        0,
+    )
+    compiled = loads(
+        "object One : FinSet 1\n\n"
+        "program mixed(p : Real[Fin 2], scale : Complex[Fin 2, Fin 2], "
+        "w : Complex[Fin 2, Fin 2]) : One -> One\n"
+        "    observe w <- Mixture(weights=p, components=["
+        "ComplexWishart(df=3.5, covariance_matrix=scale), "
+        "ComplexWishart(df=5.0, covariance_matrix=scale)])\n"
+        "    return w\n\nexport mixed\n"
+    )
+    program = compiled.morphism
+    assert isinstance(program, MonadicProgram)
+    data = {"p": weights, "scale": scale, "w": point}
+    native = program.log_joint(torch.zeros(1, 1), data)
+    assert not native.is_complex()
+    assert native.item() == pytest.approx(expected.item(), abs=1e-12)
+    reference = compiled.run("mixed", data=data, sites={})
+    assert reference.log_joint is not None
+    assert float(reference.log_joint) == pytest.approx(expected.item(), abs=1e-12)
+
+
+def test_complex_degrees_of_freedom_are_refused():
+    """No complex number is a count of degrees of freedom."""
+    scale = torch.tensor(_SCALE, dtype=torch.complex128)
+    with pytest.raises(ValueError, match="ComplexWishart df must be real"):
+        ComplexWishart(
+            torch.tensor(3.5 + 0.0j, dtype=torch.complex128), covariance_matrix=scale
+        )
