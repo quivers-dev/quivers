@@ -207,6 +207,16 @@ export model
         + torch.distributions.Normal(0.0, 0.5).log_prob(bias).sum()
     )
     torch.testing.assert_close(actual, expected)
+    reference = compiled.run(
+        "model",
+        data={"input": _host(x[0]), "x": _host(x[0])},
+        sites={
+            "net_param_weight": _host(w),
+            "net_param_bias": _host(bias),
+            "b": _host(y[0]),
+        },
+    )
+    assert reference.log_joint == pytest.approx(expected.item(), abs=2e-12)
 
 
 def test_numeric_lexical_shadow_does_not_create_unused_latent_priors():
