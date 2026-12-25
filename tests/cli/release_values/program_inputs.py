@@ -281,6 +281,7 @@ def program_inputs(
     style: InputStyle,
     declarations: ModuleDeclarations | None = None,
     entries: tuple[ProgramEntry, ...] = (),
+    singletons: frozenset[str] = frozenset(),
 ) -> dict[str, InputData]:
     """Synthesize a value for each parameter of a program.
 
@@ -296,6 +297,8 @@ def program_inputs(
     entries : tuple[ProgramEntry, ...]
         The module's entries. Generated chain cells carry the observation
         sites whose data the enclosing program takes.
+    singletons : frozenset[str]
+        Names of inputs over a singleton domain erased to Int.
 
     Returns
     -------
@@ -329,7 +332,9 @@ def program_inputs(
     return {
         parameter.name: _parameter_input(
             parameter,
-            style.with_(integers="positions")
+            style.with_(integers="zeros")
+            if parameter.name in singletons
+            else style.with_(integers="positions")
             if parameter.name in positions and style.integers == "counts"
             else style,
             lengths,

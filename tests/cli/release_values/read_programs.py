@@ -23,7 +23,17 @@ import torch
 
 from quivers._positions import evaluating
 from quivers.dsl import load, parse
-from quivers.dsl.ast_nodes import DeductionDecl, ProgramDecl, QiecComputationDecl
+from quivers.dsl.ast_nodes import (
+    DeductionDecl,
+    DiscreteConstructor,
+    ObjectDecl,
+    ObjectProduct,
+    ProgramDecl,
+    QiecComputationDecl,
+    Statement,
+    TypeFromExpr,
+    TypeName,
+)
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.canonical import tensor_shape
@@ -422,7 +432,12 @@ class ProgramReader:
                 tensors[arg.value] = encode(held, {})
         return tensors
 
-    def fresh(self, entry: ProgramEntry, seconds: int) -> ProgramRecord:
+    def fresh(
+        self,
+        entry: ProgramEntry,
+        seconds: int,
+        singletons: frozenset[str] = frozenset(),
+    ) -> ProgramRecord:
         """Run a program on synthesized inputs.
 
         Parameters
@@ -431,6 +446,8 @@ class ProgramReader:
             The program.
         seconds : int
             The time allowed for all its runs.
+        singletons : frozenset[str]
+            Domain inputs declared over one position in the source.
 
         Returns
         -------
@@ -460,6 +477,7 @@ class ProgramReader:
                         style.with_(words=self._words),
                         declarations,
                         self._module.entries,
+                        singletons,
                     )
                     inputs = {name: encode(value, {}) for name, value in given.items()}
                     # A generated scan row can use a size only in its
@@ -752,6 +770,50 @@ def host_data(value: Decoded) -> HostValue:
     return value
 
 
+def singleton_inputs(
+    statements: Sequence[Statement], entries: Sequence[ProgramEntry]
+) -> dict[str, frozenset[str]]:
+    """Recover singleton domains that the old checker lowered to Int.
+
+    Parameters
+    ----------
+    statements : sequence of Statement
+        The declarations in the program's source.
+    entries : sequence of ProgramEntry
+        Its checked programs and generated scan steps.
+
+    Returns
+    -------
+    dict[str, frozenset[str]]
+        Domain parameters whose only possible value is zero. A generated
+        step renames the cell's inputs but keeps their order.
+    """
+    singletons = {
+        name
+        for s in statements
+        if isinstance(s, ObjectDecl)
+        and isinstance(s.init, TypeFromExpr)
+        and isinstance(s.init.expr, DiscreteConstructor)
+        and s.init.expr.args == ("1",)
+        for name in s.names
+    }
+    domains = {s.name: s.domain for s in statements if isinstance(s, ProgramDecl)}
+    result = {}
+    for entry in entries:
+        domain = domains.get(entry.name.removesuffix(".scan_step"))
+        if domain is None:
+            continue
+        parts = domain.components if isinstance(domain, ObjectProduct) else (domain,)
+        params = [p for p in entry.parameters if p.role == "domain"]
+        if len(parts) == len(params):
+            result[entry.name] = frozenset(
+                p.name
+                for p, part in zip(params, parts, strict=True)
+                if isinstance(part, TypeName) and part.name in singletons
+            )
+    return result
+
+
 def read_file(job: Job, file: FileRecord) -> FileRecord:
     """Load a file and run its programs.
 
@@ -817,7 +879,11 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
     if job.repeat:
         programs = [reader.repeated(record, job.seconds) for record in file.programs]
     else:
-        programs = [reader.fresh(entry, job.seconds) for entry in module.entries]
+        singletons = singleton_inputs(statements, module.entries)
+        programs = [
+            reader.fresh(entry, job.seconds, singletons.get(entry.name, frozenset()))
+            for entry in module.entries
+        ]
         runnable = {entry.name.rsplit(".", 1)[-1] for entry in module.entries}
         programs += [
             ProgramRecord(name=name, reason="it is no entry point of its module")
