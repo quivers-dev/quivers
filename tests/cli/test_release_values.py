@@ -981,6 +981,59 @@ def test_a_type_without_a_synthesized_value_is_named() -> None:
         type_input(UNIT, STYLES[0], {})
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        """object Obs : Real 1
+morphism prior : Obs -> Obs [role=kernel] ~ Normal
+morphism likelihood : Obs -> Obs [role=kernel] ~ Normal
+define chain = prior >> likelihood
+program prog : Obs -> Obs
+    let x <- apply chain
+    return x
+""",
+        """
+instance random : Random
+
+distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
+    define log_density(y : Real) : Real !{} =
+        let z = (y - loc) / scale
+        return -0.5 * z * z - log(scale) - 0.9189385332046727
+    define sample() : Real !{random} =
+        let e <- perform random.sample[Real](site("e"), Normal(scale=1.0, loc=0.0))
+        return loc + scale * e
+
+object Row : FinSet 3
+
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
+    let mu <- sample Shifted(loc=2.0, scale=0.25)
+    observe y : Row <- Shifted(loc=mu, scale=2.0)
+    return mu
+export fit
+""",
+    ],
+)
+def test_replay_conditions_on_each_program_site(tmp_path: Path, source: str) -> None:
+    path = tmp_path / "sample.qvr"
+    path.write_text(source)
+    module = loads(source).qiec
+    assert module is not None
+    (entry,) = module.entries
+    reader = ProgramReader(module, _LAWS, path, [entry.name])
+    record = reader.fresh(entry, 60)
+    assert record.runs, record.reason
+    repeated = reader.repeated(record, 60)
+    assert len(repeated.runs) == len(record.runs)
+    for first, second in zip(record.runs, repeated.runs, strict=True):
+        assert first.draws == second.draws
+        assert first.value == second.value
+        for run in (first, second):
+            assert run.runtime == "compiled", run.uncompiled
+            assert not difference(run.log_joint, run.compiled, tolerance=1e-6)
+
+
 def test_a_tensor_runtime_scores_the_draws_over_the_last_axis() -> None:
     path = compare_releases.CONTROLS / "v0.97.0" / "last_axis_parameters.qvr"
     module = loads(path.read_text()).qiec

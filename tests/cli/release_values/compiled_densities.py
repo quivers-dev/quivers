@@ -9,7 +9,9 @@ defines.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from unittest.mock import patch
 from pathlib import Path
 
 import torch
@@ -18,12 +20,20 @@ from quivers._values import HeldValue
 from quivers.continuous.programs import MonadicProgram
 from quivers.effects.program_module import scanned_sites
 from quivers.modeling.model import BoundModel, Model
+from quivers.qiec import builtins
+from quivers.qiec.distributions import DistributionBackend
 from quivers.qiec.effects import EffectRequest
 from quivers.qiec.execution import ExecutionTraceEvent
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.terms import SiteValue
-from tests.cli.release_values.records import Decoded, RunRecord, decode, encode
+from tests.cli.release_values.records import (
+    Decoded,
+    DrawRecord,
+    RunRecord,
+    decode,
+    encode,
+)
 
 LEARNED = ("weight", "bias", "table")
 """The roles of a program's parameters that the tensor program holds as its own."""
@@ -90,6 +100,40 @@ class DrawnSites:
         self._labels = labels
         self._asked = ""
         self.names: list[str] = []
+        self.draws: list[DrawRecord] = []
+
+    @contextmanager
+    def capture(self, declared: bool) -> Iterator[None]:
+        """Keep the outer draw of each declared sampler for tensor replay.
+
+        The backend sees the auxiliary variates used inside a sampler. The
+        compiled program conditions on its return value. Observe the common
+        handler boundary in both releases, retaining the backend record for
+        repeating the same random choices in the other release.
+        """
+        if not declared:
+            yield
+            return
+        original = builtins._default_draw
+        active = False
+
+        def draw(sampleable: object, backend: DistributionBackend) -> object:
+            """Record only the response to the program's request."""
+            nonlocal active
+            if active or len(self.names) <= len(self.draws):
+                return original(sampleable, backend)
+            active = True
+            try:
+                value = original(sampleable, backend)
+                self.draws.append(
+                    DrawRecord(family=self.names[-1], value=encode(value, {}))
+                )
+                return value
+            finally:
+                active = False
+
+        with patch.object(builtins, "_default_draw", draw):
+            yield
 
     def __call__(self, event: ExecutionTraceEvent) -> None:
         """Keep the site of a draw that the run makes itself.

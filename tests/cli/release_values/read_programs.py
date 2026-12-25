@@ -515,19 +515,20 @@ class ProgramReader:
         open_names = {binder.name for binder in entry.telescope}
         sites = DrawnSites(self._labels)
         try:
-            done = invoke_entry(
-                self._module,
-                entry.name,
-                data={name: host_data(decode(v)) for name, v in run.inputs.items()},
-                static_arguments=[
-                    f"{name}={given}"
-                    for name, given in run.statics.items()
-                    if name in open_names
-                ],
-                seed=run.seed,
-                distributions=backend,
-                observer=sites,
-            )
+            with sites.capture(bool(self._module.declared_families)):
+                done = invoke_entry(
+                    self._module,
+                    entry.name,
+                    data={name: host_data(decode(v)) for name, v in run.inputs.items()},
+                    static_arguments=[
+                        f"{name}={given}"
+                        for name, given in run.statics.items()
+                        if name in open_names
+                    ],
+                    seed=run.seed,
+                    distributions=backend,
+                    observer=sites,
+                )
             if len(backend.draws) < len(run.draws):
                 raise DrawMismatch(
                     f"it draws {len(backend.draws)} of the {len(run.draws)} "
@@ -542,6 +543,9 @@ class ProgramReader:
             )
         except Exception as error:  # noqa: BLE001 - every refusal is reported
             return run.with_(failure=failure_text(error))
+        if sites.draws:
+            replay = ran.with_(draws=tuple(sites.draws))
+            return self.compiled(entry, replay, sites.names).with_(draws=ran.draws)
         return self.compiled(entry, ran, sites.names)
 
     def compiled(
