@@ -2221,7 +2221,7 @@ def _shared_calls(recorder: _Recorder, returned: set[str]) -> None:
 
 
 _TENSOR_PAIR_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), ([av][0-9]+)\)")
-_LAST_AXIS_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), -1\)")
+_LAST_AXIS_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), (?:dim=)?-1\)")
 
 
 _UNARY_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+)\)")
@@ -2337,7 +2337,7 @@ def _fuse_squared_product_means(
     """
     if recorder.physical:
         return
-    multiplies = (torch.mul, torch.ops.aten.mul.Tensor)
+    multiplies = (torch.mul, torch.Tensor.mul, torch.ops.aten.mul.Tensor)
     means = (torch.mean, torch.Tensor.mean, torch.ops.aten.mean.dim)
     if not any(
         any(value is mean for mean in means) for value in recorder.namespace.values()
