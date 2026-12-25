@@ -30,6 +30,8 @@ from quivers.inference.prior import PriorDraws
 from quivers.inference.trace import trace
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.types import INT
+from tests.dsl._checked_runtime import checked_program
 
 HEAD = """\
 family Coin : Type
@@ -49,6 +51,34 @@ object Out : Real 1
 """The declarations every probe program reads."""
 
 
+def _source(type_: str, body: str, head: str = HEAD) -> str:
+    """The module `_program` compiles.
+
+    Parameters
+    ----------
+    type_ : str
+        The datum's type.
+    body : str
+        The body of the function reading it, returning a ``Real``.
+    head : str
+        The declarations ahead of the program.
+
+    Returns
+    -------
+    str
+        The module.
+    """
+    return (
+        head
+        + f"define f(v : {type_}) : Real !{{}} =\n    {body}\n\n"
+        + f"program p(v : {type_}) : Row -> Out\n"
+        + "    let m <- f(v)\n"
+        + "    let y <- sample Normal(loc=m, scale=0.0001)\n"
+        + "    return y\n"
+        + "export p\n"
+    )
+
+
 def _program(type_: str, body: str, head: str = HEAD) -> MonadicProgram:
     """A program that reads a datum ``v`` of a type through a function.
 
@@ -66,15 +96,7 @@ def _program(type_: str, body: str, head: str = HEAD) -> MonadicProgram:
     MonadicProgram
         The compiled program.
     """
-    source = (
-        head
-        + f"define f(v : {type_}) : Real !{{}} =\n    {body}\n\n"
-        + f"program p(v : {type_}) : Row -> Out\n"
-        + "    let m <- f(v)\n"
-        + "    let y <- sample Normal(loc=m, scale=0.0001)\n"
-        + "    return y\n"
-        + "export p\n"
-    )
+    source = _source(type_, body, head)
     morphism = loads(source).morphism
     assert isinstance(morphism, MonadicProgram)
     return morphism
@@ -151,9 +173,20 @@ def test_every_form_of_a_family_datum_reaches_a_run_as_one_value() -> None:
     registry = program.host_registry
     assert registry is not None
     type_ = program.host_data_types["v"]
-    held = compiled_host_datum(type_, {"Tails": []}, "$v", registry)
+    held = compiled_host_datum(type_, {"Tails": []}, "$v", registry, type_)
     assert isinstance(held, RuntimeConstructor)
-    assert compiled_host_datum(type_, 1, "$v", registry) == held
+    assert compiled_host_datum(type_, 1, "$v", registry, type_) == held
+
+
+def test_a_finite_family_datum_is_held_as_its_position() -> None:
+    program = _program(*COIN)
+    registry = program.host_registry
+    assert registry is not None
+    type_ = program.host_data_types["v"]
+    assert program.host_held_types == {"v": INT}
+    for given in ({"Tails": []}, 1, torch.tensor(1)):
+        held = compiled_host_datum(type_, given, "$v", registry, INT)
+        assert torch.equal(torch.as_tensor(held), torch.tensor(1))
 
 
 @pytest.mark.parametrize(("kind", "datum", "rendered", "expected"), PER_RUN)
@@ -230,9 +263,13 @@ def test_a_value_outside_its_type_is_refused_at_entry(
     assert str(raised.value).endswith(detail)
 
 
-def test_a_checked_program_lays_out_numbers_given_as_arrays_as_a_tensor() -> None:
-    program = _program("(Fin 3)[Fin 2]", "return real(int(v[1]))")
-    assert isinstance(program, CheckedProgram)
+@pytest.mark.parametrize("compiled", ["checked", "native"])
+def test_a_program_lays_out_numbers_given_as_arrays_as_a_tensor(compiled: str) -> None:
+    read = ("(Fin 3)[Fin 2]", "return real(int(v[1]))")
+    program = (
+        checked_program(_source(*read)) if compiled == "checked" else _program(*read)
+    )
+    assert isinstance(program, CheckedProgram) is (compiled == "checked")
     assert values_per_run(program, {"v": [[0, 2], [1, 1]]}, 2) == {"v": True}
     assert values_per_run(program, {"v": [0, 2]}, 2) == {"v": False}
 
@@ -325,3 +362,34 @@ def test_a_prior_predictive_repeats_each_rows_datum(
     predictive = Predictive(_program(*kind), PriorDraws(samples={}, num_samples=3))
     drawn = predictive(torch.zeros(2, 1), observations={"v": datum})["y"]
     assert [round(float(item), 2) for item in drawn.flatten()] == expected * 3
+
+
+def test_observing_a_vector_let_uses_one_density_per_coordinate() -> None:
+    """Read each normal's location from its own output of a scan cell."""
+    source = """object In : Real 2
+object Hid : FinSet 2
+object State : Real 2
+
+export program cell(x_t, h_prev) : In * State -> State
+    let m = tanh(sum(factor i : Hid, j : Hid in M[i, j] * h_prev[j]) + x_t)
+    observe o <- Normal(loc=m, scale=0.3)
+    return m
+"""
+    program = loads(source)
+    state = torch.tensor([0.375, 0.625], dtype=torch.float64)
+    matrix = torch.tensor(
+        [[0.375, 0.625, 0.25], [0.8125, 0.5, 0.375], [0.625, 0.25, 0.8125]],
+        dtype=torch.float64,
+    )
+    observed = {"M": matrix, "o": state}
+    cell = program.morphism
+    assert isinstance(cell, MonadicProgram)
+    native = cell.log_joint(torch.cat([state, state])[None, :], observed)
+    checked = program.run(
+        "cell", data={"x_t": state, "h_prev": state, **observed}, seed=0
+    )
+    assert checked.log_joint is not None
+    mean = (matrix[:2, :2] @ state + state).tanh()
+    expected = torch.distributions.Normal(mean, 0.3).log_prob(state).sum()
+    assert float(checked.log_joint) == pytest.approx(float(expected), abs=1e-12)
+    assert native.reshape(-1).tolist() == pytest.approx([float(expected)], abs=1e-12)

@@ -251,6 +251,10 @@ class Feature(ValueModel):
         program that other features' unit edits can change, so that the
         feature's edits are taken only from a round in which no other unit
         collector has an edit.
+    once_per_file : bool
+        Whether a collector rewrites all its sites in one edit set and
+        its result has the same spelling as a source form with another
+        meaning. Only an edit set actually applied counts.
     verifiers : tuple[UnitVerifier, ...]
         Checks of the finished unit.
     source_rule_coverage : frozenset[str]
@@ -292,6 +296,7 @@ class Feature(ValueModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     reads_settled: bool = False
+    once_per_file: bool = False
     verifiers: tuple[UnitVerifier, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -1433,6 +1438,8 @@ def _settle(
             raise FileMigrationError.located(item.path, error) from error
     rounds = 0
     written: list[tuple[str, int, str]] = []
+    single = {feature.name for feature in readers if feature.once_per_file}
+    done: set[tuple[str, str]] = set()
     while True:
         pending: dict[str, tuple[TaggedEdit, ...]] = {}
         notes: list[MigrationNote] = []
@@ -1441,7 +1448,12 @@ def _settle(
             try:
                 view = _target_view(item.source, target_revision)
                 context = FileContext(unit=unit, path=item.path, notes=[])
-                edits, refusals = collect_unit_edits(readers, view, context)
+                active = tuple(
+                    feature
+                    for feature in readers
+                    if (item.path, feature.name) not in done
+                )
+                edits, refusals = collect_unit_edits(active, view, context)
             except MigrationError as error:
                 raise FileMigrationError.located(item.path, error) from error
             if refusals:
@@ -1482,6 +1494,12 @@ def _settle(
                 "rewriting " + ", ".join(_located_edits(unit, pending)),
             )
         rounds += 1
+        done.update(
+            (path, tagged.feature)
+            for path, edits in pending.items()
+            for tagged in edits
+            if tagged.feature in single
+        )
         written = [
             (path, _moved(offset, pending.get(path, ())), message)
             for path, offset, message in written

@@ -107,12 +107,14 @@ PROBE_MODULES = frozenset(
         "test_expected_offsets",
         "test_edward2_half_student_numeric",
         "test_export_equivalence",
+        "test_finite_inputs_numeric",
         "test_gallery_numeric_equivalence",
         "test_log_space_family_numeric",
         "test_marginal_logit_weights_numeric",
         "test_marginalize_shared_prior_numeric",
         "test_grouped_per_group_prior_numeric",
         "test_marginalize_numeric",
+        "test_lkj_cholesky_numeric",
         "test_matrix_family_numeric",
         "test_native_loops",
         "test_numeric_equivalence",
@@ -132,6 +134,7 @@ PROBE_MODULES = frozenset(
         "test_vector_location_numeric",
         "test_vector_parameter_numeric",
         "test_via_index_map_numeric",
+        "test_written_density_supports_numeric",
     }
 )
 

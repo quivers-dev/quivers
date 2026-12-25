@@ -93,7 +93,9 @@ functions {
   }
 
   real kumaraswamy_lpdf(real y, real a, real b) {
-    return log(a) + log(b) + (a - 1) * log(y) + (b - 1) * log1m(y ^ a);
+    if (y < 0 || y > 1) return negative_infinity();
+    // lmultiply(0, 0) is zero, so a unit shape is finite at its endpoint.
+    return log(a) + log(b) + lmultiply(a - 1, y) + lmultiply(b - 1, 1 - y ^ a);
   }
   real kumaraswamy_rng(real a, real b) {
     real u = uniform_rng(0, 1);
@@ -123,6 +125,7 @@ functions {
     return log(abs_log_diff) - log(2.0 * p - 1.0);
   }
   real continuous_bernoulli_lpdf(real y, real p) {
+    if (y < 0 || y > 1) return negative_infinity();
     return continuous_bernoulli_log_norm(p)
       + y * log(p) + (1 - y) * log1m(p);
   }
@@ -145,6 +148,7 @@ functions {
   // Jacobian d/dy logit(y) = 1 / (y (1 - y)) contributes the
   // -log(y) - log1m(y) term.
   real logit_normal_lpdf(real y, real mu, real sigma) {
+    if (y <= 0 || y >= 1) return negative_infinity();
     return normal_lpdf(logit(y) | mu, sigma) - log(y) - log1m(y);
   }
   real logit_normal_rng(real mu, real sigma) {

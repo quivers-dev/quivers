@@ -568,9 +568,52 @@ def test_every_target_refuses_the_recursive_guard_where_it_is_used(target: str):
         if item.computation == "scored"
     )
     assert diagnosis.kind == "qiec:capability:deduction-rule-guard:scored"
+    assert "Same.when_backward_same" in diagnosis.detail
     origin = diagnosis.origin
     assert origin is not None and origin.line is not None
     assert "let chart = parse(" in SCORED.splitlines()[origin.line - 1]
     with pytest.raises(UnsupportedConstruct, match="deduction-rule-guard") as refusal:
         transpile(parse(SCORED), target=target)
     assert target in str(refusal.value)
+
+
+def test_a_guard_calls_a_recursive_helper_at_a_closed_type():
+    helper = DIRECT_TARGET.replace(
+        "target(c : Same.Item)", "target_of[A : Type](c : Same.Item, extra : A)"
+    ).replace("target(a)", "target_of[A](a, extra)")
+    program = _same_target(
+        helper
+        + """
+define target(c : Same.Item) : Same.Item !{} =
+    target_of[Int](c, 42)
+"""
+    )
+    assert _run(program, "composes_same")
+    assert not _run(program, "composes_different")
+
+
+def test_a_view_computation_may_return_a_non_boolean_carrier():
+    from quivers.qiec._deduction_guards import _check_guard_body
+    from quivers.qiec.rules import RuleError
+
+    module = _core(loads("define position(i : Int) : Int !{} =\n    return i\n"))
+    position = next(c for c in module.computations if c.name == "position")
+    _check_guard_body(position, result=None)
+    with pytest.raises(RuleError, match="returns Int"):
+        _check_guard_body(position)
+
+
+def test_a_guard_refuses_a_cycle_at_changing_static_arguments():
+    helper = DIRECT_TARGET.replace(
+        "target(c : Same.Item)", "target_of[A : Type](c : Same.Item, extra : A)"
+    ).replace("target(a)", "target_of[Bool](a, true)")
+    with pytest.raises(
+        QiecDiagnosticError, match="target_of.*changing static arguments"
+    ):
+        _same_target(
+            helper
+            + """
+define target(c : Same.Item) : Same.Item !{} =
+    target_of[Int](c, 42)
+"""
+        )

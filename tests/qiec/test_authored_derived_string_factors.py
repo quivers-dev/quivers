@@ -1,7 +1,6 @@
 """Derived factor scopes preserve sparse paths and original weight identities."""
 
 from fractions import Fraction
-from hashlib import sha256
 from itertools import product
 from math import exp, fsum, log
 
@@ -9,6 +8,7 @@ import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import RelationLimitError
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -260,7 +260,7 @@ def test_primitive_graph_and_exact_request_keep_legacy_wire_and_owner_digest():
     request_digest = "00875a23f454804acc03f3c5c168eca745f7cfb82df64f4a954c58d33e8bbf7c"
     for value, expected in ((graph, graph_digest), (request, request_digest)):
         wire = dumps(value)
-        assert sha256(wire.encode()).hexdigest() == expected
+        assert encoding_digest(value) == expected
         assert dumps(loads(wire)) == wire
     handler = next(
         item

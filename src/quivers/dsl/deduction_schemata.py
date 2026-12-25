@@ -41,9 +41,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping
 from itertools import product
+from types import MappingProxyType
 
 from quivers.qiec.names import split_module
 from quivers.dsl.ast_nodes import (
+    FormerClause,
     LetExprBinOp,
     LetExprBool,
     LetExprCall,
@@ -646,6 +648,7 @@ def spines(pattern: ObjectExpr) -> Iterator[ObjectSpine | ObjectSequence]:
 def instantiate(
     rule: SequentRule,
     assignment: tuple[SchemaValue, ...],
+    formers: Mapping[str, Mapping[str, FormerClause]] = MappingProxyType({}),
 ) -> SequentRule:
     """The instance of a schema at one assignment.
 
@@ -655,6 +658,8 @@ def instantiate(
         The schema.
     assignment : tuple[SchemaValue, ...]
         One value per parameter, in telescope order.
+    formers : Mapping[str, Mapping[str, FormerClause]]
+        How a value names an operation in a pattern, by index sort and value.
 
     Returns
     -------
@@ -721,6 +726,46 @@ def instantiate(
             )
         return value
 
+    selected: dict[str, FormerClause] = {}
+    for parameter in parameters:
+        if isinstance(parameter.sort, QiecUserIndexSort):
+            block = formers.get(parameter.sort.name)
+            if block is not None:
+                selected[parameter.name] = block[
+                    render_value(environment[parameter.name])
+                ]
+
+    def applied(
+        name: str, args: tuple[ObjectExpr, ...], line: int, col: int
+    ) -> ObjectExpr:
+        """Instantiate a derived operation without changing the index assignment."""
+        clause = selected.get(name)
+        if clause is None:
+            return ObjectEffectApply(
+                effect=atom(name, "the head of an application", line, col),
+                args=args,
+                line=line,
+                col=col,
+            )
+        if len(args) != len(clause.parameters):
+            raise SchemaError(
+                f"rule schema {rule.name!r}: {name!r} takes {len(args)} arguments "
+                f"here, but its former {clause.constructor!r} on line {clause.line} "
+                f"takes {len(clause.parameters)}",
+                line,
+                col,
+            )
+        holes = dict(zip(clause.parameters, args, strict=True))
+
+        def fill(term: ObjectExpr) -> ObjectExpr:
+            if isinstance(term, TypeName):
+                return holes.get(term.name, term)
+            if isinstance(term, ObjectEffectApply):
+                return term.with_(args=tuple(map(fill, term.args)))
+            return term
+
+        return fill(clause.body)
+
     def names_of(sequence: ObjectSpine | ObjectSequence) -> tuple[TypeName, ...]:
         """The names ``z_1`` through ``z_n`` a sequence variable stands for."""
         length = value_of(sequence.length, sequence.line, sequence.col)
@@ -748,6 +793,8 @@ def instantiate(
 
     def substitute(pattern: ObjectExpr) -> ObjectExpr:
         if isinstance(pattern, TypeName):
+            if pattern.name in selected:
+                return applied(pattern.name, (), pattern.line, pattern.col)
             if pattern.name in environment:
                 return pattern.with_(name=render_value(environment[pattern.name]))
             return pattern
@@ -767,9 +814,6 @@ def instantiate(
                 name=str(value + pattern.offset), line=pattern.line, col=pattern.col
             )
         if isinstance(pattern, ObjectEffectApply):
-            head = atom(
-                pattern.effect, "the head of an application", pattern.line, pattern.col
-            )
             for position, argument in enumerate(pattern.args):
                 if isinstance(argument, ObjectSequence) and (
                     position != 0 or len(pattern.args) != 2
@@ -787,11 +831,15 @@ def instantiate(
             if isinstance(first, ObjectSequence):
                 result = substitute(pattern.args[1])
                 for name in reversed(names_of(first)):
-                    result = pattern.with_(effect=head, args=(name, result))
+                    result = applied(
+                        pattern.effect, (name, result), pattern.line, pattern.col
+                    )
                 return result
-            return pattern.with_(
-                effect=head,
-                args=tuple(substitute(argument) for argument in pattern.args),
+            return applied(
+                pattern.effect,
+                tuple(substitute(argument) for argument in pattern.args),
+                pattern.line,
+                pattern.col,
             )
         if isinstance(pattern, ObjectCoproduct):
             return pattern.with_(components=tuple(map(substitute, pattern.components)))
@@ -813,14 +861,12 @@ def instantiate(
                 features=tuple(substitute(feature) for feature in pattern.features)
             )
         if isinstance(pattern, ObjectSpine):
-            slash = atom(pattern.slash, "a slash", pattern.line, pattern.col)
+            if pattern.slash not in selected:
+                atom(pattern.slash, "a slash", pattern.line, pattern.col)
             result = substitute(pattern.head)
             for name in names_of(pattern):
-                result = ObjectEffectApply(
-                    effect=slash,
-                    args=(result, name),
-                    line=pattern.line,
-                    col=pattern.col,
+                result = applied(
+                    pattern.slash, (result, name), pattern.line, pattern.col
                 )
             return result
         if isinstance(pattern, ObjectSequence):

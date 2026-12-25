@@ -32,6 +32,8 @@ from quivers.dsl.ast_nodes import (
     SchemaMembership,
     SequentRule,
     SortDecl,
+    DeductionFormers,
+    FormerClause,
     SortedAtom,
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
@@ -101,6 +103,7 @@ class DeductionBody(dx.Model):
     """
 
     atoms: tuple[str, ...] = ()
+    formers: tuple[DeductionFormers, ...] = ()
     sorts: tuple[SortDecl, ...] = ()
     sorted_atoms: tuple[SortedAtom, ...] = ()
     item_constructors: tuple[DeductionItemConstructor, ...] = ()
@@ -286,6 +289,7 @@ def walk_deduction_body(
         If an entry is malformed.
     """
     atoms: list[str] = []
+    formers: list[DeductionFormers] = []
     sorts: list[SortDecl] = []
     sorted_atoms: list[SortedAtom] = []
     item_constructors: list[DeductionItemConstructor] = []
@@ -307,6 +311,30 @@ def walk_deduction_body(
                 sorted_atoms.extend(declared)
             else:
                 atoms.extend(t.text(atom) for atom in t.fields(child, "atoms"))
+        elif kind == "deduction_formers":
+            line, col = t.line_col(child)
+            clauses: list[FormerClause] = []
+            for clause in t.fields(child, "clauses"):
+                start, column = t.line_col(clause)
+                clauses.append(
+                    FormerClause(
+                        constructor=t.text(_required_field(t, clause, "constructor")),
+                        parameters=tuple(
+                            t.text(arg) for arg in t.fields(clause, "parameters")
+                        ),
+                        body=walk_rule_pattern(t, _required_field(t, clause, "body")),
+                        line=start,
+                        col=column,
+                    )
+                )
+            formers.append(
+                DeductionFormers(
+                    sort=t.text(_required_field(t, child, "sort")),
+                    clauses=tuple(clauses),
+                    line=line,
+                    col=col,
+                )
+            )
         elif kind == "syntax_sorts":
             sorts.extend(
                 _walk_sort_decl(t, node)
@@ -404,6 +432,7 @@ def walk_deduction_body(
             )
     return DeductionBody(
         atoms=tuple(atoms),
+        formers=tuple(formers),
         sorts=tuple(sorts),
         sorted_atoms=tuple(sorted_atoms),
         item_constructors=tuple(item_constructors),
@@ -489,6 +518,7 @@ def walk_deduction_signature_decl(
         name=name,
         extends=body.extends,
         atoms=lexical.atoms,
+        formers=body.formers,
         sorts=body.sorts,
         sorted_atoms=body.sorted_atoms,
         item_constructors=body.item_constructors,

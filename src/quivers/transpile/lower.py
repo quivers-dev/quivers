@@ -25,6 +25,7 @@ import torch.distributions.constraints as c
 from torch.distributions.distribution import Distribution
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers.continuous.supports import stated_support
 from quivers.core._util import EPS
 from quivers.dsl.let_expr_traversal import free_let_names, walk_let_expr
 from quivers.dsl.ast_nodes import (
@@ -1774,11 +1775,8 @@ def _resolve_support(
 ) -> Constraint:
     """Return the support of a call site, evaluating the sentinel
     when the family's support is a `dependent_property`."""
-    cls_support = meta.distribution_class.support
-    if isinstance(cls_support, c.Constraint) and not isinstance(
-        cls_support, c._DependentProperty
-    ):
-        return cls_support
+    if FAMILIES[meta.qvr_name].support != "dependent":
+        return stated_support(meta.qvr_name)
     instance = _make_sentinel(meta, args, ctx, arg_names)
     return instance.support
 

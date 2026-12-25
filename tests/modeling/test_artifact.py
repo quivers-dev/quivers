@@ -30,6 +30,13 @@ from quivers.modeling import (
 )
 from quivers.incremental.fits import value_digest
 from quivers.modeling._artifact_codec import _Codec, _module_state, _restore_module
+from quivers.dsl import Compiler, parse
+from quivers.qiec import RuntimeClosure, RuntimeConstructor, run_named
+from quivers.qiec.serialization import (
+    JsonValue,
+    QIEC_WIRE_FORMAT,
+    SerializationError,
+)
 from tests.dsl.test_scan_program_cells import STATE_SPACE
 
 SOURCE = """object Row : FinSet _
@@ -406,6 +413,65 @@ def test_safe_codec_keeps_an_exact_number_exact():
     # the digest tells the exact number from the nearest float
     assert value_digest(Fraction(1, 3)) != value_digest(1 / 3)
     assert value_digest(Fraction(1, 3)) == value_digest(Fraction(2, 6))
+
+
+def _under_last_wire_format(node: JsonValue) -> JsonValue:
+    """An encoded value with each document under the last release's format.
+
+    Parameters
+    ----------
+    node : JsonValue
+        The codec's output.
+
+    Returns
+    -------
+    JsonValue
+        The output with each wire tag replaced.
+    """
+    if isinstance(node, list):
+        return [_under_last_wire_format(item) for item in node]
+    if isinstance(node, dict):
+        return {
+            key: "qiec-json/v3" if key == "$schema" else _under_last_wire_format(item)
+            for key, item in node.items()
+        }
+    return node
+
+
+_HELD = """
+family Coin : Type
+    constructor Heads : Coin
+    constructor Tails : Coin
+
+define toss() : Coin !{} =
+    return Heads()
+
+define shift(k : Real) : Real -> Real !{} =
+    let held = x -> x + k
+    return held
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "kind"),
+    [("toss", (), RuntimeConstructor), ("shift", (2.0,), RuntimeClosure)],
+)
+def test_a_value_saved_under_another_wire_format_is_refused(
+    name: str, arguments: tuple[float, ...], kind: type
+) -> None:
+    """A family element and a function value hold checked code in their
+    encoding; the refusal names the format it is under and the one read."""
+    module = Compiler(parse(_HELD)).qiec_module
+    assert module is not None
+    value = run_named(module, name, arguments).value
+    assert isinstance(value, kind)
+    codec = _Codec()
+    encoded = codec.encode(value)
+    assert type(codec.decode(encoded)) is kind
+    with pytest.raises(SerializationError) as refused:
+        codec.decode(_under_last_wire_format(encoded))
+    assert "'qiec-json/v3'" in str(refused.value)
+    assert repr(QIEC_WIRE_FORMAT) in str(refused.value)
 
 
 class _CustomGuide(AutoNormalGuide):

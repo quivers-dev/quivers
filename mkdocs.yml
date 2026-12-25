@@ -718,6 +718,7 @@ nav:
       - Renderer registry: api/transpile/renderer_registry.md
       - Renderers: api/transpile/renderers.md
       - Index maps: api/transpile/axis_layout.md
+      - Inputs of finite types: api/transpile/element_inputs.md
     - Indexed Effect Core:
       - Overview: api/qiec/index.md
       - Identifiers: api/qiec/identifiers.md

@@ -51,7 +51,6 @@ from quivers.dsl.ast_nodes.axes import (
     QiecTensorType,
 )
 from quivers.dsl._symbol_families import (
-    enumerated_object,
     expected_symbol,
     index_sort_named,
     symbol_family,
@@ -64,7 +63,6 @@ from quivers.qiec.index_sort_types import finite_index_sort
 from quivers.qiec.axes import (
     ElementTree,
     FiniteAxisError,
-    axis_cardinality,
     axis_dimension,
     axis_extent,
     apart,
@@ -87,6 +85,8 @@ from quivers.qiec.terms import (
     ConditionalValue,
     ConstructorValue,
     FieldProjection,
+    Projection,
+    RecordFieldValue,
     Gather,
     LetBinding,
     LetValue,
@@ -95,8 +95,6 @@ from quivers.qiec.terms import (
     Local,
     Ordinal,
     PrimitiveApplication,
-    Projection,
-    RecordFieldValue,
     RecordValue,
     Reduction,
     ReductionOperator,
@@ -1666,7 +1664,7 @@ class _AxisElaboration:
         if name in self.families:
             family = self.families[name]
             return not (*family.parameters, *family.indices)
-        if enumerated_object(self, name) is not None:
+        if self._types_its_elements(name):
             return True
         sort = index_sort_named(self, name)
         if sort is not None:
@@ -1748,7 +1746,7 @@ class _AxisElaboration:
         """
         if name in {"Bool", "Unit"} or index_sort_named(self, name) is not None:
             return True
-        if enumerated_object(self, name) is not None:
+        if self._types_its_elements(name):
             return True
         if name in self.families:
             family = self.families[name]
@@ -1835,9 +1833,10 @@ class _AxisElaboration:
                         code=error.code,
                     )
                 return abstract.with_(label=name)
-            # an enumerated object is the type of its symbols even where
-            # its size is also an extent in scope, as in a program header
-            if enumerated_object(self, name) is None and (
+            # an enumerated object is the type of its symbols, and a product
+            # of such objects the type of their tuples, even where its size
+            # is also an extent in scope, as in a program header
+            if not self._types_its_elements(name) and (
                 any(
                     isinstance(binder, IndexBinder) and binder.name == name
                     for binder in scope
@@ -1930,7 +1929,7 @@ class _AxisElaboration:
             )
         if isinstance(authored, surface.QiecTypeName):
             name = authored.name
-            if enumerated_object(self, name) is None and (
+            if not self._types_its_elements(name) and (
                 any(
                     isinstance(binder, IndexBinder) and binder.name == name
                     for binder in scope
@@ -2473,7 +2472,7 @@ class _AxisElaboration:
             return value
         split = tensor_shape(type_)
         element = type_ if split is None else split[0]
-        if element in SCALAR_TYPES.values():
+        if element != UNIT and element in SCALAR_TYPES.values():
             return None
         if fin_extent(element) is not None:
             return self._ordinal(value, element, type_, context, argument)
@@ -2870,7 +2869,7 @@ class _AxisElaboration:
         dimensions: list[IndexTerm] = []
         indices: list[Local] = []
         renames: dict[str, surface.LetExprNode] = {}
-        values: list[tuple[str, TypeExpr, Local, LetAxisBinder, bool]] = []
+        values: list[tuple[str, TypeExpr, Local, LetAxisBinder]] = []
         inner = context
         added: list[str] = []
         for position, binder in enumerate(binders):
@@ -2897,7 +2896,6 @@ class _AxisElaboration:
                     binding.element,
                     index,
                     binder,
-                    isinstance(dimension, AbstractAxisExtent),
                 )
             )
             renames[binder.name] = surface.LetExprVar(
@@ -2924,7 +2922,7 @@ class _AxisElaboration:
             },
             {
                 name: (binder.name, Var(local=index))
-                for name, element, index, binder, _ in values
+                for name, element, index, binder in values
                 if not self._uniform_element(element)
             },
             inner,
@@ -2933,16 +2931,9 @@ class _AxisElaboration:
         bindings = [
             LetBinding(
                 binder=Local(name=name, type=element),
-                value=(
-                    # An abstract alphabet's symbols are known only where
-                    # it is realized, so its element at a position is the
-                    # checked projection, which each instance decodes.
-                    FromOrdinal(value=Var(local=index), result_type=element)
-                    if abstract
-                    else self._decode_element(element, Var(local=index), binder, path)
-                ),
+                value=FromOrdinal(value=Var(local=index), result_type=element),
             )
-            for name, element, index, binder, abstract in values
+            for name, element, index, _ in values
             if _contains_var(lowered, name)
         ]
         body_context = _without(inner, bindings)
@@ -3356,11 +3347,7 @@ class _AxisElaboration:
             return body
         element = LetBinding(
             binder=fresh,
-            value=(
-                FromOrdinal(value=ordinal, result_type=payload)
-                if isinstance(dimension, AbstractAxisExtent)
-                else self._decode_element(payload, ordinal, branch, path)
-            ),
+            value=FromOrdinal(value=ordinal, result_type=payload),
         )
         return self._let((element,), body, context, branch.body)
 
@@ -4580,8 +4567,8 @@ class _AxisElaboration:
         Returns
         -------
         Value
-            An ``Int`` literal for a closed value, else the position
-            computed from the value's parts.
+            An ``Int`` literal for a closed value, else the value's
+            [`Ordinal`][quivers.qiec.terms.Ordinal].
 
         Raises
         ------
@@ -4601,7 +4588,7 @@ class _AxisElaboration:
                     error.message if error.phrase is None else error.phrase,
                     code=error.code,
                 )
-        return self._encode_element(axis, value, authored, path, context)
+        return self._ordinal(value, axis, axis, context, authored)
 
     def _element_tree(self: _Elaborator, value: Value) -> ElementTree | None:
         """The element a closed value denotes.
@@ -4670,348 +4657,6 @@ class _AxisElaboration:
             The literal.
         """
         return LiteralValue(value=number, type=INT)
-
-    def _encode_element(
-        self: _Elaborator,
-        axis: TypeExpr,
-        value: Value,
-        authored: surface.LetExprNode,
-        path: tuple[str | int, ...],
-        context: CheckContext,
-    ) -> Value:
-        """The position of a run-time value of a finite type, by arithmetic.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The value's type.
-        value : Value
-            The value.
-        authored : surface.LetExprNode
-            The source form, for diagnostics and provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-        context : CheckContext
-            Value bindings in scope.
-
-        Returns
-        -------
-        Value
-            The ``Int`` position: the position a value decoded from a
-            position was decoded from, a Boolean read as ``0`` or ``1``,
-            the mixed-radix combination of a tuple's or a record's parts,
-            and the [`Ordinal`][quivers.qiec.terms.Ordinal] of a value of a
-            type with a family, a variant, or an index sort in it.
-        """
-        if isinstance(value, FromOrdinal | LetValue):
-            return self._ordinal(value, axis, axis, context, authored)
-        if axis == BOOL:
-            return self._primitive("bool_to_int", (value,), authored, path)
-        if axis == UNIT:
-            return self._int(0)
-        parts: list[tuple[TypeExpr, Value]] = []
-        if isinstance(axis, RecordType):
-            parts = [
-                (
-                    field.type,
-                    FieldProjection(
-                        record=value, label=field.label, result_type=field.type
-                    ),
-                )
-                for field in axis.row.fields
-            ]
-        elif (components := product_components(axis)) is not None:
-            parts = [
-                (
-                    component,
-                    Projection(value=value, position=position, result_type=component),
-                )
-                for position, component in enumerate(components)
-            ]
-        else:
-            return self._ordinal(value, axis, axis, context, authored)
-        rank: Value = self._int(0)
-        for position, (part_type, part) in enumerate(parts):
-            count = axis_cardinality(part_type, self.registry)
-            encoded = self._encode_element(
-                part_type, part, authored, (*path, position), context
-            )
-            rank = (
-                encoded
-                if position == 0
-                else self._primitive(
-                    "add_int",
-                    (
-                        self._primitive(
-                            "mul_int", (rank, self._int(count)), authored, path
-                        ),
-                        encoded,
-                    ),
-                    authored,
-                    path,
-                )
-            )
-        return rank
-
-    def _decode_element(
-        self: _Elaborator,
-        axis: TypeExpr,
-        ordinal: Value,
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> Value:
-        """The element of a finite type at a run-time position.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The finite type.
-        ordinal : Value
-            The ``Int`` position.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        Value
-            The element: a Boolean comparison, a tuple or record of the
-            parts' elements at the mixed-radix digits, or a choice among a
-            family's constructors or a variant's labels by the position's
-            range, or among a sum's summands by the same; for ``Fin e``, the
-            checked projection of the position.
-        """
-        if fin_extent(axis) is not None:
-            return FromOrdinal(value=ordinal, result_type=axis)
-        if axis == BOOL:
-            return self._primitive("ne_int", (ordinal, self._int(0)), authored, path)
-        if axis == UNIT:
-            return LiteralValue(value=None, type=UNIT)
-        if isinstance(axis, RecordType):
-            types = tuple(field.type for field in axis.row.fields)
-            digits = self._digits(types, ordinal, authored, path)
-            return RecordValue(
-                fields=tuple(
-                    RecordFieldValue(
-                        label=field.label,
-                        value=self._decode_element(
-                            field.type, digit, authored, (*path, field.label)
-                        ),
-                    )
-                    for field, digit in zip(axis.row.fields, digits, strict=True)
-                ),
-                result_type=axis,
-            )
-        if isinstance(axis, VariantType):
-            choices = tuple(
-                (
-                    axis_cardinality(field.type, self.registry),
-                    lambda offset, field=field: VariantInjection(
-                        label=field.label,
-                        payload=self._decode_element(
-                            field.type, offset, authored, (*path, field.label)
-                        ),
-                        result_type=axis,
-                    ),
-                )
-                for field in axis.row.fields
-            )
-            return self._choose(axis, ordinal, choices, authored, path)
-        summands = sum_summands(axis)
-        if summands is not None:
-            choices = tuple(
-                (
-                    axis_cardinality(cast(TypeExpr, summand), self.registry),
-                    lambda offset, position=position, summand=summand: SumInjection(
-                        position=position,
-                        payload=self._decode_element(
-                            cast(TypeExpr, summand), offset, authored, (*path, position)
-                        ),
-                        result_type=axis,
-                    ),
-                )
-                for position, summand in enumerate(summands)
-            )
-            return self._choose(axis, ordinal, choices, authored, path)
-        components = product_components(axis)
-        if components is not None:
-            types = components
-            digits = self._digits(types, ordinal, authored, path)
-            return TupleValue(
-                items=tuple(
-                    self._decode_element(item, digit, authored, (*path, position))
-                    for position, (item, digit) in enumerate(
-                        zip(types, digits, strict=True)
-                    )
-                ),
-                result_type=axis,
-            )
-        family = (
-            family_of(axis, self.registry)
-            if isinstance(axis, TypeApplication)
-            else None
-        )
-        if family is None or not isinstance(axis, TypeApplication):
-            raise FiniteAxisError(
-                phrase(mention_axis(axis), " has no run-time elements")
-            )
-        options: list[tuple[int, Callable[[Value], Value]]] = []
-        for identity in family.constructors:
-            constructor = self.registry.constructors[identity]
-            fields = constructor_field_types(family, constructor, axis)
-            count = 1
-            for field in fields:
-                count *= axis_cardinality(field, self.registry)
-            options.append(
-                (
-                    count,
-                    lambda offset, constructor=constructor, fields=fields: (
-                        ConstructorValue(
-                            constructor=constructor.id,
-                            static_arguments=axis.arguments,
-                            fields=self._digits_decoded(fields, offset, authored, path),
-                            result_type=axis,
-                        )
-                    ),
-                )
-            )
-        return self._choose(axis, ordinal, tuple(options), authored, path)
-
-    def _digits(
-        self: _Elaborator,
-        types: tuple[TypeExpr, ...],
-        ordinal: Value,
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> tuple[Value, ...]:
-        """The mixed-radix digits of a position over component types.
-
-        Parameters
-        ----------
-        types : tuple[TypeExpr, ...]
-            The components, the first the slowest.
-        ordinal : Value
-            The ``Int`` position.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        tuple[Value, ...]
-            Each component's position.
-        """
-        counts = [axis_cardinality(item, self.registry) for item in types]
-        digits: list[Value] = []
-        for position, count in enumerate(counts):
-            stride = 1
-            for later in counts[position + 1 :]:
-                stride *= later
-            digit: Value = ordinal
-            if stride != 1:
-                digit = self._primitive(
-                    "div_int", (digit, self._int(stride)), authored, path
-                )
-            if position != 0:
-                digit = self._primitive(
-                    "mod_int", (digit, self._int(count)), authored, path
-                )
-            digits.append(digit)
-        return tuple(digits)
-
-    def _digits_decoded(
-        self: _Elaborator,
-        types: tuple[TypeExpr, ...],
-        ordinal: Value,
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> tuple[Value, ...]:
-        """The elements of component types at a position's digits.
-
-        Parameters
-        ----------
-        types : tuple[TypeExpr, ...]
-            A constructor's field types.
-        ordinal : Value
-            The position among the constructor's elements.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        tuple[Value, ...]
-            Each field's value.
-        """
-        return tuple(
-            self._decode_element(item, digit, authored, (*path, position))
-            for position, (item, digit) in enumerate(
-                zip(types, self._digits(types, ordinal, authored, path), strict=True)
-            )
-        )
-
-    def _choose(
-        self: _Elaborator,
-        axis: TypeExpr,
-        ordinal: Value,
-        options: tuple[tuple[int, Callable[[Value], Value]], ...],
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> Value:
-        """Choose among alternatives by the range a position falls in.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The sum type.
-        ordinal : Value
-            The ``Int`` position.
-        options : tuple[tuple[int, Callable[[Value], Value]], ...]
-            Each alternative's number of elements, the width of its range,
-            and the element at an offset into that range.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        Value
-            A conditional selecting the alternative whose range holds the
-            position, built from the last alternative outward.
-        """
-        starts: list[int] = []
-        start = 0
-        for count, _ in options:
-            starts.append(start)
-            start += count
-        result: Value | None = None
-        for (count, build), begin in reversed(tuple(zip(options, starts, strict=True))):
-            offset = (
-                ordinal
-                if begin == 0
-                else self._primitive(
-                    "sub_int", (ordinal, self._int(begin)), authored, path
-                )
-            )
-            chosen = build(offset)
-            if result is None:
-                result = chosen
-                continue
-            end = begin + count
-            result = ConditionalValue(
-                condition=self._primitive(
-                    "lt_int", (ordinal, self._int(end)), authored, path
-                ),
-                then=chosen,
-                otherwise=result,
-                result_type=axis,
-            )
-        assert result is not None
-        return result
 
 
 def _without(context: CheckContext, bindings: list[LetBinding]) -> CheckContext:

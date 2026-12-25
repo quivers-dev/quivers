@@ -21,6 +21,7 @@ from quivers.qiec import (
     run_named,
 )
 from quivers.qiec.families import FAMILIES, FamilyParameter
+from quivers.qiec.serialization import FINGERPRINT_FORMAT, QIEC_WIRE_FORMAT
 
 
 _PREDECESSOR_CASES = json.loads(
@@ -78,8 +79,9 @@ def test_migrated_law_values_have_the_verified_v3_encoding(name):
     migrated = compose_migration("v0.71.0", "HEAD")(case["source"].encode())
     checked = lower_qvr_to_qiec(parse(migrated), module_name=name)
     wire = _without_source_positions(json.loads(dumps(checked)))
+    assert wire["$schema"] == QIEC_WIRE_FORMAT
+    wire["$schema"] = FINGERPRINT_FORMAT
     encoded = json.dumps(wire, sort_keys=True, separators=(",", ":")).encode()
-    assert wire["$schema"] == "qiec-json/v3"
     assert hashlib.sha256(encoded).hexdigest() == case["migrated_v3_sha256"]
 
 

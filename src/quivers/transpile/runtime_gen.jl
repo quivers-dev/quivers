@@ -92,6 +92,31 @@ Gen.has_argument_grads(::HalfStudentTDist) = (false, false)
 
 (::HalfStudentTDist)(df, scale) = Gen.random(HalfStudentTDist(), df, scale)
 
+struct HalfNormalDist <: Gen.Distribution{Float64} end
+
+const half_normal = HalfNormalDist()
+
+function Gen.random(::HalfNormalDist, scale::Real)
+    return abs(rand(Distributions.Normal(0, scale)))
+end
+
+function Gen.logpdf(::HalfNormalDist, x::Real, scale::Real)
+    if x < 0
+        return -Inf
+    end
+    return Distributions.logpdf(Distributions.Normal(0, scale), x) + log(2)
+end
+
+function Gen.logpdf_grad(::HalfNormalDist, x::Real, scale::Real)
+    return (-x / scale^2, (x^2 / scale^2 - 1) / scale)
+end
+
+Gen.has_output_grad(::HalfNormalDist) = true
+
+Gen.has_argument_grads(::HalfNormalDist) = (true,)
+
+(::HalfNormalDist)(scale) = Gen.random(HalfNormalDist(), scale)
+
 struct HalfCauchyDist <: Gen.Distribution{Float64} end
 
 const half_cauchy = HalfCauchyDist()
@@ -108,12 +133,13 @@ function Gen.logpdf(::HalfCauchyDist, x::Real, scale::Real)
 end
 
 function Gen.logpdf_grad(::HalfCauchyDist, x::Real, scale::Real)
-    return (nothing, nothing)
+    square = scale^2 + x^2
+    return (-2 * x / square, (x^2 - scale^2) / (scale * square))
 end
 
-Gen.has_output_grad(::HalfCauchyDist) = false
+Gen.has_output_grad(::HalfCauchyDist) = true
 
-Gen.has_argument_grads(::HalfCauchyDist) = (false,)
+Gen.has_argument_grads(::HalfCauchyDist) = (true,)
 
 (::HalfCauchyDist)(scale) = Gen.random(HalfCauchyDist(), scale)
 
@@ -165,7 +191,7 @@ function Gen.random(::ContinuousBernoulliDist, probs::Real)
 end
 
 function Gen.logpdf(::ContinuousBernoulliDist, x::Real, probs::Real)
-    if x <= 0 || x >= 1
+    if x < 0 || x > 1
         return -Inf
     end
     return x * log(probs) + (1.0 - x) * log1p(-probs) + _cb_log_norm(probs)
@@ -225,7 +251,7 @@ Gen.has_argument_grads(::WeibullDist) = (false, false)
 
 (::WeibullDist)(scale, concentration) = Gen.random(WeibullDist(), scale, concentration)
 
-using LinearAlgebra: LowerTriangular, Cholesky
+using LinearAlgebra: LowerTriangular, Cholesky, diag, istril
 
 struct LKJCholeskyDist <: Gen.Distribution{Matrix{Float64}} end
 
@@ -237,6 +263,12 @@ function Gen.random(::LKJCholeskyDist, dim::Int, concentration::Real)
 end
 
 function Gen.logpdf(::LKJCholeskyDist, x::AbstractMatrix, dim::Int, concentration::Real)
+    # The library reads the lower triangle alone, and takes its rows to be of
+    # unit length; they are within the rounding of single precision.
+    rounding = 1.2e-6 * dim
+    is_factor = istril(x) && all(>(0), diag(x)) &&
+        all(row -> abs(sum(abs2, row) - 1) <= rounding, eachrow(x))
+    is_factor || return -Inf
     L = LowerTriangular(x)
     c = Cholesky(L)
     return Distributions.logpdf(Distributions.LKJCholesky(dim, concentration, :L), c)
@@ -329,7 +361,8 @@ function Gen.random(::QvrBernoulliLogitDist, logit::Real)
 end
 
 function Gen.logpdf(::QvrBernoulliLogitDist, x::Real, logit::Real)
-    return x > 0.5 ? _qvr_log_sigmoid(logit) : _qvr_log_sigmoid(-logit)
+    isone(x) && return _qvr_log_sigmoid(logit)
+    return iszero(x) ? _qvr_log_sigmoid(-logit) : -Inf
 end
 
 function Gen.logpdf_grad(::QvrBernoulliLogitDist, x::Real, logit::Real)
@@ -400,6 +433,11 @@ end
 
 function _qvr_observation_status(x)
     x isa Integer && !(x isa Bool) && -1 <= x <= 2 || error("observation_status requires integer codes -1, 0, 1, or 2")
+    return x
+end
+
+function _qvr_finite_position(x, lower, upper)
+    x isa Integer && !(x isa Bool) && lower <= x <= upper || error("an input holds a value that is not a position of its type")
     return x
 end
 

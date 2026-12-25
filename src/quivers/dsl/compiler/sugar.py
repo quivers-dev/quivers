@@ -42,6 +42,7 @@ from quivers.dsl.ast_nodes import (
     SampleStep,
 )
 from quivers.dsl.draw_args import bind_family_arguments
+from quivers.qiec.families import FAMILIES
 
 
 def _named(parameter: str, value: DrawArg) -> DrawArgNamed:
@@ -142,6 +143,14 @@ SUGAR_TABLE: dict[
     "HalfLaplace": _desugar_half("Laplace"),
     "HalfStudentT": _desugar_half_student_t,
 }
+
+
+for _half in ("HalfNormal", "HalfCauchy", "HalfStudentT"):
+    if FAMILIES[_half].support != "nonnegative":
+        raise ValueError(
+            f"{_half} is rewritten to a law restricted to the closed half line, "
+            f"and its declared support is {FAMILIES[_half].support!r}"
+        )
 
 
 # Canonical parameters consumed by each surface family before it is

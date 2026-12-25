@@ -270,6 +270,7 @@ def _project(model, selected, *, keep_return):
     )
     for attribute in (
         "host_data_types",
+        "host_held_types",
         "input_contract",
         "host_index_bounds",
         "host_data_shared",

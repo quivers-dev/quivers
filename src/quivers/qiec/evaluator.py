@@ -4040,6 +4040,98 @@ def _row_labels(type_: TypeExpr) -> tuple[str, ...]:
     return type_.row.labels
 
 
+def element_tree(axis: TypeExpr, held: object, registry: KernelRegistry) -> ElementTree:
+    """The structure of one run-time element of a finite type.
+
+    Parameters
+    ----------
+    axis : TypeExpr
+        The type.
+    held : object
+        The element as the machine holds it.
+    registry : KernelRegistry
+        The declarations in scope.
+
+    Returns
+    -------
+    ElementTree
+        The element's tree, the form its position is read from
+        ([`element_ordinal`][quivers.qiec.axes.element_ordinal]).
+
+    Raises
+    ------
+    EvaluationError
+        If the value is not held as an element of the type.
+    """
+    if fin_extent(axis) is not None or axis == BOOL:
+        # held_element returns host scalars when it has no number domain.
+        scalar = (
+            held
+            if isinstance(held, int)
+            else _tensor_operand(held, "an element").item()
+        )
+        if axis == BOOL:
+            return ElementTree(kind="bool", head="true" if scalar else "false")
+        return ElementTree(kind="position", head=str(int(scalar)))
+    if axis == UNIT:
+        return ElementTree(kind="unit")
+    components = product_components(axis)
+    if components is not None and isinstance(held, tuple):
+        return ElementTree(
+            kind="tuple",
+            parts=tuple(
+                element_tree(component, item, registry)
+                for component, item in zip(components, held, strict=True)
+            ),
+        )
+    if isinstance(axis, RecordType) and isinstance(held, RuntimeRecord):
+        return ElementTree(
+            kind="record",
+            labels=axis.row.labels,
+            parts=tuple(
+                element_tree(field.type, held.field(field.label), registry)
+                for field in axis.row.fields
+            ),
+        )
+    if isinstance(axis, VariantType) and isinstance(held, RuntimeVariant):
+        payload = {field.label: field.type for field in axis.row.fields}
+        return ElementTree(
+            kind="variant",
+            head=held.label,
+            parts=(element_tree(payload[held.label], held.payload, registry),),
+        )
+    summands = sum_summands(axis)
+    if summands is not None and isinstance(held, RuntimeInjection):
+        return ElementTree(
+            kind="injection",
+            head=str(held.position),
+            parts=(
+                element_tree(
+                    cast(TypeExpr, summands[held.position]),
+                    held.payload,
+                    registry,
+                ),
+            ),
+        )
+    if isinstance(axis, TypeApplication) and isinstance(held, RuntimeConstructor):
+        family = family_of(axis, registry)
+        constructor = registry.constructors[held.constructor]
+        assert family is not None, "a constructor value inhabits a family"
+        fields = constructor_field_types(family, constructor, axis)
+        return ElementTree(
+            kind="constructor",
+            head=constructor.name,
+            parts=tuple(
+                element_tree(field, item, registry)
+                for field, item in zip(fields, held.fields, strict=True)
+            ),
+        )
+    raise EvaluationError(
+        f"a value held as {type(held).__name__} is not an element of "
+        f"{render_axis(axis)}"
+    )
+
+
 def held_element(
     axis: TypeExpr,
     tree: ElementTree,
@@ -5025,7 +5117,7 @@ class Evaluator:
                 If an entry with axes is not a tuple.
             """
             if depth == 0:
-                tree = self._element_tree(value.axis, entry, registry)
+                tree = element_tree(value.axis, entry, registry)
                 return self.numbers.number(
                     "integer", element_ordinal(value.axis, tree, registry)
                 )
@@ -5040,95 +5132,6 @@ class Evaluator:
             )
 
         return position(held, rank)
-
-    def _element_tree(
-        self, axis: TypeExpr, held: object, registry: KernelRegistry
-    ) -> ElementTree:
-        """The structure of one run-time element of a finite type.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The type.
-        held : object
-            The element as the machine holds it.
-        registry : KernelRegistry
-            The declarations in scope.
-
-        Returns
-        -------
-        ElementTree
-            The element's tree, the form its position is read from.
-
-        Raises
-        ------
-        EvaluationError
-            If the value is not held as an element of the type.
-        """
-        if fin_extent(axis) is not None or axis == BOOL:
-            scalar = _tensor_operand(held, "an element").item()
-            if axis == BOOL:
-                return ElementTree(kind="bool", head="true" if scalar else "false")
-            return ElementTree(kind="position", head=str(int(scalar)))
-        if axis == UNIT:
-            return ElementTree(kind="unit")
-        components = product_components(axis)
-        if components is not None and isinstance(held, tuple):
-            return ElementTree(
-                kind="tuple",
-                parts=tuple(
-                    self._element_tree(component, item, registry)
-                    for component, item in zip(components, held, strict=True)
-                ),
-            )
-        if isinstance(axis, RecordType) and isinstance(held, RuntimeRecord):
-            return ElementTree(
-                kind="record",
-                labels=axis.row.labels,
-                parts=tuple(
-                    self._element_tree(field.type, held.field(field.label), registry)
-                    for field in axis.row.fields
-                ),
-            )
-        if isinstance(axis, VariantType) and isinstance(held, RuntimeVariant):
-            payload = {field.label: field.type for field in axis.row.fields}
-            return ElementTree(
-                kind="variant",
-                head=held.label,
-                parts=(
-                    self._element_tree(payload[held.label], held.payload, registry),
-                ),
-            )
-        summands = sum_summands(axis)
-        if summands is not None and isinstance(held, RuntimeInjection):
-            return ElementTree(
-                kind="injection",
-                head=str(held.position),
-                parts=(
-                    self._element_tree(
-                        cast(TypeExpr, summands[held.position]),
-                        held.payload,
-                        registry,
-                    ),
-                ),
-            )
-        if isinstance(axis, TypeApplication) and isinstance(held, RuntimeConstructor):
-            family = family_of(axis, registry)
-            constructor = registry.constructors[held.constructor]
-            assert family is not None, "a constructor value inhabits a family"
-            fields = constructor_field_types(family, constructor, axis)
-            return ElementTree(
-                kind="constructor",
-                head=constructor.name,
-                parts=tuple(
-                    self._element_tree(field, item, registry)
-                    for field, item in zip(fields, held.fields, strict=True)
-                ),
-            )
-        raise EvaluationError(
-            f"a value held as {type(held).__name__} is not an element of "
-            f"{render_axis(axis)}"
-        )
 
     def _from_ordinal(
         self, value: FromOrdinal, environment: Mapping[Local, object]

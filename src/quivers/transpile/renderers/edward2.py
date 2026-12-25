@@ -1336,17 +1336,16 @@ class Edward2Renderer(RendererBase):
         input_specs: dict[str, ConstraintSpec],
         bindings: dict[str, _Binding],
     ) -> str:
-        """Build ``edward2.LKJ(<d>, <concentration>,
-        input_output_cholesky=True, name="<name>")``.
+        """Build ``edward2.CholeskyLKJ(<d>, <concentration>, name="<name>")``.
 
-        TFP's ``LKJ`` takes the correlation-matrix dimension ``d`` as
+        TFP's ``CholeskyLKJ`` takes the correlation-matrix dimension ``d`` as
         its first positional argument; the generic path emits only the
         concentration, so ``concentration`` binds to ``dimension`` and
         the true concentration is dropped. The dimension is read from
-        the sample's event axis. ``input_output_cholesky=True`` makes
-        TFP sample / score Cholesky factors, matching the QVR
-        ``LKJCholesky`` support (a bare ``LKJ`` ranges over full
-        correlation matrices, a different support and density).
+        the sample's event axis. ``CholeskyLKJ`` is the law of the
+        Cholesky factor, as QVR's ``LKJCholesky`` is. TFP's ``LKJ`` is the
+        law of the correlation matrix, and keeps that density when told to
+        read factors, so it lacks the Jacobian of the factorization.
         """
         if not plate.event_dims:
             raise UnsupportedConstruct(
@@ -1364,9 +1363,7 @@ class Edward2Renderer(RendererBase):
             input_specs=input_specs,
             bindings=bindings,
         )
-        keyword: list[tuple[str, str]] = [
-            ("input_output_cholesky", _true_literal(py)),
-        ]
+        keyword: list[tuple[str, str]] = []
         sample_shape = self._sample_shape(
             py,
             plate,
@@ -1964,13 +1961,6 @@ def _cast_float32(py: PyCtx, expr: str) -> str:
         attribute(py, ("tf", "cast")),
         positional=(expr, attribute(py, ("tf", "float32"))),
     )
-
-
-def _true_literal(py: PyCtx) -> str:
-    """Emit a Python ``True`` literal vertex."""
-    vid = py.v(py.fresh("true"), "true")
-    py.literal(vid, "True")
-    return vid
 
 
 def _linop_cholesky(py: PyCtx, cov_expr: str) -> str:

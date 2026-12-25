@@ -1139,6 +1139,7 @@ if TYPE_CHECKING:
     )
     from quivers.qiec.module_names import renamed
     from quivers.qiec.serialization import (
+        FINGERPRINT_FORMAT,
         JsonValue,
         fingerprint,
         QIEC_WIRE_FORMAT,
@@ -1853,6 +1854,7 @@ __all__ = [
     "ProgramSite",
     "Projection",
     "QIEC_ABI",
+    "FINGERPRINT_FORMAT",
     "QIEC_WIRE_FORMAT",
     "QiecModule",
     "RANDOM",

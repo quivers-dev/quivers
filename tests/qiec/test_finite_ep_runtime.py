@@ -1,12 +1,12 @@
 """Independent finite-update EP scores and derivatives through checked QVR."""
 
-from hashlib import sha256
 from math import exp, log
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import FiniteStringBeliefPlan, NgramFamily
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -416,7 +416,7 @@ def test_higher_order_resource_caps_apply_after_nominal_observation():
 
 def test_higher_order_binds_exact_order_and_warm_basis_and_preserves_unigram_wire():
     legacy, _, _ = _fixture()
-    assert sha256(dumps(legacy).encode()).hexdigest() == (
+    assert encoding_digest(legacy) == (
         "e13bc3e3f95a34ead6c2e34fa5a72f5ecc988000160092ebcbbc365e4d17fb67"
     )
     assert legacy.handler_name == (

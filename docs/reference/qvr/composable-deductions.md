@@ -1241,6 +1241,12 @@ carried computations from the module again and proves them total again, so a
 presentation cannot carry a body the module does not define. A cycle of calls along
 which no argument decreases is refused, naming the call and the cycle.
 
+A recursive helper may take static arguments. Each call from a guard fixes
+those arguments, and Quivers checks the resulting parameter types, body and
+result at that instance. Two calls can choose different types. A recursive
+cycle must return to the same static arguments so that the checker can
+enumerate the instances it has to check.
+
 Below, `target` walks to the category that remains after a functor's arguments are taken,
 recurring on a field of the category it was given, and crossed composition is licensed
 only when both functors share a target:
@@ -1457,6 +1463,38 @@ extends, those that satisfy the constraint; a constraint naming no parameter or 
 those schemata is refused. A schema no `rules` line names contributes no rule.
 
 A slash spine is a pattern of a schema only; anywhere else it does not parse.
+
+### The terms an index denotes
+
+Suppose that we have one rule for each direction, and that the categories
+in the rule record both a direction and a mode. Which constructor do we
+apply when we instantiate the rule at `Fwd`? We can specify the answer once
+for every rule of the signature.
+
+```qvr
+index Dir = Fwd | Bwd
+
+deduction signature Directed
+    sorts
+        Mode : object
+    atoms Plain : Mode
+    constructor Forward : Mode, Item, Item -> Item
+    constructor Backward : Mode, Item, Item -> Item
+    formers Dir
+        Fwd(X, Y) => Forward(Plain, X, Y)
+        Bwd(X, Y) => Backward(Plain, Y, X)
+    rule apply[e : Dir] : e(X, Y), Y |- X
+    rules apply[e in Dir]
+```
+
+The first premise of `apply_Bwd` is `Backward(Plain, Y, X)`. Note that
+the clause fixes the mode and reverses the arguments. A clause may also
+name a constant, in which case we omit the parentheses.
+
+Each value of the finite index sort must have exactly one clause. A spine
+uses the clause at each application. Conditions on `e`, instance names,
+and indices of shared weights still refer to the index value. A signature
+that extends `Directed` inherits these clauses.
 
 ### Restricting a schema by terms
 

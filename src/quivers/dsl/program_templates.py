@@ -94,6 +94,7 @@ from quivers.dsl.ast_nodes import (
     ScoreStep,
     TypeName,
 )
+from quivers.qiec.names import member_name
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.static_arguments import (
@@ -574,6 +575,29 @@ No source identifier holds it, so an inlined local never shares a name with
 one the caller writes."""
 """A name no source spells (``$`` is no identifier character), substituted
 for a name to tell whether a program's steps read it."""
+
+
+def inlined_member_name(program: str, bound: str, role: str) -> str:
+    """The name of a computation a program's elaboration generates for a step.
+
+    Parameters
+    ----------
+    program : str
+        The program holding the step.
+    bound : str
+        The name the step binds, ``x$z`` for the step ``z`` of a program
+        the binder ``x`` inlines.
+    role : str
+        What the computation is to the step.
+
+    Returns
+    -------
+    str
+        The member ``program.bound_role``, or ``program.x.z_role`` for an
+        inlined step, one member per inlining.
+    """
+    *binders, local = bound.split(INLINED_SEPARATOR)
+    return member_name(program, *binders, f"{local}_{role}")
 
 
 def reads_name(template: ProgramDecl, name: str) -> bool:

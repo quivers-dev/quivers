@@ -37,12 +37,9 @@ import torch.nn as nn
 from torch.distributions import constraints as _constraints
 
 from quivers.continuous.inline import FixedDistribution
-from quivers.continuous.plate import PlateDraw, VectorisedObserve
 from quivers.continuous.program_steps import (
-    Call,
     Draw,
     Observe,
-    Scan,
     Score,
     Step,
     mappable,
@@ -171,31 +168,6 @@ def _make_normal_prior_morphism(scale: float, dim: int = 1) -> "FixedDistributio
     )
 
 
-def _has_plates(program: MonadicProgram) -> bool:
-    """Whether a program, or a program it calls or scans, has a plate.
-
-    Parameters
-    ----------
-    program : MonadicProgram
-        The program.
-
-    Returns
-    -------
-    bool
-        ``True`` when a draw or observation of the program, or of a
-        program it calls or scans, is plated.
-    """
-    for spec in program.steps:
-        if isinstance(spec, Draw | Observe):
-            if isinstance(program.step_module(spec), PlateDraw | VectorisedObserve):
-                return True
-        elif isinstance(spec, Call | Scan):
-            inner = spec.program if isinstance(spec, Call) else spec.step
-            if isinstance(inner, MonadicProgram) and _has_plates(inner):
-                return True
-    return False
-
-
 def bayesian_lift_parameters(
     inner_model: nn.Module,
     x: torch.Tensor,
@@ -266,7 +238,7 @@ def bayesian_lift_parameters(
             "observed and sampled"
         )
 
-    if isinstance(inner_model, MonadicProgram) and _has_plates(inner_model):
+    if isinstance(inner_model, MonadicProgram) and inner_model.has_plates():
         _require_one_run(x, "bayesian_lift_parameters")
     inner_log_joint = inner_model.log_joint
 

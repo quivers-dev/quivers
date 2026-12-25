@@ -253,14 +253,23 @@ lexical rule, or category set naming one, a template or entry whose category nam
 anything ranging over or naming such a set or template. A rule is restated by declaring one of the
 same name.
 
+The refinement also inherits the sorts and explicit constructors of the base,
+including those declared by the signatures the base extends. Suppose, for
+instance, that `CCG` declares a sort `Mode`, the atom `Plain : Mode`, and
+`constructor Modal : Mode, Item -> Item`. Then `Agree.Modal` takes an
+`Agree.Mode` and an `Agree.Item`. Applying `Agree.Item.forget` to
+`Agree.Modal(Agree.Plain, Agree.NP__sg)` gives
+`CCG.Modal(CCG.Plain, CCG.NP)`. The first argument passes through
+`Agree.Mode.forget` and the second through `Agree.Item.forget`. A refinement
+can repeat the constructor declaration if its slots, result and options agree.
+
 An inherited rule is the base's rule, not a copy. It reads the base rule's learned weight on the
 forgetful images of its bindings, so training the refinement trains the base, and a sentence both
 accept gets the same rule weights from either; under `normalize=lhs` its free log-weight is the base
 rule's. Its guard is the base guard transported to refined items: each branch on a base
 constructor becomes a branch on every refined constructor that forgets to it, generated as
-`__lexical_<R>_guard_<g>` (a guard calls only computations that do not reach themselves, and
-the derived `R.Item.forget` recurses through the items it maps, so a guard cannot forget its items
-itself).
+`__lexical_<R>_guard_<g>`. Calls in the transported guard are subject to the
+[usual totality check](composable-deductions.md#inline-rule-guards).
 Its computed weight is the base weight read on the forgotten items, generated as
 `__lexical_<R>_weight_<w>`, which applies `R.Item.forget` to each item and calls `w`. A restated
 rule keeps parameters of its own: restating is how a refinement opts out of sharing.

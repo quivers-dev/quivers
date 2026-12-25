@@ -1,12 +1,12 @@
 """Nominal effect-law obligation records and their checked links."""
 
-from hashlib import sha256
 import json
 from typing import Any
 
 import didactic.api as dx
 import pytest
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.laws import PLUS_ASSOCIATIVE, ClaimSubject, LawClaim, Proved
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -200,7 +200,7 @@ def test_existing_v2_effect_module_preserves_its_canonical_bytes() -> None:
     module = QiecModule(module="legacy", source_protocol="legacy/v1", effects=(effect,))
     encoded = dumps(module)
     # Recorded with the pre-obligation QIEC v2 encoder.
-    assert sha256(encoded.encode()).hexdigest() == (
+    assert encoding_digest(module) == (
         "5fcc838cbb8dc3e74602f2c6e03c1045fe91ff09aadd806d2b2e7a0be216ba12"
     )
     assert loads(encoded) == module

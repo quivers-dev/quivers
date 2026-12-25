@@ -245,7 +245,7 @@ flowchart TB
     subgraph CORE["Checked interchange boundary"]
         direction LR
         A -->|elaborate + check| Q["QIEC module<br/><small>qiec-core/v1alpha2</small>"]
-        Q -->|serialize| J["qiec-json/v3"]
+        Q -->|serialize| J["qiec-json/v4"]
     end
     subgraph CONSUMERS["Consumers"]
         direction LR

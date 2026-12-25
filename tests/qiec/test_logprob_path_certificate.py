@@ -1,12 +1,12 @@
 """Native checked LogProb certificates preserve evaluated snapshot identity."""
 
 from fractions import Fraction
-from hashlib import sha256
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import RationalRelation, log_accuracy
 from quivers.core.relations.queries import _PackedPaths
 from quivers.dsl import Compiler, module_to_source, parse
@@ -314,7 +314,7 @@ def test_checked_objective_owner_and_native_target_refusal():
 def test_existing_fixed_pair_wire_remains_byte_stable():
     encoded = dumps(_observation())
     assert (
-        sha256(encoded.encode()).hexdigest()
+        encoding_digest(_observation())
         == "6bec05b47f7369b031f31ac45c8afa26ffc3e3ecc90a37c921dd3417b18f5b52"
     )
     assert dumps(loads(encoded)) == encoded

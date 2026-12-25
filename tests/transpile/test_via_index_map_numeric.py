@@ -43,7 +43,7 @@ from quivers.dsl.compiler import Compiler
 from quivers.dsl.parser import parse
 from quivers.inference.trace import trace
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.probes._protocol import Point
 
 
@@ -370,6 +370,7 @@ def test_via_index_map_three_way_agreement(
     _equivalence.assert_log_density_match(
         lp_qvr,
         lp_analytic,
+        owed=0.0,
         atol=atol,
         context=f"qvr@{fixture_name} vs analytic",
     )
@@ -385,14 +386,16 @@ def test_via_index_map_three_way_agreement(
             continue
         any_target_ran = True
         _equivalence.assert_log_density_match(
-            lp_target,
             lp_analytic,
+            lp_target,
+            owed=_offsets.owed_offset(backend, module, target_source),
             atol=atol,
             context=f"{backend}@{fixture_name} vs analytic",
         )
         _equivalence.assert_log_density_match(
-            lp_target,
             lp_qvr,
+            lp_target,
+            owed=_offsets.owed_offset(backend, module, target_source),
             atol=atol,
             context=f"{backend}@{fixture_name} vs qvr",
         )

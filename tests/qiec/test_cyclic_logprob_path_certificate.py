@@ -1,12 +1,12 @@
 """Check exact cyclic QVR reports, runtime ownership, and closure diagnostics."""
 
 from fractions import Fraction
-from hashlib import sha256
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import RationalRelation, log_accuracy
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -262,7 +262,7 @@ def test_native_closure_identity_ownership_and_target_refusal():
 
 def test_acyclic_certificate_wire_and_handler_remain_verbatim():
     acyclic, _, _ = _acyclic_fixture()
-    assert sha256(dumps(acyclic).encode()).hexdigest() == (
+    assert encoding_digest(acyclic) == (
         "629a4298c6e3e58ccd81ec2c5f2e39941009ae08189eae8b6a9814ba37134cfa"
     )
     assert acyclic.handler_name == (

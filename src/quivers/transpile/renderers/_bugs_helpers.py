@@ -60,7 +60,7 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
 )
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile._builtin_spellings import native_path
+from quivers.transpile._builtin_spellings import FINITE_POSITION, native_path
 from quivers.transpile.ir import (
     affine_column_offsets,
     Dim,
@@ -460,6 +460,93 @@ def bernoulli_logit_log_pmf(
     return _let_sub(_let_mul(LetExprVar(name=variate), logit), softplus)
 
 
+def is_position_check(node: IRNode) -> bool:
+    """Whether a plan node checks an input against its type's positions.
+
+    Parameters
+    ----------
+    node : IRNode
+        The node.
+
+    Returns
+    -------
+    bool
+        True for the binding the planner makes per position.
+    """
+    return (
+        isinstance(node, IRDeterministic)
+        and isinstance(node.expr, LetExprCall)
+        and node.expr.func == FINITE_POSITION
+    )
+
+
+def written_density_support(
+    backend: str,
+    *,
+    family: str,
+    variate: str,
+    args: tuple[IRArg, ...],
+    arg_names: tuple[str, ...],
+) -> LetExprNode | None:
+    """Build the indicator of the support of a density a renderer writes out.
+
+    A closed form is finite at values its law gives no density: the
+    continuous Bernoulli's at ``1.5``, the beta-binomial's at ``2.5``. The
+    indicator is one on the support and zero off it, in the ``step``,
+    ``equals`` and ``trunc`` of the BUGS and JAGS base libraries.
+
+    Parameters
+    ----------
+    backend : str
+        The target, for a refusal's kind.
+    family : str
+        The law.
+    variate : str
+        The observation's name.
+    args : tuple[IRArg, ...]
+        The call's arguments.
+    arg_names : tuple[str, ...]
+        The parameter each argument fills.
+
+    Returns
+    -------
+    LetExprNode | None
+        The indicator, or ``None`` for a law on the whole line.
+    """
+    value = LetExprVar(name=variate)
+
+    def nonnegative(operand: LetExprNode) -> LetExprNode:
+        return LetExprCall(func="step", args=(operand,))
+
+    count = _let_mul(
+        nonnegative(value),
+        LetExprCall(
+            func="equals", args=(value, LetExprCall(func="trunc", args=(value,)))
+        ),
+    )
+    if family == "Poisson":
+        return count
+    if family == "BetaBinomial":
+        by_name = dict(zip(arg_names, args, strict=False))
+        trials = _scalar_arg_expr(
+            backend, family, "total_count", by_name["total_count"]
+        )
+        return _let_mul(count, nonnegative(_let_sub(trials, value)))
+    if family == "Bernoulli":
+        return _let_add(
+            *(
+                LetExprCall(func="equals", args=(value, LetExprLiteral(value=outcome)))
+                for outcome in (0.0, 1.0)
+            )
+        )
+    if family in ("ContinuousBernoulli", "Kumaraswamy"):
+        return _let_mul(
+            nonnegative(value),
+            nonnegative(_let_sub(LetExprLiteral(value=1.0), value)),
+        )
+    return None
+
+
 def reorder_half_studentt_dt(
     args: tuple[IRArg, ...], arg_names: tuple[str, ...]
 ) -> tuple[tuple[IRArg, ...], tuple[str, ...]]:
@@ -566,18 +653,26 @@ def reorder_pareto_dpar(
     )
 
 
-def half_support_truncation(family: str, *, observed: bool) -> tuple[IRArg, ...] | None:
-    """Return the one-sided truncation bounds a latent draw from
-    ``family`` needs, or `None` when no truncation applies.
+def half_support_truncation(family: str) -> tuple[IRArg, ...] | None:
+    """Return the one-sided truncation bounds a site from ``family``
+    needs, or `None` when no truncation applies.
 
-    Only latent draws are truncated. On an observed node the JAGS
-    engine reads the truncation suffix as censoring rather than
-    truncation, which is a different likelihood; an observed
-    half-support variate already lies in the support, so the omitted
-    suffix costs only the constant ``log 2`` per observation.
+    A drawn and an observed site take the same suffix. JAGS scores
+    either under the density normalized over the interval, with the
+    parameters known or drawn, and gives an observation outside it no
+    mass.
+
+    Parameters
+    ----------
+    family : str
+        The site's family.
+
+    Returns
+    -------
+    tuple[IRArg, ...] | None
+        The lower bound, for a family on the nonnegative reals that the
+        target spells by a law on the whole line.
     """
-    if observed:
-        return None
     lower = HALF_SUPPORT_LOWER_BOUND.get(family)
     if lower is None:
         return None

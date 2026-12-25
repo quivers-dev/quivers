@@ -638,6 +638,7 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         codomain=_walk_type(t, cod_vid),
         options=options,
         atoms=lexical.atoms,
+        formers=body.formers,
         sorts=body.sorts,
         sorted_atoms=body.sorted_atoms,
         item_constructors=body.item_constructors,

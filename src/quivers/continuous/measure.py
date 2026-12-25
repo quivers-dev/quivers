@@ -22,6 +22,7 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints, biject_to, transform_to
 from torch.distributions.distribution import Distribution
 from torch.distributions.transforms import Transform, SigmoidTransform
+from quivers.continuous.supports import stated_support
 from quivers._positions import (
     anywhere,
     demand,
@@ -332,7 +333,7 @@ class PointMass(Measure):
         -------
         _constraints.Constraint
             Constraint describing valid response values."""
-        return _constraints.real
+        return stated_support("PointMass")
 
     @property
     def mean(self) -> Tensor:
@@ -1416,7 +1417,7 @@ class Pushforward(Measure):
         -------
         _constraints.Constraint
             Constraint describing valid response values."""
-        return _constraints.real
+        return stated_support("Transformed")
 
     def log_normalizer(self) -> Tensor:
         """Preserve the base measure's raw mass under the bijection.
@@ -1663,7 +1664,7 @@ class Mixture(Measure):
         -------
         _constraints.Constraint
             Constraint describing valid response values."""
-        return _constraints.real
+        return stated_support("Mixture")
 
     def _log_weights(self) -> Tensor:
         """The log of each mixing weight, ``-inf`` for a zero weight.

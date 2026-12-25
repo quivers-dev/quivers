@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 import torch.nn as nn
+from quivers.dsl.plated_programs import PlatedDrawError, expand_plated_draws
 from quivers.dsl.composite_lets import ModelBindError, validate_model_binds
 from quivers.dsl.markov_chains import chain_cells
 from quivers.continuous.deterministic import LearnedFunction
@@ -53,6 +54,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.theories import TheoryError, TheoryLayer
+from quivers.dsl.compiler._call_lowering import holds_positions
 from quivers.dsl.compiler._deduction_positions import position_slots
 from quivers.dsl.semirings import (
     SEMIRING_THEORY,
@@ -145,12 +147,13 @@ from quivers.continuous.declared_bijections import declared_bijector_catalog_ent
 from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
-from quivers.qiec.elimination import nodes
-from quivers.qiec.terms import FromOrdinal, Ordinal, PlateAxis
+from quivers.qiec.elimination import first_order_module, nodes
+from quivers.qiec.numbers import number_kind
+from quivers.qiec.terms import PlateAxis
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.types import IndexLiteral, TypeExpr, fin_extent
+from quivers.qiec.types import STRING, IndexLiteral, IndexVariable, TypeExpr
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import declaration_registry
@@ -226,6 +229,60 @@ def _output_types(
     factors = product_components(result)
     assert factors is not None, result
     return tuple(zip(names, factors, strict=True))
+
+
+def _held_types(module: QiecModule, entry: ProgramEntry) -> dict[str, TypeExpr]:
+    """The types a program's compiled steps hold its structured data at.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    entry : ProgramEntry
+        The program's entry in it.
+
+    Returns
+    -------
+    dict[str, TypeExpr]
+        For each parameter whose elements are not numbers or text, its type
+        in the program's erased computation, where an element of a finite
+        type is the ``Int`` of its position. Empty for a program whose
+        parameters are all numbers and text.
+    """
+    structured = {
+        parameter.name
+        for parameter in entry.parameters
+        if (element := _element_type(parameter.type)) != STRING
+        and number_kind(element) is None
+    }
+    if not structured:
+        return {}
+    held = program_computation(
+        first_order_module(module, elements=holds_positions(module, entry.name)),
+        entry.name,
+    )
+    return {
+        parameter.name: parameter.type
+        for parameter in held.parameters
+        if parameter.name in structured
+    }
+
+
+def _element_type(type_: TypeExpr) -> TypeExpr:
+    """A tensor's element type, or a type itself when it is no tensor.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    TypeExpr
+        The element type.
+    """
+    split = tensor_shape(type_)
+    return type_ if split is None else split[0]
 
 
 def _object_names(statement: Statement) -> frozenset[str]:
@@ -365,6 +422,10 @@ class Compiler(
             module = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
+        try:
+            module = expand_plated_draws(module)
+        except PlatedDrawError as error:
+            raise CompileError(error.detail, error.line, error.col) from error
         self._shares = module
         structured = self._read_structures(module)
         if lower_qiec and has_qiec_surface(module):
@@ -644,49 +705,6 @@ class Compiler(
             has run.
         """
         return self._theory_layer
-
-    def _has_named_positions(self, program: str) -> bool:
-        """Whether a program's checked body takes positions at a type other than ``Fin``.
-
-        The position of an element of a named finite type, or the element
-        at a position, survives axis erasure, and only the checked
-        computation evaluates it: the compiled steps hold such an element
-        as given, never by its position.
-
-        Parameters
-        ----------
-        program : str
-            The program's name.
-
-        Returns
-        -------
-        bool
-            True when an ``Ordinal`` or ``FromOrdinal`` of the program's
-            checked computation survives axis erasure, which removes those
-            at ``Fin``.
-        """
-        module = self.qiec_module
-        if module is None:
-            return False
-        entry = next((item for item in module.entries if item.name == program), None)
-        if entry is None:
-            return False
-        computation = next(
-            item for item in module.computations if item.id == entry.computation
-        )
-        return any(
-            (isinstance(node, Ordinal) and fin_extent(node.axis) is None)
-            or (
-                isinstance(node, FromOrdinal)
-                and fin_extent(
-                    node.result_type
-                    if (shape := tensor_shape(node.result_type)) is None
-                    else shape[0]
-                )
-                is None
-            )
-            for node in nodes(computation.body)
-        )
 
     def _has_checked_arrow_operations(self, program: str) -> bool:
         if self._available_qiec_module() is None:
@@ -1400,6 +1418,7 @@ class Compiler(
             from quivers.dsl.program_elaboration import _object_table
 
             objects = _object_table(self._module.statements)
+            cells = chain_cells(self._module)
             module = self.qiec_module
             entries = (
                 set() if module is None else {entry.name for entry in module.entries}
@@ -1419,9 +1438,13 @@ class Compiler(
                     continue
                 if isinstance(statement, ProgramDecl) and statement.name in entries:
                     continue
-                # A composite has no entry of its own: the core checks it at
-                # each application, in the body of a program it has checked.
-                if isinstance(statement, DefineDecl) and statement.name in applied:
+                # A composite has no entry of its own, and neither has the
+                # cell of a marginalized chain: the core checks each at its
+                # applications, in the body of a program it has checked.
+                if (
+                    isinstance(statement, DefineDecl)
+                    or (isinstance(statement, ProgramDecl) and statement.name in cells)
+                ) and statement.name in applied:
                     continue
                 if (
                     isinstance(statement, ExportDecl)
@@ -1776,6 +1799,7 @@ class Compiler(
         target.input_contract = entry
         if isinstance(target, MonadicProgram):
             target.host_output_types = _output_types(module, entry)
+            target.host_held_types = _held_types(module, entry)
         target.host_index_bounds = external_index_bounds(module, entry)
         target.host_data_types = {
             parameter.name: parameter.type
@@ -1871,6 +1895,19 @@ class Compiler(
         graph = _references(self._module)
         checked = self.qiec_module
         entries = {} if checked is None else {e.name: e for e in checked.entries}
+        # Call lowering erases the whole module, including the abstract
+        # siblings of a concrete application. Check the entries in the
+        # typed core until the run-time module has fixed those sizes.
+        if (
+            symbolic
+            and self._module.checking
+            and checked is not None
+            and any(
+                isinstance(term, IndexVariable) and term.size_of is not None
+                for term in nodes(checked)
+            )
+        ):
+            inferred.update(entries)
         object_names = {
             name
             for statement in self._module.statements

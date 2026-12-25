@@ -7,6 +7,7 @@ from hashlib import sha256
 
 from quivers._values import HeldValue
 from quivers.qiec import dumps
+from quivers.qiec.serialization import FINGERPRINT_FORMAT, QIEC_WIRE_FORMAT
 
 type _Json = None | bool | int | float | str | list[_Json] | dict[str, _Json]
 
@@ -60,10 +61,13 @@ def content_digest(value: HeldValue) -> str:
     Returns
     -------
     str
-        The SHA-256 digest of its wire text without positions or metadata.
+        The SHA-256 digest of its wire text without positions or metadata,
+        under the fingerprint's tag in place of the wire format's.
     """
+    document = _unplaced(json.loads(dumps(value)))
+    assert isinstance(document, dict) and document["$schema"] == QIEC_WIRE_FORMAT
     text = json.dumps(
-        _unplaced(json.loads(dumps(value))),
+        {**document, "$schema": FINGERPRINT_FORMAT},
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,

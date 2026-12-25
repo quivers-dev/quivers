@@ -24,7 +24,7 @@ from quivers.dsl.compiler import Compiler
 from quivers.dsl.parser import parse
 from quivers.inference.trace import trace
 from quivers.transpile import transpile
-from tests.transpile import _docker, _equivalence, _gallery_data, _mutations
+from tests.transpile import _docker, _equivalence, _gallery_data, _mutations, _offsets
 from tests.transpile import test_gallery_numeric_equivalence as _gallery_tier
 from tests.transpile.probes._protocol import Point
 from tests.transpile.probes.qvr import QvrProbe
@@ -129,7 +129,7 @@ def _gallery_reference(example: str) -> _Reference:
     if len(points) < 2:
         raise AssertionError(
             f"{example!r}: {len(points)} evaluation point(s). The "
-            f"constant-spread contract is a statement about how the "
+            f"equivalence contract is a statement about how the "
             f"difference varies across points, so no mutant can be "
             f"rejected on a point set this small."
         )
@@ -170,7 +170,18 @@ def _emit(example_source: str, backend: str) -> str:
 
 def _gallery_emit(example: str, backend: str) -> str:
     """Transpile the gallery example `example` to `backend`."""
-    return _emit((_SOURCE_DIR / f"{example}.qvr").read_text(), backend)
+    return _emit(_gallery_source(example), backend)
+
+
+def _gallery_source(example: str) -> str:
+    """The source text of the gallery example `example`."""
+    return (_SOURCE_DIR / f"{example}.qvr").read_text()
+
+
+def _owed(example_source: str, backend: str) -> float:
+    """The constant the unmutated emission owes the reference."""
+    module = parse(example_source)
+    return _offsets.owed_offset(backend, module, transpile(module, target=backend))
 
 
 def _require_image(backend: str) -> tuple[str, str, str]:
@@ -496,7 +507,7 @@ def test_mutant_is_rejected(mutation_name: str, example: str, backend: str) -> N
         f"{spread:.6e} <= atol {atol:.6e}). This is a hole in the "
         f"check, not a flaw in the mutation: the emitted program "
         f"denotes a different measure ({mutation.defect_class}; "
-        f"{mutation.provenance}) and the constant-spread contract "
+        f"{mutation.provenance}) and the equivalence contract "
         f"cannot see it. Record it in `_mutations.BLIND_SPOTS` with the "
         f"reason it is invisible, and treat the gap as a finding about "
         f"the check."
@@ -505,6 +516,7 @@ def test_mutant_is_rejected(mutation_name: str, example: str, backend: str) -> N
         _equivalence.assert_log_density_match(
             reference.log_densities,
             target,
+            owed=_owed(_gallery_source(example), backend),
             atol=atol,
             context=context,
             labels=reference.labels,
@@ -523,26 +535,23 @@ def test_mutant_is_rejected(mutation_name: str, example: str, backend: str) -> N
 
 
 # ---------------------------------------------------------------------
-# Acceptance: a constant offset denotes the same measure.
+# A constant shift is a defect unless the program owes it.
 # ---------------------------------------------------------------------
 
 
 @pytest.mark.requires_docker
 @pytest.mark.parametrize(
     "control",
-    _mutations.ACCEPTED,
+    _mutations.CONSTANT_SHIFTS,
     ids=lambda control: f"{control.name}-{control.backend}",
 )
-def test_constant_offset_is_accepted(
-    control: _mutations.AcceptedRewrite,
+def test_a_constant_shift_is_rejected_unless_owed(
+    control: _mutations.ConstantShift,
 ) -> None:
-    """A point-independent shift of the log-density passes.
+    """A point-independent shift fails, and passes once it is owed.
 
-    This is the positive control that keeps every rejection above
-    meaningful. A check that failed on all input would satisfy the
-    rejection tests and be useless. The equivalence contract quotients
-    by exactly this constant, and a check that rejected it would fire
-    on every benign base-measure difference between two targets.
+    The passing half is the positive control that keeps the rejections
+    meaningful: a check that failed on all input would satisfy them.
     """
     context = f"{control.name}/{control.backend}@{control.example}"
     reference = _gallery_reference(control.example)
@@ -559,9 +568,19 @@ def test_constant_offset_is_accepted(
         source_text=shifted_source,
         tag=f"accepted_{control.name}",
     )
+    owed = _owed(_gallery_source(control.example), control.backend)
+    with pytest.raises(AssertionError, match="constant but is not the constant owed"):
+        _equivalence.assert_log_density_match(
+            reference.log_densities,
+            target,
+            owed=owed,
+            atol=reference.atol,
+            context=context,
+        )
     _equivalence.assert_log_density_match(
         reference.log_densities,
         target,
+        owed=owed + control.shift,
         atol=reference.atol,
         context=f"{context} ({control.rationale})",
         labels=reference.labels,
@@ -613,7 +632,7 @@ def test_known_blind_spot_stays_invisible(
     atol = reference.atol
     assert spread <= atol, (
         f"{context}: this rewrite is registered as invisible to the "
-        f"constant-spread check ({blind_spot.why_invisible}) but it now "
+        f"equivalence check ({blind_spot.why_invisible}) but it now "
         f"produces a spread of {spread:.6e}, above atol {atol:.6e}. "
         f"Either the check reaches further than the registry claims, or "
         f"the harness picked up a coupling that makes the rewrite "
@@ -623,6 +642,7 @@ def test_known_blind_spot_stays_invisible(
     _equivalence.assert_log_density_match(
         reference.log_densities,
         target,
+        owed=_owed(_gallery_source(blind_spot.example), blind_spot.backend),
         atol=atol,
         context=context,
         labels=reference.labels,
@@ -785,6 +805,7 @@ def test_marginalize_fixture_baseline_is_accepted(backend: str) -> None:
     _equivalence.assert_log_density_match(
         reference,
         target,
+        owed=_owed(_mutations.MARGINALIZE_SOURCE, backend),
         atol=_equivalence.adaptive_atol(
             n_obs=len(_mutations.MARGINALIZE_POINTS[0].response)
         ),
@@ -809,7 +830,7 @@ def test_integrated_marginal_replaced_by_draw_is_rejected(
     sample of the discrete latent: the emitted program then scores the
     joint at one class rather than the sum over classes. The difference
     is constant in neither the latents nor the data, so the
-    constant-spread contract sees it, but only on a fixture that
+    equivalence contract sees it, but only on a fixture that
     carries a marginalize block at all, which no gallery example with
     live cells does.
     """
@@ -844,6 +865,7 @@ def test_integrated_marginal_replaced_by_draw_is_rejected(
         _equivalence.assert_log_density_match(
             reference,
             target,
+            owed=_owed(_mutations.MARGINALIZE_SOURCE, backend),
             atol=atol,
             context=context,
             min_points=2,

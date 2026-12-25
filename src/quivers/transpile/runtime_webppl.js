@@ -5,8 +5,8 @@
 // object and returns a distribution object with `sample`, `score`,
 // and `support` methods, marked `qvr: true` so a reader can tell it
 // from a built-in distribution and score it through the transform.
-// WebPPL's `sample(dist)` and `observe(dist, value)` accept any
-// object exposing this triple.
+// Only native distributions pass WebPPL's distribution check. A law
+// defined here draws through a function and scores through factor.
 //
 // WebPPL compiles its source through a CPS transform that rejects
 // `while` / `for` loops, variable reassignment, and in-place array
@@ -275,15 +275,46 @@ var _qvr_logsumexp = function(terms) {
 var _qvr_logsumexp_last = function(x) {
   return _qvr_reduce_last(function(row) { return _qvr_logsumexp(row); }, x);
 };
+// The support of a law on counts.
+var _qvr_is_count = function(value) {
+  return value >= 0 && Math.floor(value) === value;
+};
+// The Cholesky factors of correlation matrices: lower triangular, with a
+// positive diagonal and rows of unit length, within the rounding of single
+// precision.
+var _qvr_is_correlation_factor = function(L) {
+  var n = L.length;
+  var faults = sum(mapN(function(i) {
+    var row = L[i];
+    var squares = sum(mapN(function(j) { return row[j] * row[j]; }, n));
+    var above = sum(mapN(function(j) {
+      return j > i && row[j] !== 0 ? 1 : 0;
+    }, n));
+    var unit = Math.abs(squares - 1) <= 1.2e-6 * n;
+    return above + (row[i] > 0 && unit ? 0 : 1);
+  }, n));
+  return faults === 0;
+};
 var _qvr_poisson_score = function(params, value) {
   // log Poisson pmf, defined at the boundary rate 0. WebPPL's
   // built-in `Poisson` rejects `mu = 0` outright, but a marginalize
   // atom that pins a zero-inflation indicator to 0 gates the rate to
   // exactly that boundary, where the distribution is the point mass
-  // at 0 and the QVR reference scores it as such.
+  // at 0 and the QVR reference scores it as such. A value that is not a
+  // count has no mass at any rate.
   var mu = params.mu;
+  if (!_qvr_is_count(value)) { return -Infinity; }
   if (mu === 0) { return value === 0 ? 0 : -Infinity; }
   return value * Math.log(mu) - mu - _lgamma(value + 1);
+};
+var _qvr_sample = function(dist) {
+  var draw = dist.sample;
+  return draw();
+};
+var _qvr_observe = function(dist, x) {
+  var addScore = factor;
+  addScore(_qvr_score(dist, x));
+  return x;
 };
 var _qvr_score = function(dist, value) {
   // Score a value under a distribution declared in this prelude.
@@ -575,6 +606,7 @@ var BernoulliLogit = function(params) {
     },
     score: function(x) {
       var one = x === true || x === 1;
+      if (!one && x !== false && x !== 0) { return -Infinity; }
       return one ? _qvr_log_sigmoid(l) : _qvr_log_sigmoid(-l);
     },
     support: function() {
@@ -613,6 +645,7 @@ var BetaBinomial = function(params) {
       return _binomial_sample(n, p);
     },
     score: function(k) {
+      if (!_qvr_is_count(k) || k > n) { return -Infinity; }
       var log_comb = _lgamma(n + 1) - _lgamma(k + 1) - _lgamma(n - k + 1);
       var log_beta_post = _lbeta(a + k, b + n - k);
       var log_beta_prior = _lbeta(a, b);
@@ -624,14 +657,53 @@ var BetaBinomial = function(params) {
   };
 };
 
+var HalfNormal = function(params) {
+  // |Z| for Z ~ N(0, scale): the Gaussian folded onto x >= 0.
+  var scale = params.scale;
+  return {
+    qvr: true,
+    sample: function() {
+      return Math.abs(sample(Gaussian({mu: 0, sigma: scale})));
+    },
+    score: function(x) {
+      if (x < 0) { return -Infinity; }
+      var z = x / scale;
+      return 0.5 * Math.log(2 / Math.PI) - Math.log(scale) - 0.5 * z * z;
+    },
+    support: function() {
+      return { lower: 0, upper: Infinity };
+    }
+  };
+};
+
+var HalfCauchy = function(params) {
+  // |Z| for Z ~ Cauchy(0, scale).
+  var scale = params.scale;
+  return {
+    qvr: true,
+    sample: function() {
+      return Math.abs(sample(Cauchy({location: 0, scale: scale})));
+    },
+    score: function(x) {
+      if (x < 0) { return -Infinity; }
+      var z = x / scale;
+      return Math.log(2 / Math.PI) - Math.log(scale) - Math.log1p(z * z);
+    },
+    support: function() {
+      return { lower: 0, upper: Infinity };
+    }
+  };
+};
+
 var HalfStudentT = function(params) {
   var df = params.df;
   var scale = params.scale;
   return {
     qvr: true,
     sample: function() {
-      var z = _gaussian_sample(0, 1);
-      var u = _gamma_sample(df / 2, 2);
+      var draw = sample;
+      var z = draw(Gaussian({mu: 0, sigma: 1}));
+      var u = draw(Gamma({shape: df / 2, scale: 2}));
       var t = z / Math.sqrt(u / df);
       return Math.abs(t) * scale;
     },
@@ -670,6 +742,20 @@ var Kumaraswamy = function(params) {
   };
 };
 
+// The log normalizing constant of the LKJ density over the Cholesky factors
+// of dim by dim correlation matrices. With d = dim - 1 and
+// alpha = eta + d / 2 it is
+//   d / 2 * log(pi) + d (d - 1) / 4 * log(pi)
+//   + sum_{j = 0}^{d - 1} lgamma(alpha - 1 / 2 - j / 2) - d * lgamma(alpha).
+var _lkj_cholesky_log_normalizer = function(dim, eta) {
+  var d = dim - 1;
+  var alpha = eta + d / 2;
+  var gammas = sum(mapN(function(j) {
+    return _lgamma(alpha - 0.5 - j / 2);
+  }, d));
+  return (d / 2 + d * (d - 1) / 4) * Math.log(Math.PI) + gammas - d * _lgamma(alpha);
+};
+
 var LKJCholesky = function(params) {
   var dim = params.dim;
   var eta = params.concentration;
@@ -699,15 +785,15 @@ var LKJCholesky = function(params) {
       }, dim);
     },
     score: function(L) {
-      // Unnormalised LKJ density on the Cholesky factor:
-      //   log p(L) = sum_{i=2}^{dim} (dim - i + 2 * eta - 2) * log L[i][i]
-      // plus the LKJ normalising constant. For the syntactic check
-      // we return only the data-dependent part; the constant cancels
-      // in MCMC ratios.
+      // LKJ density of a correlation matrix's Cholesky factor, over the
+      // rows i = 2 .. dim:
+      //   log p(L) = sum_i (dim - i + 2 * eta - 2) * log L[i][i]
+      //              - log Z(dim, eta)
+      if (!_qvr_is_correlation_factor(L)) { return -Infinity; }
       return sum(mapN(function(k) {
         var i = k + 1;
         return (dim - i - 1 + 2 * eta - 2) * Math.log(L[i][i]);
-      }, dim - 1));
+      }, dim - 1)) - _lkj_cholesky_log_normalizer(dim, eta);
     },
     support: function() {
       return { lower: -1, upper: 1 };
@@ -1015,7 +1101,7 @@ var NegativeBinomial = function(params) {
       return _poisson_sample(lambda);
     },
     score: function(k) {
-      if (k < 0) { return -Infinity; }
+      if (!_qvr_is_count(k)) { return -Infinity; }
       return _lgamma(k + r) - _lgamma(k + 1) - _lgamma(r)
              + r * Math.log(1 - p) + k * Math.log(p);
     },
@@ -1032,6 +1118,11 @@ var _qvr_log_ndtr = function(x) { return Array.isArray(x) ? map(_qvr_log_ndtr, x
 var _qvr_positive_parameter = function(x) { return Array.isArray(x) ? map(_qvr_positive_parameter, x) : _qvr_positive_parameter_scalar(x); };
 
 var _qvr_observation_status = function(x) { return Array.isArray(x) ? map(_qvr_observation_status, x) : _qvr_observation_status_scalar(x); };
+var _qvr_finite_position = function(x, lower, upper) {
+  return Array.isArray(x)
+    ? map(function(entry) { return _qvr_finite_position(entry, lower, upper); }, x)
+    : _qvr_finite_position_scalar(x, lower, upper);
+};
 var _qvr_interval_upper = function(lower, upper) {
   return Array.isArray(lower) ? mapIndexed(function(i, x) { return _qvr_interval_upper(x, Array.isArray(upper) ? upper[i] : upper); }, lower) : (Array.isArray(upper) ? map(function(x) { return _qvr_interval_upper(lower, x); }, upper) : _qvr_interval_upper_scalar(lower, upper));
 };

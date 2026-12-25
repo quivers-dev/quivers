@@ -189,6 +189,7 @@ def test_a_masked_program_matches_the_reference_machine(
     _equivalence.assert_log_density_match(
         masked,
         _run(backend, _emitted(backend), scratch / backend),
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA["y"])),
         context=f"{backend}@masked",
     )
@@ -203,6 +204,7 @@ def test_without_the_mask_skip_the_target_intercepts(
     _equivalence.assert_log_density_match(
         intercepted,
         _run(backend, _unmasked(_emitted(backend), ext), scratch / backend),
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA["y"])),
         context=f"{backend}@unmasked",
     )
@@ -217,6 +219,7 @@ def test_church_runs_a_masked_program(scratch: pathlib.Path) -> None:
     _equivalence.assert_log_density_match(
         masked,
         result.log_densities,
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA["y"])),
         context="church@masked",
     )
@@ -226,6 +229,7 @@ def test_church_runs_a_masked_program(scratch: pathlib.Path) -> None:
     _equivalence.assert_log_density_match(
         intercepted,
         unmasked.log_densities,
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA["y"])),
         context="church@unmasked",
     )

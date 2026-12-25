@@ -231,7 +231,12 @@ class DistributionFamily(ValueModel):
         them. Alternative parameterizations, such as ``probs`` and
         ``logits``, are both listed; an application supplies one.
     support
-        Where samples live.
+        Where samples live, or ``"dependent"`` when the parameters move
+        that set.
+    enclosing_support
+        For a family of dependent support, a set that contains its support
+        at every value of its parameters; ``None`` for a family whose
+        support is fixed, or is its base's or a part of its base's.
     element
         The scalar type of one sample element.
     event_rank
@@ -325,6 +330,7 @@ class DistributionFamily(ValueModel):
     )
     """The message algebra a marginalized chain drawing its states from the
     family sums them out with, or ``None`` when the family declares none."""
+    enclosing_support: SupportKind | None = None
 
     @dx.model_validator()
     def _validate_family(self) -> None:
@@ -362,6 +368,10 @@ class DistributionFamily(ValueModel):
             for key, value in self.targets.items()
         ):
             raise TypeError("targets must map target names to family spellings")
+        if self.enclosing_support is not None and self.support != "dependent":
+            raise ValueError(
+                f"family {self.name!r}: only a dependent support has an enclosing one"
+            )
         if type(self.event_rank) is not int or self.event_rank < 0:
             raise ValueError("family event rank must be a nonnegative integer")
         names = [parameter.name for parameter in self.parameters]
@@ -858,6 +868,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="drift", constraint="real", rank=0),
         ),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -1281,7 +1292,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="concentration", constraint="positive", rank=0),
             FamilyParameter(name="rate", constraint="positive", rank=0),
         ),
-        support="nonnegative",
+        support="positive",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -1375,14 +1386,14 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "bugs": "dt",
             "church": "cauchy",
             "edward2": "HalfCauchy",
-            "gen": "cauchy",
+            "gen": "half_cauchy",
             "jags": "dt",
             "numpyro": "HalfCauchy",
             "pymc": "HalfCauchy",
             "pyro": "HalfCauchy",
             "stan": "cauchy",
             "turing": "truncated",
-            "webppl": "Cauchy",
+            "webppl": "HalfCauchy",
         },
     ),
     DistributionFamily(
@@ -1399,14 +1410,14 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "bugs": "dnorm",
             "church": "gaussian",
             "edward2": "HalfNormal",
-            "gen": "normal",
+            "gen": "half_normal",
             "jags": "dnorm",
             "numpyro": "HalfNormal",
             "pymc": "HalfNormal",
             "pyro": "HalfNormal",
             "stan": "normal",
             "turing": "truncated",
-            "webppl": "Gaussian",
+            "webppl": "HalfNormal",
         },
     ),
     DistributionFamily(
@@ -1482,6 +1493,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="shift", constraint="nonnegative", rank=0),
         ),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -1513,6 +1525,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="concentration", constraint="real", rank=0),
         ),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -1529,6 +1542,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="concentration", constraint="real", rank=0),
         ),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -1544,6 +1558,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="alpha", constraint="positive", rank=0),
         ),
         support="dependent",
+        enclosing_support="positive",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -1637,6 +1652,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="high", constraint="real", rank=0),
         ),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         conditions=("increasing_endpoints",),
@@ -2076,6 +2092,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="logits", constraint="real", rank=1),
         ),
         support="dependent",
+        enclosing_support="nonnegative_integer",
         element=INT,
         event_rank=0,
         event_sources=(),
@@ -2183,6 +2200,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="logits", constraint="real", rank=0),
         ),
         support="dependent",
+        enclosing_support="nonnegative_integer",
         element=INT,
         event_rank=0,
         event_sources=(),
@@ -2311,7 +2329,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         reparameterizable=False,
         compositional=False,
         targets={
-            "edward2": "LKJ",
+            "edward2": "CholeskyLKJ",
             "gen": "lkj_cholesky",
             "numpyro": "LKJCholesky",
             "pymc": "LKJCholesky",
@@ -2333,6 +2351,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             (("weights", ("components",)), ("component", ("components",)))
         ),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -2415,6 +2434,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="transforms", constraint="bijection", rank=0),
         ),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -2475,6 +2495,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="probs", constraint="unit_interval", rank=0),
         ),
         support="dependent",
+        enclosing_support="nonnegative_integer",
         element=INT,
         event_rank=0,
         event_sources=(),
@@ -2494,6 +2515,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="concentration0", constraint="positive", rank=0),
         ),
         support="dependent",
+        enclosing_support="nonnegative_integer",
         element=INT,
         event_rank=0,
         event_sources=(),
@@ -2620,6 +2642,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         atom_locations=None,
         parameters=(FamilyParameter(name="value", constraint="numeric", rank=0),),
         support="dependent",
+        enclosing_support="real",
         element=REAL,
         event_rank=0,
         event_sources=(),
@@ -2748,7 +2771,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="df", constraint="positive", rank=0),
             FamilyParameter(name="scale", constraint="positive", rank=0),
         ),
-        support="positive",
+        support="nonnegative",
         element=REAL,
         event_rank=0,
         event_sources=(),

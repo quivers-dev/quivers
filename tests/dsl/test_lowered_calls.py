@@ -220,7 +220,7 @@ def test_a_qualified_pure_call_specializes_size_and_phase() -> None:
         torch.testing.assert_close(torch.as_tensor(reference.value, dtype=_F64), oracle)
 
 
-def test_a_dynamic_phase_call_uses_checked_execution() -> None:
+def test_a_dynamic_phase_call_chooses_by_position() -> None:
     source = _PHASE_CONSUMER.format(
         n=2,
         parameters=", phase : F.Phase",
@@ -232,8 +232,7 @@ define choose_phase(control : Real) : F.Phase !{} =
 """
     loaded = loads(source, modules={"filters.phase": _PHASE_OPERATIONS})
     program = loaded.morphism
-    assert isinstance(program, CheckedProgram)
-    assert "constructor known where it is analyzed" in str(program.refusal)
+    assert type(program) is MonadicProgram
     x = torch.tensor([-0.25, 0.5], dtype=_F64)
     for control, expected in ((-1.0, 2.0 * x), (1.0, 1.0 - 3.0 * x)):
         phase = loaded.run("choose_phase", control).value
@@ -1341,3 +1340,35 @@ def test_a_call_reading_a_declared_law_density_runs_checked(tmp_path) -> None:
     (note,) = check_file(path)
     assert (note.severity, note.code, note.line) == ("note", "checked-program", line)
     assert "qiec:declared-family:Flat:scored" in note.message
+
+
+@pytest.mark.parametrize(
+    ("body", "location"),
+    [
+        ("return c * c + c", 12.0),
+        ("let d = c + 1.0\n    return d * c", 12.0),
+    ],
+)
+def test_a_callee_names_its_parameter_as_a_caller_parameter(
+    body: str, location: float
+) -> None:
+    """The callee's own name is renamed apart from the caller's record."""
+    source = f"""\
+object R : Real 1
+
+define g(c : Real) : Real !{{}} =
+    {body}
+
+program p(c : {{a : Real, k : Real}}) : R -> R
+    let m <- g(c.a)
+    observe y <- Normal(loc=m, scale=1.0)
+    return y
+
+export p
+"""
+    program = loads(source).morphism
+    assert type(program) is MonadicProgram
+    data = {"c": {"a": 3.0, "k": 7.0}, "y": torch.tensor([10.0])}
+    density = program.log_joint(torch.zeros(1, 1), data)
+    expected = -0.5 * (10.0 - location) ** 2 - 0.5 * math.log(2.0 * math.pi)
+    assert float(density.reshape(())) == pytest.approx(expected, rel=1e-6)

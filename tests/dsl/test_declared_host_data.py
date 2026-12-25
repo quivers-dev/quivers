@@ -18,9 +18,9 @@ import torch
 
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
-from quivers.effects.checked_program import CheckedProgram
 from quivers.modeling import Model
 from quivers.qiec.execution import ExecutionFailure
+from tests.dsl._checked_runtime import checked_program
 
 COLORS = """family Color : Type
     constructor Red : Color
@@ -130,9 +130,10 @@ def _morphism(source: str, compiled: str) -> MonadicProgram:
     MonadicProgram
         The compiled program.
     """
+    if compiled == "checked":
+        return checked_program(source)
     morphism = loads(source).morphism
-    assert isinstance(morphism, MonadicProgram)
-    assert isinstance(morphism, CheckedProgram) is (compiled == "checked")
+    assert type(morphism) is MonadicProgram
     return morphism
 
 
@@ -279,9 +280,10 @@ def test_every_entry_reads_a_family_given_as_its_position_by_one_rule(
     expected = torch.distributions.Normal(float(position), 1.0).log_prob(
         torch.tensor(0.5)
     )
-    checked = _morphism(CHECKED, "checked")
-    assert torch.allclose(_joint(checked, position), expected.reshape(1))
-    assert torch.allclose(_joint(checked, {constructor: []}), expected.reshape(1))
+    for compiled in ("checked", "native"):
+        read = _morphism(CHECKED, compiled)
+        assert torch.allclose(_joint(read, position), expected.reshape(1))
+        assert torch.allclose(_joint(read, {constructor: []}), expected.reshape(1))
     assert torch.isfinite(_joint(_morphism(NATIVE, "native"), position)).all()
 
 

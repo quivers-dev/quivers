@@ -1305,3 +1305,33 @@ def test_a_source_that_is_no_file_reads_nothing_of_the_working_directory(
     (tmp_path / "written.qvr").write_bytes(source)
     written = MigrationUnit.of((("written.qvr", source),))
     assert ("helper",) in [item.path for item in written.graph("written.qvr").loaded]
+
+
+def test_a_single_pass_runs_once_per_file_after_other_edits_and_again_on_a_fresh_unit() -> (
+    None
+):
+    """A deferred edit does not consume a pass. A completed pass covers both sites."""
+
+    def decrement(view: SchemaView, context: FileContext) -> list[Edit]:
+        del context
+        return [
+            replace_span(view, vid, str(value - 1))
+            for vid, value in _levels(view)
+            if value
+        ]
+
+    single = Feature(
+        name="decrement",
+        unit_collectors=(decrement,),
+        site_bound=lambda view: 1,
+        once_per_file=True,
+        reads_settled=True,
+    )
+
+    def both(value: int) -> bytes:
+        return _program(value) + b"\n" + _program(value).replace(b"level", b"other")
+
+    files = (("a.qvr", both(1)), ("b.qvr", both(3)))
+    for order in ((single, RAISE), (RAISE, single)):
+        result = _migrate(files, *order)
+        assert [file.source for file in result.files] == [both(2), both(2)]

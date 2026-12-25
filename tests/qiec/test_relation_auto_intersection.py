@@ -1,13 +1,13 @@
 """Portable signed-delay tape equality with exact original-path oracles."""
 
 from fractions import Fraction
-from hashlib import sha256
 from itertools import product
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import RelationLimitError
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
@@ -136,7 +136,7 @@ def test_existing_unary_cascade_and_fixed_query_wire_bytes_are_unchanged():
     )
     for request, digest in zip(_legacy_requests(primitive), old_hashes, strict=True):
         encoded = dumps(request)
-        assert sha256(encoded.encode()).hexdigest() == digest
+        assert encoding_digest(request) == digest
         assert dumps(loads(encoded)) == encoded
 
 

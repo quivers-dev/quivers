@@ -7,6 +7,7 @@ from hashlib import sha256
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     ApplyPure,
@@ -189,7 +190,7 @@ def test_default_sharing_checks_one_body_and_keeps_every_application(
     assert len(tuple(_terms(staged.body))) <= 6 * requests + 10
     assert len(tuple(_terms(definition.body))) == 2 * additions + 1
     payload = dumps(output)
-    assert '"$schema":"qiec-json/v3"' in payload
+    assert '"$schema":"qiec-json/v4"' in payload
     assert '"$type":"terms.ApplyPure"' in payload
     restored = loads(payload)
     assert dumps(restored) == payload
@@ -313,7 +314,7 @@ def test_single_operation_keeps_the_legacy_rewrite_and_wire_shape():
     wire = dumps(staged.module)
     assert "ApplyPure" not in wire
     assert (
-        sha256(wire.encode()).hexdigest()
+        encoding_digest(staged.module)
         == "c8f819aa2756ba5f35471c656de19f9d2c88604948b5eabc1011beb7e73877d8"
     )
 

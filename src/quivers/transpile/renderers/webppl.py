@@ -34,7 +34,10 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile._builtin_spellings import WEBPPL_RUNTIME_BUILTINS
+from quivers.transpile._builtin_spellings import (
+    FINITE_POSITION,
+    WEBPPL_RUNTIME_BUILTINS,
+)
 from quivers.transpile._pipeline import parser_registry, target_protocol
 from quivers.transpile.family_meta import FAMILY_META, FamilyMeta
 from quivers.transpile.ir import (
@@ -455,17 +458,14 @@ class WebPPLRenderer(RendererBase):
             return self._emit_mixture_normal(
                 ctx, name, args, arg_names, plate, observed=observed
             )
-        injected_args, injected_arg_names = _inject_webppl_specific_args(
-            family, args, arg_names
-        )
         if observed:
             return self._emit_observe(
                 ctx,
                 name,
                 meta,
                 webppl_name,
-                injected_args,
-                injected_arg_names,
+                args,
+                arg_names,
                 plate,
             )
         return self._emit_sample(
@@ -473,8 +473,8 @@ class WebPPLRenderer(RendererBase):
             name,
             meta,
             webppl_name,
-            injected_args,
-            injected_arg_names,
+            args,
+            arg_names,
             plate,
         )
 
@@ -686,7 +686,16 @@ class WebPPLRenderer(RendererBase):
         )
         dist_obj = self._object_literal(ctx, rendered_args)
         dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
-        sample_call = self._call(ctx, self._ident(ctx, "sample"), (dist_call,))
+        sample_call = self._call(
+            ctx,
+            self._ident(
+                ctx,
+                "_qvr_sample"
+                if meta.qvr_name in _WEBPPL_RUNTIME_HELPER_FAMILIES
+                else "sample",
+            ),
+            (dist_call,),
+        )
         if webppl_name in _WEBPPL_TENSOR_SAMPLES:
             # Subsequent model expressions consume vectors as JavaScript arrays.
             unpack = self._fresh(ctx, "mem")
@@ -752,7 +761,12 @@ class WebPPLRenderer(RendererBase):
             dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
             observe_call = self._call(
                 ctx,
-                self._ident(ctx, "observe"),
+                self._ident(
+                    ctx,
+                    "_qvr_observe"
+                    if meta.qvr_name in _WEBPPL_RUNTIME_HELPER_FAMILIES
+                    else "observe",
+                ),
                 (dist_call, self._ident(ctx, name)),
             )
             self._emit_expression_statement(ctx, self._body_vid, observe_call)
@@ -792,7 +806,12 @@ class WebPPLRenderer(RendererBase):
             dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
             observe_call = self._call(
                 ctx,
-                self._ident(ctx, "observe"),
+                self._ident(
+                    ctx,
+                    "_qvr_observe"
+                    if meta.qvr_name in _WEBPPL_RUNTIME_HELPER_FAMILIES
+                    else "observe",
+                ),
                 (dist_call, self._ident(ctx, per_elem_var)),
             )
             lambda_body = self._fresh(ctx, "obody")
@@ -1019,9 +1038,7 @@ class WebPPLRenderer(RendererBase):
                 "qvr-webppl",
                 [f"family:no-webppl-target:{observe.family}"],
             )
-        args, arg_names = _inject_webppl_specific_args(
-            observe.family, observe.args, observe.arg_names
-        )
+        args, arg_names = observe.args, observe.arg_names
         prev_via = self._observe_via
         self._observe_via = observe.via
         try:
@@ -2944,6 +2961,7 @@ def _ir_emits_qvr_bcast(
 #: [`WEBPPL_RUNTIME_BUILTINS`][quivers.transpile._builtin_spellings.WEBPPL_RUNTIME_BUILTINS].
 _WEBPPL_MATH_HELPERS: frozenset[str] = frozenset(
     {"sigmoid", "exp", "log", "sqrt", "abs", "max", "min", "pow", "quot", "rem"}
+    | {FINITE_POSITION}
     | WEBPPL_RUNTIME_BUILTINS
 )
 
@@ -3026,26 +3044,6 @@ def _body_emits_qvr_bcast(body: tuple[IRNode, ...], ranks: Mapping[str, int]) ->
     return False
 
 
-# WebPPL-side argument injection for QVR families whose torch
-# distribution carries fewer parameters than WebPPL's same-named
-# distribution. `HalfNormal(scale)` maps to WebPPL's
-# `Gaussian({mu: 0, sigma: scale})`; `HalfCauchy(scale)` maps to
-# `Cauchy({location: 0, scale: scale})`. The renderer prepends an
-# explicit zero-valued location argument so the WebPPL distribution
-# constructor sees both parameters. The resulting log-density
-# differs from QVR's half-distribution log-density by the constant
-# ``+log(2) * N_observations``; the constant-spread equivalence
-# check in
-# [`assert_log_density_match`][tests.transpile._equivalence.assert_log_density_match]
-# tolerates this offset.
-_PREPEND_MU_ZERO: frozenset[str] = frozenset(
-    {
-        "HalfNormal",
-        "HalfCauchy",
-    }
-)
-
-
 #: Per-family set of QVR arg names whose value the WebPPL renderer
 #: reciprocates (``1 / x``) before emission. WebPPL's
 #: ``Gamma({shape, scale})`` is scale-parameterised (``scale =
@@ -3115,28 +3113,6 @@ def _ir_uses_logit_constructor(body: tuple[IRNode, ...]) -> bool:
     return False
 
 
-def _inject_webppl_specific_args(
-    family: str,
-    args: tuple[IRArg, ...],
-    arg_names: tuple[str, ...],
-) -> tuple[tuple[IRArg, ...], tuple[str, ...]]:
-    """Inject the canonical extra arguments required by WebPPL for
-    families whose torch shape is narrower than WebPPL's call shape.
-
-    Returns the possibly-augmented (args, arg_names) tuple in
-    parallel order. The injected keyword name uses the QVR-side
-    name (e.g. ``loc``) so the family's ``arg_aliases["webppl"]`` map
-    can rename it to the WebPPL-side keyword (``mu``) during
-    rendering.
-    """
-    if family in _PREPEND_MU_ZERO:
-        return (
-            (IRArgNumber(value=0.0), *args),
-            ("loc", *arg_names),
-        )
-    return args, arg_names
-
-
 # ---------------------------------------------------------------------------
 # Runtime-helper graft: `Logistic`, `BetaBinomial`, `HalfStudentT`,
 # `Kumaraswamy`, `LKJCholesky`, and `ContinuousBernoulli` as plain
@@ -3187,6 +3163,8 @@ _WEBPPL_RUNTIME_HELPER_FAMILIES: frozenset[str] = frozenset(
     {
         "Logistic",
         "BetaBinomial",
+        "HalfCauchy",
+        "HalfNormal",
         "HalfStudentT",
         "Kumaraswamy",
         "LKJCholesky",

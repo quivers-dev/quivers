@@ -385,7 +385,8 @@ _INSIDE_AND_OUTSIDE: dict[str, tuple[HeldValue, HeldValue]] = {
     "nonnegative": (0.0, -1.0),
     "nonnegative_integer": (0, 1.5),
     "positive": (0.5, 0.0),
-    "real": (-1.0, float("nan")),
+    "real": (-1.0, float("inf")),
+    "extended_real": (float("inf"), float("nan")),
     "simplex": (torch.tensor([0.25, 0.75]), torch.tensor([1.25, -0.25])),
     "unit_interval": (1.0, 1.5),
     "unit_interval_half_open": (0.0, 1.0),
@@ -896,7 +897,7 @@ def test_a_refusal_carries_the_row_that_gives_it(tmp_path: Path) -> None:
     (tmp_path / "off.qvr").write_text(
         "object Trial : FinSet 1\n\n"
         "program p : Trial -> Trial\n"
-        "    let c <- sample Categorical(probs=[1, 1, 1])\n"
+        "    let c <- sample Categorical(probs=[0, 0, 0])\n"
         "    return c\n"
     )
     (refused,) = migrate_unit(tmp_path, ("off.qvr",), "v0.97.0", 60)
@@ -990,6 +991,59 @@ def test_a_type_without_a_synthesized_value_is_named() -> None:
         type_input(UNIT, STYLES[0], {})
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        """object Obs : Real 1
+morphism prior : Obs -> Obs [role=kernel] ~ Normal
+morphism likelihood : Obs -> Obs [role=kernel] ~ Normal
+define chain = prior >> likelihood
+program prog : Obs -> Obs
+    let x <- apply chain
+    return x
+""",
+        """
+instance random : Random
+
+distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
+    define log_density(y : Real) : Real !{} =
+        let z = (y - loc) / scale
+        return -0.5 * z * z - log(scale) - 0.9189385332046727
+    define sample() : Real !{random} =
+        let e <- perform random.sample[Real](site("e"), Normal(scale=1.0, loc=0.0))
+        return loc + scale * e
+
+object Row : FinSet 3
+
+object Values : Real 1
+
+program fit(y : Real[Fin Row]) : Row -> Values
+    let mu <- sample Shifted(loc=2.0, scale=0.25)
+    observe y : Row <- Shifted(loc=mu, scale=2.0)
+    return mu
+export fit
+""",
+    ],
+)
+def test_replay_conditions_on_each_program_site(tmp_path: Path, source: str) -> None:
+    path = tmp_path / "sample.qvr"
+    path.write_text(source)
+    module = loads(source).qiec
+    assert module is not None
+    (entry,) = module.entries
+    reader = ProgramReader(module, _LAWS, path, [entry.name])
+    record = reader.fresh(entry, 60)
+    assert record.runs, record.reason
+    repeated = reader.repeated(record, 60)
+    assert len(repeated.runs) == len(record.runs)
+    for first, second in zip(record.runs, repeated.runs, strict=True):
+        assert first.draws == second.draws
+        assert first.value == second.value
+        for run in (first, second):
+            assert run.runtime == "compiled", run.uncompiled
+            assert not difference(run.log_joint, run.compiled, tolerance=1e-6)
+
+
 def test_a_tensor_runtime_scores_the_draws_over_the_last_axis() -> None:
     path = compare_releases.CONTROLS / "v0.97.0" / "last_axis_parameters.qvr"
     module = loads(path.read_text()).qiec
@@ -1016,9 +1070,50 @@ def test_a_change_cannot_excuse_a_current_runtime_disagreement() -> None:
     )
     assert not compare_releases.runtimes_disagree([good])
     problem = compare_releases.runtimes_disagree([bad])
-    assert "compiled log joint density" in problem
+    assert "compiled log joint density is -2.0 and -1.0 on the machine" in problem
     finding = Finding(path="a.qvr", program="p", outcome="agrees", disagrees=problem)
     assert failed([finding]) == [finding]
     old = finding.with_(disagrees="", disagreed=problem)
     assert not failed([old])
     assert problem in report([old])
+
+
+def test_only_class_observations_use_positions_for_legacy_int_data() -> None:
+    entry = _entry("""object Row : FinSet 4
+object Out : Int
+program mix : Row -> Out
+    observe y : Row <- Categorical(probs=[0.25, 0.75])
+    observe counts : Row <- Poisson(rate=1.0)
+    let total = sum(counts)
+    return total
+""")
+    inputs = program_inputs(entry, STYLES[0])
+    assert inputs["y"] == [1, 0, 1, 0]
+    assert inputs["counts"] == [3, 1, 2, 5]
+
+
+def test_generated_members_are_compared_by_checked_content(tmp_path: Path) -> None:
+    source = """object Row : FinSet 3
+object Class : FinSet 2
+object Out : Real 1
+program mix(pi : Real[Fin 2]) : Row -> Out
+    marginalize z : Class <- Categorical(probs=pi)
+        observe y : Row <- Normal(loc=1.0, scale=1.0)
+    let total = sum(pi)
+    return total
+"""
+    job = read_programs.Job(
+        root=str(tmp_path), files=(), repeat=True, output="", seconds=60, laws={}
+    )
+    path = tmp_path / "mix.qvr"
+
+    def members(text: str) -> dict[str, str]:
+        path.write_text(text)
+        record = read_programs.read_file(job, FileRecord(path=path.name))
+        assert not record.reason
+        return record.generated
+
+    hashes = members(source)
+    assert set(hashes) == {"mix.z_marginal"}
+    assert members("\n" + source) == hashes
+    assert members(source.replace("loc=1.0", "loc=2.0")) != hashes

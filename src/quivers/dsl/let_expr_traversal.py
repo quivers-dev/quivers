@@ -8,7 +8,7 @@ instead of being silently treated as a leaf.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterator, Mapping
 from typing import Protocol, runtime_checkable
 
 import didactic.api as dx
@@ -429,6 +429,72 @@ def gather_index(
     if isinstance(index, surface.LetExprVar) and index.name not in bound:
         return GatherIndex(name=index.name)
     return GatherIndex()
+
+
+def positional_application(
+    expr: surface.LetExprNode,
+) -> surface.QiecCallComputation | None:
+    """An application of a name to positional arguments, as a call.
+
+    ``f(a, b)`` and ``f[S](a, b)`` are two forms of one application, the
+    second giving its static arguments. Which kind of declaration the
+    name is, a builtin, a constructor or a computation, is the reader's to
+    decide.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    QiecCallComputation | None
+        The call of the applied name with its static and value arguments,
+        or ``None`` when the expression is no application or names an
+        argument.
+    """
+    if isinstance(expr, surface.LetExprCall) and not expr.arg_names:
+        return surface.QiecCallComputation(
+            callee=expr.func, arguments=expr.args, line=expr.line, col=expr.col
+        )
+    if isinstance(expr, surface.QiecConstructorValue) and not expr.field_names:
+        return surface.QiecCallComputation(
+            callee=expr.constructor,
+            static_arguments=expr.static_arguments,
+            arguments=expr.fields,
+            line=expr.line,
+            col=expr.col,
+        )
+    return None
+
+
+def call_binding_name(call: surface.QiecCallComputation, taken: Container[str]) -> str:
+    """The name the result of a call written inside an expression is bound to.
+
+    The checked elaboration and the compiled runtime each bind such a call
+    before the expression that reads it. The name is a function of where
+    the call is written, so the runtime finds the checked binding of the
+    call it lowers.
+
+    Parameters
+    ----------
+    call : QiecCallComputation
+        The call.
+    taken : Container[str]
+        The names already bound, which the result does not take.
+
+    Returns
+    -------
+    str
+        ``f__call_<line>_<col>``, numbered when it is taken, as it is for
+        a program drawn from twice.
+    """
+    base = f"{call.callee.replace('.', '_')}__call_{call.line}_{call.col}"
+    name, repeat = base, 0
+    while name in taken:
+        repeat += 1
+        name = f"{base}_{repeat}"
+    return name
 
 
 def free_gathers(
@@ -921,6 +987,76 @@ def substitute_let_expr(
     return replace(expr, substitution, callee_map, index_map)
 
 
+def pattern_bound_names(
+    pattern: surface.QiecPattern,
+) -> tuple[surface.QiecLocalBinding | surface.QiecTypeName, ...]:
+    """The names a pattern may bind, as the parser sees them.
+
+    A bare name in a pattern is a variable unless the matched type
+    declares a nullary constructor of that name, which only elaboration
+    can tell; tools offer every bare name as a possible binder.
+
+    Parameters
+    ----------
+    pattern : surface.QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    tuple[surface.QiecLocalBinding | surface.QiecTypeName, ...]
+        The value names as local bindings (with their annotations) and the
+        static names as type names, in source order.
+    """
+    if isinstance(pattern, surface.QiecNamePattern):
+        return (
+            surface.QiecLocalBinding(
+                name=pattern.name,
+                type_expr=pattern.type_expr,
+                line=pattern.line,
+                col=pattern.col,
+            ),
+        )
+    if isinstance(pattern, surface.QiecConstructorPattern):
+        return (
+            *pattern.static_binders,
+            *(name for item in pattern.arguments for name in pattern_bound_names(item)),
+        )
+    if isinstance(pattern, surface.QiecBinderPattern):
+        return (
+            *(
+                surface.QiecLocalBinding(name=name, line=pattern.line, col=pattern.col)
+                for name in pattern.binders
+            ),
+            *pattern_bound_names(pattern.body),
+        )
+    if isinstance(pattern, surface.QiecTuplePattern):
+        return tuple(
+            name for item in pattern.items for name in pattern_bound_names(item)
+        )
+    if isinstance(pattern, surface.QiecRecordPattern):
+        names: list[surface.QiecLocalBinding | surface.QiecTypeName] = []
+        for field in pattern.fields:
+            if field.pattern is None:
+                names.append(
+                    surface.QiecLocalBinding(
+                        name=field.label, line=field.line, col=field.col
+                    )
+                )
+            else:
+                names.extend(pattern_bound_names(field.pattern))
+        return tuple(names)
+    if isinstance(pattern, surface.QiecOrPattern):
+        return pattern_bound_names(pattern.alternatives[0])
+    if isinstance(pattern, surface.QiecAsPattern):
+        return (
+            *pattern_bound_names(pattern.pattern),
+            surface.QiecLocalBinding(
+                name=pattern.name, line=pattern.line, col=pattern.col
+            ),
+        )
+    return ()
+
+
 def _member_access(
     record: surface.LetExprNode, members: str, at: surface.LetExprVar
 ) -> surface.LetExprNode:
@@ -950,11 +1086,14 @@ def _member_access(
 
 
 __all__ = [
+    "call_binding_name",
     "SelfTraversingExpression",
     "free_let_callees",
     "free_let_names",
     "let_expr_children",
     "map_let_expr",
+    "pattern_bound_names",
+    "positional_application",
     "substitute_let_expr",
     "walk_let_expr",
 ]

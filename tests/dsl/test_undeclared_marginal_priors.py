@@ -45,7 +45,7 @@ def _joints(
     """The log joint of the compiled program and of the reference machine."""
     module = loads(source)
     program = module.morphism
-    assert isinstance(program, MonadicProgram)
+    assert type(program) is MonadicProgram
     tensors = {name: torch.tensor(v, dtype=torch.float64) for name, v in data.items()}
     compiled = program.log_joint(
         torch.zeros(1, dtype=torch.long),
@@ -97,7 +97,7 @@ def test_nested_undeclared_class_priors_are_one_distribution_each() -> None:
 
 def test_a_run_draws_one_class_from_an_undeclared_prior() -> None:
     program = loads(_SOURCE.replace("SIZE", "4").replace("PARAMETER", "probs")).morphism
-    assert isinstance(program, MonadicProgram)
+    assert type(program) is MonadicProgram
     weights = torch.tensor([0.0, 0.0, 1.0, 0.0], dtype=torch.float64)
     means = torch.tensor([0.0, 100.0, 200.0, 300.0], dtype=torch.float64)
     torch.manual_seed(0)

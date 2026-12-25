@@ -186,6 +186,9 @@ def test_the_engine_identity_covers_version_grammar_and_sources(monkeypatch):
     assert engine.engine_identity() != base
     monkeypatch.undo()
     assert engine.engine_identity() == base
+    monkeypatch.setattr(engine, "QIEC_WIRE_FORMAT", "qiec-json/other")
+    assert engine.engine_identity() != base
+    monkeypatch.undo()
     head = engine.GRAMMAR_ASSETS["HEAD"]
     monkeypatch.setitem(
         engine.GRAMMAR_ASSETS, "HEAD", head.with_(compiled_inputs_sha256="0" * 64)

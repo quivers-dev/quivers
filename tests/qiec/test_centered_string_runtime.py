@@ -1,12 +1,12 @@
 """Centered string scores through ordinary authored and serialized QVR."""
 
-from hashlib import sha256
 from math import inf, log
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import RelationLimitError
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -74,9 +74,7 @@ def _fixture(mode):
         word=(0,),
         **_LIMITS,
     )
-    old_wires = tuple(
-        sha256(dumps(item).encode()).hexdigest() for item in (fixed, graph)
-    )
+    old_wires = tuple(encoding_digest(item) for item in (fixed, graph))
     assert old_wires == (
         "1327ad7d56f0f155f76a23b652e1f9a450b69b289f001966ce5af6034f8675b4",
         "eed52616d430c4f73e10c1a179474d47d17fbd2c31420306d977b36bca9abc0b",

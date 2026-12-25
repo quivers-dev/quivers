@@ -227,9 +227,11 @@ module's own [splice](../reference/qvr/meta-and-deriving.md) generates belongs t
 whatever its name.
 
 Neither a content hash nor a nominal identity holds a source position. The same is true of a
-[`fingerprint`](../api/qiec/serialization.md), the digest of a checked value's wire form that proofs
-and target receipts are bound to: it leaves out each source origin's file, line, and column and the
-metadata of each structure term, both of which the wire form itself keeps.
+[`fingerprint`](../api/qiec/serialization.md), the digest that proofs and target receipts are bound to.
+It is the digest of a checked value's encoding, with the kernel ABI, under a tag of its own. The
+encoding leaves out each source origin's file, line, and column and the metadata of each structure
+term, both of which the wire form keeps. The name of the wire format is not digested, so a
+fingerprint moves only when the encoding of its value does.
 
 ## The migration invariant
 

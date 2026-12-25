@@ -460,3 +460,18 @@ def test_only_a_checking_core_has_abstract_computations():
     with pytest.raises(dx.ValidationError) as refusal:
         core.with_(abstract=(core.computations[0].id,))
     assert "only a checking program has abstract computations" in str(refusal.value)
+
+
+def test_a_guard_calls_a_definition_local_to_the_functor():
+    from textwrap import indent
+
+    start = PERMISSION.index("define admits(")
+    end = PERMISSION.index("object Token")
+    inner = indent(PERMISSION[start:end], "    ")
+    source = (PERMISSION[:start] + PERMISSION[end:]).replace(
+        "    export deduction Chart", inner + "    export deduction Chart"
+    )
+    program = loads(
+        source + _instance("Restrictive", "HarmonicOnly", ("kim", "sleeps"))
+    )
+    assert not _proves(program, "Restrictive_proves_kim_sleeps")

@@ -46,20 +46,11 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecHandlerReturnClause,
     QiecHandlerOperationClause,
     QiecHandleComputation,
-    QiecAsPattern,
-    QiecBinderPattern,
     QiecCaseComputation,
-    QiecConstructorPattern,
     QiecLocalBinding,
-    QiecNamePattern,
-    QiecOrPattern,
-    QiecPattern,
     QiecPatternBind,
     QiecPatternBinding,
     QiecPatternSynonymDecl,
-    QiecRecordPattern,
-    QiecTuplePattern,
-    QiecTypeName,
     QiecIfComputation,
     QiecBindComputation,
     QiecEffectDecl,
@@ -80,6 +71,7 @@ from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._data_inference import has_inferred_objects
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import module_to_source, static_argument_to_source
+from quivers.dsl.let_expr_traversal import pattern_bound_names
 from quivers.dsl.meta.provenance import GeneratedDeclaration
 from quivers.dsl.meta.provenance import MetaProvenance
 from quivers.dsl.qiec_lowering import (
@@ -1036,72 +1028,6 @@ def _walk_computation_bindings(
             _walk_computation_bindings(computation.first, owner, out)
         _walk_computation_bindings(computation.then, owner, out)
         return
-
-
-def pattern_bound_names(
-    pattern: QiecPattern,
-) -> tuple[QiecLocalBinding | QiecTypeName, ...]:
-    """The names a pattern may bind, as the parser sees them.
-
-    A bare name in a pattern is a variable unless the matched type
-    declares a nullary constructor of that name, which only elaboration
-    can tell; tools offer every bare name as a possible binder.
-
-    Parameters
-    ----------
-    pattern : QiecPattern
-        The pattern.
-
-    Returns
-    -------
-    tuple[QiecLocalBinding | QiecTypeName, ...]
-        The value names as local bindings (with their annotations) and the
-        static names as type names, in source order.
-    """
-    if isinstance(pattern, QiecNamePattern):
-        return (
-            QiecLocalBinding(
-                name=pattern.name,
-                type_expr=pattern.type_expr,
-                line=pattern.line,
-                col=pattern.col,
-            ),
-        )
-    if isinstance(pattern, QiecConstructorPattern):
-        return (
-            *pattern.static_binders,
-            *(name for item in pattern.arguments for name in pattern_bound_names(item)),
-        )
-    if isinstance(pattern, QiecBinderPattern):
-        return (
-            *(
-                QiecLocalBinding(name=name, line=pattern.line, col=pattern.col)
-                for name in pattern.binders
-            ),
-            *pattern_bound_names(pattern.body),
-        )
-    if isinstance(pattern, QiecTuplePattern):
-        return tuple(
-            name for item in pattern.items for name in pattern_bound_names(item)
-        )
-    if isinstance(pattern, QiecRecordPattern):
-        names: list[QiecLocalBinding | QiecTypeName] = []
-        for field in pattern.fields:
-            if field.pattern is None:
-                names.append(
-                    QiecLocalBinding(name=field.label, line=field.line, col=field.col)
-                )
-            else:
-                names.extend(pattern_bound_names(field.pattern))
-        return tuple(names)
-    if isinstance(pattern, QiecOrPattern):
-        return pattern_bound_names(pattern.alternatives[0])
-    if isinstance(pattern, QiecAsPattern):
-        return (
-            *pattern_bound_names(pattern.pattern),
-            QiecLocalBinding(name=pattern.name, line=pattern.line, col=pattern.col),
-        )
-    return ()
 
 
 def qiec_local_bindings(module: Module) -> tuple[QiecBinding, ...]:

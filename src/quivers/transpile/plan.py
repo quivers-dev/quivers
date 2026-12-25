@@ -54,6 +54,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprCall,
     LetExprFactor,
+    LetExprIndex,
     LetExprLiteral,
     LetExprNode,
     LetExprString,
@@ -176,7 +177,8 @@ from quivers.transpile._pushforwards import (
     reads_axes,
 )
 from quivers.qiec.declared_families import DeclaredFamily
-from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
+from quivers.transpile._builtin_spellings import FINITE_POSITION, KEYWORD_CALL_TARGETS
+from quivers.transpile.element_inputs import ElementLeaf, element_leaves
 from quivers.transpile.qiec_ir import (
     capabilities_for_target,
     host_runtime_capability_diagnostics,
@@ -192,6 +194,7 @@ from quivers.transpile.family_meta import (
 )
 from quivers.transpile.ir import (
     CSInterval,
+    CSInteger,
     CSIntegerInterval,
     CSNonnegativeInteger,
     CSPositive,
@@ -271,6 +274,36 @@ from quivers.qiec.names import (
     split_module,
     target_identifier,
 )
+
+
+#: The targets that declare the range of an input with the input.
+_DECLARED_RANGE_TARGETS: frozenset[str] = frozenset({"stan"})
+
+#: The targets whose inputs are scalars and arrays of one carrier, which hold
+#: no product.
+_SINGLE_CARRIER_TARGETS: frozenset[str] = frozenset({"bugs", "jags", "stan"})
+
+
+def _fresh_local(stem: str, taken: set[str]) -> str:
+    """A name no binding has, recorded as taken.
+
+    Parameters
+    ----------
+    stem : str
+        The name wanted.
+    taken : set[str]
+        The names in use, extended in place.
+
+    Returns
+    -------
+    str
+        The stem, or the stem with underscores after it.
+    """
+    name = stem
+    while name in taken:
+        name += "_"
+    taken.add(name)
+    return name
 
 
 class _TargetPreparation:
@@ -382,6 +415,9 @@ class _Planner:
         self.source = source
         self.target = preparation.target
         self.computations = {item.name: item for item in module.computations}
+        # Read off the source module: a target's own module holds an element
+        # as its position and no longer says of which type.
+        self.source_module = preparation.checked.module
         self.families: dict[str, DistributionFamily] = {
             **FAMILIES,
             **{item.name: item for item in module.distribution_families},
@@ -462,6 +498,7 @@ class _Planner:
         walk = _ProgramWalk(self, entry, computation, program, ctx)
         body = walk.body()
         inputs = walk.inputs(body)
+        body = (*walk.position_checks(inputs), *body)
         spelled = tuple(_spelled(item, self.target) for item in body)
         return IRProgram(
             name=program.name,
@@ -533,6 +570,9 @@ class _ProgramWalk:
         }
         self.structured_inputs: dict[str, tuple[ConstraintSpec, Plate]] = {}
         self.param_map_inputs: dict[str, Plate] = {}
+        self.positions: dict[str, tuple[ElementLeaf, ...]] = element_leaves(
+            planner.source_module, entry.name
+        )
         self.bound_plates = ctx.bound_plates
         self.head_nodes: list[IRNode] = []
         self.axes: dict[str, tuple[str, ...]] = {
@@ -3486,9 +3526,122 @@ class _ProgramWalk:
         constraint = (
             CSNonnegativeInteger()
             if parameter.constraint == "nonnegative"
-            else scalar_carrier_constraint(parameter.type)
+            else self._position_constraint(parameter)
         )
         return IRDataInput(name=name, constraint=constraint, plate=plate)
+
+    def _position_constraint(self, parameter: ProgramParameter) -> ConstraintSpec:
+        """The support of an input, a position's being its type's range.
+
+        Parameters
+        ----------
+        parameter : ProgramParameter
+            The entry-point parameter, at its erased type.
+
+        Returns
+        -------
+        ConstraintSpec
+            The interval of a parameter each entry of which is a position,
+            and the scalar carrier of any other.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the program leaves the number of positions open, or the
+            target cannot declare or check the positions a product holds.
+        """
+        name, target = parameter.name, self.planner.target
+        leaves = self.positions.get(name, ())
+        for leaf in leaves:
+            if leaf.size is None:
+                raise UnsupportedConstruct(
+                    f"qvr-{target}",
+                    [
+                        f"data:open-position:{name}: the input is an element of "
+                        f"{leaf.type}, whose number of elements the program leaves "
+                        f"to its data, so its range cannot be declared"
+                    ],
+                )
+        components = product_components(parameter.type)
+        if components is None:
+            if leaves and not leaves[0].path:
+                return CSIntegerInterval(lower=0, upper=cast(int, leaves[0].size) - 1)
+            if leaves:
+                raise UnsupportedConstruct(
+                    f"qvr-{target}",
+                    [
+                        f"data:array-of-products:{name}: each entry of the input is "
+                        f"a product; declare one array parameter for each component"
+                    ],
+                )
+            return scalar_carrier_constraint(parameter.type)
+        if target in _SINGLE_CARRIER_TARGETS or any(
+            len(leaf.path) > 1 for leaf in leaves
+        ):
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [
+                    f"data:product-parameter:{name}: {target} has no declaration of "
+                    f"an input that holds {len(components)} components; declare one "
+                    f"parameter for each component"
+                ],
+            )
+        if all(scalar_carrier_constraint(item) == CSInteger() for item in components):
+            return CSInteger()
+        return scalar_carrier_constraint(parameter.type)
+
+    def position_checks(
+        self, inputs: tuple[IRDataInput, ...]
+    ) -> tuple[IRDeterministic, ...]:
+        """The checks that each input's positions are in their types' ranges.
+
+        Stan declares the range with the input. Every other target reads its
+        data unchecked, where a position out of range selects no element: an
+        array indexed from its end answers ``-1``, and a comparison with each
+        position but the last answers any other number with the last case.
+
+        Parameters
+        ----------
+        inputs : tuple[IRDataInput, ...]
+            The plan's inputs.
+
+        Returns
+        -------
+        tuple[IRDeterministic, ...]
+            One check per position, bound to a name nothing reads.
+        """
+        if self.planner.target in _DECLARED_RANGE_TARGETS:
+            return ()
+        taken = _local_names(self.computation.body) | {item.name for item in inputs}
+        checks: list[IRDeterministic] = []
+        for item in inputs:
+            for leaf in self.positions.get(item.name, ()):
+                if leaf.size is None:
+                    continue
+                value: LetExprNode = LetExprVar(name=item.name)
+                for index in leaf.path:
+                    value = LetExprIndex(
+                        array=value,
+                        indices=(LetExprLiteral(value=float(index), integral=True),),
+                    )
+                checks.append(
+                    IRDeterministic(
+                        name=_fresh_local("_".join((item.name, "in", "range")), taken),
+                        expr=LetExprCall(
+                            func=FINITE_POSITION,
+                            args=(
+                                value,
+                                LetExprLiteral(value=0.0, integral=True),
+                                LetExprLiteral(
+                                    value=float(leaf.size - 1), integral=True
+                                ),
+                            ),
+                        ),
+                        constraint=CSInteger(),
+                        plate=item.plate,
+                    )
+                )
+        return tuple(checks)
 
 
 # ---------------------------------------------------------------------------

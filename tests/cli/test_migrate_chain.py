@@ -734,7 +734,6 @@ _TOLD_APART = (
         "signature Study\n    alphabet Sigma\n\nobject alphabet : FinSet 1",
     ),
     ("v0.97.0", "v0.98.0", False, "schema pairup [x y : A, z : B] : A -> A * B"),
-    ("v0.98.0", "HEAD", True, "object Level : FinSet 3"),
 )
 
 

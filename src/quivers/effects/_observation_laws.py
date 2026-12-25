@@ -170,6 +170,52 @@ class ScoreRoles:
             and (path[1], path[3]) in self._observed
         )
 
+    def site_laws(self, body: Computation) -> dict[str, DistributionValue]:
+        """The law of each site a body reaches, by the site's name.
+
+        Parameters
+        ----------
+        body : Computation
+            The body, followed into the computations it calls.
+
+        Returns
+        -------
+        dict[str, DistributionValue]
+            The first law stated for each draw or observation that applies
+            a distribution family.
+        """
+        found: dict[str, DistributionValue] = {}
+        for item in self.reached_nodes(body):
+            if isinstance(item, DistributionValue):
+                path = item.origin.structural_path
+                if len(path) == 5 and path[0] == "programs" and path[2] == "sites":
+                    found.setdefault(str(path[3]), item)
+        return found
+
+    def reached_nodes(self, body: Computation) -> Iterator[object]:
+        """Every node of a body and of the computations it calls.
+
+        Parameters
+        ----------
+        body : Computation
+            The body.
+
+        Yields
+        ------
+        object
+            The nodes, each computation's once.
+        """
+        visited: set[ComputationId] = set()
+        bodies: list[Computation] = [body]
+        while bodies:
+            for item in _all_nodes(bodies.pop()):
+                yield item
+                if isinstance(item, Call) and item.callee not in visited:
+                    visited.add(item.callee)
+                    callee = self._computations.get(item.callee)
+                    if callee is not None:
+                        bodies.append(callee.body)
+
     def holds_density(self, node: object) -> bool:
         """Whether a term computes an observation's density, at any depth.
 

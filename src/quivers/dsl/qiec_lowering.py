@@ -72,7 +72,6 @@ from quivers.dsl._effect_law_declarations import (
 )
 from quivers.dsl._symbol_families import (
     declare_index_sort_family,
-    enumerated_object,
     expected_symbol,
     index_sort_named,
     infinite_index_sort,
@@ -3216,6 +3215,7 @@ _BODY_LOCAL_STATE = frozenset(
         "_arrow_row_path",
         # memo tables of the program's syntax
         "_enumerated_roots",
+        "_object_shapes",
         "_imported_bodies",
         "_prelude_instances",
         "_synonym_table",
@@ -3257,6 +3257,7 @@ class _Elaborator(
         self.declared_families: list[DeclaredFamily] = []
         self.declared_bijectors: list[DeclaredBijector] = []
         self._enumerated_roots: dict[str, str | None] = {}
+        self._object_shapes: dict[str, ObjectInfo] | None = None
         # the generated members to declare: the ones the syntax names and
         # the ones asked for from outside it
         self.demanded_members = written_names(source.syntax) | frozenset(source.members)
@@ -3351,6 +3352,9 @@ class _Elaborator(
         self._program_lets: dict[str, surface.Expr] = {}
         self._program_declarations: dict[str, surface.ProgramDecl] = {}
         self._site_ties: SiteTies | None = None
+        # The marginalized latents of the program being elaborated whose
+        # blocks sum over the whole vector's joint values.
+        self._joint_latents: frozenset[tuple[str, int, int]] = frozenset()
         # Types fixed for input labels of the program being elaborated: a
         # scan cell specialized to its scanning program reads each label
         # its apply step binds to one of that program's bindings at that
@@ -5532,7 +5536,7 @@ class _Elaborator(
                     return bound
                 # an enumerated object whose size is bound as an extent is
                 # still the type of its symbols
-                if enumerated_object(self, authored.name) is None:
+                if not self._types_its_elements(authored.name):
                     self._fail(
                         authored,
                         f"static binder {authored.name!r} is not a type",
@@ -5555,6 +5559,9 @@ class _Elaborator(
             )
             if primitive is not None:
                 return primitive
+            elements = self._product_elements(authored.name)
+            if elements is not None:
+                return self._compound_axis_type(elements, scope, static_bindings)
             family = self.families.get(authored.name) or symbol_family(
                 self, authored.name
             )

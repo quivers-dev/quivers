@@ -388,3 +388,19 @@ the name it is written with: the map names it `World`, with coordinates such as
 `{knows = false, linguist = true}`, and a target names its plate or dimension `World`. The name is
 not part of the type. Two records with the same fields are one type, each axis named where it is
 written, and the name enters no content hash.
+
+An element of a finite type is an input of the emitted program as its position, an integer from
+zero in the canonical order, on every target. A product is an array of its components' positions,
+and `Bool` is a Boolean.
+[`encode_inputs`][quivers.transpile.element_inputs.encode_inputs] turns the values a run of the
+program takes into these inputs. The emitted program refuses a number that is not a position:
+
+| Target | How an input `c` of a type with `n` elements is held to its range |
+| --- | --- |
+| Stan | declared `int<lower=0, upper=n - 1> c` |
+| Pyro, NumPyro, PyMC, Edward2, Turing, Gen, Church, WebPPL | the program raises before its first draw; for a symbolic PyMC input, the joint density is zero |
+| JAGS | an observed indicator, impossible when `c` is out of range |
+| BUGS | `c ~ dunif(-0.5, n - 0.5)`, which adds the constant $-\log n$ per entry |
+
+Stan, BUGS and JAGS declare an input over one carrier, so a parameter of a product type is refused
+there, as is an array of products on every target; declare one parameter for each component.

@@ -448,7 +448,7 @@ def test_emitted_church_reparses_to_a_fixed_point() -> None:
 #
 # The structural tests above assert on emitted text; these run the
 # emitted module through a reachable Scheme interpreter and check the
-# executed joint log-density against the QVR reference (constant-spread
+# executed joint log-density against the QVR reference (equivalence
 # per Theorem 4.1 of the transpile-correctness note). A finite text
 # assertion is not correctness: a program that passes the text tier but
 # aborts in the interpreter, or scores the wrong density, fails here.
@@ -483,7 +483,7 @@ def test_executed_halfnormal_matches_qvr(tmp_path: pathlib.Path) -> None:
         _FAMILIES / "halfnormal.qvr", points, tmp_path
     )
     _equivalence.assert_log_density_match(
-        qvr_lps, church_lps, atol=1e-4, context="church@halfnormal"
+        qvr_lps, church_lps, owed=0.0, atol=1e-4, context="church@halfnormal"
     )
 
 
@@ -495,7 +495,7 @@ def test_executed_halfcauchy_matches_qvr(tmp_path: pathlib.Path) -> None:
         _FAMILIES / "halfcauchy.qvr", points, tmp_path
     )
     _equivalence.assert_log_density_match(
-        qvr_lps, church_lps, atol=1e-4, context="church@halfcauchy"
+        qvr_lps, church_lps, owed=0.0, atol=1e-4, context="church@halfcauchy"
     )
 
 
@@ -527,7 +527,7 @@ def test_executed_horseshoe_matches_qvr(tmp_path: pathlib.Path) -> None:
         _AUDIT / "horseshoe_decomposed.qvr", points, tmp_path
     )
     _equivalence.assert_log_density_match(
-        qvr_lps, church_lps, atol=1e-4, context="church@horseshoe"
+        qvr_lps, church_lps, owed=0.0, atol=1e-4, context="church@horseshoe"
     )
 
 
@@ -536,7 +536,7 @@ def _gallery_points(
 ) -> tuple[_gallery_data.GalleryDataset, list[Point]]:
     """Load a gallery dataset and build a small point grid: the ground-
     truth point plus two latent-scaled perturbations, so the
-    constant-spread check has spread to measure."""
+    equivalence check has spread to measure."""
     dataset = _gallery_data.load_gallery_data(fixture)
     if dataset is None:
         raise AssertionError(f"no synthetic-data block for {fixture.name}")
@@ -581,6 +581,7 @@ def test_executed_beta_regression_matches_qvr(tmp_path: pathlib.Path) -> None:
     _equivalence.assert_log_density_match(
         qvr.log_densities,
         church.log_densities,
+        owed=0.0,
         atol=1e-3,
         context="church@beta_regression",
     )

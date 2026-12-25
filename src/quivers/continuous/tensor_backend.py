@@ -34,7 +34,6 @@ from quivers.continuous.spaces import Euclidean
 from quivers.core.objects import Unit
 from quivers.qiec.declared_runtime import DeclaredFamilyBackend
 from quivers.qiec.distributions import (
-    SHAPE_FROM_EVENT,
     DistributionError,
     RuntimeDistribution,
 )
@@ -275,8 +274,6 @@ def torch_law(distribution: RuntimeDistribution) -> Distribution:
         name: _argument(value, distribution.ranks.get(name, 0), distribution.natural)
         for name, value in distribution.arguments.items()
     }
-    if distribution.family in SHAPE_FROM_EVENT and distribution.natural:
-        arguments["dimension"] = distribution.natural[-1]
     try:
         return _raw_distribution_value(
             distribution.family,

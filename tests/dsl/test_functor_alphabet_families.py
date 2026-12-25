@@ -1,12 +1,8 @@
-"""A family over a functor parameter's alphabet is checked, not crashed on.
+"""A family over a functor parameter's alphabet is checked once in the body.
 
-The alphabet's extent is hidden in the functor's body, so the family's
-extent equations meet a term outside Nat arithmetic. Elaboration refuses
-what it cannot check with a located diagnostic at the drawing step. A
-scanned cell that reads a table by its state meets the table at the type
-the scanning program binds it at, whose axes are named; the state, held
-as a position, selects positional axes only, so the cell is refused at
-the drawing step with the cause and the form that reads by position.
+The alphabet's extent is hidden in the functor's body, where a class index
+over it is an element of the alphabet. The body checks there, and each
+application runs at the type it fixes.
 """
 
 from __future__ import annotations
@@ -62,37 +58,26 @@ module Twos = Chain(Two)
 """
 
 
-@pytest.mark.parametrize(
-    ("source", "line", "code"),
-    [(_DRAW, 6, "qiec-program"), (_CHAIN, 9, "qiec-axis")],
-    ids=["draw", "marginalized-chain"],
-)
-def test_a_family_over_a_functor_alphabet_is_refused_where_it_is_drawn(
-    tmp_path: Path, source: str, line: int, code: str
+@pytest.mark.parametrize("source", [_DRAW, _CHAIN], ids=["draw", "chain"])
+def test_a_family_over_a_functor_alphabet_checks_in_the_body(
+    tmp_path: Path, source: str
 ) -> None:
     path = tmp_path / "alphabet_family.qvr"
+    path.write_text(source)
+    load(path)
+
+
+def test_a_body_that_reads_another_alphabet_is_refused_where_it_reads(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "alphabet_family.qvr"
+    source = _CHAIN.replace(
+        "transition : Real[K.State, K.State]", "transition : Real[K.Input, K.State]"
+    )
+    assert source != _CHAIN
     path.write_text(source)
     with pytest.raises((QiecDiagnosticError, ModuleError)) as refused:
         load(path)
     message = str(refused.value)
-    assert f"alphabet_family.qvr:{line}:8:" in message
-    assert f"[{code}]" in message
-    assert "Nat indices" not in message
-
-
-def test_a_scanned_cell_reading_a_named_table_by_its_state_names_the_cause(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "alphabet_family.qvr"
-    path.write_text(_CHAIN)
-    with pytest.raises((QiecDiagnosticError, ModuleError)) as refused:
-        load(path)
-    message = str(refused.value)
-    assert (
-        "'previous' holds its element as a position, an Int, which selects a "
-        "positional axis only, and the axes of 'transition' left for it are named: "
-        "'transition' is Real[K.State, K.State], as the program that scans "
-        "this one binds it."
-    ) in message
-    assert "run this program on its own and give it 'transition' as its data" in message
-    assert "#" not in message.split("[qiec-axis]", 1)[1]
+    assert "alphabet_family.qvr:9:8:" in message
+    assert "K.State" in message and "K.Input" in message

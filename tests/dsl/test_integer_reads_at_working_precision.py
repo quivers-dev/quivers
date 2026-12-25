@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 
 _SOURCE = """\
@@ -44,6 +45,8 @@ def test_a_double_precision_run_reads_an_integer_in_double_precision(
         "y": torch.tensor([0.5], dtype=torch.float64),
     }
     program = loads(source).morphism
+    assert type(program) is MonadicProgram
+    assert reference.log_joint is not None
     joint = program.log_joint(torch.zeros(1, dtype=torch.long), observations)
     assert joint.dtype == torch.float64
     assert float(joint) == pytest.approx(float(reference.log_joint), abs=1e-14)

@@ -2,7 +2,6 @@
 
 from collections import Counter
 from fractions import Fraction
-from hashlib import sha256
 from math import log
 
 import didactic.api as dx
@@ -10,6 +9,7 @@ import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.algebras import LOG_PROB, MARKOV
 from quivers.core.relations import ProductiveEpsilonCycleError, RelationLimitError
 from quivers.dsl import Compiler, parse
@@ -253,5 +253,5 @@ def test_legacy_scalar_composition_remains_byte_stable():
             execution=execution,
         )
         wire = dumps(request)
-        assert sha256(wire.encode()).hexdigest() == digest
+        assert encoding_digest(request) == digest
         assert dumps(loads(wire)) == wire

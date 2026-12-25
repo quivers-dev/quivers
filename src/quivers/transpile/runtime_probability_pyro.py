@@ -87,6 +87,40 @@ def _qvr_observation_status(value):
     return value
 
 
+def _qvr_finite_position(value, lower, upper):
+    """Hold an input to the positions of its finite type.
+
+    Parameters
+    ----------
+    value
+        One position, or an array of them.
+    lower, upper
+        The first and last position.
+
+    Returns
+    -------
+    integer tensor
+        The positions, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If the carrier is not integer or an entry is outside the range.
+    """
+    value = torch.as_tensor(value)
+    if (
+        value.dtype == torch.bool
+        or value.is_floating_point()
+        or value.is_complex()
+        or not bool(((value >= lower) & (value <= upper)).all())
+    ):
+        raise ValueError(
+            "an input holds a value that is not a position of its type, an integer "
+            f"from {lower} to {upper}"
+        )
+    return value
+
+
 def _qvr_interval_upper(lower, upper):
     """Check an active interval and retain its upper-endpoint derivatives.
 

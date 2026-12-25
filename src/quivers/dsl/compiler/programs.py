@@ -189,7 +189,6 @@ from quivers.dsl.ast_nodes import (
     CallStep,
     ScoreStep,
     MarginalizeStep,
-    QiecCallComputation,
     Module,
     GroupedMarginalizeStep,
     MorphismParam,
@@ -236,7 +235,7 @@ from quivers.dsl.compiler._deduction_terms import (
 )
 from quivers.dsl.compiler._call_lowering import (
     _value_type,
-    builds_data_values,
+    names_elements,
     draws_a_law,
     draws_a_parameter_law,
     has_structural_lets,
@@ -272,12 +271,20 @@ from quivers.dsl.composite_lets import (
     scan_let_call,
 )
 from quivers.dsl.let_expr_traversal import (
+    call_binding_name,
+    positional_application,
     let_expr_children,
     free_let_callees,
     free_let_names,
     map_let_expr,
     substitute_let_expr,
     walk_let_expr,
+)
+from quivers.dsl.compiler._chain_cells import (
+    ChainCell,
+    GaussianQuantities,
+    chain_row,
+    lower_chain_cell,
 )
 from quivers.dsl.compiler.gaussian_chains import (
     CompiledGaussianTerm,
@@ -291,15 +298,15 @@ from quivers.dsl.compiler.gaussian_chains import (
 )
 from quivers.dsl.compiler.gaussian_chains import varies as gaussian_varies
 from quivers.dsl.markov_chains import (
-    GaussianTerm,
-    MarkovCell,
     affine_functions,
     chain_cells,
     ChainStart,
     chain_messages,
-    chain_row_program,
+    chain_quantity,
     gaussian_chain,
+    gaussian_row,
     markov_cell,
+    module_computations,
 )
 from quivers.dsl.step_resolution import (
     StepResolutionError,
@@ -327,6 +334,7 @@ from quivers.qiec.tensor_kernels import KernelAbort
 from quivers.program import Program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import (
+    NamedComputation,
     QiecModule,
     ProgramParameter,
     ProgramEntry,
@@ -360,10 +368,11 @@ from quivers.qiec.serialization import loads as load_term
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.family_catalog import FamilyCatalog
-from quivers.qiec.types import REAL, IndexLiteral, TypeExpr
+from quivers.qiec.types import INT, REAL, IndexLiteral, TypeExpr
 from quivers.stochastic.agenda import DeductionSystem
 from quivers.structural.decoder import Decoder, decoder_draw_message
 from quivers.structural.encoder import Encoder, encoder_draw_message
+from quivers.continuous.kalman import SpreadForm
 from quivers.dsl.compiler._marginal_blocks import (
     BlockEntry,
     EnumeratedBlock,
@@ -1180,34 +1189,23 @@ def _hoist_computation_calls(
         out: list[ProgramStep] = []
 
         def hoisted(node: LetExprNode) -> bool:
+            call = positional_application(node)
             return (
-                isinstance(node, LetExprCall)
-                and not node.arg_names
-                and node.func in computations
-                and node.func not in local
-                and node.func not in PURE_BUILTINS
-                and node.func not in FAMILIES
+                call is not None
+                and call.callee in computations
+                and call.callee not in local
+                and call.callee not in PURE_BUILTINS
+                and call.callee not in FAMILIES
             )
 
         def hoist(node: LetExprNode) -> LetExprNode:
-            if not hoisted(node):
+            call = positional_application(node)
+            if call is None or not hoisted(node):
                 return node
-            assert isinstance(node, LetExprCall)
-            name = _fresh_name(f"{node.func.replace('.', '_')}__call", occupied)
-            out.append(
-                CallStep(
-                    name=name,
-                    call=QiecCallComputation(
-                        callee=node.func,
-                        arguments=node.args,
-                        line=node.line,
-                        col=node.col,
-                    ),
-                    line=node.line,
-                    col=node.col,
-                )
-            )
-            return LetExprVar(name=name, line=node.line, col=node.col)
+            name = call_binding_name(call, occupied)
+            occupied.add(name)
+            out.append(CallStep(name=name, call=call, line=call.line, col=call.col))
+            return LetExprVar(name=name, line=call.line, col=call.col)
 
         def bind_calls(value: LetExprNode) -> LetExprNode:
             if any(
@@ -1326,18 +1324,23 @@ def _calls_a_computation(
 def _uses_checked_tensors(
     decl: ProgramDecl,
     *,
+    axis_is_open: Callable[[QiecTypeExpr], bool],
     has_finite_arrow_type: Callable[[], bool],
     has_checked_arrow_operations: Callable[[], bool],
 ) -> bool:
-    """Whether a program uses finite axes or finite arrow values.
+    """Whether a program needs checked tensor operations or arrow values.
 
-    Such a program runs as its checked computation, where elements of
-    finite types select axes and labeled data is aligned to them.
+    Such a program runs as its checked computation. A parameter over the
+    elements of a finite type is no reason to: the compiled steps hold the
+    axis by position, in the type's canonical order. An axis whose type an
+    interpretation settles has no positions yet.
 
     Parameters
     ----------
     decl : ProgramDecl
         The program.
+    axis_is_open : callable
+        Whether the elements of an axis are fixed only by an interpretation.
     has_finite_arrow_type : callable
         Whether ``Mor`` names the built-in finite arrow type here.
     has_checked_arrow_operations : callable
@@ -1346,23 +1349,30 @@ def _uses_checked_tensors(
     Returns
     -------
     bool
-        True when a body needs checked tensor operations or a parameter
-        has a named axis or a finite arrow type.
+        True when a body needs checked tensor operations, or a parameter
+        has an open axis or a finite arrow type.
     """
+
+    def is_open(axes: Iterable[QiecStaticArgument]) -> bool:
+        """Whether a named axis is open; the data give ``Fin n`` its length."""
+        return any(
+            isinstance(axis, QiecTypeExpr)
+            and not isinstance(axis, QiecFinType)
+            and axis_is_open(axis)
+            for axis in axes
+        )
+
     for parameter in decl.value_parameters:
         written = parameter.type_expr
         if isinstance(written, QiecTensorType):
-            return True
+            if is_open(written.axes):
+                return True
+            continue
         if not isinstance(written, QiecTypeApplication) or not written.static_arguments:
             continue
         if written.constructor == "Mor" and has_finite_arrow_type():
             return True
-        tensor = written.constructor in _ELEMENT_TYPES or any(
-            isinstance(argument, QiecFinType) for argument in written.static_arguments
-        )
-        if tensor and not all(
-            isinstance(argument, QiecFinType) for argument in written.static_arguments
-        ):
+        if written.constructor in _ELEMENT_TYPES and is_open(written.static_arguments):
             return True
     return _writes_checked_tensors(
         decl,
@@ -1404,6 +1414,19 @@ def _writes_checked_tensors(
         if isinstance(node, LetStep) and isinstance(node.value, LetExprLambda):
             return True
         if isinstance(node, LetExprTabulation | LetExprReduction):
+            return True
+        # A class vector observed as a whole has one likelihood for a
+        # joint assignment. The grouped step only reduces row likelihoods.
+        if (
+            isinstance(node, MarginalizeStep)
+            and node.index is not None
+            and node.over is not None
+            and any(
+                isinstance(step, ScoreStep)
+                or (isinstance(step, ObserveStep) and step.index is None)
+                for step in node.scope
+            )
+        ):
             return True
         if isinstance(node, QiecConstructorValue) and node.constructor == "from_int":
             return True
@@ -1455,33 +1478,6 @@ def _authored_nodes(decl: ProgramDecl) -> Iterator[dx.Model]:
         elif isinstance(node, dx.Model):
             yield node
             stack.extend(getattr(node, name) for name in type(node).__field_specs__)
-
-
-def _takes_positions(decl: ProgramDecl) -> bool:
-    """Whether a program's body writes ``int(...)``, in a let or a draw's argument.
-
-    Outside the tabulations and tensor parameters `_uses_checked_tensors`
-    reads, an element of a named finite type meets its position only in
-    ``int(...)``, whose position the checked computation alone evaluates.
-    Only such a body is decided by lowering the checked module
-    (`_has_named_positions`); any other body is decided without it, so a
-    refusal of the module does not preempt the compiled program's own.
-
-    Parameters
-    ----------
-    decl : ProgramDecl
-        The program.
-
-    Returns
-    -------
-    bool
-        True when the body writes ``int(...)``.
-    """
-    return any(
-        (isinstance(node, LetExprCall) and node.func == "int")
-        or (isinstance(node, DrawArgDist) and node.family == "int")
-        for node in _authored_nodes(decl)
-    )
 
 
 _ELEMENT_TYPES = frozenset({"Real", "Int", "Bool", "String", "LogWeight", "Unit"})
@@ -4702,7 +4698,7 @@ class _ProgramsMixin:
                     draws_a_law(
                         steps, frozenset(item.name for item in module.computations)
                     )
-                    or builds_data_values(module, program, steps)
+                    or names_elements(module, program, steps)
                 )
             )
         ):
@@ -4715,7 +4711,7 @@ class _ProgramsMixin:
             if isinstance(obj, FinSet)
         }
         lowered, refusal, site_plates, extents = lower_calls(
-            program, steps, module, cards, _names_in(steps)
+            program, steps, module, cards, _names_in(steps) | parameters
         )
         if refusal is not None:
             self._call_refusals[program] = refusal
@@ -6180,20 +6176,19 @@ class _ProgramsMixin:
             or parameter_law
             or ranges_over_open_axis
             or decl.name in self._call_refusals
-            or (_takes_positions(decl) and self._has_named_positions(decl.name))
             or self._draws_at_statics(decl.draws)
             or self._draws_checked_tensors(decl.draws, frozenset({decl.name}))
             or _uses_checked_tensors(
                 decl,
+                axis_is_open=self._axis_is_open,
                 has_finite_arrow_type=self._has_finite_arrow_type,
                 has_checked_arrow_operations=lambda: self._has_checked_arrow_operations(
                     decl.name
                 ),
             )
         ):
-            # Named calls, marginal draws, positions at named types, and
-            # draws whose law the compiled runtime has no steps for execute
-            # their checked computation.
+            # Named calls, marginal draws, and draws whose law the compiled
+            # runtime has no steps for execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)
             return None
         bound_vars: dict[str, AnySpace | None] = {}
@@ -6225,6 +6220,19 @@ class _ProgramsMixin:
         expanded_draws = self._expand_template_calls(
             ir_draws, preserve_names=_is_standalone_application(decl)
         )
+        chains = self._chain_cells(decl, expanded_draws)
+        chain_refusal = next(
+            (chain.refusal for chain in chains.values() if chain.refusal is not None),
+            None,
+        )
+        if chain_refusal is not None:
+            if step_program:
+                raise chain_refusal
+            # A cell that calls a computation the compiled runtime has no
+            # steps for is run by the program's checked computation.
+            self._call_refusals[decl.name] = chain_refusal
+            self._bind_checked_program(decl, domain, codomain)
+            return None
         # The widths an inline family reads its parameters at come from
         # the checked types: of the host data the program reads, and of
         # each let as its operands type it.
@@ -7018,7 +7026,7 @@ class _ProgramsMixin:
                 if scan is not None and scan.marginal:
                     steps.extend(
                         self._compile_marginal_chain(
-                            step, scan, decl, bound_vars, steps
+                            step, scan, decl, bound_vars, chains[step.name], steps
                         )
                     )
                     continue
@@ -7706,7 +7714,7 @@ class _ProgramsMixin:
         )
 
     def _chain_entry(
-        self, cell: MarkovCell, scan: ScanCall, step: LetStep
+        self, chain: ChainCell, step: LetStep
     ) -> tuple[AnySpace | None, int | None]:
         """The space of a marginalized chain's entries and each entry's width.
 
@@ -7717,10 +7725,8 @@ class _ProgramsMixin:
 
         Parameters
         ----------
-        cell : MarkovCell
-            The chain's cell.
-        scan : ScanCall
-            The marginalized scan, which names the cell's program.
+        chain : ChainCell
+            The chain's cell, lowered.
         step : LetStep
             The let that runs the chain, for the location of a refusal.
 
@@ -7736,6 +7742,7 @@ class _ProgramsMixin:
             If the entry object is neither declared nor a static binder of
             the cell.
         """
+        cell = chain.cell
         name = (
             cell.entry_object.name if isinstance(cell.entry_object, TypeName) else None
         )
@@ -7744,23 +7751,17 @@ class _ProgramsMixin:
             if space is not None:
                 width = None if isinstance(space, SetObject) else int(_event_dim(space))
                 return space, width
-        cell_decl = next(
-            (
-                statement
-                for statement in self._module.statements
-                if isinstance(statement, ProgramDecl) and statement.name == scan.step
-            ),
-            None,
-        )
-        binders = (
-            {
-                parameter.name
-                for parameter in static_program_parameters(cell_decl)
-                if isinstance(parameter, QiecIndexBinder)
-            }
-            if cell_decl is not None
-            else set()
-        )
+        if chain.row is not None and chain.row.parameters[0].type != INT:
+            # An entry of a space the cell's binders size is read at the
+            # type this chain runs it at.
+            space = _checked_real_space(cell.entry, chain.row.parameters[0].type, False)
+            if space is not None:
+                return space, int(space.dim)
+        binders = {
+            parameter.name
+            for parameter in static_program_parameters(chain.declaration)
+            if isinstance(parameter, QiecIndexBinder)
+        }
         if name is None or name not in binders:
             raise CompileError(
                 f"the cell {cell.name!r} reads entries of an object that is "
@@ -7770,12 +7771,196 @@ class _ProgramsMixin:
             )
         return None, None
 
+    def _chain_cells(
+        self, decl: ProgramDecl, steps: tuple[ProgramStep, ...]
+    ) -> dict[str, ChainCell]:
+        """Read and lower the cell of each marginalized chain of a program.
+
+        Parameters
+        ----------
+        decl : ProgramDecl
+            The program.
+        steps : tuple[ProgramStep, ...]
+            Its expanded steps.
+
+        Returns
+        -------
+        dict[str, ChainCell]
+            Each chain's cell, by the name the program binds the chain to.
+
+        Raises
+        ------
+        CompileError
+            If a chain runs a name that is no program, or a cell that is
+            not a chain step whose states can be summed out.
+        """
+        chains = {
+            step.name: (step, scan)
+            for step in steps
+            if isinstance(step, LetStep)
+            and (scan := scan_let_call(step.value)) is not None
+            and scan.marginal
+        }
+        if not chains:
+            return {}
+        programs = {
+            statement.name: statement
+            for statement in self._module.statements
+            if isinstance(statement, ProgramDecl)
+        }
+        families = (
+            self._family_catalog if self._family_catalog is not None else FAMILIES
+        )
+        affine = affine_functions(self._module)
+        # The compiler's own module leaves out what only the checked module
+        # elaborates, computations among it.
+        computations = module_computations(self._qiec_source or self._module)
+        module = self._available_qiec_module()
+        if module is not None and module.gap:
+            module = None
+        checked = self._checked_program_body(decl.name)
+        cards = {
+            name: obj.cardinality
+            for name, obj in self._objects.items()
+            if isinstance(obj, FinSet)
+        }
+        cells: dict[str, ChainCell] = {}
+        for name, (step, scan) in chains.items():
+            declaration = programs.get(scan.step)
+            if declaration is None:
+                raise CompileError(
+                    f"the marginalized chain runs {scan.step!r}, which is not a "
+                    f"program",
+                    step.line,
+                    step.col,
+                )
+            try:
+                cell = markov_cell(declaration)
+                messages = chain_messages(
+                    cell, families, _chain_start(scan), affine, computations
+                )
+                gaussian = (
+                    gaussian_chain(cell, families, affine, computations)
+                    if isinstance(messages, GaussianMessages)
+                    else None
+                )
+            except StepResolutionError as error:
+                raise self._refusal(error, step.line, step.col) from error
+            row = (
+                None
+                if module is None or checked is None
+                else chain_row(module, checked[0], checked[1], name)
+            )
+            if gaussian is not None:
+                # The steps the checked row runs: what the filter reads.
+                quantities = gaussian_row(cell, gaussian)
+                cell = cell.with_(
+                    prefix=quantities.prefix,
+                    block=cell.block.with_(
+                        scope=(
+                            *(
+                                inner
+                                for inner in cell.block.scope
+                                if isinstance(inner, ObserveStep)
+                            ),
+                            *quantities.scope,
+                        )
+                    ),
+                )
+            if module is not None:
+                *prefix, block = _hoist_computation_calls(
+                    (*cell.prefix, cell.block),
+                    frozenset(item.name for item in module.computations),
+                )
+                cell = cell.with_(prefix=tuple(prefix), block=block)
+            lowered = lower_chain_cell(
+                declaration,
+                cell,
+                gaussian,
+                row,
+                module,
+                cards,
+                _names_in((*cell.prefix, cell.block)),
+                {}
+                if row is None or module is None
+                else _checked_local_extents(
+                    (row.parameters, row.body, *_program_helpers(module, row.body))
+                ),
+            )
+            if row is not None and lowered.refusal is None:
+                body = declaration.with_(
+                    draws=(*lowered.cell.prefix, lowered.cell.block)
+                )
+                if _writes_checked_tensors(
+                    body,
+                    has_finite_arrow_type=self._has_finite_arrow_type,
+                    has_checked_arrow_operations=partial(
+                        self._has_checked_arrow_operations, row.program
+                    ),
+                ) or any(
+                    isinstance(node, QiecConstructorValue)
+                    for node in _authored_nodes(body)
+                ):
+                    lowered = lowered.with_(
+                        refusal=CompileError(
+                            f"the cell {declaration.name!r} of a marginalized chain "
+                            f"tabulates values the compiled runtime holds one at a "
+                            f"time. The program still runs on the reference machine",
+                            step.line,
+                            step.col,
+                        )
+                    )
+            cells[name] = lowered
+        return cells
+
+    def _checked_program_body(
+        self, program: str
+    ) -> tuple[NamedComputation, Computation] | None:
+        """The checked computation of a program at the statics it compiles at.
+
+        Parameters
+        ----------
+        program : str
+            The program's name.
+
+        Returns
+        -------
+        tuple[NamedComputation, Computation] | None
+            The computation and its body at those static arguments, or
+            ``None`` when the module has no checked computation for the
+            program or does not lower.
+        """
+        module = self._available_qiec_module()
+        if module is None:
+            return None
+        instantiated = self._instantiated_program_contracts.get(program)
+        entry = (
+            instantiated[0]
+            if instantiated is not None
+            else next((e for e in module.entries if e.name == program), None)
+        )
+        computation = (
+            None
+            if entry is None
+            else next(
+                (c for c in module.computations if c.id == entry.computation), None
+            )
+        )
+        if computation is None:
+            return None
+        return computation, (
+            computation.body
+            if instantiated is None
+            else substitute_computation(computation.body, instantiated[1])
+        )
+
     def _compile_marginal_chain(
         self,
         step: LetStep,
         scan: ScanCall,
         decl: ProgramDecl,
         bound_vars: dict[str, AnySpace | None],
+        chain: ChainCell,
         steps: Sequence[Step],
     ) -> list[Step]:
         """Compile a marginalized chain to a score of its log marginal.
@@ -7808,6 +7993,8 @@ class _ProgramsMixin:
             The program the let belongs to.
         bound_vars : dict[str, AnySpace | None]
             The names bound so far; gains the let's.
+        chain : ChainCell
+            The chain's cell, lowered.
         steps : Sequence[Step]
             The steps compiled before the chain.
 
@@ -7825,33 +8012,10 @@ class _ProgramsMixin:
             first state's distribution is not bound, or the transition
             does not name its parameterization.
         """
-        cell_decl = next(
-            (
-                statement
-                for statement in self._module.statements
-                if isinstance(statement, ProgramDecl) and statement.name == scan.step
-            ),
-            None,
-        )
-        if cell_decl is None:
-            raise CompileError(
-                f"the marginalized chain runs {scan.step!r}, which is not a program",
-                step.line,
-                step.col,
-            )
-        try:
-            cell = markov_cell(cell_decl)
-            messages = chain_messages(
-                cell,
-                self._family_catalog if self._family_catalog is not None else FAMILIES,
-                _chain_start(scan),
-                affine_functions(self._module),
-            )
-        except StepResolutionError as error:
-            raise self._refusal(error, step.line, step.col) from error
-        if isinstance(messages, GaussianMessages):
+        cell, cell_decl = chain.cell, chain.declaration
+        if chain.gaussian is not None:
             return self._compile_gaussian_chain(
-                step, scan, decl, bound_vars, cell, steps
+                step, scan, decl, bound_vars, chain, chain.gaussian, steps
             )
         # The states are those the first state's distribution weighs: a
         # declared finite set's, or, over a static binder of the cell, as
@@ -7880,7 +8044,7 @@ class _ProgramsMixin:
         cardinality = (
             int(state_space.cardinality) if isinstance(state_space, FinSet) else None
         )
-        entry_space, entry_width = self._chain_entry(cell, scan, step)
+        entry_space, entry_width = self._chain_entry(chain, step)
         source_key: str
         if scan.sequence in bound_vars:
             source_key = scan.sequence
@@ -7915,10 +8079,7 @@ class _ProgramsMixin:
         # The cell's lets and observations are typed by the row program
         # the checked module elaborates the cell to. There the latent
         # holds the weights of every next state; here it holds one state.
-        extents = {
-            **self._checked_value_extents(chain_row_program(decl.name, step.name)),
-            cell.latent: (),
-        }
+        extents = {**chain.extents, cell.latent: ()}
         self._value_extents_stack.append(extents)
 
         def compile_lets(lets: Sequence[LetStep]) -> tuple[tuple[str, Callable], ...]:
@@ -8407,7 +8568,8 @@ class _ProgramsMixin:
         scan: ScanCall,
         decl: ProgramDecl,
         bound_vars: dict[str, AnySpace | None],
-        cell: MarkovCell,
+        chain: ChainCell,
+        terms: GaussianQuantities,
         steps: Sequence[Step],
     ) -> list[Step]:
         """Compile a chain with Gaussian messages to a score of its log marginal.
@@ -8429,8 +8591,10 @@ class _ProgramsMixin:
             The program the let belongs to.
         bound_vars : dict[str, AnySpace | None]
             The names bound so far; gains the let's.
-        cell : MarkovCell
-            The chain's cell.
+        chain : ChainCell
+            The chain's cell, lowered.
+        terms : GaussianQuantities
+            The quantities the filter reads from the cell.
         steps : Sequence[Step]
             The steps compiled before the chain.
 
@@ -8447,27 +8611,27 @@ class _ProgramsMixin:
             declared, the sequence or the initial state is not bound, or the
             cell is not linear-Gaussian.
         """
-        families = (
-            self._family_catalog if self._family_catalog is not None else FAMILIES
-        )
-        try:
-            chain = gaussian_chain(cell, families, affine_functions(self._module))
-        except StepResolutionError as error:
-            raise self._refusal(error, step.line, step.col) from error
+        cell = chain.cell
         state_space = (
             self._spaces.get(cell.state_object.name)
             if isinstance(cell.state_object, TypeName)
             else None
         )
+        if state_space is None and chain.row is not None:
+            # A state the cell's binders size is as wide as the type this
+            # chain runs it at.
+            state_space = _checked_real_space(
+                cell.latent, chain.row.parameters[1].type, False
+            )
         if not isinstance(state_space, ContinuousSpace):
             raise CompileError(
                 f"the marginalized chain over {cell.name!r} carries Gaussian "
-                f"messages over an object that is not a declared real space",
+                f"messages over an object that is not a real space of known width",
                 step.line,
                 step.col,
             )
         width = int(_event_dim(state_space))
-        entry_space, entry_width = self._chain_entry(cell, scan, step)
+        entry_space, entry_width = self._chain_entry(chain, step)
         source_key: str
         if scan.sequence in bound_vars:
             source_key = scan.sequence
@@ -8497,7 +8661,7 @@ class _ProgramsMixin:
         local_bv[cell.previous] = state_space
         local_bv[cell.latent] = state_space
         globals_ = self._let_globals()
-        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
+        extents = chain.extents
         reads: dict[str, frozenset[str]] = {}
 
         def compile_expression(name: str, value: LetExprNode, line: int, col: int):
@@ -8556,47 +8720,39 @@ class _ProgramsMixin:
                     observed.append(response)
         line, col = cell.block.line, cell.block.col
 
-        def term(prefix_name: str, source: GaussianTerm) -> CompiledGaussianTerm:
-            return CompiledGaussianTerm(
-                location=compile_expression(
-                    f"{prefix_name}$location", source.location, line, col
-                ),
-                spread=compile_expression(
-                    f"{prefix_name}$spread", source.spread, line, col
-                ),
-                form=source.form,
+        def quantity(role: str) -> Callable:
+            """One quantity of the filter, compiled."""
+            return compile_expression(
+                chain_quantity(role), terms.values[chain_quantity(role)], line, col
             )
 
-        transition = term(f"{cell.latent}$transition", chain.transition)
+        def term(role: str, form: SpreadForm) -> CompiledGaussianTerm:
+            """The location and spread of one Gaussian draw, compiled."""
+            return CompiledGaussianTerm(
+                location=quantity(f"{role}_location"),
+                spread=quantity(f"{role}_spread"),
+                form=form,
+            )
+
+        transition = term("transition", terms.chain.transition.form)
         observations = tuple(
             CompiledObservation(
                 response=item.response,
-                term=term(f"{item.response}$observation", item.term),
+                term=term(f"observation_{index}", item.term.form),
                 weight=None
                 if item.weight is None
-                else compile_expression(
-                    f"{item.response}$observation$weight", item.weight, line, col
-                ),
+                else quantity(f"observation_{index}_weight"),
             )
-            for item in chain.observations
+            for index, item in enumerate(terms.chain.observations)
         )
         position = frozenset({cell.entry, *observed})
         transition_names = [
-            f"{cell.latent}$transition$location",
-            f"{cell.latent}$transition$spread",
+            name
+            for name in terms.values
+            if name.startswith(chain_quantity("transition"))
         ]
         observation_names = [
-            name
-            for item in chain.observations
-            for name in (
-                f"{item.response}$observation$location",
-                f"{item.response}$observation$spread",
-                *(
-                    (f"{item.response}$observation$weight",)
-                    if item.weight is not None
-                    else ()
-                ),
-            )
+            name for name in terms.values if name not in transition_names
         ]
         program = GaussianChainProgram(
             cell=cell.name,
@@ -8644,7 +8800,7 @@ class _ProgramsMixin:
             source_key if item.response == cell.entry else item.response: entry_width
             if item.response == cell.entry
             else None
-            for item in chain.observations
+            for item in terms.chain.observations
         }
         drawn = [
             self._chain_response_draw(
@@ -8758,10 +8914,6 @@ class _ProgramsMixin:
     @abstractmethod
     def _has_checked_arrow_operations(self, program: str) -> bool:
         """Read whether a program's arrows or selections need its checked body."""
-        ...
-
-    def _has_named_positions(self, program: str) -> bool:
-        """Read whether a program's checked body takes positions at a named type."""
         ...
 
     def _refusal(self, error: StepResolutionError, line: int, col: int) -> CompileError:
@@ -10596,8 +10748,20 @@ class _ProgramsMixin:
         plate = self._checked_site_plate(plates, draw.vars[0], draw.line, draw.col)
         batch = self._plate_extents(plate.batch, draw.vars[0], draw.line, draw.col)
         record = self._distribution_families.get(draw.morphism)
+        # A computed vector can have no native space until we read the
+        # checked argument's extents. Treat its entries as coordinates,
+        # just as for an unobserved draw from the same law.
         return len(batch) > 1 or (
-            bool(batch) and record is not None and record.event_rank > 0
+            bool(batch)
+            and record is not None
+            and (
+                record.event_rank > 0
+                or (
+                    axes is None
+                    and self._holds_batch_as_coordinates(draw)
+                    and bool(self._batched_arguments(draw, batch))
+                )
+            )
         )
 
     def _stated_by_rows(

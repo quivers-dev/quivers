@@ -260,3 +260,84 @@ def test_a_lazy_base_derives_its_quotation_and_transports_it() -> None:
     )
     names = [getattr(test, "name", "") for test in module.module.tests]
     assert any("Agree.Item.quote transports CCG.Item.quote" in n for n in names)
+
+
+_LAYOUT = """    sorts
+        Mode : object
+    atoms Plain : Mode
+    constructor Modal : Mode, Item -> Item
+"""
+
+
+def _sorted_base(*, signature: bool = False) -> str:
+    source = BASE.replace(", Quote[Category via ccg_quote]", "")
+    if signature:
+        return source.replace(
+            "deduction CCG", "deduction signature Modes\n" + _LAYOUT + "\ndeduction CCG"
+        ).replace("    atoms S,", "    extends Modes\n    atoms S,")
+    return source.replace("    atoms S,", _LAYOUT + "    atoms S,")
+
+
+@pytest.mark.parametrize("signature", [False, True])
+@pytest.mark.parametrize("restate", [False, True])
+def test_a_refinement_inherits_sorted_constructors(
+    signature: bool, restate: bool
+) -> None:
+    refined = (
+        AGREE.replace("    atoms NP", _LAYOUT + "    atoms NP") if restate else AGREE
+    )
+    checked = compile_source(
+        _sorted_base(signature=signature)
+        + refined
+        + """
+define forgotten : CCG.Item !{} =
+    let result <- Agree.Item.forget(Agree.Modal(Agree.Plain, Agree.NP__sg))
+    return result
+
+define expected : CCG.Item !{} =
+    return CCG.Modal(CCG.Plain, CCG.NP)
+"""
+    )
+    assert plain(run(checked, "forgotten")) == plain(run(checked, "expected"))
+
+
+def test_inherited_patterns_use_the_refining_sort() -> None:
+    from quivers.dsl.deduction_composition import compose_deductions
+
+    source = _sorted_base().replace(
+        "    rule fwd_app",
+        "    rule modal : span(I, J, Modal(Plain, X)) |- span(I, J, X)\n    rule fwd_app",
+    )
+    expanded = expand_lexical(
+        compose_deductions(parse(source + AGREE)), module_name="t", file_path="t.qvr"
+    )
+    refined = expanded.refinements["Agree"]
+    assert refined.atom_images["Agree.Mode::Agree.Plain"] == "CCG.Mode::CCG.Plain"
+    assert refined.rule_images["modal"] == "modal"
+    agree = next(
+        s for s in expanded.module.statements if getattr(s, "name", None) == "Agree"
+    )
+    modal = next(rule for rule in agree.rules if rule.name == "modal")
+    assert modal.premises[0].args[2].args[0].name == "Agree.Mode::Agree.Plain"
+
+
+def test_a_refinement_cannot_change_a_constructors_slots() -> None:
+    refined = AGREE.replace(
+        "    atoms NP", "    constructor Modal : Item -> Item\n    atoms NP"
+    )
+    with pytest.raises(CompileError, match="Modal.*CCG.*Agree"):
+        loads(_sorted_base() + refined)
+
+
+def test_imported_refinement_exposes_inherited_sorts() -> None:
+    grammar = _sorted_base(signature=True) + AGREE.replace(
+        "deduction Agree", "export deduction Agree"
+    )
+    loads(
+        """import grammars.agree as G
+
+define modal(mode : G.Agree.Mode, item : G.Agree.Item) : G.Agree.Item !{} =
+    return G.Agree.Modal(mode, item)
+""",
+        modules={"grammars.agree": grammar},
+    )

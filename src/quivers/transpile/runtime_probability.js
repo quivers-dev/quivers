@@ -30,6 +30,10 @@ var _qvr_observation_status_scalar = function(x) {
   if (typeof x !== "number" || !(x === -1 || x === 0 || x === 1 || x === 2)) { error("observation_status requires integer codes -1, 0, 1, or 2"); }
   return x;
 };
+var _qvr_finite_position_scalar = function(x, lower, upper) {
+  if (typeof x !== "number" || Math.floor(x) !== x || x < lower || x > upper) { error("an input holds a value that is not a position of its type, an integer from " + lower + " to " + upper); }
+  return x;
+};
 var _qvr_interval_upper_scalar = function(lower, upper) {
   if (typeof lower !== "number" || typeof upper !== "number" || lower !== lower || upper !== upper || upper === Infinity || upper === -Infinity || !(upper > lower)) { error("interval_upper requires a finite upper endpoint greater than its lower endpoint"); }
   return upper;

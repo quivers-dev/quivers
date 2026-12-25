@@ -25,11 +25,9 @@ Gen's families wrap those of [Distributions.jl](https://juliastats.org/Distribut
 converts parameters for each family, inverting rates to scales and complementing the probability of
 `NegativeBinomial`.
 
-`HalfNormal` and `HalfCauchy` are written as the base distribution, `normal(0, scale)` and
-`cauchy(0, scale)`, without truncation. At a positive value the emitted density is half the QVR density, so
-the log densities differ by $-\log 2$ there. But the emitted distribution also gives mass to negative values,
-where the half family has none. A comparison at positive points thus sees a constant offset, while
-forward sampling from the emitted model can produce negative values the QVR model cannot.
+Gen has no half families. The renderer adds `half_normal(scale)`, `half_cauchy(scale)` and
+`half_student_t(df, scale)` to the module, each with twice the density of its base distribution at a
+nonnegative value and no mass below zero, so $c_{F, \mathsf{Gen}} = 0$ for them.
 
 The wrapper families `Truncated` and `Mixture` are written with Distributions.jl's
 [composition functions](https://juliastats.org/Distributions.jl/stable/truncate/) through a table of

@@ -920,19 +920,6 @@ _WRAPPER_TARGET_NAMES: dict[str, str] = {
 }
 
 
-#: QVR families with no native Gen.jl distribution whose canonical
-#: Gen.jl encoding is the underlying base distribution centred at zero
-#: (e.g. `HalfNormal(scale)` -> `normal(0, scale)`). Gen.jl's `assess`
-#: enumerates the choicemap as written, so reflecting a half-support
-#: family back into a centred two-tail draw differs from the QVR
-#: HalfNormal density by a constant `log 2` per draw; the
-#: log-density-equivalence harness absorbs that constant.
-_HALF_BASE_TARGETS: dict[str, tuple[str, int]] = {
-    "HalfNormal": ("normal", 0),
-    "HalfCauchy": ("cauchy", 0),
-}
-
-
 #: QVR families whose `rate` arg maps to a `scale = 1/rate` slot in
 #: Gen.jl's constructor. Gen.jl's `gamma(shape, scale)` is
 #: scale-parameterized, so the QVR rate is reciprocated. The mapped
@@ -1671,10 +1658,6 @@ class GenRenderer(RendererBase):
             )
             arg_vids.append(rendered)
         arg_vids = _gen_transform_args(gx, arg_vids, family)
-        prefix = _HALF_BASE_TARGETS.get(family)
-        if prefix is not None:
-            _, location = prefix
-            arg_vids.insert(0, _number(gx, float(location)))
         return _distribution_call(
             gx, _ident(gx, callee_name), tuple(arg_vids), density_at
         )
@@ -2123,6 +2106,8 @@ _GEN_RUNTIME_HELPER_FAMILIES: frozenset[str] = frozenset(
         "TruncatedNormal",
         "Logistic",
         "BetaBinomial",
+        "HalfCauchy",
+        "HalfNormal",
         "HalfStudentT",
         "Kumaraswamy",
         "ContinuousBernoulli",

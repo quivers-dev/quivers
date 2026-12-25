@@ -778,7 +778,13 @@ def _build_driver(
     grafted = _grafted_dist_names(rendered)
     # The bridge is rewritten first so its primitives cannot be lifted
     # as sample or factor sites of the model.
-    rewritten = _unwrap_tensor_samples(_rewrite_qiec_bridge(rendered))
+    # A runtime law and a native law share the same clamped site.
+    # Normalize only the model's calls, leaving helper bodies intact.
+    body = _model_span(rendered)
+    calls = re.sub(r"\b_qvr_(sample|observe)(?=\s*\()", r"\1", body)
+    rewritten = _unwrap_tensor_samples(
+        _rewrite_qiec_bridge(rendered.replace(body, calls, 1))
+    )
     rewritten = _rewrite_plated_samples(rewritten, grafted)
     rewritten = _rewrite_sample(rewritten, grafted)
     rewritten = _rewrite_observe(rewritten, grafted)

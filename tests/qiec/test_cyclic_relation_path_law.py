@@ -1,7 +1,6 @@
 """Exact full-posterior scores and checked bounded attempts on cyclic walks."""
 
 from fractions import Fraction
-from hashlib import sha256
 from itertools import product
 from math import log
 
@@ -9,6 +8,7 @@ import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.algebras import DivergentClosureError, LOG_PROB, MARKOV
 from quivers.core.relations import ProductiveEpsilonCycleError, RelationLimitError
 from quivers.dsl import Compiler, parse
@@ -230,7 +230,7 @@ def test_legacy_path_bytes_closure_budget_and_divergence():
         (LOG_PROB, "59a72e722f2a3c0ee5d4f1c9dd68cbbfcef71583d52cec9a8c025caccdd7309f"),
     ):
         legacy, _, _ = _sample_request(algebra)
-        assert sha256(dumps(legacy).encode()).hexdigest() == expected
+        assert encoding_digest(legacy) == expected
     source, parameters = _fixture(MARKOV)
     generator = torch.Generator().manual_seed(11)
     before = generator.get_state().clone()
