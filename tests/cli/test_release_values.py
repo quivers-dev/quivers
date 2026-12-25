@@ -1219,6 +1219,34 @@ def test_a_compiler_correction_cannot_cover_another_seeds_regression() -> None:
     assert "no compiled log joint" in compare_program(before, missing)[1]
 
 
+def test_a_unit_mass_cycle_also_runs_at_contracting_learned_weights() -> None:
+    source = """object Token : FinSet 1
+object Weight : LogWeight
+
+deduction Loop : Token -> Token [start=A, tolerance=0.15]
+    atoms span, A, seed
+    rule spin : span(I, J, A) |- span(I, J, A) #[learnable]
+    lexicon
+        "seed" : A = seed #[learnable]
+
+program exact : Token -> Weight
+    let value = parse_linear(Loop, sentence, 64)
+    return value
+"""
+    module = loads(source).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, Path("unused"), (), ["seed"])
+    old = reader.fresh(module.entries[0], 60)
+    assert old.runs, old.reason
+    first = old.runs[0]
+    assert first.inputs == {"sentence": '["seed"]'}
+    weights = first.log_weights
+    r = torch.tensor(weights["Loop.rule.spin:"], dtype=torch.float64)
+    expected = weights["Loop.lex.0"] - torch.log1p(-r.exp())
+    assert float(decode(first.value)) == pytest.approx(float(expected))
+    assert compare_program(old, reader.repeated(old, 60))[0] == "agrees"
+
+
 def test_deduction_input_uses_the_declared_lexicon() -> None:
     path = Path("docs/examples/qiec/packed-boolean-proof-outcomes.qvr")
     job = read_programs.Job(

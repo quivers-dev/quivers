@@ -32,10 +32,13 @@ from quivers.qiec.distributions import (
     RuntimeDistribution,
     distribution_backend,
 )
+from quivers.qiec.elimination import nodes
 from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import PositionDependentControl
+from quivers.qiec.program_runtime import sample_program
 from quivers.qiec.programs import ProgramEntry
+from quivers.qiec.terms import ParameterName
 from tests.cli.release_values.compiled_densities import (
     GENERATED,
     REFUSED,
@@ -453,6 +456,40 @@ class ProgramReader:
                     styles += 1
                     if styles == ACCEPTED_STYLES:
                         break
+                # A default zero log weight gives every unary self-loop
+                # mass one. Read learned names from the checked module and
+                # exercise lexical, binary and longer spans with a summable
+                # cycle when no default invocation produced a value.
+                if (
+                    not accepted
+                    and not outside
+                    and "linear deduction goal diverges" in reason
+                    and self._words
+                    and not entry.sites
+                    and [p.name for p in entry.parameters] == ["sentence"]
+                ):
+                    names = sorted(
+                        {
+                            node.spelled()
+                            for node in nodes(self._module.computations)
+                            if isinstance(node, ParameterName)
+                        }
+                    )
+                    if names:
+                        weights = {name: -2.0 - i / 8 for i, name in enumerate(names)}
+                        for length in (1, 2, 3):
+                            sentence = list(self._words[:1]) * length
+                            case = RunRecord(
+                                style=f"learned log weights, length {length}",
+                                seed=0,
+                                inputs={"sentence": encode(sentence, {})},
+                                log_weights=weights,
+                            )
+                            result = self.run(entry, case, repeat=False)
+                            if result.failure:
+                                reason = result.failure
+                            else:
+                                accepted.append(result)
                 # An unconstrained sample can parameterize a later law. If
                 # every input style broke a constraint, keep the original
                 # draws and seek an equal number of valid controls on the
@@ -552,19 +589,30 @@ class ProgramReader:
         sites = DrawnSites(self._labels)
         try:
             with sites.capture(bool(self._module.declared_families)):
-                done = invoke_entry(
-                    self._module,
-                    entry.name,
-                    data={name: host_data(decode(v)) for name, v in run.inputs.items()},
-                    static_arguments=[
-                        f"{name}={given}"
-                        for name, given in run.statics.items()
-                        if name in open_names
-                    ],
-                    seed=run.seed,
-                    distributions=backend,
-                    observer=sites,
-                )
+                data = {name: host_data(decode(v)) for name, v in run.inputs.items()}
+                if run.log_weights:
+                    done = sample_program(
+                        self._module,
+                        entry.name,
+                        data=data,
+                        parameters=run.log_weights,
+                        distributions=backend,
+                        observer=sites,
+                    )
+                else:
+                    done = invoke_entry(
+                        self._module,
+                        entry.name,
+                        data=data,
+                        static_arguments=[
+                            f"{name}={given}"
+                            for name, given in run.statics.items()
+                            if name in open_names
+                        ],
+                        seed=run.seed,
+                        distributions=backend,
+                        observer=sites,
+                    )
             if len(backend.draws) < len(run.draws):
                 raise DrawMismatch(
                     f"it draws {len(backend.draws)} of the {len(run.draws)} "
