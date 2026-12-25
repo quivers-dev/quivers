@@ -1181,3 +1181,29 @@ program p : Row -> Out
     assert program_inputs(parent, STYLES[0], entries=(child.with_(name="p.row"),))[
         "y"
     ] == [1, 0, 1, 0]
+
+
+def test_partition_boundaries_start_at_zero_and_keep_event_times_in_range() -> None:
+    entry = _entry("""object Out : Real 1
+program survival[n:Nat,s:Nat,k:Nat](
+    breaks:Real[Fin nat_add(s,1)],
+    controls:Real[Fin s, Fin k],
+    eta:Real[Fin n],
+    t:Real[Fin n],
+):n->Out
+    observe t:n <- BernsteinHazard(breaks=breaks,controls=controls,log_rate=eta)
+    return t
+""")
+    style = next(
+        plan
+        for plan in program_plans(entry)
+        if plan.fillings.get("breaks") == "boundaries"
+    )
+    given = program_inputs(entry, style)
+    assert given["breaks"] == [0.0, 1.0, 2.0, 3.0]
+    assert given["t"] == [1 / 6, 1 / 3, 1 / 2]
+    assert given["controls"] == [
+        [1 / 6, 1 / 3, 1 / 2],
+        [1 / 3, 1 / 2, 1 / 6],
+        [1 / 2, 1 / 6, 1 / 3],
+    ]
