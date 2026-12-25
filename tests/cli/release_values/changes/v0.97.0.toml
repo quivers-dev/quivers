@@ -18,7 +18,7 @@ row = "simplex_literals"
 
 [[domain]]
 constraint = "lower_cholesky"
-reason = "v0.97.0 used the lower triangle even when scale_tril contained nonzero entries above the diagonal"
+reason = "v0.97.0 accepted a scale_tril with nonzero entries above the diagonal"
 row = "parameter_sets"
 
 [[change]]
@@ -445,3 +445,9 @@ file = "embedded/tests/test_marginal_unit_scores_line_532_4.qvr"
 program = "cell"
 cause = "it is no entry point"
 reason = "The comparison runs prog.path_chain_row and prog with the cell's parameters bound."
+
+[[uncompared]]
+file = "embedded/tests/test_forward_plan_line_512_1.qvr"
+program = ""
+cause = "Uniform low must be below high"
+reason = "The test intentionally sets low to one and high to zero. The compiler now rejects the empty interval when it checks the parameter pair."
