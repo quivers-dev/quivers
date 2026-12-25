@@ -410,7 +410,7 @@ def test_duplicate_qiec_options_are_source_located(source: str, message: str) ->
             """family F[A : Type, A : Type] : Type
     constructor Mk : F[A, A]
 """,
-            "qiec-kind",
+            "qiec-duplicate",
         ),
         (
             """effect E
@@ -439,7 +439,7 @@ define duplicate_fields[n : Nat](xs : Vec[Int](S(n))) : Int !{} =
         Cons[m](item, item) =>
             return item
 """,
-            "qiec-kind",
+            "qiec-duplicate",
         ),
     ],
 )

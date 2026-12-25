@@ -385,7 +385,7 @@ def test_a_seal_without_the_constraint_keeps_its_alphabet_abstract() -> None:
     )
     with pytest.raises(QiecDiagnosticError) as caught:
         loads(source)
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-type"
     assert caught.value.message.endswith("got Real[Symbols.Input]")
 
 

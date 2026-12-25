@@ -190,7 +190,8 @@ def _source_sink(
             ):
                 return positions[chosen.local]
             raise KernelError(
-                "reverse source must stop on a vertex of its own instance"
+                "reverse source must stop on a vertex of its own instance",
+                "qiec-reverse-shape",
             )
         if (
             less is None
@@ -203,7 +204,8 @@ def _source_sink(
         ):
             raise KernelError(
                 "reverse sink selection must branch immediately on a comparison "
-                "of its own instance or stop on one of its vertices"
+                "of its own instance or stop on one of its vertices",
+                "qiec-reverse-shape",
             )
         if depth == _MAX_SINK_DEPTH or comparisons == _MAX_SINK_COMPARISONS:
             raise KernelError(
@@ -218,7 +220,10 @@ def _source_sink(
             or not isinstance(right, Var)
             or right.local not in positions
         ):
-            raise KernelError("reverse comparison requires vertices of its instance")
+            raise KernelError(
+                "reverse comparison requires vertices of its instance",
+                "qiec-reverse-shape",
+            )
         comparisons += 1
         return _SinkGuard(
             positions[left.local],
@@ -278,7 +283,10 @@ def _source_vertices(
         or term.arguments
         or term.static_arguments
     ):
-        raise KernelError("reverse differentiation needs one closed named handler")
+        raise KernelError(
+            "reverse differentiation needs one closed named handler",
+            "qiec-reverse-shape",
+        )
     term = term.computation
     positions: dict[Local, int] = {}
     vertices: list[_ReverseVertex] = []
@@ -291,7 +299,10 @@ def _source_vertices(
     while isinstance(term, Bind):
         node = term.first
         if not isinstance(node, Perform) or node.request.instance != instance:
-            raise KernelError("a reverse vertex must use the active named instance")
+            raise KernelError(
+                "a reverse vertex must use the active named instance",
+                "qiec-reverse-shape",
+            )
         request = node.request
         name = request.operation
         if (less := operations.get("less")) is not None and name == less.id:
@@ -300,7 +311,8 @@ def _source_vertices(
             raise KernelError(f"reverse source exceeds {maximum} vertices", limit_code)
         if name != operations["seed"].id and name not in binary:
             raise KernelError(
-                "a reverse vertex must be seeded or use checked arithmetic"
+                "a reverse vertex must be seeded or use checked arithmetic",
+                "qiec-reverse-shape",
             )
         slot, *operands = request.arguments
         position = len(vertices)
@@ -310,14 +322,18 @@ def _source_vertices(
             or type(slot.value) is not int
             or slot.value != position
         ):
-            raise KernelError("reverse vertex slots must be fresh and consecutive")
+            raise KernelError(
+                "reverse vertex slots must be fresh and consecutive",
+                "qiec-reverse-shape",
+            )
         origin = request.origin.origin
         if position < len(entry.parameters):
             if name != operations["seed"].id or operands != [
                 Var(local=entry.parameters[position])
             ]:
                 raise KernelError(
-                    "reverse source must seed each input once in parameter order"
+                    "reverse source must seed each input once in parameter order",
+                    "qiec-reverse-shape",
                 )
             vertices.append(_SeedVertex(operands[0], origin))
         elif name == operations["seed"].id:
@@ -330,7 +346,8 @@ def _source_vertices(
                 or (isinstance(constant.value, float) and not isfinite(constant.value))
             ):
                 raise KernelError(
-                    "a reverse seed after the inputs must be a Real constant"
+                    "a reverse seed after the inputs must be a Real constant",
+                    "qiec-reverse-shape",
                 )
             vertices.append(_SeedVertex(constant, origin))
         else:
@@ -342,7 +359,8 @@ def _source_vertices(
                 or right.local not in positions
             ):
                 raise KernelError(
-                    "reverse operands must be earlier vertices of the same instance"
+                    "reverse operands must be earlier vertices of the same instance",
+                    "qiec-reverse-shape",
                 )
             vertices.append(
                 _BinaryVertex(
@@ -355,7 +373,10 @@ def _source_vertices(
         positions[term.binder] = position
         term = term.then
     if len(vertices) < max(1, len(entry.parameters)):
-        raise KernelError("reverse source must stop on a vertex of its own instance")
+        raise KernelError(
+            "reverse source must stop on a vertex of its own instance",
+            "qiec-reverse-shape",
+        )
     return tuple(vertices), _source_sink(term, instance, operations, positions)
 
 
@@ -733,7 +754,10 @@ def _checked_reverse_graph(
         If module validation or the nominal graph contract fails.
     """
     if len(module.computations) != 1:
-        raise KernelError("reverse differentiation needs one selected source entry")
+        raise KernelError(
+            "reverse differentiation needs one selected source entry",
+            "qiec-reverse-shape",
+        )
     registry = validate_module(module)
     declaration = registry.handler(handler)
     entry = next(
@@ -741,7 +765,10 @@ def _checked_reverse_graph(
         None,
     )
     if entry is None or declaration.effect != entry.effect:
-        raise KernelError("reverse differentiation needs its declared nominal instance")
+        raise KernelError(
+            "reverse differentiation needs its declared nominal instance",
+            "qiec-reverse-shape",
+        )
     vertex = registry.constructor(constructor)
     family = registry.families[vertex.family]
     if (
@@ -752,7 +779,10 @@ def _checked_reverse_graph(
         or vertex.telescope
         or tuple(field.type for field in vertex.fields) != (REAL, INT)
     ):
-        raise KernelError("a reverse carrier needs one nominal Real and Int pair")
+        raise KernelError(
+            "a reverse carrier needs one nominal Real and Int pair",
+            "qiec-reverse-shape",
+        )
     number = TypeApplication(constructor=family.type_constructor, arguments=())
     interface = registry.effects[entry.effect.id]
     operations = {op.name: op for op in interface.operations}
@@ -775,7 +805,10 @@ def _checked_reverse_graph(
         or any(op.telescope for op in operations.values())
         or actual != expected
     ):
-        raise KernelError("reverse operations do not match their nominal carrier")
+        raise KernelError(
+            "reverse operations do not match their nominal carrier",
+            "qiec-reverse-shape",
+        )
     if (
         declaration.input_type != number
         or declaration.implementation != "foreign"
@@ -790,7 +823,8 @@ def _checked_reverse_graph(
         )
     ):
         raise KernelError(
-            "reverse differentiation needs its total linear handler signature"
+            "reverse differentiation needs its total linear handler signature",
+            "qiec-reverse-shape",
         )
     vertices, chosen = _source_vertices(
         module.computations[0],
@@ -802,7 +836,8 @@ def _checked_reverse_graph(
     )
     if declaration.output_type != product_type(*((REAL,) * (len(vertices) + 1))):
         raise KernelError(
-            "reverse answer needs the primal and one Real cotangent per vertex"
+            "reverse answer needs the primal and one Real cotangent per vertex",
+            "qiec-reverse-shape",
         )
     return declaration, tuple(operations.values()), vertices, chosen
 

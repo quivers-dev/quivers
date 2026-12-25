@@ -68,7 +68,7 @@ def _list_type(adapter: DeductionQuotient, registry: KernelRegistry) -> TypeAppl
     entry = registry.constructors.get(adapter.entry)
     family = None if empty is None else registry.families.get(empty.family)
     if empty is None or entry is None or family is None:
-        raise KernelError("invalid deduction quotient item list")
+        raise KernelError("invalid deduction quotient item list", "qiec-foreign")
     applied = TypeApplication(constructor=family.type_constructor, arguments=())
     if (
         family.constructors != (adapter.empty, adapter.entry)
@@ -77,7 +77,7 @@ def _list_type(adapter: DeductionQuotient, registry: KernelRegistry) -> TypeAppl
         or empty.fields
         or tuple(field.type for field in entry.fields) != (adapter.item_type, applied)
     ):
-        raise KernelError("invalid deduction quotient item list")
+        raise KernelError("invalid deduction quotient item list", "qiec-foreign")
     return applied
 
 
@@ -103,7 +103,9 @@ def validate_quotient(
     """
     presentation = adapter.presentation
     if not isinstance(presentation, RulePresentation) or presentation.quotient is None:
-        raise KernelError("a deduction quotient requires structural laws")
+        raise KernelError(
+            "a deduction quotient requires structural laws", "qiec-foreign"
+        )
     item = next(
         (
             family
@@ -114,7 +116,7 @@ def validate_quotient(
         None,
     )
     if item is None:
-        raise KernelError("invalid deduction quotient item family")
+        raise KernelError("invalid deduction quotient item family", "qiec-foreign")
     terms = DeductionTerms(
         adapter.item_type,
         adapter.item_constructors,
@@ -133,7 +135,9 @@ def validate_quotient(
         or len(definition.clauses) != 1
         or definition.clauses[0].grade != ResumptionGrade.LINEAR
     ):
-        raise KernelError("a deduction quotient handles one linear query")
+        raise KernelError(
+            "a deduction quotient handles one linear query", "qiec-foreign"
+        )
     (operation,) = interface.operations
     arguments = tuple(argument.type for argument in operation.arguments)
     if adapter.mode == "canonical":
@@ -141,7 +145,9 @@ def validate_quotient(
     else:
         expected = ((adapter.item_type, INT, INT), _list_type(adapter, registry))
     if operation.telescope or (arguments, operation.result_type) != expected:
-        raise KernelError("invalid deduction quotient operation signature")
+        raise KernelError(
+            "invalid deduction quotient operation signature", "qiec-foreign"
+        )
 
 
 def quotient_handler(
@@ -252,7 +258,7 @@ def quotient_handler(
         try:
             item = bridge.read_item(request.arguments[0])
         except _Malformed as error:
-            raise KernelError(str(error)) from error
+            raise KernelError(str(error), "qiec-run-evaluation") from error
         if adapter.mode == "canonical":
             canonical = Item(
                 family=item.family,
@@ -264,10 +270,14 @@ def quotient_handler(
             for value in request.arguments[1:]
         )
         if not 0 <= rule_index < len(presentation.rules):
-            raise KernelError("deduction quotient rule out of range")
+            raise KernelError(
+                "deduction quotient rule out of range", "qiec-run-evaluation"
+            )
         rule = presentation.rules[rule_index]
         if not 0 <= premise_index < rule.arity:
-            raise KernelError("deduction quotient premise out of range")
+            raise KernelError(
+                "deduction quotient premise out of range", "qiec-run-evaluation"
+            )
         judgment = rule.premises[premise_index].judgment
         # The premise is matched alone, before the premises that bind the
         # variables of an instantiation it computes, so such an

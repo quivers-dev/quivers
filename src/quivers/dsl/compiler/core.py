@@ -99,6 +99,7 @@ from quivers.dsl._effect_law_declarations import (
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.ast_nodes.linking import ShareDecl
+from quivers.dsl.modules.elaborate import name_writer
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
@@ -1340,7 +1341,11 @@ class Compiler(
         checked = self.qiec_module
         if checked is not None:
             try:
-                refuse_holes(checked, action="compilation to PyTorch")
+                refuse_holes(
+                    checked,
+                    action="compilation to PyTorch",
+                    write=name_writer(self._module.spellings),
+                )
             except HoleError as error:
                 first = next(
                     (hole.origin for hole in error.holes if hole.origin is not None),

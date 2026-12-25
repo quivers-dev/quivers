@@ -388,7 +388,7 @@ FALSE = [
         PARTIAL,
         "module Div does not satisfy the laws of signature Inv: law "
         "'involutive' fails at x = 0 (seed 0): the left side fails: computation "
-        "'main.Div:inv' failed: primitive 'div_real' failed: div_real divides by zero",
+        "'Div.inv' failed: primitive 'div_real' failed: div_real divides by zero",
         id="side-undefined-at-a-value",
     ),
 ]
@@ -436,7 +436,7 @@ UNVERIFIABLE = [
         "fixed",
         "Grow",
         "Exp",
-        "its left side has no exact value: computation 'main.Exp:grow' failed: "
+        "its left side has no exact value: computation 'Exp.grow' failed: "
         "primitive 'exp' failed: exact rational arithmetic refuses 'exp': the "
         "rational numbers are not closed under it. A law over such a function holds "
         "up to a tolerance, which the law states after its sides, as in "

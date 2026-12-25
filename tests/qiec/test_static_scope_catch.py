@@ -337,7 +337,7 @@ def test_requires_the_exact_nominal_exception_instance_and_pure_tags(setup):
 def test_catch_does_not_capture_unlisted_values_and_avoids_internal_name_collision(
     setup,
 ):
-    with pytest.raises(KernelError, match="unbound or mistyped local"):
+    with pytest.raises(KernelError, match="unbound local"):
         setup.elaborate(captures=())
     with pytest.raises(KernelError, match="unavailable"):
         setup.elaborate(captures=(Local(name="missing", type=REAL),))

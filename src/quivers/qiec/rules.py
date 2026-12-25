@@ -120,7 +120,21 @@ VIEW_IMAGES = 65_536
 
 
 class RuleError(ValueError):
-    """A rule presentation is ill-formed."""
+    """A rule presentation is ill-formed.
+
+    Parameters
+    ----------
+    message : str
+        What is ill-formed.
+    code : str | None
+        The published diagnostic code of the kernel's rejection this error
+        reports; None where the presentation itself is at fault, which its
+        elaborator classifies.
+    """
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 # ---------------------------------------------------------------------------
@@ -4553,7 +4567,9 @@ def _check_lowered_proof(
     try:
         found = infer_value(value, presentation.registry, context)
     except KernelError as error:
-        raise RuleError(f"the QIEC checker refuses the derivation: {error}") from error
+        raise RuleError(
+            f"the QIEC checker refuses the derivation: {error}", error.code
+        ) from error
     if found != _item_type(presentation, item):
         raise RuleError("a derivation does not have its item's type")
 

@@ -90,5 +90,31 @@ class QiecDiagnosticError(ValueError):
             return self.message
         return shown_names(self.phrase.render(spell))
 
+    def with_message(self, message: str) -> QiecDiagnosticError:
+        """This diagnostic with another message, at the same place.
+
+        Parameters
+        ----------
+        message : str
+            The message.
+
+        Returns
+        -------
+        QiecDiagnosticError
+            The diagnostic, with its code, place and recorded types kept.
+        """
+        return QiecDiagnosticError(
+            message,
+            code=self.code,
+            file=self.file,
+            line=self.line,
+            column=self.column,
+            program=self.program,
+            expected=self.expected,
+            actual=self.actual,
+            operand=self.operand,
+            concrete_use=self.concrete_use,
+        )
+
 
 __all__ = ["QiecDiagnosticError"]

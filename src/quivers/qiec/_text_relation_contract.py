@@ -327,7 +327,8 @@ def word_family(
         or absent.telescope
     ):
         raise KernelError(
-            "a word of a tape or variable requires a nominal observation family"
+            "a word of a tape or variable requires a nominal observation family",
+            "qiec-foreign",
         )
     return TypeApplication(constructor=family.type_constructor)
 
@@ -401,7 +402,9 @@ def require_compute_signature(
         or definition.forwards_unknown
         or definition.return_clause is not None
     ):
-        raise KernelError(f"{what} requires its once-resuming Compute signature")
+        raise KernelError(
+            f"{what} requires its once-resuming Compute signature", "qiec-foreign"
+        )
 
 
 def tape_symbols_types(adapter: TapeSymbols) -> tuple[TypeExpr, TypeExpr]:
@@ -443,9 +446,11 @@ def validate_tape_symbols(
         is not a list of strings, or the handler's signature differs.
     """
     if word_family(adapter.words, registry) != adapter.word_type:
-        raise KernelError("tape symbols require the tape's word family")
+        raise KernelError("tape symbols require the tape's word family", "qiec-foreign")
     if adapter.sequence_type.arguments != (STRING,):
-        raise KernelError("tape symbols are read and written as a list of String")
+        raise KernelError(
+            "tape symbols are read and written as a list of String", "qiec-foreign"
+        )
     argument, result = tape_symbols_types(adapter)
     require_compute_signature(
         definition, product_type(argument), result, "tape symbol conversion"

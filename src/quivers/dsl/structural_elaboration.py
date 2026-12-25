@@ -407,7 +407,7 @@ class _StructuralElaboration:
         Raises
         ------
         QiecDiagnosticError
-            With code ``qiec-kind``, at the rule, judgment, or lexical entry
+            Under the refusal's own code, at the rule, judgment, or lexical entry
             the check refuses.
         """
         declarations = tuple(
@@ -432,7 +432,7 @@ class _StructuralElaboration:
                 },
             )
         except CompileError as error:
-            self._fail(error, error.message, code="qiec-kind")
+            self._fail(error, error.message, code=error.code)
 
     def _declare_term_signature(
         self: _Elaborator, declaration: surface.SyntaxDecl
@@ -458,7 +458,7 @@ class _StructuralElaboration:
                     declaration,
                     f"family {family.name!r} of signature {declaration.name!r} is "
                     "already declared",
-                    code="qiec-kind",
+                    code="qiec-duplicate",
                 )
             self.families[family.name] = family
         declared = {
@@ -500,7 +500,7 @@ class _StructuralElaboration:
             theory = compile_theory(declaration, runtime)
         except CompileError as error:
             self._fail(
-                error if error.line else declaration, error.message, code="qiec-kind"
+                error if error.line else declaration, error.message, code=error.code
             )
         normalizer_refusal = ""
         if theory is not None:
@@ -528,7 +528,7 @@ class _StructuralElaboration:
                     f"whose family {names.name!r} is the family of the display "
                     "names `show` gives bound variables, generated because every "
                     "data sort holds strings or integers; rename the sort",
-                    code="qiec-kind",
+                    code="qiec-duplicate",
                 )
             self.families[names.name] = names
             for constructor in operations.names_constructors():
@@ -568,7 +568,7 @@ class _StructuralElaboration:
             runtime = _signature_from_declaration(declaration)
         except CompileError as error:
             self._fail(
-                error if error.line else declaration, error.message, code="qiec-kind"
+                error if error.line else declaration, error.message, code=error.code
             )
         constants = self._constant_types(declaration, runtime)
         try:
@@ -576,7 +576,7 @@ class _StructuralElaboration:
             families.registry
         except CompileError as error:
             self._fail(
-                error if error.line else declaration, error.message, code="qiec-kind"
+                error if error.line else declaration, error.message, code=error.code
             )
         except (SignatureFamilyError, ValueError) as error:
             self._fail(declaration, str(error), code="qiec-kind")
@@ -629,9 +629,9 @@ class _StructuralElaboration:
         Raises
         ------
         QiecDiagnosticError
-            With code ``qiec-kind``, at the ``type`` option or the
-            constructor, if the type is unknown, open, or a sort of the
-            signature itself.
+            At the ``type`` option or the constructor: with code
+            ``qiec-kind`` for a sort of the signature itself, and with the
+            type's own refusal's code for one that is unknown or open.
         """
         written = constant_type_expressions(declaration)
         own = {
@@ -674,7 +674,7 @@ class _StructuralElaboration:
                         f"signature's `sorts` block nor a type in scope: "
                         f"{error.message}"
                     ),
-                    code="qiec-kind",
+                    code=error.code,
                 )
             if isinstance(type_, TypeApplication) and type_.constructor.name in own:
                 self._fail(
@@ -752,8 +752,10 @@ class _StructuralElaboration:
         """
         try:
             limit = _decoder_support_limit(declaration)
-        except (CompileError, TypeError, ValueError, dx.ValidationError) as error:
-            self._fail(declaration, str(error), code="qiec-kind")
+        except CompileError as error:
+            self._fail(declaration, str(error), code=error.code)
+        except (TypeError, ValueError, dx.ValidationError) as error:
+            self._fail(declaration, str(error), code="qiec-value")
         if limit is None:
             return
         families = structural.families
@@ -844,7 +846,7 @@ class _StructuralElaboration:
                     self._fail(
                         structural.declaration,
                         f"generated operation {signature.name!r} is already declared",
-                        code="qiec-kind",
+                        code="qiec-duplicate",
                     )
                 self.registry.register_computation(signature)
                 self.computation_signatures[signature.name] = signature
@@ -915,7 +917,7 @@ class _StructuralElaboration:
         Raises
         ------
         QiecDiagnosticError
-            With code ``qiec-kind`` at the ``type`` option or the
+            With code ``qiec-type`` at the ``type`` option or the
             constructor, naming the type and the missing ``eq`` instance.
         """
         written = constant_type_expressions(declaration)
@@ -929,7 +931,7 @@ class _StructuralElaboration:
                 f"{shown}, whose equality is not decidable: it is not a closed "
                 f"family of exact values, and no instance {shown}.eq is declared "
                 f"or derived; derive Eq for {shown}",
-                code="qiec-kind",
+                code="qiec-type",
             )
 
     def _declare_structural_computations(

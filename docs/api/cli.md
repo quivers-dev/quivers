@@ -36,7 +36,7 @@ functor's body that arises only at one application names that application.
 Diagnostic codes:
 
 - `parse`: tree-sitter rejected the source.
-- `compile`: the compiler raised `CompileError`.
+- `compile`: the compiler refused a declaration for a condition with no code of its own.
 - `residuated_constraint`: a slash category appears outside a
   residuated context, that is, outside a schema parameterized by a
   declared `FreeResiduated` set of categories.
@@ -59,6 +59,9 @@ Diagnostic codes:
 - `qiec-unbound`: a name or reference resolves to no declaration in scope.
 - `qiec-duplicate`: a declaration, binder, label, or registration reuses a
   name already bound in its namespace.
+- `qiec-call-arity`: an application of a computation, constructor, or operation
+  supplies another number of static or value arguments than it takes.
+- `qiec-value`: a literal's value is not one its type admits.
 - `qiec-malformed`: an input the core accepts from outside the compiler (a
   QIEC module read as JSON, a trace address, a provenance record) is not a
   form the core defines.
@@ -85,7 +88,17 @@ Diagnostic codes:
 - `qiec-backend`: a requested backend boundary cannot preserve a QIEC form.
 - `qiec:capability:FEATURE:COMPUTATION`: `--target` selected a backend that
   cannot preserve `FEATURE` in the named computation.
+- `kernel:KERNEL:PART`: an application of the tensor kernel `KERNEL` breaks the
+  rule `PART` of that kernel, such as `kernel:solve:axis`; `kernel:unknown`
+  is a name no kernel has.
+- `internal-error`: a term the compiler itself elaborated breaks an invariant
+  every such term keeps. This is a defect of Quivers and not of the program; the
+  message asks for a report. Another command that meets one prints it and exits
+  with status 70.
 - `io`: a file-system error, such as a missing or unreadable file.
+
+A refusal that is reported again by an enclosing check keeps the code it was
+raised with, so a code names the condition that failed and not the pass that met it.
 
 ## `qvr migrate PATHS...`
 

@@ -201,7 +201,10 @@ class ScopedProofTypes:
         try:
             infer_value(value, self.registry if registry is None else registry)
         except (KernelError, TypeError, ValueError) as error:
-            raise RuleError(f"QIEC refuses the scoped proof: {error}") from error
+            raise RuleError(
+                f"QIEC refuses the scoped proof: {error}",
+                error.code if isinstance(error, KernelError) else None,
+            ) from error
         return value
 
     def _extend(

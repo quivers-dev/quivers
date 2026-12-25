@@ -14,6 +14,7 @@ from pathlib import Path
 import sys
 from typing import cast
 
+from quivers.dsl.modules.elaborate import name_writer
 from quivers.cli._module_cache import (
     CheckedTarget,
     checked_files,
@@ -414,7 +415,7 @@ def main(args: object) -> int:
         around_holes = bool(getattr(args, "holes", False))
         if not around_holes:
             try:
-                refuse_holes(module, action="qvr run")
+                refuse_holes(module, action="qvr run", write=name_writer(None))
             except HoleError as error:
                 raise ExecutionFailure(
                     ExecutionDiagnostic(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from lsprotocol import types as lsp
 
+from quivers.dsl.modules.elaborate import name_writer
 from quivers.lsp import build_server
 from quivers.lsp.document import DocumentState
 from quivers.lsp.holes import fill_candidates, goal_at, hole_span, render_goal
@@ -97,7 +98,9 @@ def test_fills_come_from_the_bindings_constructors_and_literals_in_scope() -> No
         "Red()",
         "Pair(?colour_1, ?colour_2)",
     ]
-    assert render_goal(colour).startswith("**Goal** `?colour : Light`")
+    assert render_goal(colour, name_writer(None)).startswith(
+        "**Goal** `?colour : Light`"
+    )
 
 
 def test_a_fill_code_action_replaces_the_hole() -> None:

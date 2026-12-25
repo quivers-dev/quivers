@@ -557,10 +557,16 @@ class CompileError(Exception):
         Source line number (0 if unknown).
     col : int
         Source column number (0 if unknown).
+    code : str
+        The diagnostic code: the published condition the error names, or
+        ``"compile"`` where it names none of its own.
     """
 
-    def __init__(self, message: str, line: int = 0, col: int = 0) -> None:
+    def __init__(
+        self, message: str, line: int = 0, col: int = 0, *, code: str = "compile"
+    ) -> None:
         message = shown_names(message)
+        self.code = code
         self.message = message
         self.line = line
         self.col = col
@@ -582,7 +588,7 @@ class CompileError(Exception):
         """
         error = type(self).__new__(type(self))
         error.__dict__.update(self.__dict__)
-        CompileError.__init__(error, message, self.line, self.col)
+        CompileError.__init__(error, message, self.line, self.col, code=self.code)
         return error
 
 

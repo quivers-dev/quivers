@@ -706,8 +706,9 @@ def written_text(
     """A message with each flat name in it written by a spelling.
 
     A flat name qualified by its module is spelled as no source spells
-    one, and the program's record lists every one there is, so each
-    occurrence of a recorded name is that item.
+    one: an item the program's record lists, or a name qualified by a
+    module parameter it lists (`Spellings.parameters`), whose items no
+    region declares. Each occurrence of either is that item.
 
     Parameters
     ----------
@@ -725,15 +726,24 @@ def written_text(
     """
     if spellings is None or ":" not in text:
         return text
-    named = sorted(
+    listed = sorted(
         (name for name in spellings.qualified_names() if name in text),
         key=len,
         reverse=True,
     )
+    parameters = sorted(
+        (display for display in spellings.parameters() if f"{display}:" in text),
+        key=len,
+        reverse=True,
+    )
+    named = [
+        *map(re.escape, listed),
+        *(rf"{re.escape(display)}:[A-Za-z_]\w*(?:\.\w+)*" for display in parameters),
+    ]
     if not named:
         return text
     return re.sub(
-        rf"(?<![\w.:#])(?:{'|'.join(map(re.escape, named))})(?!:?\w|#)",
+        rf"(?<![\w.#])(?:{'|'.join(named)})(?!:?\w|#)",
         lambda match: spell(match.group()),
         text,
     )
@@ -768,7 +778,81 @@ def written_refusal(
     str
         The message.
     """
-    scope = spellings.at(error.line) if spellings is not None else None
+    render: Callable[[Callable[[str], str]], str] = (
+        error.written
+        if isinstance(error, QiecDiagnosticError)
+        else lambda _spell: error.message
+    )
+    return _written_message(render, error.line, spellings)
+
+
+def written_message(text: str, line: int, spellings: Spellings | None) -> str:
+    """A message about a flat line, each name written as its scope writes it.
+
+    What `written_refusal` does for a compile error, for a message that is
+    not raised as one: a test's, or a report of a run.
+
+    Parameters
+    ----------
+    text : str
+        The message, with names as they are stored.
+    line : int
+        The flat line it concerns, or 0 for none.
+    spellings : Spellings | None
+        The program's scope spellings; None for a module read alone.
+
+    Returns
+    -------
+    str
+        The message.
+    """
+    return _written_message(lambda _spell: text, line, spellings)
+
+
+def name_writer(spellings: Spellings | None) -> Callable[[str, int], str]:
+    """How a program's reports write a name at a flat line.
+
+    Parameters
+    ----------
+    spellings : Spellings | None
+        The program's scope spellings; None for a module read alone.
+
+    Returns
+    -------
+    Callable[[str, int], str]
+        `written_item` in the scope of the line, given the stored name and
+        the line, 0 for a report with no line.
+    """
+
+    def write(name: str, line: int) -> str:
+        return written_item(name, None if spellings is None else spellings.at(line))
+
+    return write
+
+
+def _written_message(
+    render: Callable[[Callable[[str], str]], str],
+    line: int,
+    spellings: Spellings | None,
+) -> str:
+    """A message rendered with the names its line's scope writes.
+
+    Parameters
+    ----------
+    render : Callable[[Callable[[str], str]], str]
+        Renders the message, given how to write a stored name it mentions.
+    line : int
+        The flat line it concerns.
+    spellings : Spellings | None
+        The program's scope spellings.
+
+    Returns
+    -------
+    str
+        The message, with the names its text holds written by `written_text`
+        and the application it is about, when it is about one.
+    """
+    scope = spellings.at(line) if spellings is not None else None
     met: list[str] = []
 
     def spell(name: str) -> str:
@@ -776,9 +860,7 @@ def written_refusal(
         return written_item(name, scope)
 
     message = written_text(
-        error.written(spell)
-        if isinstance(error, QiecDiagnosticError)
-        else error.message,
+        render(spell),
         spell,
         spellings,
     )
@@ -9300,6 +9382,7 @@ class ModuleSystem:
                                 file=file,
                                 line=location.line,
                                 col=location.column,
+                                flat_line=test.line,
                             ),
                         )
                         for test in declared(target)

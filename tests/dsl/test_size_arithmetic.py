@@ -97,7 +97,7 @@ def test_a_product_of_sizes_unifies_with_its_commuted_product() -> None:
 def test_a_mismatched_product_of_sizes_is_refused() -> None:
     with pytest.raises(QiecDiagnosticError, match="nat_mul") as caught:
         _module(_COMMUTED.replace("nat_mul(m, n)]", "nat_mul(m, m)]"))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-type"
 
 
 _POSITIONAL = """\
@@ -214,7 +214,7 @@ def test_flatten_merges_a_named_axis_and_a_positional_one_into_their_product() -
     positional = accepted.replace("Real[A * Fin 3]", "Real[Fin 6]")
     with pytest.raises(QiecDiagnosticError) as caught:
         _module(positional)
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-type"
 
 
 _NAMED = """\

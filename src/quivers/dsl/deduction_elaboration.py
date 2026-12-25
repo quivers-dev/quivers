@@ -601,7 +601,7 @@ def ground_pattern(pattern: Pattern) -> LexicalField:
         return (pattern.symbol, *map(ground_pattern, pattern.args))
     if isinstance(pattern, _Bound):
         return (BOUND, pattern.index)
-    raise KernelError("a lexical entry of a deduction must be closed")
+    raise KernelError("a lexical entry of a deduction must be closed", "qiec-lexicon")
 
 
 class _Rule(QiecModel):
@@ -6892,7 +6892,8 @@ class _Context:
                 f"deduction {self.system.decl.name!r} instantiates a term of ",
                 mention_static(type_),
                 ", which no syntax with binders declares",
-            )
+            ),
+            "qiec-type",
         )
 
     def operation(self, name: str, *arguments: Value) -> Call:

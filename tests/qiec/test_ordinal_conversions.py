@@ -161,7 +161,7 @@ def test_the_ordinal_of_an_element_of_a_type_that_is_not_finite_is_refused() -> 
     assert str(error).startswith(
         "the ordinal takes an element of a finite type, and Real is not one"
     )
-    assert error.code == "qiec-kind"
+    assert error.code == "qiec-axis"
 
 
 def test_a_position_that_is_not_an_int_is_refused() -> None:

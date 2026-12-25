@@ -269,13 +269,16 @@ def witness_queries(
         _declare_requested_facts(elaborator, system)
         return ()
 
-    def refuse(reason: str) -> NoReturn:
+    def refuse(reason: str, code: str = WITNESS_CODE) -> NoReturn:
         """Report the demanded surface and why the deduction cannot provide it.
 
         Parameters
         ----------
         reason : str
             What about the deduction rules the surface out.
+        code : str
+            The diagnostic code: the witnesses' own, or the one the kernel
+            refused the deduction under.
 
         Raises
         ------
@@ -289,7 +292,7 @@ def witness_queries(
             system.decl if node is None else node,
             f"deduction {system.decl.name!r} cannot provide "
             f"{', '.join(map(repr, demanded))}: {reason}",
-            code=WITNESS_CODE,
+            code=code,
         )
 
     presented = system.presentation_cell[0]
@@ -334,7 +337,7 @@ def witness_queries(
             elaborator.registry.families,
         )
     except KernelError as error:
-        refuse(str(error))
+        refuse(str(error), error.code)
     facts = weighted_items_family(module, system.decl.name)
     existing = elaborator.families.get(facts.name)
     new_facts = existing is None

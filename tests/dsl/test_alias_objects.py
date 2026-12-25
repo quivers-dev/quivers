@@ -149,7 +149,7 @@ def test_the_chain_cell_reads_and_returns_one_state(name: str) -> None:
 
 
 GAP_CODE = "qiec-program-gap"
-GAP = "scan:marginal:affine:main.ArChain:cell; Gaussian messages need the location"
+GAP = "scan:marginal:affine:cell; Gaussian messages need the location"
 
 
 def test_the_chain_reaches_the_gaussian_transition_on_every_entry_point(

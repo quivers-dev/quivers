@@ -125,6 +125,9 @@ class TestInstance(dx.Model):
         The 1-based line of the application, in the tested file.
     col
         The 0-based column of the application.
+    flat_line
+        The line the test has in the flat program, whose scope writes the
+        names its reports mention.
     """
 
     __test__ = False
@@ -133,6 +136,7 @@ class TestInstance(dx.Model):
     file: str
     line: int = 0
     col: int = 0
+    flat_line: int = 0
 
 
 class TestDecl(dx.Model):

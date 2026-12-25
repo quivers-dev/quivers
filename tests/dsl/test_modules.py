@@ -764,7 +764,7 @@ def test_flat_lowering_locates_a_diagnostic_in_an_imported_module() -> None:
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         lower_flat_to_qiec(flat, file_path="root.qvr")
-    assert raised.value.code == "qiec-kind"
+    assert raised.value.code == "qiec-type"
     assert raised.value.file != "root.qvr"
     assert "lib" in raised.value.file
     assert raised.value.line == 3

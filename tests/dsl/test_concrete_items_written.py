@@ -136,7 +136,7 @@ def test_a_concrete_item_is_written_as_its_use_site_reaches_it(
     source: str, written: str
 ) -> None:
     refusal = _refusal(source)
-    assert refusal.code == "qiec-kind"
+    assert refusal.code == "qiec-type"
     assert refusal.message == f"computation body returns {written}, expected Int"
 
 
@@ -161,7 +161,7 @@ def test_the_checker_writes_an_imported_item_and_states_its_location_once(
         "import lib.numbers as N\n\ndefine f(x : N.Item) : Int !{} =\n    return x\n"
     )
     (diagnostic,) = check_file(root, roots=(tmp_path,))
-    assert (diagnostic.line, diagnostic.code) == (3, "qiec-kind")
+    assert (diagnostic.line, diagnostic.code) == (3, "qiec-type")
     assert diagnostic.message == "computation body returns N.Item, expected Int"
 
 

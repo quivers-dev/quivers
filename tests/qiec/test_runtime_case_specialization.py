@@ -95,4 +95,4 @@ def test_specialization_never_repairs_a_mistyped_checked_result() -> None:
         QiecDiagnosticError, match=r"returns Paired\[1, 2\].*Paired\[1, 1\]"
     ) as error:
         load_source(source)
-    assert error.value.code == "qiec-kind"
+    assert error.value.code == "qiec-type"

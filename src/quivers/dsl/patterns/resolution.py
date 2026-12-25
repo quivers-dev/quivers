@@ -1089,7 +1089,9 @@ class PatternResolver(ValueModel):
         for name in names:
             if name in seen:
                 raise PatternError(
-                    pattern, f"duplicate case branch field {name!r}", code="qiec-kind"
+                    pattern,
+                    f"duplicate case branch field {name!r}",
+                    code="qiec-duplicate",
                 )
             seen.add(name)
 

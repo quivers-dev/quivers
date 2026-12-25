@@ -260,6 +260,7 @@ def compile_theory(
                 f"{owner}: equation {item.name!r} is declared twice",
                 item.line,
                 item.col,
+                code="qiec-duplicate",
             )
         seen.add(item.name)
         try:
@@ -397,6 +398,7 @@ def judgment_signature(
             f"must all belong to one signature, found {found or 'none'}",
             declaration.line,
             declaration.col,
+            code="qiec-unbound",
         )
     return owners[0]
 
@@ -444,6 +446,7 @@ def _form(declaration: surface.JudgmentDecl) -> JudgmentForm:
                 "argument; only `Context[T]` does",
                 declaration.line,
                 declaration.col,
+                code="qiec-kind",
             )
         arguments.append(
             JudgmentArgument(name=argument.name, sort=argument.sort, mode=argument.mode)
@@ -503,7 +506,9 @@ def compile_judgments(
             system = JudgmentSystem(signature, tuple(forms.values()), tuple(rules))
         except JudgmentError as error:
             located = _locate(error, group)
-            raise CompileError(str(error), located[0], located[1]) from error
+            raise CompileError(
+                str(error), located[0], located[1], code="qiec-kind"
+            ) from error
         for declaration in group:
             systems[declaration.name] = system
     return systems
@@ -579,7 +584,9 @@ def _rule(
         premises = tuple(build_atom(p, forms, signature) for p in rule.premises)
         conclusion = build_atom(rule.conclusion, forms, signature)
     except JudgmentError as error:
-        raise CompileError(f"{owner}: {error}", rule.line, rule.col) from error
+        raise CompileError(
+            f"{owner}: {error}", rule.line, rule.col, code="qiec-kind"
+        ) from error
     if conclusion.judgment != declaration.name:
         raise CompileError(
             f"{owner}: a rule of {declaration.name!r} concludes "
@@ -803,6 +810,7 @@ def check_object_languages(
                     f"{option.value.value!r} to check",
                     option.line,
                     option.col,
+                    code="qiec-unbound",
                 )
             discharge_lexicon(declaration.name, systems[declaration.name], deduction)
     return systems

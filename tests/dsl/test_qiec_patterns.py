@@ -1001,7 +1001,7 @@ define f[a : Ty](x : Box(a)) : Int !{} =
     let kk : Ar(E) = k
     return m
 """,
-            "qiec-kind",
+            "qiec-type",
             "bind expects Ar[E], got Ar[index]",
             id="other-annotation",
         ),

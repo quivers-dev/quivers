@@ -224,7 +224,7 @@ def declare_outcome_key_types(
         try:
             validate_outcome_key(key_type, elaborator.registry)
         except KernelError as error:
-            elaborator._fail(selector, str(error), code=OUTCOME_CODE)
+            elaborator._fail_kernel(selector, error)
         keys[identity] = _declare_key(
             elaborator, system, selector, key_type, proofs=proofs
         )

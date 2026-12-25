@@ -27,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import product
+from functools import partial
 from pathlib import Path
 import random
 import time
@@ -34,6 +35,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.modules.elaborate import name_writer, written_message
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.literate.tangle import LITERATE_SUFFIX
 from quivers.dsl.notation.rendering import shown_value
@@ -963,14 +965,17 @@ def _require_generators(module: CheckedModule) -> None:
             try:
                 generator_for(type_, evaluator)
             except GenerationError as error:
+                spell = partial(
+                    name_writer(module.parsed.spellings), line=applied.flat_line
+                )
                 raise ModuleError(
                     ModuleDiagnostic(
                         code="module-application",
                         message=f"{test.kind} {test.name!r} at {applied.file}:"
                         f"{test.line} ranges over {binder.name!r} of type "
-                        f"{shown_names(render_static(type_))}, which "
+                        f"{render_static(type_, spell)}, which "
                         f"{applied.application} gives no values to test: "
-                        f"{shown_names(str(error))}",
+                        f"{_test_text(str(error), test, module)}",
                         location=SourceLocation(
                             file=module.path, line=applied.line, column=applied.col
                         ),
@@ -1201,6 +1206,27 @@ def run_test(
     return result
 
 
+def _test_text(text: str, test: TestDecl, module: CheckedModule) -> str:
+    """What a test reports, each name written as the test writes it.
+
+    Parameters
+    ----------
+    text : str
+        The report, with names as they are stored.
+    test : TestDecl
+        The test, whose scope writes the names.
+    module : CheckedModule
+        The module, which holds how its scopes write names.
+
+    Returns
+    -------
+    str
+        The report (`written_message`), with hidden members reworded.
+    """
+    line = test.line if test.instance is None else test.instance.flat_line
+    return shown_names(written_message(text, line, module.parsed.spellings))
+
+
 def _evaluate(
     module: CheckedModule,
     test: TestDecl,
@@ -1236,7 +1262,7 @@ def _evaluate(
             return TestResult(
                 status="failed",
                 numbers=settings.numbers,
-                message=failure.results[-1].describe(),
+                message=_test_text(failure.results[-1].describe(), test, module),
                 expectations=failure.results,
                 cases=1,
                 **placeholder,
@@ -1245,7 +1271,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=shown_names(str(error)),
+                message=_test_text(str(error), test, module),
                 cases=1,
                 **placeholder,
             )
@@ -1282,7 +1308,7 @@ def _evaluate(
         return TestResult(
             status="error",
             numbers=settings.numbers,
-            message=shown_names(str(error)),
+            message=_test_text(str(error), test, module),
             **placeholder,
         )
     checked = 0
@@ -1298,7 +1324,7 @@ def _evaluate(
             return TestResult(
                 status="failed",
                 numbers=settings.numbers,
-                message=failure.results[-1].describe(),
+                message=_test_text(failure.results[-1].describe(), test, module),
                 expectations=failure.results,
                 cases=checked,
                 exhaustive=exhaustive,
@@ -1313,7 +1339,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=shown_names(str(error)),
+                message=_test_text(str(error), test, module),
                 cases=checked,
                 exhaustive=exhaustive,
                 counterexample={

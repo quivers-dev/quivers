@@ -2050,6 +2050,22 @@ def validate_static_argument(term: StaticArgument) -> None:
     raise TypeError(f"unknown static argument {term!r}")
 
 
+class StaticArgumentError(TypeError):
+    """A static argument does not fit the binder it instantiates.
+
+    Parameters
+    ----------
+    message : str
+        What does not fit.
+    code : str
+        The published diagnostic code of the condition.
+    """
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def check_static_arguments(
     telescope: Telescope,
     arguments: tuple[StaticArgument, ...],
@@ -2075,7 +2091,7 @@ def check_static_arguments(
 
     Raises
     ------
-    TypeError
+    StaticArgumentError
         If the counts differ, an argument is of the wrong static class
         for its binder, or an argument is of the wrong kind or index
         sort.
@@ -2084,8 +2100,9 @@ def check_static_arguments(
         applied at the wrong arity.
     """
     if len(telescope) != len(arguments):
-        raise TypeError(
-            f"expected {len(telescope)} static arguments, got {len(arguments)}"
+        raise StaticArgumentError(
+            f"expected {len(telescope)} static arguments, got {len(arguments)}",
+            "qiec-call-arity",
         )
 
     types: list[tuple[str, TypeExpr | TypeRow]] = []
@@ -2106,26 +2123,35 @@ def check_static_arguments(
                     TypeRow,
                 ),
             ):
-                raise TypeError(f"{binder.name!r} expects a type argument")
+                raise StaticArgumentError(
+                    f"{binder.name!r} expects a type argument", "qiec-kind"
+                )
             if static_kind(argument) != binder.kind:
-                raise TypeError(f"type argument for {binder.name!r} has wrong kind")
+                raise StaticArgumentError(
+                    f"type argument for {binder.name!r} has wrong kind", "qiec-kind"
+                )
             types.append((binder.name, argument))
         elif isinstance(binder, IndexBinder):
             if not isinstance(
                 argument,
                 (IndexVariable, AbstractAxisExtent, IndexConstructor, ShapeIndex),
             ) and not hasattr(argument, "sort"):
-                raise TypeError(f"{binder.name!r} expects an index argument")
+                raise StaticArgumentError(
+                    f"{binder.name!r} expects an index argument", "qiec-kind"
+                )
             actual_sort = index_sort(argument)  # type: ignore[arg-type]
             if not _sort_matches(binder.sort, actual_sort):
-                raise TypeError(
+                raise StaticArgumentError(
                     f"index argument for {binder.name!r} has sort {actual_sort!r}, "
-                    f"expected {binder.sort!r}"
+                    f"expected {binder.sort!r}",
+                    "qiec-index",
                 )
             indices.append((binder.name, argument))  # type: ignore[arg-type]
         elif isinstance(binder, EffectBinder):
             if not isinstance(argument, (EffectRef, EffectVariable)):
-                raise TypeError(f"{binder.name!r} expects an effect argument")
+                raise StaticArgumentError(
+                    f"{binder.name!r} expects an effect argument", "qiec-kind"
+                )
             effects.append((binder.name, argument))
         else:  # pragma: no cover - closed binder union
             raise TypeError(f"unknown telescope binder {binder!r}")

@@ -2360,7 +2360,7 @@ class _AxisElaboration:
                 authored,
                 "inj takes one summand position in brackets and one value, as in "
                 "`inj[1](x)`",
-                code="qiec-kind",
+                code="qiec-call-arity",
             )
         (written,) = authored.static_arguments
         if not isinstance(written, surface.QiecIndexLiteral):
@@ -2386,7 +2386,7 @@ class _AxisElaboration:
                     ),
                     "; state the sum, as in `let c : A + B = inj[1](x)`",
                 ),
-                code="qiec-kind",
+                code="qiec-type",
             )
         position = int(written.value)
         if not 0 <= position < len(summands):
@@ -2397,7 +2397,7 @@ class _AxisElaboration:
                     f" has summands at positions 0 to {len(summands) - 1}, "
                     f"not {position}",
                 ),
-                code="qiec-kind",
+                code="qiec-type",
             )
         summand = cast(TypeExpr, summands[position])
         payload = self._lower_value(
@@ -2415,7 +2415,7 @@ class _AxisElaboration:
                     ", not ",
                     mention_type(payload_type),
                 ),
-                code="qiec-kind",
+                code="qiec-type",
                 operand=payload_type,
             )
         return SumInjection(position=position, payload=payload, result_type=expected)

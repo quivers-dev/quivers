@@ -192,19 +192,19 @@ def test_an_entry_is_read_at_an_injection() -> None:
     [
         (
             "define f(x : Color) : Int !{} =\n    let c = inj[0](x)\n    return 0\n",
-            "qiec-kind",
+            "qiec-type",
             (7, 12),
             "state the sum",
         ),
         (
             "define f(x : Color) : Color + Bool !{} =\n    return inj[2](x)\n",
-            "qiec-kind",
+            "qiec-type",
             (7, 15),
             "positions 0 to 1, not 2",
         ),
         (
             "define f(x : Color) : Color + Bool !{} =\n    return inj[1](x)\n",
-            "qiec-kind",
+            "qiec-type",
             (7, 18),
             "summand 1 of (Color + Bool) is Bool, not Color",
         ),

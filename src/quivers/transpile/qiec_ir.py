@@ -3201,12 +3201,15 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
     names: set[str] = set()
     for entry in module.entries:
         if entry.name in names:
-            raise KernelError(f"duplicate QIEC program entry {entry.name!r}")
+            raise KernelError(
+                f"duplicate QIEC program entry {entry.name!r}", "qiec-duplicate"
+            )
         names.add(entry.name)
         computation = computations.get(entry.computation)
         if computation is None:
             raise KernelError(
-                f"program entry {entry.name!r} names an undeclared computation"
+                f"program entry {entry.name!r} names an undeclared computation",
+                "qiec-unbound",
             )
         if signatures and (
             entry.telescope != computation.telescope
@@ -3216,15 +3219,18 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
             )
         ):
             raise KernelError(
-                f"program entry {entry.name!r} disagrees with its computation's parameters"
+                f"program entry {entry.name!r} disagrees with its computation's parameters",
+                "qiec-program",
             )
         if instances.get(entry.random_instance) != RANDOM.id:
             raise KernelError(
-                f"program entry {entry.name!r} has an invalid Random instance"
+                f"program entry {entry.name!r} has an invalid Random instance",
+                "qiec-program",
             )
         if instances.get(entry.score_instance) != SCORE.id:
             raise KernelError(
-                f"program entry {entry.name!r} has an invalid Score instance"
+                f"program entry {entry.name!r} has an invalid Score instance",
+                "qiec-program",
             )
         # The program wrapper handles the entry's particular instances.
         # An instance of the same effect can leave the actual request open.
@@ -3235,7 +3241,8 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
                 and effect.instance != handled[effect.effect.id]
             ):
                 raise KernelError(
-                    f"program entry {entry.name!r} disagrees with its computation's effect instances"
+                    f"program entry {entry.name!r} disagrees with its computation's effect instances",
+                    "qiec-program",
                 )
 
 
@@ -4411,11 +4418,15 @@ def _validate_target_dependencies(module: QiecModule) -> None:
         if missing := dependencies - graph.keys():
             missing_text = ", ".join(sorted(str(item) for item in missing))
             raise KernelError(
-                f"target computation {names[owner]!r} has unresolved dependencies {missing_text}"
+                f"target computation {names[owner]!r} has unresolved dependencies {missing_text}",
+                "qiec-unbound",
             )
     _validate_entry_wiring(module, signatures=False)
     if not _declared_member_ids(module) <= graph.keys():
-        raise KernelError("a target distribution or bijector has an undeclared member")
+        raise KernelError(
+            "a target distribution or bijector has an undeclared member",
+            "qiec-declared-law",
+        )
 
 
 @overload

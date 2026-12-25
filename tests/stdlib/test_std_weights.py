@@ -255,7 +255,7 @@ define misplaced() : Real * LogWeight !{} =
 """
     with pytest.raises(QiecDiagnosticError, match="handler 'weights.weigh'") as caught:
         loads(source)
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-row"
 
 
 _WEIGHED = """\

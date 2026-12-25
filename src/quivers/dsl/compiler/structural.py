@@ -202,6 +202,7 @@ def _decode_type_option(
             f"the values of a `data` sort; a sort of kind {kind!r} has none to "
             "state",
             *at,
+            code="qiec-kind",
         )
     for admitted in DATA_VALUE_TYPES:
         if stated == admitted:
@@ -550,6 +551,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"syntax {decl.name!r}: duplicate sort {s.name!r}",
                 s.line,
                 s.col,
+                code="qiec-duplicate",
             )
         check_option_keys(
             s.options,
@@ -588,6 +590,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"on `data` sorts; sort {s.name!r} has kind {s.kind!r}",
                 s.line,
                 s.col,
+                code="qiec-kind",
             )
         vocab_entries: list[SortVocabEntry] = []
         seen_vals: set = set()
@@ -599,6 +602,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"contains duplicate entry {value!r}",
                     s.line,
                     s.col,
+                    code="qiec-duplicate",
                 )
             seen_vals.add(value)
             vocab_entries.append(_vocab_entry(lit.kind, value, s_type))
@@ -608,6 +612,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"{s_constant}; a vocabulary lists literal values of "
                 f"{', '.join(DATA_VALUE_TYPES)}, and {s_constant} has none",
                 *_option_at(s.options, "vocab", s.line, s.col),
+                code="qiec-kind",
             )
         if s_type is not None:
             conflict = vocabulary_conflict(s_type, tuple(vocab_entries))
@@ -616,6 +621,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"syntax {decl.name!r}: sort {s.name!r} states type={s_type}, "
                     f"but its vocabulary entry {conflict.value!r} is no {s_type}",
                     *_option_at(s.options, "vocab", s.line, s.col),
+                    code="qiec-value",
                 )
         sorts[s.name] = Sort(
             name=s.name,
@@ -635,6 +641,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"syntax {decl.name!r}: duplicate vertex_kind {v.name!r}",
                 v.line,
                 v.col,
+                code="qiec-duplicate",
             )
         v_dim = get_option_int(
             v.options,
@@ -651,6 +658,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"syntax {decl.name!r}: duplicate edge_kind {e.name!r}",
                 e.line,
                 e.col,
+                code="qiec-duplicate",
             )
         if e.src not in vertex_kinds:
             raise CompileError(
@@ -658,6 +666,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"unknown source vertex_kind {e.src!r}",
                 e.line,
                 e.col,
+                code="qiec-unbound",
             )
         if e.tgt not in vertex_kinds:
             raise CompileError(
@@ -665,6 +674,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"unknown target vertex_kind {e.tgt!r}",
                 e.line,
                 e.col,
+                code="qiec-unbound",
             )
         edge_kinds[e.name] = EdgeKind(
             name=e.name,
@@ -691,12 +701,14 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"is reserved by the framework",
                 c.line,
                 c.col,
+                code="qiec-duplicate",
             )
         if c.name in constructors:
             raise CompileError(
                 f"syntax {decl.name!r}: duplicate constructor {c.name!r}",
                 c.line,
                 c.col,
+                code="qiec-duplicate",
             )
         for s in c.domain:
             if s not in sorts:
@@ -717,6 +729,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"unknown codomain sort {c.codomain!r}",
                 c.line,
                 c.col,
+                code="qiec-unbound",
             )
         labels: dict[str, int] = {}
         for position, argument in enumerate(c.arguments):
@@ -728,6 +741,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"two arguments {argument.label!r}",
                     c.line,
                     c.col,
+                    code="qiec-duplicate",
                 )
             labels[argument.label] = position
         scopes: list[tuple[BoundVariable, ...]] = []
@@ -745,6 +759,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                         "to bind",
                         c.line,
                         c.col,
+                        code="qiec-unbound",
                     )
                 if declared.kind == "data":
                     raise CompileError(
@@ -753,6 +768,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                         "bound variable has an object or index sort",
                         c.line,
                         c.col,
+                        code="qiec-kind",
                     )
                 annotation: int | None = None
                 if variable.annotation is not None:
@@ -766,6 +782,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                             f"`({variable.annotation} : Sort)` before it",
                             c.line,
                             c.col,
+                            code="qiec-unbound",
                         )
                     if c.arguments[annotation].binds:
                         raise CompileError(
@@ -774,6 +791,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                             "binds variables",
                             c.line,
                             c.col,
+                            code="qiec-kind",
                         )
                 scope.append(
                     BoundVariable(
@@ -788,6 +806,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"name twice at argument {position + 1}",
                     c.line,
                     c.col,
+                    code="qiec-duplicate",
                 )
             scopes.append(tuple(scope))
         constructors[c.name] = Constructor(

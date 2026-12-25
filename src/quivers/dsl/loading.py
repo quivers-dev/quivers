@@ -51,6 +51,8 @@ from quivers.dsl.modules.signature_laws import SignatureLawText, theory_equation
 from quivers.dsl.modules.elaborate import (
     LawObligation,
     LawOperation,
+    name_writer,
+    written_message,
     written_refusal,
 )
 
@@ -556,13 +558,16 @@ def _tested_report(
     try:
         tested = law_at_instance(module, text, syntax=syntax)
     except LawUntestable as error:
-        raise _unverifiable_law(obligation, law, error.reason) from error
+        raise _unverifiable_law(
+            obligation, law, written_message(error.reason, 0, syntax.spellings)
+        ) from error
     except LawFailure as failure:
+        found = written_message(failure.message, 0, syntax.spellings)
         raise ModuleError(
             ModuleDiagnostic(
                 code="signature-mismatch",
                 message=f"module {obligation.written_instance} does not satisfy the "
-                f"laws of signature {obligation.written_signature}: law {law!r} {failure.message}",
+                f"laws of signature {obligation.written_signature}: law {law!r} {found}",
                 location=obligation.location,
             )
         ) from failure
@@ -1145,7 +1150,11 @@ def _checked(
             # application puts it in the run-time program; its holes are
             # holes of the module all the same.
             try:
-                refuse_holes(checking, action="compilation to PyTorch")
+                refuse_holes(
+                    checking,
+                    action="compilation to PyTorch",
+                    write=name_writer((flat.checking or flat.module).spellings),
+                )
             except HoleError as error:
                 raise CompileError(str(error), 0, 0) from error
         refuse_unfilled(flat, file_path)

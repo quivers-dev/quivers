@@ -21,12 +21,15 @@ fails, and the mode is restored for the tests after it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 import torch
 
+from quivers.dsl.ast_nodes.module import Spellings
+from quivers.dsl.modules import elaborate
 from quivers.qiec._recheck_reads import REFUSED_REUSES
+from tests.stored_names import stored_names
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -48,6 +51,41 @@ def _user_configuration(
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config")))
         yield
+
+
+@pytest.fixture(autouse=True)
+def _names_written_as_source(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail a test in which a report names an item as it is stored.
+
+    One function writes the names of every report of a flat program, so
+    looking at what it returns covers each message a test provokes, whether
+    or not the test reads it. What it returns is unchanged, and what is found
+    is reported after the test, beside any failure of the test's own.
+
+    Yields
+    ------
+    None
+        To the test.
+    """
+    write = elaborate._written_message
+    found: list[str] = []
+
+    def observed(
+        render: Callable[[Callable[[str], str]], str],
+        line: int,
+        spellings: Spellings | None,
+    ) -> str:
+        message = write(render, line, spellings)
+        found.extend(
+            f"{name} in the report {message!r}"
+            for name in stored_names(message, spellings)
+        )
+        return message
+
+    monkeypatch.setattr(elaborate, "_written_message", observed)
+    yield
+    if found:
+        pytest.fail("a report names an item as it is stored: " + "; ".join(found))
 
 
 @pytest.fixture(autouse=True)

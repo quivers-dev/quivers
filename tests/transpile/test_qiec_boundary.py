@@ -117,7 +117,7 @@ def test_invalid_qiec_metadata_fails_exact_check_before_render(target: str) -> N
     with pytest.raises(QiecDiagnosticError) as exc_info:
         transpile(parse(_ILL_TYPED_QIEC_METADATA), target=target)
 
-    assert exc_info.value.code == "qiec-kind"
+    assert exc_info.value.code == "qiec-unbound"
     assert "unknown or unsaturated type 'Missing'" in exc_info.value.message
 
 

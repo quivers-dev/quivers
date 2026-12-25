@@ -567,11 +567,8 @@ def test_a_functor_with_an_unfilled_parameter_checks_around_its_holes(
     assert all(d.severity == "note" and d.code == "qiec-hole" for d in diagnostics)
     messages = [d.message for d in diagnostics]
     assert messages == [
-        "goal ?generic.Discourse:otherwise : Bool  "
-        "[n : Int, w : generic.Discourse#W:World, h : Bool] "
-        "in generic.Discourse:truth",
-        "goal ?generic.Discourse:chosen : generic.Discourse#W:World  [n : Int] "
-        "in generic.Discourse:world",
+        "goal ?otherwise : Bool  [n : Int, w : W.World, h : Bool] in truth",
+        "goal ?chosen : W.World  [n : Int] in world",
     ]
     assert [(d.line, d.col) for d in diagnostics] == [(13, 19), (16, 15)]
 
@@ -604,5 +601,5 @@ def test_a_functor_body_with_holes_is_refused_at_compilation(tmp_path: Path) -> 
         load(path)
     message = str(raised.value)
     assert message.startswith("compilation to PyTorch needs a complete module")
-    assert "?generic.Discourse:otherwise : Bool" in message
-    assert "?generic.Discourse:chosen : generic.Discourse#W:World" in message
+    assert "?otherwise : Bool" in message
+    assert "?chosen : W.World" in message

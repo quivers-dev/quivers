@@ -11854,7 +11854,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     phrase(
                         "`", *_mention_written(written), "` names no type: ", reason
                     ),
-                    code="qiec-program",
+                    code=error.code,
                 )
             offered = mention_name(written.name, quoted=True)
             self._fail(
@@ -11867,7 +11867,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     " names neither an object nor a type: ",
                     reason,
                 ),
-                code="qiec-program",
+                code=error.code,
             )
 
     def _program_return(

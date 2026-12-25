@@ -56,6 +56,7 @@ from quivers.qiec.coverage import (
 )
 from quivers.qiec.erasure import erase_axes
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.index_sort_types import finite_index_sort, index_sort_type
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -303,9 +304,7 @@ class KernelError(TypeError):
         that keeps the names and types it mentions so that the reporter
         writes them as its user spells them.
     code : str
-        A member of the published code set. Defaults to ``"qiec-kind"``,
-        which is where a rejection with no more specific classification
-        belongs.
+        The member of the published code set that names the condition.
     expected : TypeExpr or None
         For a rejected type, the type the position requires; None for any
         other rejection.
@@ -325,7 +324,7 @@ class KernelError(TypeError):
     def __init__(
         self,
         message: str | Phrase,
-        code: str = "qiec-kind",
+        code: str,
         *,
         expected: TypeExpr | None = None,
         actual: TypeExpr | None = None,
@@ -344,7 +343,7 @@ class KernelError(TypeError):
 
 def type_mismatch(
     message: str | Phrase,
-    code: str = "qiec-kind",
+    code: str,
     *,
     expected: TypeExpr,
     actual: TypeExpr,
@@ -446,9 +445,11 @@ class StaticScope(QiecModel):
         for binder in telescope:
             name = getattr(binder, "name", None)
             if not isinstance(name, str):  # pragma: no cover - closed binder union
-                raise KernelError(f"unknown binder in {subject}: {binder!r}")
+                raise InternalInvariantError(f"unknown binder in {subject}: {binder!r}")
             if name in seen:
-                raise KernelError(f"static binder {name!r} is shadowed in {subject}")
+                raise KernelError(
+                    f"static binder {name!r} is shadowed in {subject}", "qiec-duplicate"
+                )
             seen.add(name)
             if isinstance(binder, TypeBinder):
                 types.append((binder.name, binder.kind))
@@ -457,7 +458,7 @@ class StaticScope(QiecModel):
             elif isinstance(binder, EffectBinder):
                 effects.append(binder.name)
             else:  # pragma: no cover - closed binder union
-                raise KernelError(f"unknown binder in {subject}: {binder!r}")
+                raise InternalInvariantError(f"unknown binder in {subject}: {binder!r}")
         return StaticScope(
             types=tuple(types), indices=tuple(indices), effects=tuple(effects)
         )
@@ -755,7 +756,8 @@ class KernelRegistry(QiecModel):
         existing = self.type_constructors.get(constructor.id)
         if existing is not None and existing.telescope != constructor.telescope:
             raise KernelError(
-                f"conflicting telescope metadata for type constructor {constructor.id}"
+                f"conflicting telescope metadata for type constructor {constructor.id}",
+                "qiec-malformed",
             )
         if existing is None:
             self.type_constructors[constructor.id] = constructor
@@ -847,7 +849,8 @@ class KernelRegistry(QiecModel):
             )
             if definition is not None and not definition.matches(term):
                 raise KernelError(
-                    f"invalid application of effect interface {term.name!r}"
+                    f"invalid application of effect interface {term.name!r}",
+                    "qiec-kind",
                 )
             return
         if isinstance(term, IndexSum | IndexProduct):
@@ -988,7 +991,9 @@ class KernelRegistry(QiecModel):
             disagrees with one already recorded.
         """
         if family.id in self.families:
-            raise KernelError(f"family already registered: {family.name!r}")
+            raise KernelError(
+                f"family already registered: {family.name!r}", "qiec-duplicate"
+            )
         StaticScope().extend(
             (*family.parameters, *family.indices),
             subject=f"family {family.name!r}",
@@ -1016,25 +1021,33 @@ class KernelRegistry(QiecModel):
             binder, or if a field type or result index is ill-formed.
         """
         if constructor.id in self.constructors:
-            raise KernelError(f"constructor already registered: {constructor.name!r}")
+            raise KernelError(
+                f"constructor already registered: {constructor.name!r}",
+                "qiec-duplicate",
+            )
         family = self.families.get(constructor.family)
         if family is None:
-            raise KernelError(f"unknown family for constructor {constructor.name!r}")
+            raise KernelError(
+                f"unknown family for constructor {constructor.name!r}", "qiec-unbound"
+            )
         if constructor.id not in family.constructors:
             raise KernelError(
-                f"constructor {constructor.name!r} is not declared by family {family.name!r}"
+                f"constructor {constructor.name!r} is not declared by family {family.name!r}",
+                "qiec-index",
             )
         if len(constructor.result_indices) != len(family.indices):
             raise KernelError(
                 f"constructor {constructor.name!r} returns "
-                f"{len(constructor.result_indices)} indices; expected {len(family.indices)}"
+                f"{len(constructor.result_indices)} indices; expected {len(family.indices)}",
+                "qiec-index",
             )
         family_names = {binder.name for binder in (*family.parameters, *family.indices)}
         constructor_names = {binder.name for binder in constructor.telescope}
         shadowed = family_names & constructor_names
         if shadowed:
             raise KernelError(
-                f"constructor {constructor.name!r} shadows family binders: {shadowed!r}"
+                f"constructor {constructor.name!r} shadows family binders: {shadowed!r}",
+                "qiec-duplicate",
             )
         scope = (
             StaticScope()
@@ -1083,14 +1096,19 @@ class KernelRegistry(QiecModel):
             result type is ill-formed.
         """
         if effect.ref.id in self.effects:
-            raise KernelError(f"effect already registered: {effect.ref.name!r}")
+            raise KernelError(
+                f"effect already registered: {effect.ref.name!r}", "qiec-duplicate"
+            )
         interface_scope = StaticScope().extend(
             effect.telescope,
             subject=f"effect {effect.ref.name!r}",
         )
         for operation in effect.operations:
             if operation.id in self.operations:
-                raise KernelError(f"operation already registered: {operation.name!r}")
+                raise KernelError(
+                    f"operation already registered: {operation.name!r}",
+                    "qiec-duplicate",
+                )
             operation_scope = interface_scope.extend(
                 operation.telescope,
                 subject=f"operation {operation.name!r}",
@@ -1129,7 +1147,9 @@ class KernelRegistry(QiecModel):
             its grade allows.
         """
         if handler.id in self.handlers:
-            raise KernelError(f"handler already registered: {handler.name!r}")
+            raise KernelError(
+                f"handler already registered: {handler.name!r}", "qiec-duplicate"
+            )
         scope = StaticScope().extend(
             handler.telescope,
             subject=f"handler {handler.name!r}",
@@ -1144,21 +1164,27 @@ class KernelRegistry(QiecModel):
             introduced = self.effects.get(entry.effect.id)
             if introduced is None or not introduced.matches(entry.effect):
                 raise KernelError(
-                    f"handler {handler.name!r} introduces an unknown effect interface"
+                    f"handler {handler.name!r} introduces an unknown effect interface",
+                    "qiec-unbound",
                 )
         effect = self.effects.get(handler.effect.id)
         if effect is None or not effect.matches(handler.effect):
-            raise KernelError(f"unknown effect interface for handler {handler.name!r}")
+            raise KernelError(
+                f"unknown effect interface for handler {handler.name!r}", "qiec-unbound"
+            )
         declared = {operation.id for operation in effect.operations}
         clauses = {clause.operation for clause in handler.clauses}
         unknown = clauses - declared
         if unknown:
             raise KernelError(
-                f"handler has clauses for unknown operations: {unknown!r}"
+                f"handler has clauses for unknown operations: {unknown!r}",
+                "qiec-handler",
             )
         if handler.total and clauses != declared:
             missing = declared - clauses
-            raise KernelError(f"total handler is missing operations: {missing!r}")
+            raise KernelError(
+                f"total handler is missing operations: {missing!r}", "qiec-handler"
+            )
         self._check_handler_bodies(
             handler,
             effect,
@@ -1360,7 +1386,9 @@ class KernelRegistry(QiecModel):
             declaration happened to register last.
         """
         if signature.id in self.computations:
-            raise KernelError(f"computation already registered: {signature.name!r}")
+            raise KernelError(
+                f"computation already registered: {signature.name!r}", "qiec-duplicate"
+            )
         scope = StaticScope().extend(
             signature.telescope,
             subject=f"computation {signature.name!r}",
@@ -1423,7 +1451,9 @@ class KernelRegistry(QiecModel):
         try:
             return self.constructors[constructor]
         except KeyError as exc:
-            raise KernelError(f"unknown constructor {constructor}") from exc
+            raise KernelError(
+                f"unknown constructor {constructor}", "qiec-unbound"
+            ) from exc
 
     def handler(self, handler: HandlerId) -> HandlerDef:
         """The registered handler with a given identity.
@@ -1446,7 +1476,7 @@ class KernelRegistry(QiecModel):
         try:
             return self.handlers[handler]
         except KeyError as exc:
-            raise KernelError(f"unknown handler {handler}") from exc
+            raise KernelError(f"unknown handler {handler}", "qiec-unbound") from exc
 
     def operation(self, operation: OperationId) -> tuple[EffectDef, OperationDef]:
         """The operation with a given identity, and its owning interface.
@@ -1471,7 +1501,7 @@ class KernelRegistry(QiecModel):
         try:
             return self.operations[operation]
         except KeyError as exc:
-            raise KernelError(f"unknown operation {operation}") from exc
+            raise KernelError(f"unknown operation {operation}", "qiec-unbound") from exc
 
     def family_for_type(self, type_: TypeApplication) -> FamilyDecl:
         """The indexed family a type application is an instance of.
@@ -1497,7 +1527,9 @@ class KernelRegistry(QiecModel):
         family = self.family_by_type_id(type_.constructor.id)
         if family is not None and family.type_constructor == type_.constructor:
             return family
-        raise KernelError(f"unknown indexed family type {type_.constructor.name!r}")
+        raise KernelError(
+            f"unknown indexed family type {type_.constructor.name!r}", "qiec-type"
+        )
 
 
 class ResumptionType(QiecModel):
@@ -1606,7 +1638,7 @@ class CheckContext(QiecModel):
             than shadowed, so a name denotes one value throughout a body.
         """
         if any(existing.name == local.name for existing in self.locals):
-            raise KernelError(f"local already bound: {local.name!r}")
+            raise KernelError(f"local already bound: {local.name!r}", "qiec-duplicate")
         return CheckContext(
             locals=(*self.locals, local),
             givens=self.givens,
@@ -1666,9 +1698,13 @@ class CheckContext(QiecModel):
             leaking out of the branch.
         """
         if scope in self.static_scopes:
-            raise KernelError("a case branch reused an enclosing static scope")
+            raise KernelError(
+                "a case branch reused an enclosing static scope", "qiec-malformed"
+            )
         if set(variables) & set(self.static_variables):
-            raise KernelError("a case branch reused an active static variable")
+            raise KernelError(
+                "a case branch reused an active static variable", "qiec-malformed"
+            )
         return CheckContext(
             locals=self.locals,
             givens=self.givens,
@@ -1957,19 +1993,25 @@ def check_static(
         if scope is not None:
             if term.identity is not None:
                 raise KernelError(
-                    "a scoped type variable cannot occur in a declaration"
+                    "a scoped type variable cannot occur in a declaration",
+                    "qiec-skolem-escape",
                 )
             bound_kind = scope.type_kind(term.name)
             if bound_kind is None:
-                raise KernelError(f"unbound type variable {term.name!r}")
+                raise KernelError(
+                    f"unbound type variable {term.name!r}", "qiec-unbound"
+                )
             if bound_kind != term.kind:
-                raise KernelError(f"type variable {term.name!r} has the wrong kind")
+                raise KernelError(
+                    f"type variable {term.name!r} has the wrong kind", "qiec-kind"
+                )
         return
     if isinstance(term, TypeApplication):
         if len(term.constructor.telescope) != len(term.arguments):
             raise KernelError(
                 f"type constructor {term.constructor.name!r} expects "
-                f"{len(term.constructor.telescope)} static arguments"
+                f"{len(term.constructor.telescope)} static arguments",
+                "qiec-kind",
             )
         for binder, argument in zip(
             term.constructor.telescope,
@@ -1999,7 +2041,8 @@ def check_static(
             check_static(term.tail, scope)
             if term.tail.kind != DATA_ROW:
                 raise KernelError(
-                    f"the tail {term.tail.name!r} of a row must have kind Row"
+                    f"the tail {term.tail.name!r} of a row must have kind Row",
+                    "qiec-kind",
                 )
         return
     if isinstance(term, EqualityType):
@@ -2022,17 +2065,23 @@ def check_static(
             if not isinstance(term.left, index_nodes) or not isinstance(
                 term.right, index_nodes
             ):
-                raise KernelError("index equality endpoints must be index terms")
+                raise KernelError(
+                    "index equality endpoints must be index terms", "qiec-kind"
+                )
             if not _sort_matches(term.kind, index_sort(term.left)):  # type: ignore[arg-type]
-                raise KernelError("left equality endpoint has the wrong index sort")
+                raise KernelError(
+                    "left equality endpoint has the wrong index sort", "qiec-index"
+                )
             if not _sort_matches(term.kind, index_sort(term.right)):  # type: ignore[arg-type]
-                raise KernelError("right equality endpoint has the wrong index sort")
+                raise KernelError(
+                    "right equality endpoint has the wrong index sort", "qiec-index"
+                )
         else:
             if (
                 static_kind(term.left) != term.kind
                 or static_kind(term.right) != term.kind
             ):
-                raise KernelError("equality endpoints have the wrong kind")
+                raise KernelError("equality endpoints have the wrong kind", "qiec-kind")
         return
     if isinstance(term, EffectRef):
         for argument in term.arguments:
@@ -2042,10 +2091,13 @@ def check_static(
         if scope is not None:
             if term.identity is not None:
                 raise KernelError(
-                    "a scoped effect variable cannot occur in a declaration"
+                    "a scoped effect variable cannot occur in a declaration",
+                    "qiec-skolem-escape",
                 )
             if term.name not in scope.effects:
-                raise KernelError(f"unbound effect variable {term.name!r}")
+                raise KernelError(
+                    f"unbound effect variable {term.name!r}", "qiec-unbound"
+                )
         return
     if isinstance(term, IndexSum | IndexProduct):
         for argument in _size_parts(term):
@@ -2073,23 +2125,29 @@ def check_static(
             # family is an abstract alphabet here is the axis check's.
             if term.sort != NAT:
                 raise KernelError(
-                    phrase("the size ", mention_static(term), " is not a Nat")
+                    phrase("the size ", mention_static(term), " is not a Nat"),
+                    "qiec-index",
                 )
             return
         if scope is not None:
             if term.identity is not None:
                 raise KernelError(
-                    "a scoped index variable cannot occur in a declaration"
+                    "a scoped index variable cannot occur in a declaration",
+                    "qiec-skolem-escape",
                 )
             bound_sort = scope.index_sort(term.name)
             if bound_sort is None:
-                raise KernelError(f"unbound index variable {term.name!r}")
+                raise KernelError(
+                    f"unbound index variable {term.name!r}", "qiec-unbound"
+                )
             if not _sort_matches(bound_sort, term.sort):
-                raise KernelError(f"index variable {term.name!r} has the wrong sort")
+                raise KernelError(
+                    f"index variable {term.name!r} has the wrong sort", "qiec-index"
+                )
         return
     if isinstance(term, IndexLiteral):
         return
-    raise KernelError(f"unknown static term {term!r}")
+    raise InternalInvariantError(f"unknown static term {term!r}")
 
 
 def check_type(
@@ -2117,7 +2175,9 @@ def check_type(
     """
     check_static(type_, scope, registry=registry)
     if static_kind(type_) != TYPE:
-        raise KernelError(phrase("expected a type, got ", mention_static(type_)))
+        raise KernelError(
+            phrase("expected a type, got ", mention_static(type_)), "qiec-kind"
+        )
 
 
 def _check_binder_argument(
@@ -2158,13 +2218,15 @@ def _check_binder_argument(
                 TypeRow,
             ),
         ):
-            raise KernelError(f"{subject} must be a type argument")
+            raise KernelError(f"{subject} must be a type argument", "qiec-kind")
         try:
             actual = static_kind(argument)
         except TypeError as error:
-            raise KernelError(f"{subject} must be a type argument") from error
+            raise KernelError(
+                f"{subject} must be a type argument", "qiec-kind"
+            ) from error
         if actual != binder.kind:
-            raise KernelError(f"{subject} has the wrong kind")
+            raise KernelError(f"{subject} has the wrong kind", "qiec-kind")
         return
     if isinstance(binder, IndexBinder):
         if not isinstance(
@@ -2180,12 +2242,12 @@ def _check_binder_argument(
                 ShapeIndex,
             ),
         ):
-            raise KernelError(f"{subject} must be an index argument")
+            raise KernelError(f"{subject} must be an index argument", "qiec-kind")
         if not _sort_matches(binder.sort, index_sort(argument)):
-            raise KernelError(f"{subject} has the wrong index sort")
+            raise KernelError(f"{subject} has the wrong index sort", "qiec-index")
         return
     if not isinstance(argument, (EffectRef, EffectVariable)):
-        raise KernelError(f"{subject} must be an effect argument")
+        raise KernelError(f"{subject} must be an effect argument", "qiec-kind")
 
 
 def check_evidence(evidence: EqualityEvidence, context: CheckContext) -> EqualityType:
@@ -2216,14 +2278,18 @@ def check_evidence(evidence: EqualityEvidence, context: CheckContext) -> Equalit
     check_type(evidence.equality)
     if isinstance(evidence, Reflexivity):
         if evidence.equality.left != evidence.equality.right:
-            raise KernelError("reflexivity evidence has unequal endpoints")
+            raise KernelError(
+                "reflexivity evidence has unequal endpoints", "qiec-index"
+            )
         return evidence.equality
     if isinstance(evidence, BranchGiven):
         available = context.given(evidence.id)
         if available is None or available.equality != evidence.equality:
-            raise KernelError("branch equality evidence escaped or was forged")
+            raise KernelError(
+                "branch equality evidence escaped or was forged", "qiec-skolem-escape"
+            )
         return evidence.equality
-    raise KernelError(f"unknown equality evidence {evidence!r}")
+    raise InternalInvariantError(f"unknown equality evidence {evidence!r}")
 
 
 def _check_literal(value: object, type_: TypeExpr) -> None:
@@ -2246,29 +2312,30 @@ def _check_literal(value: object, type_: TypeExpr) -> None:
     """
     if type_ == UNIT:
         if value is not None:
-            raise KernelError("Unit literals must be None")
+            raise KernelError("Unit literals must be None", "qiec-value")
         return
     if type_ == BOOL:
         if not isinstance(value, bool):
-            raise KernelError("Bool literal has a non-boolean value")
+            raise KernelError("Bool literal has a non-boolean value", "qiec-value")
         return
     if type_ == INT:
         if not isinstance(value, int) or isinstance(value, bool):
-            raise KernelError("Int literal has a non-integer value")
+            raise KernelError("Int literal has a non-integer value", "qiec-value")
         return
     if type_ == REAL:
         if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise KernelError("Real literal has a non-numeric value")
+            raise KernelError("Real literal has a non-numeric value", "qiec-value")
         return
     if type_ == STRING:
         if not isinstance(value, str):
-            raise KernelError("String literal has a non-string value")
+            raise KernelError("String literal has a non-string value", "qiec-value")
         return
     extent = fin_extent(type_)
     if extent is not None:
         if not isinstance(value, int) or isinstance(value, bool):
             raise KernelError(
-                phrase(mention_static(type_), " literal has a non-integer value")
+                phrase(mention_static(type_), " literal has a non-integer value"),
+                "qiec-value",
             )
         if not 0 <= value < guaranteed_size(extent):
             raise KernelError(
@@ -2278,11 +2345,12 @@ def _check_literal(value: object, type_: TypeExpr) -> None:
                     " under every "
                     "value of its static variables; an element of Fin n is below n",
                 ),
-                "qiec-kind",
+                "qiec-value",
             )
         return
     raise KernelError(
-        "literal values are restricted to Unit, Bool, Int, Real, String, and Fin n"
+        "literal values are restricted to Unit, Bool, Int, Real, String, and Fin n",
+        "qiec-value",
     )
 
 
@@ -2373,7 +2441,7 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
         elif isinstance(term, Traverse | Loop):
             pending.append(term.body)
         elif not isinstance(term, Apply):
-            raise KernelError(f"unknown computation term {term!r}")
+            raise InternalInvariantError(f"unknown computation term {term!r}")
     return tuple(scopes)
 
 
@@ -2463,7 +2531,8 @@ def _check_static_variable_scope(
     escaped = set(_static_variable_identities(term)) - set(context.static_variables)
     if escaped:
         raise KernelError(
-            f"{subject} contains a static variable that escapes its case branch"
+            f"{subject} contains a static variable that escapes its case branch",
+            "qiec-skolem-escape",
         )
 
 
@@ -3561,8 +3630,20 @@ def infer_value(
     """
     if isinstance(value, Var):
         actual = context.local_type(value.local.name)
-        if actual is None or actual != value.local.type:
-            raise KernelError(f"unbound or mistyped local {value.local.name!r}")
+        if actual is None:
+            raise KernelError(f"unbound local {value.local.name!r}", "qiec-unbound")
+        if actual != value.local.type:
+            raise type_mismatch(
+                phrase(
+                    f"local {value.local.name!r} has type ",
+                    mention_static(actual),
+                    ", not ",
+                    mention_static(value.local.type),
+                ),
+                "qiec-type",
+                expected=value.local.type,
+                actual=actual,
+            )
         registry.validate_type(actual)
         _check_static_variable_scope(actual, context, subject="local type")
         return actual
@@ -3594,7 +3675,9 @@ def infer_value(
         if not context.converts(source, equality.left) or not context.converts(
             value.target_type, equality.right
         ):
-            raise KernelError("transport endpoints do not match value and target types")
+            raise KernelError(
+                "transport endpoints do not match value and target types", "qiec-type"
+            )
         return value.target_type
     if isinstance(value, PrimitiveApplication):
         return _infer_primitive_application(value, registry, context)
@@ -4103,7 +4186,7 @@ def infer_value(
         return _infer_static_element(value, registry, context)
     if isinstance(value, SumInjection):
         return _infer_sum_injection(value, registry, context)
-    raise KernelError(f"unknown value term {value!r}")
+    raise InternalInvariantError(f"unknown value term {value!r}")
 
 
 def _summands(type_: TypeExpr, subject: str) -> tuple[TypeExpr, ...]:
@@ -4132,7 +4215,7 @@ def _summands(type_: TypeExpr, subject: str) -> tuple[TypeExpr, ...]:
             phrase(
                 f"{subject} has type ", mention_static(type_), ", not a sum `A + B`"
             ),
-            "qiec-kind",
+            "qiec-type",
         )
     return tuple(cast(TypeExpr, summand) for summand in summands)
 
@@ -4171,7 +4254,7 @@ def _infer_sum_injection(
                 " has summands at positions 0 to "
                 f"{len(summands) - 1}, not {value.position}",
             ),
-            "qiec-kind",
+            "qiec-type",
         )
     payload = infer_value(value.payload, registry, context)
     summand = summands[value.position]
@@ -4185,7 +4268,7 @@ def _infer_sum_injection(
                 ", not ",
                 mention_static(payload),
             ),
-            "qiec-kind",
+            "qiec-type",
             expected=summand,
             actual=payload,
         )
@@ -4245,7 +4328,7 @@ def _infer_sum_case(
                     ", not ",
                     mention_static(branch.binder.type),
                 ),
-                "qiec-kind",
+                "qiec-type",
                 expected=branch.binder.type,
                 actual=summand,
             )
@@ -4258,7 +4341,7 @@ def _infer_sum_case(
                     ", not ",
                     mention_static(computation.result_type),
                 ),
-                "qiec-kind",
+                "qiec-type",
                 expected=computation.result_type,
                 actual=body.result,
             )
@@ -4315,9 +4398,10 @@ def _finite_element(type_: TypeExpr, registry: KernelRegistry, role: str) -> Non
             phrase(
                 f"{role} takes an element of a finite type, and ",
                 mention_static(type_),
-                f" is not one: {error.message}",
+                " is not one: ",
+                error.message if error.phrase is None else error.phrase,
             ),
-            "qiec-kind",
+            error.code,
         ) from error
 
 
@@ -4359,6 +4443,7 @@ def _infer_ordinal(
                 " is taken of a ",
                 mention_static(element),
             ),
+            "qiec-type",
             expected=value.axis,
             actual=element,
         )
@@ -4374,6 +4459,7 @@ def _infer_ordinal(
                 ", and its positions are a ",
                 mention_static(expected),
             ),
+            "qiec-type",
             expected=expected,
             actual=value.result_type,
         )
@@ -4418,7 +4504,8 @@ def _infer_static_element(
                 "a static term read as a value is of a finite index sort, and ",
                 mention_static(value.index),
                 " is not",
-            )
+            ),
+            "qiec-index",
         )
     expected = index_sort_type(sort)
     if value.result_type != expected:
@@ -4431,6 +4518,7 @@ def _infer_static_element(
                 ", not ",
                 mention_static(value.result_type),
             ),
+            "qiec-type",
             expected=expected,
             actual=value.result_type,
         )
@@ -4499,6 +4587,7 @@ def _infer_from_ordinal(
                 mention_static(axis_size(element, registry)),
                 " of that shape",
             ),
+            "qiec-type",
             expected=expected,
             actual=actual,
         )
@@ -4553,14 +4642,16 @@ def validate_outcome_key(
                     f"{requirement}; ",
                     mention_static(current),
                     " is outside the supported key types",
-                )
+                ),
+                "qiec-type",
             )
         for identity in family.constructors:
             constructor = registry.constructors.get(identity)
             if constructor is None or constructor.telescope:
                 raise KernelError(
                     f"{requirement}; "
-                    f"{family.name!r} must have ordinary closed constructors"
+                    f"{family.name!r} must have ordinary closed constructors",
+                    "qiec-type",
                 )
             pending.extend(field.type for field in constructor.fields)
 
@@ -4724,7 +4815,8 @@ def _constructor_check(
     if len(value.static_arguments) != parameter_count + local_count:
         raise KernelError(
             f"constructor {constructor.name!r} expects "
-            f"{parameter_count + local_count} static arguments"
+            f"{parameter_count + local_count} static arguments",
+            "qiec-call-arity",
         )
     parameters = instantiate_telescope(
         family.parameters,
@@ -4737,7 +4829,8 @@ def _constructor_check(
     substitution = _combine_substitutions(parameters, locals_)
     if len(value.fields) != len(constructor.fields):
         raise KernelError(
-            f"constructor {constructor.name!r} expects {len(constructor.fields)} fields"
+            f"constructor {constructor.name!r} expects {len(constructor.fields)} fields",
+            "qiec-call-arity",
         )
     for field_value, field in zip(value.fields, constructor.fields, strict=True):
         actual = yield field_value
@@ -4750,6 +4843,7 @@ def _constructor_check(
                     ", expected ",
                     mention_static(expected),
                 ),
+                "qiec-type",
                 expected=expected,
                 actual=actual,
             )
@@ -4769,6 +4863,7 @@ def _constructor_check(
                 ", expected ",
                 mention_static(expected_result),
             ),
+            "qiec-type",
             expected=expected_result,
             actual=value.result_type,
         )
@@ -4870,7 +4965,9 @@ def check_request(
     )
     effect, operation_object = registry.operation(request.operation)
     if not effect.matches(request.effect):
-        raise KernelError("request effect interface does not own the operation")
+        raise KernelError(
+            "request effect interface does not own the operation", "qiec-unbound"
+        )
     interface_substitution = instantiate_telescope(
         effect.telescope,
         request.effect.arguments,
@@ -4882,7 +4979,8 @@ def check_request(
     )
     if len(request.arguments) != len(argument_types):
         raise KernelError(
-            f"operation {operation_object.name!r} expects {len(argument_types)} arguments"
+            f"operation {operation_object.name!r} expects {len(argument_types)} arguments",
+            "qiec-call-arity",
         )
     for argument, expected in zip(request.arguments, argument_types, strict=True):
         actual = infer_value(argument, registry, context)
@@ -4894,6 +4992,7 @@ def check_request(
                     ", expected ",
                     mention_static(expected),
                 ),
+                "qiec-type",
                 expected=expected,
                 actual=actual,
             )
@@ -4905,6 +5004,7 @@ def check_request(
                 ", expected ",
                 mention_static(result_type),
             ),
+            "qiec-type",
             expected=result_type,
             actual=request.result_type,
         )
@@ -4959,7 +5059,9 @@ def infer_computation(
             return remembered
     static_scopes = _computation_static_scopes(computation)
     if len(set(static_scopes)) != len(static_scopes):
-        raise KernelError("case branch static scopes must be globally fresh")
+        raise KernelError(
+            "case branch static scopes must be globally fresh", "qiec-malformed"
+        )
     inferred = _infer_computation(computation, registry, context)
     if not observed:
         if memo is None:
@@ -5047,7 +5149,9 @@ def _infer_computation(
         if computation.previous is not None and not context.converts(
             infer_value(computation.previous, registry, context), _CALL_ADDRESS
         ):
-            raise KernelError("a tail call address must replace a call address")
+            raise KernelError(
+                "a tail call address must replace a call address", "qiec-malformed"
+            )
         return _checked_computation_type(EMPTY_ROW, _CALL_ADDRESS, registry, context)
     if isinstance(computation, InstanceAddress):
         return _checked_computation_type(
@@ -5060,7 +5164,9 @@ def _infer_computation(
             or handler.implementation != "authored"
             or handler.return_clause is None
         ):
-            raise KernelError("a handler return address requires an authored return")
+            raise KernelError(
+                "a handler return address requires an authored return", "qiec-malformed"
+            )
         return _checked_computation_type(EMPTY_ROW, _RETURN_ADDRESS, registry, context)
     if isinstance(computation, WithTraceAddresses):
         for address in computation.addresses:
@@ -5069,22 +5175,32 @@ def _infer_computation(
                 context.converts(restored, kind)
                 for kind in (_CALL_ADDRESS, _INSTANCE_ADDRESS, _RETURN_ADDRESS)
             ):
-                raise KernelError("a restored address must be a trace address")
+                raise KernelError(
+                    "a restored address must be a trace address", "qiec-malformed"
+                )
         if computation.previous is not None and (
             not isinstance(computation.body, Call)
             or not context.converts(
                 infer_value(computation.previous, registry, context), _CALL_ADDRESS
             )
         ):
-            raise KernelError("a replaced call address requires a residual tail call")
+            raise KernelError(
+                "a replaced call address requires a residual tail call",
+                "qiec-malformed",
+            )
         if computation.resumptions and not isinstance(computation.body, Call):
-            raise KernelError("restored shot paths require a residual call")
+            raise KernelError(
+                "restored shot paths require a residual call", "qiec-malformed"
+            )
         if computation.clauses and not isinstance(computation.body, Call | Perform):
             raise KernelError(
-                "restored clause paths require a residual call or request"
+                "restored clause paths require a residual call or request",
+                "qiec-malformed",
             )
         if any(shot < 0 for shot in computation.resumptions):
-            raise KernelError("a restored shot ordinal cannot be negative")
+            raise KernelError(
+                "a restored shot ordinal cannot be negative", "qiec-malformed"
+            )
         for address in computation.clauses:
             if isinstance(address, HandlerClauseAddress):
                 for frame in address.captured:
@@ -5093,10 +5209,11 @@ def _infer_computation(
                         for kind in (_INSTANCE_ADDRESS, _RETURN_ADDRESS)
                     ):
                         raise KernelError(
-                            "a captured scope must be an instance or handler return address"
+                            "a captured scope must be an instance or handler return address",
+                            "qiec-malformed",
                         )
             elif address.scope != _CLAUSE_SCOPE:
-                raise KernelError("invalid restored clause address")
+                raise KernelError("invalid restored clause address", "qiec-malformed")
         return _infer_computation(computation.body, registry, context)
     if isinstance(computation, Perform):
         effect, result = check_request(computation.request, registry, context)
@@ -5133,6 +5250,7 @@ def _infer_computation(
                         ", got ",
                         mention_static(first.result),
                     ),
+                    "qiec-type",
                     expected=current.binder.type,
                     actual=first.result,
                 )
@@ -5179,7 +5297,9 @@ def _infer_computation(
     if isinstance(computation, Case):
         scrutinee_type = infer_value(computation.scrutinee, registry, context)
         if not isinstance(scrutinee_type, TypeApplication):
-            raise KernelError("case scrutinee is not an indexed family application")
+            raise KernelError(
+                "case scrutinee is not an indexed family application", "qiec-type"
+            )
         family = registry.family_for_type(scrutinee_type)
         registry.validate_type(computation.motive.result_type)
         _check_static_variable_scope(
@@ -5188,7 +5308,9 @@ def _infer_computation(
             subject="case motive",
         )
         if len(computation.motive.indices) != len(family.indices):
-            raise KernelError("case motive has the wrong number of index binders")
+            raise KernelError(
+                "case motive has the wrong number of index binders", "qiec-index"
+            )
         for motive_index, family_index in zip(
             computation.motive.indices,
             family.indices,
@@ -5211,7 +5333,7 @@ def _infer_computation(
                 )
             )
             if not same_index:
-                raise KernelError("case motive index has the wrong sort")
+                raise KernelError("case motive index has the wrong sort", "qiec-index")
 
         constructors = tuple(
             registry.constructor(constructor) for constructor in family.constructors
@@ -5233,12 +5355,14 @@ def _infer_computation(
         } >= set(family.constructors):
             raise KernelError(
                 f"the default of a case over {family.name!r} covers no "
-                "constructor, since a branch names each"
+                "constructor, since a branch names each",
+                "qiec-coverage",
             )
         if coverage.status is not CoverageStatus.COMPLETE:
             raise KernelError(
                 f"case coverage is {coverage.status.value}; missing={coverage.missing!r}, "
-                f"duplicates={coverage.duplicates!r}"
+                f"duplicates={coverage.duplicates!r}",
+                "qiec-coverage",
             )
 
         parameter_count = len(family.parameters)
@@ -5260,7 +5384,9 @@ def _infer_computation(
 
         branch_scopes = [branch.scope for branch in computation.branches]
         if len(set(branch_scopes)) != len(branch_scopes):
-            raise KernelError("case branches must have distinct static scopes")
+            raise KernelError(
+                "case branches must have distinct static scopes", "qiec-malformed"
+            )
         branch_rows: list[tuple[Reachability, EffectRow]] = []
         for branch in computation.branches:
             constructor = registry.constructor(branch.constructor)
@@ -5276,7 +5402,8 @@ def _infer_computation(
             )
             if branch.static_arguments != static_arguments:
                 raise KernelError(
-                    f"branch {constructor.name!r} must use its canonical rigid skolems"
+                    f"branch {constructor.name!r} must use its canonical rigid skolems",
+                    "qiec-malformed",
                 )
             refinement = refine_branch(
                 family,
@@ -5302,7 +5429,8 @@ def _infer_computation(
             )
             if len(branch.fields) != len(constructor.fields):
                 raise KernelError(
-                    f"branch {constructor.name!r} binds the wrong number of fields"
+                    f"branch {constructor.name!r} binds the wrong number of fields",
+                    "qiec-pattern",
                 )
             branch_context = branch_context.with_givens(refinement.givens)
             for local, field in zip(branch.fields, constructor.fields, strict=True):
@@ -5315,6 +5443,7 @@ def _infer_computation(
                             ", expected ",
                             mention_static(expected),
                         ),
+                        "qiec-type",
                         expected=expected,
                         actual=local.type,
                     )
@@ -5345,6 +5474,7 @@ def _infer_computation(
                         mention_static(body.result),
                         f", expected {expected_result!r}",
                     ),
+                    "qiec-type",
                     expected=expected_result,
                     actual=body.result,
                 )
@@ -5361,6 +5491,7 @@ def _infer_computation(
                         ", expected ",
                         mention_static(result_type),
                     ),
+                    "qiec-type",
                     expected=result_type,
                     actual=default.result,
                 )
@@ -5424,13 +5555,15 @@ def _infer_computation(
                     ", got ",
                     mention_static(inner.result),
                 ),
+                "qiec-type",
                 expected=input_type,
                 actual=inner.result,
             )
         interface = inner.effects.lookup(computation.instance)
         if interface is None or not context.converts(interface, handled_effect):
             raise KernelError(
-                f"handler {handler.name!r} does not match the lexical effect instance"
+                f"handler {handler.name!r} does not match the lexical effect instance",
+                "qiec-row",
             )
         residual = restore_tunneled(
             (
@@ -5464,7 +5597,7 @@ def _infer_computation(
         return _infer_traverse(computation, registry, context)
     if isinstance(computation, Loop):
         return _infer_loop(computation, registry, context)
-    raise KernelError(f"unknown computation term {computation!r}")
+    raise InternalInvariantError(f"unknown computation term {computation!r}")
 
 
 def _stacked_type(element: TypeExpr, extent: IndexTerm) -> TypeExpr:
@@ -6052,7 +6185,8 @@ def _infer_new_instance(
     if definition is None or not definition.matches(allocation.effect):
         raise KernelError(
             "unknown effect interface for local instance "
-            f"{render_instance(allocation.instance, registry.instance_names)}"
+            f"{render_instance(allocation.instance, registry.instance_names)}",
+            "qiec-unbound",
         )
     inner = _infer_computation(allocation.body, registry, context)
     if inner.effects.contains(allocation.instance):
@@ -6868,7 +7002,7 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         for body in bodies[1:]:
             result = result.join(resumption_use(body))
         return result
-    raise KernelError(f"unknown computation term {computation!r}")
+    raise InternalInvariantError(f"unknown computation term {computation!r}")
 
 
 def check_resumption_grade(

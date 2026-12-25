@@ -54,10 +54,10 @@ def _program(objects: str, codomain: str, body: str, params: str = "") -> str:
     )
 
 
-def _refusal(source: str) -> str:
+def _refusal(source: str, code: str = "qiec-program") -> str:
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source)
-    assert raised.value.code == "qiec-program"
+    assert raised.value.code == code
     return raised.value.message
 
 
@@ -231,7 +231,9 @@ def test_a_declared_type_object_holds_only_that_type() -> None:
 
 def test_an_object_of_no_type_is_refused() -> None:
     """An object declared by a name that is neither object nor type."""
-    message = _refusal(_program("object Nope : Nowhere\n", "Nope", _SCALAR))
+    message = _refusal(
+        _program("object Nope : Nowhere\n", "Nope", _SCALAR), "qiec-unbound"
+    )
     assert message.startswith(
         "an object declared by 'Nowhere' denotes the values of a type, but "
         "'Nowhere' names neither an object nor a type"

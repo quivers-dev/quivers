@@ -247,7 +247,7 @@ def test_undeclared_sort_in_constructor_domain_raises():
         QiecDiagnosticError, match="a constructor takes 'Name', which is neither a sort"
     ) as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-unbound"
     assert (caught.value.line, caught.value.column) == (6, 8)
 
 
@@ -265,7 +265,7 @@ def test_undeclared_binder_var_sort_raises():
         QiecDiagnosticError, match="binds 'x' of 'Unknown', which is no sort"
     ) as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-unbound"
     assert (caught.value.line, caught.value.column) == (6, 8)
 
 
@@ -350,7 +350,7 @@ def test_duplicate_vocab_entry_rejected():
     """
     with pytest.raises(QiecDiagnosticError, match="duplicate entry 'a'") as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-duplicate"
     assert (caught.value.line, caught.value.column) == (4, 8)
 
 
@@ -365,7 +365,7 @@ def test_reserved_op_name_rejected():
     """
     with pytest.raises(QiecDiagnosticError, match="'BoundVar' is reserved") as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-duplicate"
     assert (caught.value.line, caught.value.column) == (6, 8)
 
 

@@ -164,7 +164,7 @@ def test_a_declared_type_other_than_the_sum_is_refused(
             f"    return {joined}\n"
         )
     assert str(refused.value).startswith(
-        "<source>:3:0: [qiec-kind] computation body returns"
+        "<source>:3:0: [qiec-type] computation body returns"
     ), str(refused.value)
 
 
@@ -190,7 +190,7 @@ module Join(S : Sizes)
 """
         )
     message = str(refused.value)
-    assert message.startswith("<source>:10:11: [qiec-kind]"), message
+    assert message.startswith("<source>:10:11: [qiec-type]"), message
     assert "Real[(S.Words + S.Slots)], expected Real[(S.Slots + S.Words)]" in message
 
 

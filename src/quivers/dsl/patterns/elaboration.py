@@ -802,7 +802,7 @@ class _PatternElaboration:
                 authored,
                 f"constructor {constructor.name!r} takes {len(constructor.fields)} "
                 f"field(s), got {len(fields)}",
-                code="qiec-kind",
+                code="qiec-call-arity",
             )
         metas = metavariables(
             binders,
@@ -817,7 +817,7 @@ class _PatternElaboration:
                     authored,
                     f"constructor {constructor.name!r} expects {len(binders)} "
                     "static arguments",
-                    code="qiec-kind",
+                    code="qiec-call-arity",
                 )
             for argument, binder, meta in zip(statics, binders, metas, strict=True):
                 lowered = self._lower_static_argument(

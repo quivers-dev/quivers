@@ -276,7 +276,7 @@ def test_reject_unavailable_omitted_duplicated_capture_and_different_arguments(s
     operation, plan, argument, captured, context = _inputs(setup, "fixed")
     for bad, why in (
         ((Local(name="unavailable", type=REAL),), "capture .*unavailable"),
-        ((), "unbound or mistyped local .*captured"),
+        ((), "unbound local .*captured"),
         ((captured, captured), "local already bound"),
     ):
         with pytest.raises(KernelError, match=why):
