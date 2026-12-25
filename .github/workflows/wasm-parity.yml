@@ -1,6 +1,8 @@
 name: WASM parity
 
 on:
+  push:
+    branches: [test/wasm-compiler-integration]
   pull_request:
     paths:
       - ".github/workflows/wasm-parity.yml"
