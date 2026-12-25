@@ -328,10 +328,11 @@ def test_diff_sees_a_changed_site() -> None:
     )
 
 
-def test_a_diff_between_two_wire_forms_is_refused() -> None:
+@pytest.mark.parametrize("protocol", ["qvr_program", "qvr_program_2"])
+def test_a_diff_between_two_wire_forms_is_refused(protocol: str) -> None:
     new = extract_program_schema(Compiler(parse(PROGRAM_ONLY)))
     stored = json.loads(new.to_json())
-    stored["protocol"] = "qvr_program"
+    stored["protocol"] = protocol
     old = panproto.Schema.from_json(json.dumps(stored))
     for first, second in ((old, new), (new, old)):
         with pytest.raises(ValueError, match="extract both schemas again") as refused:
@@ -418,6 +419,9 @@ def _read(schema: panproto.Schema, vertex: str) -> SetObject | ContinuousSpace:
     for item in schema.constraints_for(vertex):
         if item.sort in _WHOLE:
             read: str | int | float | tuple[int, ...] = int(item.value)
+        elif item.sort == "counted":
+            assert item.value in {"True", "False"}
+            read = item.value == "True"
         elif item.sort in _REAL:
             read = float(item.value)
         elif item.sort == "intrinsic_shape":
@@ -453,6 +457,13 @@ def test_every_set_object_and_space_has_a_sample() -> None:
 def test_a_schema_records_every_field_of_an_object(
     value: SetObject | ContinuousSpace,
 ) -> None:
+    schema, root = _written(value)
+    schema.validate(QVR_PROGRAM_PROTOCOL)
+    assert _read(schema, root) == value
+
+
+def test_a_counted_value_set_retains_its_measure() -> None:
+    value = ValueSet(name="Counts", type_name="Count", counted=True)
     schema, root = _written(value)
     schema.validate(QVR_PROGRAM_PROTOCOL)
     assert _read(schema, root) == value
@@ -494,7 +505,10 @@ export model
 
 # The form each protocol name stands for: a digest of the protocol and of the
 # schema written for every sample. A new form takes a new name and a new entry.
-WIRE_FORMS = {"qvr_program_2": "77bc472aff1fc6d0"}
+WIRE_FORMS = {
+    "qvr_program_2": "77bc472aff1fc6d0",
+    "qvr_program_3": "06444f634c9f68af",
+}
 
 
 def _wire_form() -> str:
