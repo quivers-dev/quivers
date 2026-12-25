@@ -11,6 +11,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects.checked_program import CheckedProgram
 from quivers.inference import MCMC, NUTSKernel
 from quivers.modeling import MCMCMethod, Model, VariationalMethod
+from quivers.qiec import ExecutionFailure
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
@@ -472,3 +473,24 @@ def test_boolean_observations_require_boolean_values_before_inference():
         .sum()
     )
     torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize("classes", [2, 3])
+def test_observed_positions_use_the_current_logit_width(classes: int) -> None:
+    model = Model("""object Trial : FinSet 5
+program pick : Trial -> Trial
+    let bias <- sample Normal(loc=0.0, scale=1.0)
+    observe choice : Trial <- Categorical(logits=scores)
+    return choice
+export pick
+""")
+    scores = torch.arange(5 * classes, dtype=torch.float64).reshape(5, classes)
+    choice = torch.tensor([classes - 1, 0, 1, 0, 1])
+    bound = model.bind({"choice": choice, "scores": scores})
+    bias = scores.new_zeros(1)
+    actual = bound.program.log_joint(bound.input, {**bound.tensor_data(), "bias": bias})
+    expected = torch.distributions.Normal(0.0, 1.0).log_prob(bias)
+    expected += torch.distributions.Categorical(logits=scores).log_prob(choice).sum()
+    torch.testing.assert_close(actual, expected)
+    with pytest.raises(ExecutionFailure, match=f"outside Fin {classes}"):
+        model.bind({"scores": scores, "choice": torch.tensor([classes, 0, 1, 0, 1])})
