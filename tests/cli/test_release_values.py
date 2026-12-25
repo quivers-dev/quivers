@@ -21,6 +21,7 @@ from tests.cli.release_values.compare_releases import (
     Batches,
     Finding,
     compare,
+    copy_sources,
     import_units,
     migrate,
     packed,
@@ -180,6 +181,20 @@ def test_a_migration_goes_on_from_its_last_batch(tmp_path: Path) -> None:
     assert log.read_text().splitlines() == [first, second]
     assert (after / "good.qvr").read_text() == "kept\n"
     assert (after / "late.qvr").read_text() == good
+
+
+def test_a_package_is_copied_with_its_build(tmp_path: Path) -> None:
+    """The build's modules but not its cache are carried, and are no sources."""
+    kept = ("src/a.qvr", "src/b.qvr.md", "qvr.toml", ".qvr/dep/c.qvr", ".qvr/lock")
+    for name in (*kept, ".git/d.qvr", ".qvr/cache/e.qvr", "notes.txt"):
+        path = tmp_path / "package" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    target = tmp_path / "copy"
+    copy_sources(tmp_path / "package", target)
+    copied = {str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()}
+    assert copied == set(kept)
+    assert source_files(target) == ("src/a.qvr", "src/b.qvr.md")
 
 
 def test_files_that_import_each_other_stay_in_one_batch(tmp_path: Path) -> None:

@@ -57,6 +57,11 @@ CARRIED = (*SOURCES, ".toml", ".lock", ".json")
 """The endings of the files copied, a package's manifest and data included."""
 
 
+BUILD = ".qvr"
+"""The directory that holds a package's build, its fetched dependencies
+included."""
+
+
 class Finding(dx.Model):
     """What the comparison says of one program.
 
@@ -79,7 +84,7 @@ class Finding(dx.Model):
 
 
 def source_files(root: Path) -> tuple[str, ...]:
-    """The QVR files under a directory.
+    """The QVR files under a directory, those of a package's build left out.
 
     Parameters
     ----------
@@ -95,13 +100,17 @@ def source_files(root: Path) -> tuple[str, ...]:
         sorted(
             str(path.relative_to(root))
             for path in root.rglob("*")
-            if path.name.endswith(SOURCES) and path.is_file()
+            if path.name.endswith(SOURCES)
+            and path.is_file()
+            and BUILD not in path.relative_to(root).parts
         )
     )
 
 
 def copy_sources(source: Path, target: Path) -> None:
-    """Copy a directory's QVR files with their manifests and data.
+    """Copy a directory's QVR files with their manifests, data and builds.
+
+    A build's cache is left out, since each release writes its own.
 
     Parameters
     ----------
@@ -112,11 +121,18 @@ def copy_sources(source: Path, target: Path) -> None:
     """
 
     def skipped(directory: str, names: list[str]) -> set[str]:
+        if Path(directory).name == BUILD:
+            return {"cache"}
+        if BUILD in Path(directory).relative_to(source).parts:
+            return set()
         return {
             name
             for name in names
-            if name.startswith(".")
-            or not (name.endswith(CARRIED) or (Path(directory) / name).is_dir())
+            if name != BUILD
+            and (
+                name.startswith(".")
+                or not (name.endswith(CARRIED) or (Path(directory) / name).is_dir())
+            )
         }
 
     shutil.copytree(source, target, ignore=skipped)
