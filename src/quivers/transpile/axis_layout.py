@@ -1,7 +1,7 @@
 """The index map a transpiled program's arrays are laid out by.
 
 Every transpile target reads tensors positionally: axis names stop at the
-first-order boundary ([`erase_axes`][quivers.qiec.axes.erase_axes]). An array
+first-order boundary ([`erase_axes`][quivers.qiec.erase_axes]). An array
 is laid out in the order its type writes its axes, and the index map records
 that order: for each program and computation
 parameter of tensor type, its axes in layout order, each with its name, its
