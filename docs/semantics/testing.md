@@ -123,13 +123,15 @@ assignment. The runner checks it in one of two ways, chosen by the declaration a
 A type's generator ([`generator_for`][quivers.testing.generators.generator_for]) is determined by
 the type's structure: `Bool`, `Unit`, `Int`, `Real` (rationals), `String`, products, tensors at
 literal shapes, and closed families. A family's values are its constructors applied to generated
-fields; a field whose type is the family itself (a recursive position) takes a share of the
-remaining size, and at size zero only constructors without such a field are chosen, so every drawn
-value is finite. A family is finite, and checked exhaustively, when it has no parameters or
+fields; a field that holds the family again, directly or through other families (a recursive
+position), takes a share of the remaining size. At size zero only constructors without such a field
+are chosen, or, for a family all of whose constructors have one, those of least height, so every
+drawn value is finite. A family is finite, and checked exhaustively, when it has no parameters or
 indices and no constructor reaches the family again. Families the structural generator cannot
 cover are refused with the declared property that rules them out: an opaque family (its
 constructors are not all known), an indexed family (which constructors build a value depends on the
-index), a constructor with existential binders, and a family reached again through another family.
+index), a constructor with existential binders, a family that holds ever larger instances of
+itself, and a family with no finite value.
 Any of them is generated instead by a module computation `F__arbitrary(size : Int) : F`, which the
 runner runs with a seed drawn from the property's source.
 
