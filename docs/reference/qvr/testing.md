@@ -11,10 +11,10 @@ declarations, the compiler never sees them, and the content hash of the code
 has a content hash of its own ([`declaration_digest`][quivers.testing.cache.declaration_digest]),
 and `qvr test` reruns a test only when its hash, the code's hash, or its options change.
 
-A test, a property, or an example is declared at the top level of a file, which is where
-`qvr test` runs it. One declared in the body of a module, a functor, or a signature is refused
-with its location, since it would never run; a functor's instances are tested by tests of the
-modules that apply it, at the top level of the file that applies it.
+A test, a property, or an example is declared at the top level of a file, where `qvr test` runs it,
+or in the body of a [module with parameters](signatures-and-functors.md), where it runs once for
+each application ([below](#tests-of-a-functor)). One declared in the body of a signature or of a
+module without parameters is refused with its location, since it would never run.
 
 ## Tests
 
@@ -72,6 +72,46 @@ computation over [any deduction extending a signature](composable-deductions.md)
 deduction first, as it does in a declaration: `is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))`
 runs the instance of `is_sentence` at the deduction `Grammar`, and a deduction that does not extend
 the parameter's signature is refused before any test runs.
+
+## Tests of a functor
+
+A law that every instance of a signature should satisfy is written once, in a module over the
+signature, and tested at each module it is applied to:
+
+<!-- compile: standalone -->
+```qvr
+signature Entails
+    family Formula : Type
+    define entails(g : Formula, a : Formula) : Bool !{}
+
+module Laws(E : Entails)
+    property "reflexivity" [cases=20, seed=1, size=3] forall (a : E.Formula) =
+        expect E.entails(a, a)
+
+family Letter : Type
+    constructor P : Letter
+    constructor Q : Letter
+
+module Equal : Entails
+    export family Formula : Type = Letter
+    export define entails(g : Formula, a : Formula) : Bool !{} =
+        return g == a
+
+module EqualLaws = Laws(Equal)
+```
+
+`qvr test` reports `EqualLaws: reflexivity`, at the line of the property, in the file that declares
+it. The property's variable ranges over the values of `Letter`, here both of them. The names in a
+test and the types of a property's variables are checked against the parameters' signatures whether
+or not the module is applied; its expectations are evaluated at each application only.
+
+Each application that the tested file declares gives its own results, including one inside a module
+the file declares or applies, which is named by its path, as in `Suite.Laws: reflexivity`. An
+application is the module and its arguments, so a second name for the same application repeats
+nothing. The applications an imported file declares are tested by `qvr test` on that file. When an
+application gives a property's variable a type with no generated values, such as a function type,
+`qvr test` refuses the application and names the type. A module that no file applies runs none of its
+tests.
 
 ## Exact and floating tests
 

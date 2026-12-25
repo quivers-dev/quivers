@@ -76,7 +76,7 @@ def _print_tests(report: TestReport) -> None:
                 else ""
             )
             sys.stdout.write(
-                f"{mark:5} {module.path}:{result.line} {result.kind} "
+                f"{mark:5} {result.file or module.path}:{result.line} {result.kind} "
                 f"{result.name!r}{cases}{cached}\n"
             )
             if result.status != "passed":

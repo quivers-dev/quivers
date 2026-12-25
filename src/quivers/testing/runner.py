@@ -77,9 +77,11 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.modules import (
     ChainLoader,
     FileSystemLoader,
+    ModuleDiagnostic,
     ModuleError,
     FlatProgram,
     ModuleSource,
+    SourceLocation,
     SourceMap,
     SourceModule,
     StandardLibraryLoader,
@@ -90,7 +92,7 @@ from quivers.dsl.modules.quoted_names import NameResolver, module_name_resolver
 from quivers.packages.workspace import load_package_file
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
-from quivers.qiec.types import TypeExpr
+from quivers.qiec.types import TypeExpr, render_static
 from quivers.testing.cache import (
     RUNNER_PREFIX,
     ResultCache,
@@ -312,6 +314,9 @@ class TestResult(dx.Model):
         Its title.
     line
         Its source line.
+    file
+        The file that declares it, for a test of a functor's body; empty for
+        a test the tested file declares.
     status
         ``passed``, ``failed`` (an expectation did not hold) or ``error``
         (the test could not be evaluated).
@@ -345,6 +350,7 @@ class TestResult(dx.Model):
     name: str
     line: int
     status: Status
+    file: str = ""
     subject: str = ""
     numbers: str = "exact"
     message: str = ""
@@ -915,13 +921,61 @@ def _tested(
     checked = judged.runtime
     if checked is None:
         raise ValueError(f"{path} has no computations, programs, or data to test")
-    return CheckedModule(
+    module = CheckedModule(
         path=path,
         parsed=parsed,
         checked=checked,
         digest=code_digest(checked),
         laws=judged.laws,
     )
+    _require_generators(module)
+    return module
+
+
+def _require_generators(module: CheckedModule) -> None:
+    """Refuse an application a functor's property has no values to run at.
+
+    Parameters
+    ----------
+    module : CheckedModule
+        The checked module.
+
+    Raises
+    ------
+    ModuleError
+        With code ``module-application``, at the application, if a variable
+        of one of the functor's properties ranges over a type the
+        application gives no generated values.
+    """
+    evaluator = TermEvaluator(
+        module.checked,
+        RunSettings(numbers=NumberDomain.exact(), fuel=1, seed=0),
+        syntax=module.parsed,
+        file_path=module.path,
+    )
+    for test in module.parsed.tests:
+        applied = test.instance
+        if applied is None or not test.binders:
+            continue
+        for binder, type_ in zip(test.binders, module.binder_types(test), strict=True):
+            if binder.domain:
+                continue
+            try:
+                generator_for(type_, evaluator)
+            except GenerationError as error:
+                raise ModuleError(
+                    ModuleDiagnostic(
+                        code="module-application",
+                        message=f"{test.kind} {test.name!r} at {applied.file}:"
+                        f"{test.line} ranges over {binder.name!r} of type "
+                        f"{shown_names(render_static(type_))}, which "
+                        f"{applied.application} gives no values to test: "
+                        f"{shown_names(str(error))}",
+                        location=SourceLocation(
+                            file=module.path, line=applied.line, column=applied.col
+                        ),
+                    )
+                ) from error
 
 
 def check_module(program: FlatProgram | Module, path: str) -> CheckedModule:
@@ -1113,6 +1167,7 @@ def run_test(
         "kind": test.kind,
         "name": test.name,
         "line": test.line,
+        "file": "" if test.instance is None else test.instance.file,
         "subject": test.subject,
         "digest": digest,
     }

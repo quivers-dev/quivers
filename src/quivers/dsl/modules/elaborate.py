@@ -126,7 +126,7 @@ from quivers.dsl.compiler._deduction_presentation import DeductionPresentationEr
 from quivers.dsl.compiler._options import get_program_effects
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
-from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.dsl.ast_nodes.testing import TestDecl, TestInstance
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.deduction_schemata import USES_OPTION
 from quivers.dsl.deduction_reification import (
@@ -1294,6 +1294,24 @@ _LITERAL_WORDS = ("true", "false", "unit")
 """The identifiers a value expression reads as literals."""
 
 
+class _DeclaredModule(dx.Model):
+    """A module a region instance declares.
+
+    Attributes
+    ----------
+    name : str
+        Its name.
+    module : ModuleIdentity
+        The module it denotes.
+    location : SourceLocation
+        Its declaration.
+    """
+
+    name: str
+    module: ModuleIdentity
+    location: SourceLocation
+
+
 class _LawReference(dx.Model):
     """One token of a law that names a declaration in scope as a value.
 
@@ -1906,6 +1924,12 @@ class ModuleSystem:
         self._sites: dict[ModuleIdentity, SourceLocation] = {}
         self.laws: list[LawObligation] = []
         self.tests: tuple[TestDecl, ...] = ()
+        # The tests each region instance's body declares, filled by the walk
+        # that emits it and rewritten by `emit`; and the modules each region
+        # instance declares, whose applications the root's tests run at.
+        self._declared_tests: dict[tuple[Mode, ModuleIdentity], tuple[TestDecl, ...]]
+        self._declared_tests = {}
+        self._declared_modules: dict[ModuleIdentity, list[_DeclaredModule]] = {}
         self.experiments: tuple[ExperimentDecl, ...] = ()
         self._solved: dict[str, ModuleIdentity] = {}
         self._region_active: dict[RegionRef, tuple[str, ...]] = {}
@@ -7336,11 +7360,10 @@ class ModuleSystem:
         uses : tuple[NameUse, ...]
             Further token readings (a template's own name).
         collect : bool
-            Whether the walk is the run-time program's emission of the
-            statements, the one walk whose tests and experiments the root
-            contributes; every other walk (the checking program's, and the
-            walks that read one declaration's type) collects nothing, so
-            each test is run once.
+            Whether the walk is a program's emission of the statements, the
+            one walk that keeps the region's tests, and in the run-time
+            program the root's experiments. A walk that reads one
+            declaration's type collects nothing, so each test is run once.
         span : tuple[int, int] | None
             Read only the names inside this byte span, the statements
             walked, so walking one declaration never reads, and so never
@@ -7362,12 +7385,25 @@ class ModuleSystem:
             statements,
             self.graph.loaded[context.region.file].source.label,
         )
-        if collect and context.identity == self.root and walked.tests:
-            self.tests = (*self.tests, *walked.tests)
+        if (
+            collect
+            and walked.tests
+            and (context.identity == self.root or self.info(context.region) is not None)
+        ):
+            key = (mode, context.identity)
+            self._declared_tests[key] = (
+                *self._declared_tests.get(key, ()),
+                *(self._expanded_test(test) for test in walked.tests),
+            )
         # An experiment runs the run-time program, so it reads the names of
         # the root's run-time walk (the root linked with its fillings is
         # still the root), never the checking walk's skolems.
-        if collect and walked.experiments and self._is_root(context.identity):
+        if (
+            collect
+            and mode == "runtime"
+            and walked.experiments
+            and self._is_root(context.identity)
+        ):
             self.experiments = (*self.experiments, *walked.experiments)
         statements = tuple(self.expand(statement) for statement in walked.statements)
         if not any(
@@ -7688,13 +7724,14 @@ class ModuleSystem:
             else:
                 chunk.append((index, vid))
         active = self._flush(context, mode, tuple(chunk), out, emitted, active)
-        if context.identity == self.root and mode == "runtime":
-            self.tests = tuple(
-                self.specialize_test(
-                    scope_test(test, active), context, mode, out, emitted
-                )
-                for test in self.tests
+        key = (mode, context.identity)
+        tests = self._declared_tests.get(key, ())
+        if mode == "runtime":
+            self._declared_tests[key] = tuple(
+                scope_test(test, active) for test in tests
             )
+        elif info is not None and info.parameters:
+            out.extend(self._generic_variables(context.identity, tests))
 
     def _flush(
         self,
@@ -7712,9 +7749,7 @@ class ModuleSystem:
         if not chunk:
             return active
         is_root = context.identity == self.root
-        for statement in self.walk_region(
-            context, mode, chunk, collect=mode == "runtime"
-        ):
+        for statement in self.walk_region(context, mode, chunk, collect=True):
             if isinstance(statement, MODULE_STATEMENT_TYPES):
                 continue
             if isinstance(statement, ExportDecl) and not is_root:
@@ -8226,6 +8261,10 @@ class ModuleSystem:
                 self.value(identity)
             return
         value = self.value(identity)
+        if mode == "runtime":
+            self._declared_modules.setdefault(context.identity, []).append(
+                _DeclaredModule(name=name, module=value.identity, location=location)
+            )
         if tree.field(vid, "definition") is None:
             self.emit(self.context(identity), mode, out, emitted, active)
         self.emit_value(value.identity, mode, out, emitted)
@@ -8271,6 +8310,174 @@ class ModuleSystem:
                 self.emit_value(value.identity, mode, out, emitted)
             elif value.form == "structure":
                 self.emit(self.context(identity), mode, out, emitted)
+
+    def _expanded_test(self, test: TestDecl) -> TestDecl:
+        """A test with every alias replaced by the type it stands for.
+
+        Parameters
+        ----------
+        test : TestDecl
+            A walked test.
+
+        Returns
+        -------
+        TestDecl
+            The test, its aliases expanded.
+        """
+        expanded = _map_node(test, self._expand_node)
+        if not isinstance(expanded, TestDecl):
+            raise TypeError(f"a test was rewritten to {type(expanded).__name__}")
+        return expanded
+
+    def _generic_variables(
+        self, functor: ModuleIdentity, tests: tuple[TestDecl, ...]
+    ) -> tuple[QiecComputationDecl, ...]:
+        """Computations whose parameters are a functor's properties' variables.
+
+        The checking program checks them with the functor's body, so a
+        variable's type is checked once, against the parameters' signatures.
+
+        Parameters
+        ----------
+        functor : ModuleIdentity
+            The functor.
+        tests : tuple[TestDecl, ...]
+            The tests its body declares.
+
+        Returns
+        -------
+        tuple[QiecComputationDecl, ...]
+            One computation per property.
+        """
+        return tuple(
+            QiecComputationDecl(
+                name=flat_name(functor, f"__variables_{index}"),
+                parameters=tuple(
+                    QiecValueParameter(
+                        name=binder.name,
+                        type_expr=binder.type,
+                        line=binder.line,
+                        col=binder.col,
+                    )
+                    for binder in test.binders
+                ),
+                result_type=QiecTypeName(name="Unit"),
+                effects=QiecEffectRow(),
+                body=QiecReturnComputation(value=LetExprUnit()),
+                line=test.line,
+                col=test.col,
+            )
+            for index, test in enumerate(tests)
+            if test.binders
+        )
+
+    def _root_tests(
+        self, out: list[Statement], emitted: set[ModuleIdentity]
+    ) -> tuple[TestDecl, ...]:
+        """The tests of the root file: its own, and its applications'.
+
+        A test in a functor's body runs once for each application the root
+        declares, at its top level or inside a module it declares or
+        applies. An application is the functor and its arguments, so a
+        second name of one runs nothing again.
+
+        Parameters
+        ----------
+        out : list[Statement]
+            The root's run-time statements; receives the instances of the
+            computations with module parameters the tests call.
+        emitted : set[ModuleIdentity]
+            The instances already emitted.
+
+        Returns
+        -------
+        tuple[TestDecl, ...]
+            The tests, each of an application's named by it, as in
+            ``EqualLaws: reflexivity``, and carrying where it is applied.
+        """
+
+        def declared(module: ModuleIdentity) -> tuple[TestDecl, ...]:
+            context = self.context(module)
+            return tuple(
+                self.specialize_test(test, context, "runtime", out, emitted)
+                for test in self._declared_tests.get(("runtime", module), ())
+            )
+
+        tests = list(declared(self.root))
+        seen: set[ModuleIdentity] = {self.root}
+
+        def visit(
+            module: ModuleIdentity, path: str, outer: SourceLocation | None
+        ) -> None:
+            for item in self._declared_modules.get(module, ()):
+                target = self._implementation(item.module)
+                if target in seen:
+                    continue
+                seen.add(target)
+                name = f"{path}.{item.name}" if path else item.name
+                location = outer or item.location
+                applied = isinstance(target, AppliedModule)
+                if applied:
+                    region = self.context(target).region
+                    file = self.graph.loaded[region.file].source.label
+                    tests.extend(
+                        self._located_test(test).with_(
+                            name=f"{name}: {test.name}",
+                            instance=TestInstance(
+                                application=name,
+                                file=file,
+                                line=location.line,
+                                col=location.column,
+                            ),
+                        )
+                        for test in declared(target)
+                    )
+                visit(target, name, location if applied else outer)
+
+        visit(self.root, "", None)
+        return tuple(tests)
+
+    def _located_test(self, test: TestDecl) -> TestDecl:
+        """A test with each line counted in the file that declares it.
+
+        Parameters
+        ----------
+        test : TestDecl
+            A test, its lines counted through the whole program.
+
+        Returns
+        -------
+        TestDecl
+            The test, each of its nodes at the line its file has it.
+        """
+
+        def located(node: dx.Model) -> dx.Model | None:
+            line = getattr(node, "line", 0)
+            if not line:
+                return None
+            return node.with_(line=self._flat_location(line, 0).line)
+
+        moved = _map_node(test, located)
+        if not isinstance(moved, TestDecl):
+            raise TypeError(f"a test was rewritten to {type(moved).__name__}")
+        return moved
+
+    def _implementation(self, module: ModuleIdentity) -> ModuleIdentity:
+        """The module whose body a module's declarations come from.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            An evaluated module's identity, possibly a sealing's.
+
+        Returns
+        -------
+        ModuleIdentity
+            The application or structure behind it.
+        """
+        while (seal := self._seals.get(module)) is not None:
+            module = seal.module.identity
+        return module
 
     def _emit_template(
         self,
@@ -8376,9 +8583,9 @@ class ModuleSystem:
         Parameters
         ----------
         test : TestDecl
-            A collected test of the root.
+            A collected test.
         context : Context
-            The root's region instance.
+            The region instance that declares it.
         mode : Mode
             The program being built.
         out : list[Statement]
@@ -9174,6 +9381,9 @@ class ModuleSystem:
             files.append((identity, out))
         declared: set[str] = set()
         if mode == "runtime":
+            for identity, out in files:
+                if identity == self.root:
+                    self.tests = self._root_tests(out, emitted)
             return self._with_type_objects(files, mode, declared), []
         self._read_requirements(files)
         for hole, link in sorted(

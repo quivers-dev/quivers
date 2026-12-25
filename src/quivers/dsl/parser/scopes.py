@@ -1829,14 +1829,17 @@ class _Walk:
             if edge in REGION_BODY_FIELDS
             and self.tree.kind(child) not in _COMMENT_KINDS
         )
+        # A functor's tests run at each application of it.
+        applied = kind == "module" and bool(parameters)
         for child in body:
             declared = TEST_KINDS.get(self.tree.kind(child))
-            if declared is not None:
+            if declared is not None and not applied:
                 test_line, test_column = self.tree.line_col_at(self.span(child)[0])
                 raise ParseError(
                     f"{declared} at line {test_line}, col {test_column}: a "
                     f"{declared} is declared at the top level of a file, where "
-                    f"`qvr test` runs it; in the body of {kind} "
+                    "`qvr test` runs it, or in the body of a module with "
+                    f"parameters, where it runs at each application; in the body of {kind} "
                     f"{self.tree.text(name_vid)!r} it would never run"
                 )
         wrapper, _ = self.parents.get(vid, ("", ""))
