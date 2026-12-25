@@ -230,7 +230,7 @@ def expand_composite_lets(
     composition chain, with the trailing step keeping the original
     step's bound variable name. A program drawn over a plate is first
     written as one draw from its plated copy
-    ([`expand_plated_draws`][quivers.dsl.plated_programs.expand_plated_draws]).
+    (`quivers.dsl.plated_programs.expand_plated_draws`).
 
     The returned `Module` shares vertex identity with the input for
     every non-rewritten statement; only the `program_decl`s with
