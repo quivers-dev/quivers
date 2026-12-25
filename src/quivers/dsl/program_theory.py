@@ -15,7 +15,7 @@ Once two programs share this protocol, panproto's structural diff,
 auto-lens-generation, and breaking-change detection apply to compiled
 programs as a whole. Two `.qvr` files that compile to structurally
 equivalent programs produce equal Schemas; two that diverge surface
-their divergence through `panproto.diff_schemas`.
+their divergence through `diff_program_schemas`.
 
 Vertex kinds
 ------------
@@ -373,7 +373,7 @@ value: its extents in order, separated by spaces."""
 
 QVR_PROGRAM_PROTOCOL: panproto.Protocol = panproto.define_protocol(
     {
-        "name": "qvr_program",
+        "name": "qvr_program_2",
         # Reuse the brat schema/instance theories: both shape graphs with
         # vertices, edges, and constraint metadata; the kinds and rules above
         # are what specialize them to the compiled-quivers shape.
@@ -389,6 +389,10 @@ QVR_PROGRAM_PROTOCOL: panproto.Protocol = panproto.define_protocol(
 `extract_program_schema` writes schemas in this protocol. The vertex
 kinds, edge rules, and constraint sorts are the ones the module
 docstring lists.
+
+The name identifies the wire form, and a schema carries the name of the
+protocol that wrote it. A change to what a schema writes for the same program
+takes a new name, by which `diff_program_schemas` tells the forms apart.
 """
 
 
@@ -793,7 +797,7 @@ def extract_program_schema(compiler: Compiler) -> panproto.Schema:
     computations, and program entry points) and emits a graph of
     vertices and edges in the `QVR_PROGRAM_PROTOCOL` protocol. The
     returned schema validates against that protocol and is suitable for
-    `panproto.diff_schemas`, `panproto.auto_generate_lens`, and the rest
+    `diff_program_schemas`, `panproto.auto_generate_lens`, and the rest
     of panproto's schema-level operations.
 
     Parameters
@@ -805,7 +809,7 @@ def extract_program_schema(compiler: Compiler) -> panproto.Schema:
     Returns
     -------
     panproto.Schema
-        A program-level Schema in the ``qvr_program`` protocol.
+        A program-level Schema in the `QVR_PROGRAM_PROTOCOL` protocol.
     """
     builder = QVR_PROGRAM_PROTOCOL.schema()
     writer = _SchemaWriter(builder)
@@ -1002,7 +1006,7 @@ def extract_deduction_schema(compiler: Compiler) -> panproto.Schema:
     atom, and per-premise / per-conclusion pattern vertices. The
     returned schema validates against
     `QVR_DEDUCTION_PROTOCOL` and is suitable for
-    `panproto.diff_schemas` and
+    `diff_program_schemas` and
     `panproto.auto_generate_lens` operations over deduction
     systems.
 
@@ -1077,9 +1081,47 @@ def extract_deduction_schema(compiler: Compiler) -> panproto.Schema:
     return builder.build()
 
 
+def diff_program_schemas(
+    old: panproto.Schema, new: panproto.Schema
+) -> panproto.SchemaDiff:
+    """The structural diff between two extracted schemas of one wire form.
+
+    `panproto.diff_schemas` compares any two schemas. Between two wire forms
+    it reports how the forms differ along with how the programs do, so the
+    two protocols are compared first.
+
+    Parameters
+    ----------
+    old : panproto.Schema
+        The schema to compare from, by `extract_program_schema` or
+        `extract_deduction_schema`.
+    new : panproto.Schema
+        The schema to compare to, by the same extractor.
+
+    Returns
+    -------
+    panproto.SchemaDiff
+        What `new` adds to, removes from and changes in `old`.
+
+    Raises
+    ------
+    ValueError
+        If the two schemas are in different protocols.
+    """
+    if old.protocol != new.protocol:
+        raise ValueError(
+            f"the old schema is in the protocol {old.protocol!r} and the new "
+            f"one in {new.protocol!r}, so their diff would report the two "
+            "forms as changes to the program; extract both schemas again from "
+            "their sources"
+        )
+    return panproto.diff_schemas(old, new)
+
+
 __all__ = [
     "QVR_DEDUCTION_PROTOCOL",
     "QVR_PROGRAM_PROTOCOL",
+    "diff_program_schemas",
     "extract_deduction_schema",
     "extract_program_schema",
 ]

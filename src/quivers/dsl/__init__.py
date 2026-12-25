@@ -115,6 +115,7 @@ if TYPE_CHECKING:
     from quivers.dsl.program_theory import (
         QVR_DEDUCTION_PROTOCOL,
         QVR_PROGRAM_PROTOCOL,
+        diff_program_schemas,
         extract_deduction_schema,
         extract_program_schema,
     )
@@ -189,6 +190,7 @@ __all__ = [
     "QvrQiecSource",
     "Violation",
     "check_constraints",
+    "diff_program_schemas",
     "extract_deduction_schema",
     "extract_program_schema",
     "family_parameter_names",

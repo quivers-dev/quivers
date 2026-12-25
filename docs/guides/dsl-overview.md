@@ -147,8 +147,10 @@ schema = extract_program_schema(compiler)  # Schema instance
 
 The schema has one vertex for each declared object, space, and morphism, with kinds
 such as `finset`, `product_set`, `coproduct_set`, `free_monoid`, `empty_set`,
-`euclidean`, `simplex`, `positive_reals`, and `product_space`. panproto's `schema diff`
-and `lens generate` then apply to `.qvr` modules.
+`euclidean`, `simplex`, `positive_reals`, and `product_space`.
+[`diff_program_schemas`](../api/dsl/program_theory.md#quivers.dsl.program_theory.diff_program_schemas)
+compares two such schemas and refuses a pair written in different forms. panproto's
+`lens generate` also applies to them.
 
 ## Grammar
 

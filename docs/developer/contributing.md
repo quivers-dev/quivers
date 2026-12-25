@@ -434,8 +434,10 @@ morphism in a `quivers.Program` and attaches the checked QIEC module from stage 
 ### Schema extraction
 
 `quivers.dsl.program_theory.extract_program_schema(compiler)` walks the resolved environment and
-emits a `panproto.Schema` over `QVR_PROGRAM_PROTOCOL`. `panproto schema diff` can then compare two
-programs, and panproto can generate migration lenses between them.
+emits a `panproto.Schema` over `QVR_PROGRAM_PROTOCOL`. `diff_program_schemas` then compares two
+programs, and panproto can generate migration lenses between them. The protocol's name identifies the
+form of the schemas. A change to that form, such as a new vertex kind or edge label, takes a new name,
+and `tests/test_program_theory.py` pins the form of each name.
 
 ## Adding a New Distribution Family
 

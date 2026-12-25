@@ -58,7 +58,7 @@ so a module that mixes them has one call graph.
 ## 2. Extraction
 
 `extract_program_schema(compiler)` reads a compiled `Compiler` and returns a `panproto.Schema` with the
-protocol name `qvr_program`.
+protocol name `qvr_program_2`.
 [`extract_deduction_schema`](../api/dsl/program_theory.md#quivers.dsl.program_theory.extract_deduction_schema)`(compiler)`
 returns a schema in the
 `qvr_deduction` protocol, with a vertex for each deduction, each of its rules, and each premise and
@@ -80,7 +80,11 @@ selected metadata of the declarations, and the call, request, and handler struct
 body. Learned tensors, observations, optimizer state, distribution objects, and executable bodies are
 not in it: they belong to the compiled model and its serialization.
 
-`panproto.diff_schemas(a, b)` finds structural changes between two schemas. Changing a Normal site to a
+[`diff_program_schemas`](../api/dsl/program_theory.md#quivers.dsl.program_theory.diff_program_schemas)`(a, b)`
+finds structural changes between two schemas. A schema carries the name of its protocol, and the name
+identifies the form the schema is written in. Two schemas in different protocols are refused, since their
+diff would mix changes of form with changes to the program; extract both again from their sources.
+`panproto.diff_schemas` compares any two schemas without this check. Changing a Normal site to a
 Gamma site changes the family recorded in the schema. Changing only the learned location of a Normal
 site leaves the schema the same, while it changes the model's predictions. Equal schemas thus show equal
 shape, not equal denotations.

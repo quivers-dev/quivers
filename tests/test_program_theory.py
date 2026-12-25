@@ -1,13 +1,15 @@
-"""Tests for the qvr_program panproto protocol and Schema extraction.
+"""Tests for the panproto protocol of a compiled program and Schema extraction.
 
 For every example program, compile to populate the resolution environment,
 extract the corresponding :class:`panproto.Schema`, and assert it validates
 against :data:`~quivers.dsl.program_theory.QVR_PROGRAM_PROTOCOL`. Then
-spot-check that ``panproto.diff_schemas`` produces a non-trivial diff
+spot-check that ``diff_program_schemas`` produces a non-trivial diff
 between two structurally distinct example programs (sanity that the
 extracted schemas carry enough structure to be diffable).
 """
 
+import hashlib
+import json
 from pathlib import Path
 
 import panproto
@@ -48,8 +50,10 @@ from quivers.dsl.parser import parse
 from quivers.dsl.program_theory import (
     QVR_PROGRAM_PROTOCOL,
     _SchemaWriter,
+    diff_program_schemas,
     extract_program_schema,
 )
+from quivers.qiec.serialization import JsonValue
 from tests._gallery import gallery_module, gallery_root, gallery_stems
 
 
@@ -67,10 +71,10 @@ def _compile_to_env(path: Path) -> Compiler:
 
 @pytest.mark.parametrize("path", EXAMPLE_PATHS, ids=[p.stem for p in EXAMPLE_PATHS])
 def test_program_schema_validates(path: Path) -> None:
-    """Every example produces a Schema that validates against qvr_program."""
+    """Every example produces a Schema that validates against its protocol."""
     compiler = _compile_to_env(path)
     schema = extract_program_schema(compiler)
-    assert schema.protocol == "qvr_program"
+    assert schema.protocol == QVR_PROGRAM_PROTOCOL.name
     schema.validate(QVR_PROGRAM_PROTOCOL)
 
 
@@ -319,8 +323,29 @@ def test_diff_sees_a_changed_site() -> None:
     }
     assert families_a == {"Bernoulli"}
     assert families_b == {"Geometric"}
-    assert panproto.diff_schemas(schema_a, schema_b).to_dict() != (
-        panproto.diff_schemas(schema_a, schema_a).to_dict()
+    assert diff_program_schemas(schema_a, schema_b).to_dict() != (
+        diff_program_schemas(schema_a, schema_a).to_dict()
+    )
+
+
+def test_a_diff_between_two_wire_forms_is_refused() -> None:
+    new = extract_program_schema(Compiler(parse(PROGRAM_ONLY)))
+    stored = json.loads(new.to_json())
+    stored["protocol"] = "qvr_program"
+    old = panproto.Schema.from_json(json.dumps(stored))
+    for first, second in ((old, new), (new, old)):
+        with pytest.raises(ValueError, match="extract both schemas again") as refused:
+            diff_program_schemas(first, second)
+        assert repr(first.protocol) in str(refused.value)
+        assert repr(second.protocol) in str(refused.value)
+    assert diff_program_schemas(old, old).to_dict()["added_vertices"] == []
+
+
+def test_a_stored_schema_of_one_wire_form_is_compared() -> None:
+    new = extract_program_schema(Compiler(parse(PROGRAM_ONLY)))
+    stored = panproto.Schema.from_json(new.to_json())
+    assert diff_program_schemas(stored, new).to_dict() == (
+        diff_program_schemas(new, new).to_dict()
     )
 
 
@@ -465,3 +490,38 @@ export model
     schema.validate(QVR_PROGRAM_PROTOCOL)
     kinds = {vertex.kind for vertex in schema.vertices}
     assert {"value_set", "complex_euclidean"} <= kinds
+
+
+# The form each protocol name stands for: a digest of the protocol and of the
+# schema written for every sample. A new form takes a new name and a new entry.
+WIRE_FORMS = {"qvr_program_2": "77bc472aff1fc6d0"}
+
+
+def _wire_form() -> str:
+    """A digest of the program protocol and of the schema of every sample."""
+    protocol = QVR_PROGRAM_PROTOCOL.to_dict()
+    written: list[JsonValue] = []
+    for part in ("obj_kinds", "constraint_sorts", "edge_rules"):
+        entries = protocol[part]
+        assert isinstance(entries, list)
+        written.append(sorted(entries, key=json.dumps))
+    for value in SAMPLES:
+        schema, _ = _written(value)
+        fields = json.loads(schema.to_json())
+        edges = [
+            [edge["src"], edge["tgt"], edge["kind"], edge["name"]]
+            for edge, _ in fields["edges"]
+        ]
+        written.append(
+            {
+                "vertices": {key: v["kind"] for key, v in fields["vertices"].items()},
+                "edges": sorted(edges, key=json.dumps),
+                "constraints": fields["constraints"],
+            }
+        )
+    text = json.dumps(written, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def test_the_protocol_name_identifies_the_wire_form() -> None:
+    assert WIRE_FORMS[QVR_PROGRAM_PROTOCOL.name] == _wire_form()
