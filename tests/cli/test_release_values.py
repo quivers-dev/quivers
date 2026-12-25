@@ -381,6 +381,10 @@ def test_an_argument_outside_its_law_is_named(
 
 _INSIDE_AND_OUTSIDE: dict[str, tuple[HeldValue, HeldValue]] = {
     "boolean": (1.0, 0.5),
+    "category_logits": (
+        torch.tensor([0.25, -torch.inf]),
+        torch.tensor([[0.25, -torch.inf], [-torch.inf, -torch.inf]]),
+    ),
     "integer": (-2, 0.5),
     "nonnegative": (0.0, -1.0),
     "nonnegative_integer": (0, 1.5),
@@ -425,10 +429,26 @@ def test_every_constraint_a_family_states_is_asked() -> None:
         laws = {"Law": {"x": name}}
         inside, outside = (outside_domain("Law", {"x": x}, laws) for x in values)
         assert inside is None and outside == ("x", name)
-    for name in ("simplex", "positive_definite"):
+    for name in ("category_logits", "simplex", "positive_definite"):
         assert not satisfies(name, torch.tensor(1.0))
     with pytest.raises(ValueError, match="'triangular' has no predicate"):
         satisfies("triangular", torch.tensor(1.0))
+
+
+@pytest.mark.parametrize("family", ["Categorical", "Multinomial", "OneHotCategorical"])
+def test_each_logits_row_has_a_finite_maximum(family: str) -> None:
+    """Check the candidate's law on records from either runtime."""
+    assert outside_domain(family, {"logits": (0.5, -torch.inf)}, _LAWS) is None
+    for invalid in (
+        torch.empty(0),
+        torch.tensor([0.0, torch.inf]),
+        torch.tensor([torch.nan, 0.0]),
+        torch.tensor([[0.0, 1.0], [-torch.inf, -torch.inf]]),
+    ):
+        assert outside_domain(family, {"logits": invalid}, _LAWS) == (
+            "logits",
+            "category_logits",
+        )
 
 
 def test_every_constraint_has_inputs_inside_it() -> None:

@@ -184,7 +184,13 @@ def test_parameters_constraints_and_ranks_match_the_torch_classes() -> None:
                 continue
             symbolic, rank = _symbolic(constraints[parameter.name])
             # Torch's real constraint admits infinities. QVR uses that
-            # domain for truncation endpoints and finite reals elsewhere.
+            # domain for truncation endpoints. A category logit may be
+            # negative infinity if another logit in its row is finite.
+            if name in {"Categorical", "Multinomial", "OneHotCategorical"} and (
+                parameter.name == "logits"
+            ):
+                assert (symbolic, rank) == ("real", 1)
+                symbolic = "category_logits"
             if name in {"Truncated", "TruncatedNormal"} and parameter.name in {
                 "low",
                 "high",
