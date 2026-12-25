@@ -45,7 +45,11 @@ from quivers.continuous.parameter_parts import (
 from quivers.continuous.program_steps import Observe
 from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.effects.base import RunContext, _handler_stack, fixed_site_values
-from quivers.effects.host_layout import ValueRanges, untensored_value
+from quivers.effects.host_layout import (
+    ValueRanges,
+    _host_declarations,
+    untensored_value,
+)
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
@@ -1174,8 +1178,14 @@ class _SharedRunReplay(_SingleRunReplay):
 class _PreparedForwardPlans(dict[JointSignature, ForwardPlan | str]):
     """A program's prepared layouts and the most recent single-run replay."""
 
-    replay: _SingleRunReplay | None = None
-    mapped: _SharedRunReplay | None = None
+    def __init__(self, program: MonadicProgram) -> None:
+        super().__init__()
+        self.declarations = _host_declarations(program)
+        self.replay: _SingleRunReplay | None = None
+        self.mapped: _SharedRunReplay | None = None
+        self.layouts: dict[
+            _MappedSignature, tuple[weakref.ReferenceType[ForwardPlan], dict[str, bool]]
+        ] = {}
 
 
 _PREPARED: weakref.WeakKeyDictionary[MonadicProgram, _PreparedForwardPlans] = (
@@ -1189,11 +1199,25 @@ type _MappedSignature = tuple[
 ]
 """The supplied layout and the checked host data types it was validated against."""
 
-_MAPPED_LAYOUTS: weakref.WeakKeyDictionary[
-    MonadicProgram,
-    dict[_MappedSignature, tuple[weakref.ReferenceType[ForwardPlan], dict[str, bool]]],
-] = weakref.WeakKeyDictionary()
-"""Mapped layouts and their one-run plans, without extending plan lifetimes."""
+
+def _prepared_layouts(program: MonadicProgram) -> _PreparedForwardPlans:
+    """Keep a program's layouts only for the declarations that checked them.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program about to sample or prepare a layout.
+
+    Returns
+    -------
+    _PreparedForwardPlans
+        Plans, mapped layouts and replays for its current host declarations.
+    """
+    prepared = _PREPARED.get(program)
+    if prepared is None or not prepared.declarations.describe(program):
+        prepared = _PreparedForwardPlans(program)
+        _PREPARED[program] = prepared
+    return prepared
 
 
 def compiled_forward(
@@ -1232,10 +1256,7 @@ def compiled_forward(
     signature = (
         joint_signature(x, values) if handlers else _joint_signature(x, values, {})
     )
-    prepared = _PREPARED.get(program)
-    if prepared is None:
-        prepared = _PreparedForwardPlans()
-        _PREPARED[program] = prepared
+    prepared = _prepared_layouts(program)
     plan = prepared.pop(signature, None)
     if prepared.replay is not None and prepared.replay.plan is not plan:
         prepared.replay = None
@@ -1289,8 +1310,7 @@ def sample_program(
         )
     runs = int(x.shape[0]) if x.dim() else 1
     if not sample_shape and runs == 1:
-        prepared = _PREPARED.get(program)
-        replay = prepared.replay if prepared is not None else None
+        replay = _prepared_layouts(program).replay
         if (
             replay is not None
             and not _handler_stack()
@@ -1321,12 +1341,8 @@ def sample_program(
             return output
     elif x.dim():
         count = math.prod(int(extent) for extent in sample_shape)
-        prepared = _PREPARED.get(program) if runs == 1 else None
-        replayed = (
-            prepared.mapped.draw(x, values, count)
-            if prepared is not None and prepared.mapped is not None
-            else None
-        )
+        shared = _prepared_layouts(program).mapped if runs == 1 else None
+        replayed = shared.draw(x, values, count) if shared is not None else None
         if replayed is None:
             layout = _mapped_layout(program, x, values)
             if not isinstance(layout, str):
@@ -1430,10 +1446,7 @@ def _mapped_layout(
         tuple(program.host_data_types.get(name) for name in values),
         program.host_data_shared,
     )
-    cached = _MAPPED_LAYOUTS.get(program)
-    if cached is None:
-        cached = {}
-        _MAPPED_LAYOUTS[program] = cached
+    cached = _prepared_layouts(program).layouts
     entry = cached.pop(signature, None)
     if entry is not None:
         plan = entry[0]()

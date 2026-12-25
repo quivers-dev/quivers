@@ -22,6 +22,8 @@ from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.inference import trace
 from quivers.qiec import sample_program
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import IndexLiteral
 from tests.dsl._checked_runtime import checked_program
 
 _SOURCE = """object K : FinSet 3
@@ -303,3 +305,19 @@ export predict
     prior = D.Normal(0.0, 1.0).log_prob(effects).sum()
     likelihood = D.Categorical(probs=table[idx]).log_prob(labels).sum()
     torch.testing.assert_close(torch.as_tensor(run.log_joint), prior + likelihood)
+
+
+def test_a_warm_joint_rechecks_replaced_host_declarations() -> None:
+    """A cached index range only holds for the contract that checked it."""
+    model = loads(_INDEXED).morphism
+    assert isinstance(model, MonadicProgram)
+    run = torch.zeros(1, 1)
+    data = {"x": _X, "idx": torch.tensor([4, 0, 2, 2, 1]), "s": _S, "w": _W}
+    expected = model.log_joint(run, data)
+    torch.testing.assert_close(model.log_joint(run, data), expected)
+    bounds = model.host_index_bounds
+    model.host_index_bounds = {"idx": (IndexLiteral(value=3, sort=NAT),)}
+    with pytest.raises(ValueError, match=r"index datum 'idx' must contain indices"):
+        model.log_joint(run, data)
+    model.host_index_bounds = bounds
+    torch.testing.assert_close(model.log_joint(run, data), expected)

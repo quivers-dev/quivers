@@ -30,6 +30,8 @@ from quivers.effects.do import do
 from quivers.effects.forward_plan import ForwardPlan, compiled_forward
 from quivers.effects.interpreter import REFERENCE_EVALUATOR
 from quivers.inference.trace import trace
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import IndexLiteral
 
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -423,8 +425,9 @@ def test_explicit_per_run_flags_do_not_install_a_shared_replay(
     assert forward_plan._PREPARED[program].mapped is None
 
 
-def test_a_mapped_plan_rechecks_external_indices() -> None:
-    """Values at a warm layout still pass the external index check."""
+@pytest.mark.parametrize("shape", [torch.Size(), torch.Size([3])])
+def test_a_mapped_plan_rechecks_external_indices(shape: torch.Size) -> None:
+    """Both a changed value and a changed declaration can invalidate an index."""
     program = _program("""
 object One : FinSet 1
 object Values : Real 1
@@ -437,10 +440,14 @@ export lookup
 """)
     assert "i" in program.host_index_bounds
     run = _input(program)
-    shape = torch.Size([3])
     data = {"table": torch.tensor([6.0, 8.0, 9.0]), "i": torch.tensor(2)}
     assert isinstance(program.rsample(run, shape, observations=data), torch.Tensor)
     data["i"].fill_(3)
+    with pytest.raises(ValueError, match=r"index datum 'i' must contain indices"):
+        program.rsample(run, shape, observations=data)
+    data["i"].fill_(2)
+    assert isinstance(program.rsample(run, shape, observations=data), torch.Tensor)
+    program.host_index_bounds = {"i": (IndexLiteral(value=2, sort=NAT),)}
     with pytest.raises(ValueError, match=r"index datum 'i' must contain indices"):
         program.rsample(run, shape, observations=data)
 
