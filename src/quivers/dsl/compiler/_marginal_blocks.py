@@ -2846,11 +2846,15 @@ class EnumeratedBlock(ValueModel):
         -------
         torch.Tensor
             The parameter at its own layout; a binary prior that every
-            unit shares is laid out along the units.
+            unit shares is laid out along the units, and a vector of class
+            weights is the one row of the block's one latent, whatever
+            size its program declares for it.
         """
         value = _lookup_arg(env, self.prior)
         if self.binary and self.axes and value.numel() == 1:
             return value.reshape(1).expand(self.units)
+        if not self.binary and value.dim() == 1:
+            return value.unsqueeze(0)
         return value
 
     def log_prior(self, env: Environment) -> torch.Tensor:
