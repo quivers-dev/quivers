@@ -10,15 +10,15 @@ gives the source forms and commands.
 A run of the reference machine carries its numbers in a *number domain*
 ([`NumberDomain`][quivers.qiec.numbers.NumberDomain]). A floating domain holds every `Real` and
 `LogWeight` as a tensor of a floating dtype. The exact domain holds them as rational tensors
-([`RationalTensor`][quivers.core.exact.RationalTensor]), whose entries are elements of the
-[field of rational numbers](https://en.wikipedia.org/wiki/Rational_number) $\mathbb Q$. `Int` and
+([`RationalTensor`][quivers.core.exact.RationalTensor]), whose entries are extended rationals
+$\mathbb Q \cup \{-\infty, +\infty\}$. `Int` and
 `Bool` values are exact in every domain and are the same in both.
 
 The machine's rules do not mention the domain: every rule that computes a number does so by a
 tensor operation. Write $\llbracket e \rrbracket_D$ for the value a computation $e$ returns in
 domain $D$. For each tensor operation $f$ the exact domain does one of two things:
 
-- if $\mathbb Q$ is closed under $f$, it computes $f$ on the rational entries with no rounding:
+- when defined, the following operations act on rational entries without rounding:
   the field operations, negation and absolute value, comparisons, `floor`, `ceil`, `trunc` and
   `round`, an integer power, sums, products, means, extrema and cumulative sums along axes, matrix
   products, and every structural operation (indexing, gathering, stacking, concatenation,
@@ -43,14 +43,16 @@ Where a number enters an exact run it is read exactly. An integer or truth value
 is. A host float is the *shortest decimal that rounds to it*
 ([`decimal_fraction`][quivers.core.exact.decimal_fraction]): the literal `0.1` is
 $\tfrac{1}{10}$, not the binary fraction nearest to it. This is the decimal as written for every
-literal of at most fifteen significant digits. A floating tensor met *inside* an exact run carries
-no record of how it was rounded, so it is admitted only when each entry is an integer, which a
-floating format holds exactly: the zeros and units that machine code writes. A comparison is the
-one exception: a rational compares with an infinity or a NaN exactly, since every rational lies
-between the two infinities and a NaN is unordered, so a finiteness check runs in exact numbers. Any other
-operation refuses an infinity or a NaN, which no integer is, so a semiring whose zero is infinite, such as
-`std.semiring.Tropical`, runs a deduction in a test with `[numbers=float64]`. Reading a rational as
-a float is refused inside a run; a report rounds it to the nearest float only at the host boundary.
+literal of at most fifteen significant digits. A floating tensor encountered *inside* a run has no record
+of its rounding. Each of its finite entries must thus be integral.
+
+The two infinities bound every rational. For instance, the zero of
+`std.semiring.Tropical` is positive infinity. Taking the minimum of this zero and a
+rational cost returns the cost exactly. Dividing any rational by either infinity returns
+zero. The machine refuses indeterminate forms such as a sum of opposite infinities,
+zero times infinity, and infinity divided by infinity. It also refuses to convert infinity
+to an integer. A comparison may take NaN as an operand, in which case only inequality
+holds. NaN cannot be stored as an exact value.
 
 ## The rational semiring
 

@@ -200,12 +200,8 @@ def _single_result(source: str) -> TestResult:
     return run_test(checked, test)
 
 
-def test_an_exact_run_refuses_the_tropical_zero():
-    # The tropical zero is an infinity, which no rational is, so the exact
-    # run refuses it wherever it meets a rational, on every machine.
-    result = _single_result(EXACT_ZERO)
-    assert result.status == "error"
-    assert "infinite or NaN entry" in result.message
+def test_the_tropical_zero_is_the_identity_for_minimum_in_an_exact_run():
+    assert _single_result(EXACT_ZERO).status == "passed"
 
 
 def test_an_exact_closure_never_adds_the_zero():
@@ -226,3 +222,12 @@ def test_a_deduction_without_a_lexicon_reads_no_sentence():
     assert "call to 'G.goals' passes 2 argument(s); the declaration takes 1" in str(
         error.value
     )
+
+
+def test_an_expectation_cannot_subtract_the_tropical_zero_from_itself():
+    text = EXACT_ZERO.replace("G.W.plus(none, 2.0)", "return none").replace(
+        "raised() == 2.0", "raised() - raised() == 0.0"
+    )
+    result = _single_result(text)
+    assert result.status == "error"
+    assert "equal infinities" in result.message

@@ -115,9 +115,10 @@ tests.
 
 ## Exact and floating tests
 
-A test runs in one *number domain*. By default the domain is exact: every `Real` the machine
-computes is a rational number, held exactly. The machine is the same machine, only its numbers
-differ. An operation the rationals are closed under (the field operations, comparisons, rounding,
+A test runs in one *number domain*. By default, the machine computes with exact rationals
+and the two infinities. Thus a deduction over `std.semiring.Tropical` can use `exactly`.
+The minimum of positive infinity and a finite cost is that cost. An indeterminate
+operation, such as subtracting an infinity from itself, stops the test with an error. An operation the rationals are closed under (the field operations, comparisons, rounding,
 sums and products along axes, indexing) is computed exactly. Any other operation, such as `exp`,
 `log`, `sqrt`, or `sigmoid`, stops the run with an error that names it, because its result is in
 general irrational.
@@ -126,7 +127,7 @@ An equality between reals states which comparison it means:
 
 | Form | Meaning |
 | --- | --- |
-| `expect a == b exactly` | `a` and `b` are the same rational; the test is exact |
+| `expect a == b exactly` | `a` and `b` are the same extended rational |
 | `expect a == b within t` | `a` and `b` differ by at most `t`; the test is floating (`float64`) |
 
 An equality of reals that says neither is an error, and so is `exactly` in a floating test or
