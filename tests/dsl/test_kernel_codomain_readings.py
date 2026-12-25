@@ -17,7 +17,7 @@ import torch
 
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
-from quivers.dsl.program_elaboration import CLASS_DRAW_OBSERVER, ClassDraw
+from quivers.dsl.program_elaboration import CODOMAIN_DRAW_OBSERVER, CodomainDraw
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec import (
@@ -39,7 +39,7 @@ from quivers.qiec.families import FAMILIES
 from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.kinds import NAT
 from quivers.qiec.program_runtime import run_program
-from quivers.qiec.types import IndexLiteral, TypeExpr, fin_type
+from quivers.qiec.types import BOOL, IndexLiteral, TypeExpr, fin_type
 
 _HEAD = (
     "object In : Real 2\n"
@@ -263,15 +263,15 @@ def test_a_declaration_is_refused_though_no_program_draws_from_it() -> None:
     assert error.line == 7
 
 
-def test_each_retyped_draw_is_reported_to_the_class_draw_observer() -> None:
-    seen: list[ClassDraw] = []
-    token = CLASS_DRAW_OBSERVER.set(seen.append)
+def test_each_retyped_draw_is_reported_to_the_codomain_draw_observer() -> None:
+    seen: list[CodomainDraw] = []
+    token = CODOMAIN_DRAW_OBSERVER.set(seen.append)
     try:
         loads(_program(_CLASSES, "Out"))
     finally:
-        CLASS_DRAW_OBSERVER.reset(token)
+        CODOMAIN_DRAW_OBSERVER.reset(token)
     assert seen == [
-        ClassDraw(
+        CodomainDraw(
             program="prog",
             binder="x",
             step_line=9,
@@ -279,15 +279,34 @@ def test_each_retyped_draw_is_reported_to_the_class_draw_observer() -> None:
             binder_line=None,
             binder_col=None,
             morphism="kernel",
+            element=INT,
             extent=4,
         )
     ]
 
 
+@pytest.mark.parametrize(
+    ("family", "codomain", "element"),
+    [("Bernoulli", "Two", BOOL), ("Poisson", "Line", INT)],
+)
+def test_a_converted_draw_is_reported_with_its_family_s_element(
+    family: str, codomain: str, element: TypeExpr
+) -> None:
+    seen: list[CodomainDraw] = []
+    token = CODOMAIN_DRAW_OBSERVER.set(seen.append)
+    try:
+        loads(_program(f"morphism kernel : In -> {codomain} ~ {family}\n", codomain))
+    finally:
+        CODOMAIN_DRAW_OBSERVER.reset(token)
+    assert [(draw.binder, draw.element, draw.extent) for draw in seen] == [
+        ("x", element, 2 if codomain == "Two" else None)
+    ]
+
+
 def test_a_draw_that_keeps_its_type_is_not_reported() -> None:
     """Control: an inline class draw and a real kernel are not retyped."""
-    seen: list[ClassDraw] = []
-    token = CLASS_DRAW_OBSERVER.set(seen.append)
+    seen: list[CodomainDraw] = []
+    token = CODOMAIN_DRAW_OBSERVER.set(seen.append)
     try:
         loads(
             _HEAD
@@ -298,5 +317,5 @@ def test_a_draw_that_keeps_its_type_is_not_reported() -> None:
         )
         loads(_program("morphism kernel : In -> Line ~ Gamma\n", "Line"))
     finally:
-        CLASS_DRAW_OBSERVER.reset(token)
+        CODOMAIN_DRAW_OBSERVER.reset(token)
     assert seen == []

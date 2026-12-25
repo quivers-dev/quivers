@@ -7,7 +7,7 @@ object rule and its parser refused every index but a bare name, so a
 released index is one name. It parses to a variable where it parsed to an
 object atom, names the same index and keeps its meaning, as the probe
 shows. No word becomes a keyword, and this row has nothing to rewrite. A
-class position in a draw argument's index is `class_draw_positions`' to
+class position in a draw argument's index is `kernel_draw_readings`' to
 rewrite.
 """
 

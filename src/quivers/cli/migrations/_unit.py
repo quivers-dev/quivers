@@ -58,10 +58,10 @@ from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.errors import ModuleError
 from quivers.dsl.modules.identity import HoleModule, parse_module_path
 from quivers.dsl.program_elaboration import (
-    CLASS_DRAW_OBSERVER,
+    CODOMAIN_DRAW_OBSERVER,
     CODOMAIN_OBSERVER,
     DRAW_OBSERVER,
-    ClassDraw,
+    CodomainDraw,
     CodomainElement,
     CodomainFactor,
     ReportedDraw,
@@ -76,7 +76,7 @@ from quivers.dsl.step_resolution import StepResolutionError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.abstract_families import representative_name
 from quivers.qiec.axes import FAMILY_ITEM_AXIS_OBSERVER
-from quivers.qiec.types import IndexTerm, render_static
+from quivers.qiec.types import IndexTerm, TypeExpr, render_static
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.projects import sibling_directories
@@ -432,28 +432,39 @@ class LocatedCodomain(dx.Model):
     fits: bool
 
 
-class LocatedClassDraw(dx.Model):
-    """A draw the compiler reads as an element of its kernel's finite codomain.
+class LocatedCodomainDraw(dx.Model):
+    """A kernel draw the compiler reads at the kernel's codomain.
 
-    A kernel whose family has a class count, drawn at a codomain
-    ``FinSet K``, draws an element of ``Fin K``; the step's binder is that
-    element.
+    A kernel whose family's samples are values of another type than its
+    codomain's binds the codomain's: an element of ``Fin K`` for a class
+    position at ``FinSet K`` or a truth value at a set of two elements, and
+    a ``Real`` or ``Complex`` number for a count at a coordinate space.
 
     Parameters
     ----------
+    program : str
+        The name of the program the check elaborated the draw in: the
+        drawing program, for a step of a program drawn in place.
     line : int
-        The 1-based line of the drawing step in the file.
+        The 1-based line of the drawing step in the file, or 0 for a step
+        of another file, as a program drawn in place has.
     column : int
         The step's 0-based character column.
     binder : str
-        The name the step binds the draw to.
+        The name the draw has in that program. A program drawn as ``z``
+        has its ``x`` named ``z$x``, and the name it returns named ``z``.
+    element : TypeExpr
+        The family's own element type, which the binder's values had at
+        v0.97.0.
     extent : int or None
-        ``K`` when it is static, else None.
+        ``K`` when the codomain is finite and it is static, else None.
     """
 
+    program: str
     line: int
     column: int
     binder: str
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     extent: int | None
 
 
@@ -568,9 +579,9 @@ class CheckedFile(ValueModel):
     codomains : tuple[LocatedCodomain, ...]
         Every program codomain factor of the file the compiler compared
         with its program's return, accepted or not.
-    class_draws : tuple[LocatedClassDraw, ...]
-        Every draw of the file the compiler reads as an element of its
-        kernel's finite codomain.
+    codomain_draws : tuple[LocatedCodomainDraw, ...]
+        Every kernel draw of the file the compiler reads at its kernel's
+        codomain as values of another type than the family's own.
     draws : tuple[LocatedDraw, ...]
         Every draw of every program the check elaborated, each site at its
         final type.
@@ -604,7 +615,9 @@ class CheckedFile(ValueModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     codomains: tuple[LocatedCodomain, ...] = ()
-    class_draws: tuple[LocatedClassDraw, ...] = ()
+    codomain_draws: tuple[LocatedCodomainDraw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     draws: tuple[LocatedDraw, ...] = ()
     family_items: tuple[FamilyItem, ...] = ()
     failure: str | None = None
@@ -1163,7 +1176,7 @@ class MigrationUnit(ValueModel):
         failed_column = 0
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
-        drawn: list[ClassDraw] = []
+        drawn: list[CodomainDraw] = []
         reported: list[ReportedDraw] = []
         ranged: set[str] = set()
         item_token = FAMILY_ITEM_AXIS_OBSERVER.set(
@@ -1171,7 +1184,7 @@ class MigrationUnit(ValueModel):
         )
         token = AXIS_OBSERVER.set(seen.append)
         codomain_token = CODOMAIN_OBSERVER.set(compared.append)
-        draw_token = CLASS_DRAW_OBSERVER.set(drawn.append)
+        draw_token = CODOMAIN_DRAW_OBSERVER.set(drawn.append)
         site_token = DRAW_OBSERVER.set(reported.append)
         tabulation_token = TABULATION_OBSERVER.set(
             lambda line, col, binders, dimensions: tabulated.append(
@@ -1211,7 +1224,7 @@ class MigrationUnit(ValueModel):
             )
         finally:
             DRAW_OBSERVER.reset(site_token)
-            CLASS_DRAW_OBSERVER.reset(draw_token)
+            CODOMAIN_DRAW_OBSERVER.reset(draw_token)
             CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
@@ -1241,16 +1254,17 @@ class MigrationUnit(ValueModel):
                     fits=factor.fits,
                 )
             )
-        class_draws: list[LocatedClassDraw] = []
+        codomain_draws: list[LocatedCodomainDraw] = []
         for draw in drawn:
             place = flat.source_map.locate(draw.step_line, draw.step_col)
-            if place is None or not _same_file(place.file, path):
-                continue
-            class_draws.append(
-                LocatedClassDraw(
-                    line=place.line,
+            here = place is not None and _same_file(place.file, path)
+            codomain_draws.append(
+                LocatedCodomainDraw(
+                    program=draw.program,
+                    line=place.line if place is not None and here else 0,
                     column=draw.step_col,
                     binder=draw.binder,
+                    element=draw.element,
                     extent=draw.extent,
                 )
             )
@@ -1276,7 +1290,7 @@ class MigrationUnit(ValueModel):
             observations=tuple(located),
             tabulations=tuple(tabulations),
             codomains=tuple(codomains),
-            class_draws=tuple(class_draws),
+            codomain_draws=tuple(codomain_draws),
             draws=_located_draws(flat, path, reported),
             family_items=_family_items(flat, ranged),
             failure=failure,

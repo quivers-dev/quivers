@@ -1,0 +1,7369 @@
+{
+ "package": "quivers 0.97.0",
+ "operators": [
+  "!=",
+  "%",
+  "&&",
+  "*",
+  "+",
+  "-",
+  "/",
+  "<",
+  "<=",
+  "==",
+  ">",
+  ">=",
+  "||"
+ ],
+ "builtins": [
+  "abs",
+  "acos",
+  "acosh",
+  "adjoint",
+  "alpha_dropout",
+  "amax",
+  "amin",
+  "analytic",
+  "ar_to_pacf",
+  "arg",
+  "argmax",
+  "argmin",
+  "argsort",
+  "arma_autocovariance",
+  "arma_log_density",
+  "arma_log_spectral_density",
+  "asin",
+  "asinh",
+  "assoc_legendre",
+  "assoc_legendre_normalized",
+  "assoc_legendre_table",
+  "atan",
+  "atanh",
+  "bernstein",
+  "bernstein_basis",
+  "betainc",
+  "betaincc",
+  "bspline_basis",
+  "ceil",
+  "celu",
+  "chebyshev_t",
+  "chebyshev_u",
+  "cholesky",
+  "cholesky_solve",
+  "cis",
+  "clamp",
+  "cluster_t_maximum",
+  "compact",
+  "complex",
+  "concat",
+  "concat_axis",
+  "cond",
+  "conj",
+  "connected_components",
+  "convolve",
+  "correlate",
+  "cos",
+  "cosh",
+  "cummax",
+  "cummin",
+  "cumprod",
+  "cumsum",
+  "cumsum_axis",
+  "cyclic_bspline_basis",
+  "det",
+  "dft",
+  "dft_frequencies",
+  "diag",
+  "diagonal",
+  "digamma",
+  "directed_tree_log_partition",
+  "dpp_log_prob",
+  "dpss",
+  "dropout",
+  "eigh",
+  "eigvalsh",
+  "elu",
+  "erf",
+  "erfc",
+  "erfcx",
+  "erfinv",
+  "exp",
+  "expm",
+  "expm1",
+  "filter",
+  "filtfilt",
+  "finite",
+  "flatten",
+  "flip",
+  "floor",
+  "fold",
+  "fourier_basis",
+  "gammainc",
+  "gammaincc",
+  "gather",
+  "gauss_hermite",
+  "gauss_jacobi",
+  "gauss_laguerre",
+  "gauss_legendre",
+  "gaussian_covariance",
+  "gegenbauer",
+  "gelu",
+  "glu",
+  "gmrf_log_density",
+  "hardshrink",
+  "hardsigmoid",
+  "hardswish",
+  "hardtanh",
+  "hermite",
+  "hermite_e",
+  "i0",
+  "i0e",
+  "i1",
+  "i1e",
+  "idft",
+  "im",
+  "int",
+  "interpolate",
+  "interval_upper",
+  "inverse",
+  "irdft",
+  "ispline_basis",
+  "jacobi",
+  "kaiser_taper",
+  "kalman_predict",
+  "kalman_predict_factor",
+  "kalman_update",
+  "kalman_update_factor",
+  "kron",
+  "laguerre",
+  "layer_norm",
+  "leaky_relu",
+  "legendre",
+  "legendre_table",
+  "length",
+  "lfilter",
+  "lfilter_zi",
+  "lgamma",
+  "log",
+  "log10",
+  "log1mexp",
+  "log1p",
+  "log1pexp",
+  "log2",
+  "log_add",
+  "log_betainc",
+  "log_betaincc",
+  "log_diff",
+  "log_gammainc",
+  "log_gammaincc",
+  "log_mass",
+  "log_ndtr",
+  "log_prob",
+  "log_probability",
+  "log_softmax",
+  "log_softmax_axis",
+  "logdet_pd",
+  "logm_spd",
+  "logsigmoid",
+  "logsumexp",
+  "logsumexp_axis",
+  "logsumexp_over",
+  "lstsq",
+  "map",
+  "matmul",
+  "matrix_norm",
+  "matrix_power",
+  "matrix_rank",
+  "max",
+  "max_axis",
+  "mean",
+  "mean_axis",
+  "median",
+  "min",
+  "min_axis",
+  "mish",
+  "mspline_basis",
+  "natural_spline_basis",
+  "ndtr",
+  "ndtri",
+  "neg",
+  "norm",
+  "normalize",
+  "normalize_axis",
+  "observation_status",
+  "observation_weight",
+  "odeint",
+  "ordered_window_sum",
+  "outer",
+  "pacf_to_ar",
+  "pacf_to_ma",
+  "pairwise_slope_medians",
+  "pinv",
+  "polar",
+  "polygamma",
+  "positive_parameter",
+  "pow",
+  "powm_spd",
+  "prelu",
+  "prod",
+  "prod_axis",
+  "projective_tree_partition",
+  "qr",
+  "quantile",
+  "rdft",
+  "rdft_frequencies",
+  "re",
+  "real",
+  "reciprocal",
+  "relu",
+  "relu6",
+  "resample_poly",
+  "rms_norm",
+  "round",
+  "rrelu",
+  "rsqrt",
+  "rts_step",
+  "runs",
+  "sar_log_density",
+  "scale_weight",
+  "scan",
+  "scatter_add",
+  "sdeint",
+  "segment_max",
+  "segment_min",
+  "segment_sum",
+  "segmented_fir",
+  "select",
+  "selu",
+  "series_covariance_log_density",
+  "sigmoid",
+  "sign",
+  "silu",
+  "sin",
+  "sinc",
+  "sinh",
+  "slice",
+  "slogdet",
+  "softmax",
+  "softmax_axis",
+  "softmin",
+  "softplus",
+  "softshrink",
+  "softsign",
+  "solve",
+  "sort",
+  "sort_axis",
+  "sosfilt",
+  "sosfiltfilt",
+  "sparse_logdet",
+  "sparse_matvec",
+  "sparse_quadratic_form",
+  "sparse_solve",
+  "sph_harm_real",
+  "sph_harm_real_table",
+  "sqrt",
+  "sqrtm_spd",
+  "square",
+  "std",
+  "string",
+  "string_compare",
+  "string_hash",
+  "sum",
+  "sum_axis",
+  "svd",
+  "svdvals",
+  "swish",
+  "tan",
+  "tanh",
+  "tanhshrink",
+  "taper",
+  "threshold",
+  "topk",
+  "trace",
+  "transpose",
+  "triangular_solve",
+  "trunc",
+  "unflatten",
+  "var",
+  "vector_norm",
+  "weight",
+  "weight_value",
+  "whittle_log_likelihood",
+  "window",
+  "xlog1py",
+  "xlogy"
+ ],
+ "refused": {
+  "count": [
+   "&&",
+   "||",
+   "not",
+   "acos",
+   "adjoint",
+   "alpha_dropout",
+   "analytic",
+   "ar_to_pacf",
+   "arma_autocovariance",
+   "arma_log_density",
+   "arma_log_spectral_density",
+   "asin",
+   "assoc_legendre_table",
+   "atanh",
+   "bernstein_basis",
+   "betainc",
+   "betaincc",
+   "bspline_basis",
+   "celu",
+   "cholesky",
+   "cholesky_solve",
+   "cis",
+   "clamp",
+   "cluster_t_maximum",
+   "compact",
+   "complex",
+   "concat_axis",
+   "cond",
+   "conj",
+   "connected_components",
+   "convolve",
+   "correlate",
+   "cumsum",
+   "cumsum_axis",
+   "cyclic_bspline_basis",
+   "det",
+   "dft",
+   "dft_frequencies",
+   "diag",
+   "diagonal",
+   "directed_tree_log_partition",
+   "dpp_log_prob",
+   "dpss",
+   "dropout",
+   "eigh",
+   "eigvalsh",
+   "erfinv",
+   "expm",
+   "filter",
+   "filtfilt",
+   "fold",
+   "fourier_basis",
+   "gauss_hermite",
+   "gauss_jacobi",
+   "gauss_laguerre",
+   "gauss_legendre",
+   "gaussian_covariance",
+   "glu",
+   "gmrf_log_density",
+   "hardshrink",
+   "hardsigmoid",
+   "hardswish",
+   "hardtanh",
+   "idft",
+   "interpolate",
+   "inverse",
+   "irdft",
+   "ispline_basis",
+   "jacobi",
+   "kaiser_taper",
+   "kalman_predict",
+   "kalman_predict_factor",
+   "kalman_update",
+   "kalman_update_factor",
+   "kron",
+   "layer_norm",
+   "leaky_relu",
+   "legendre_table",
+   "lfilter",
+   "lfilter_zi",
+   "log1mexp",
+   "log_betainc",
+   "log_betaincc",
+   "log_mass",
+   "log_prob",
+   "log_probability",
+   "log_softmax",
+   "log_softmax_axis",
+   "logdet_pd",
+   "logm_spd",
+   "logsumexp",
+   "logsumexp_axis",
+   "logsumexp_over",
+   "lstsq",
+   "map",
+   "matmul",
+   "matrix_norm",
+   "matrix_power",
+   "matrix_rank",
+   "max_axis",
+   "mean",
+   "mean_axis",
+   "median",
+   "min_axis",
+   "mspline_basis",
+   "natural_spline_basis",
+   "ndtri",
+   "neg",
+   "norm",
+   "normalize",
+   "normalize_axis",
+   "observation_status",
+   "odeint",
+   "ordered_window_sum",
+   "outer",
+   "pacf_to_ar",
+   "pacf_to_ma",
+   "pairwise_slope_medians",
+   "pinv",
+   "polar",
+   "powm_spd",
+   "prelu",
+   "prod_axis",
+   "projective_tree_partition",
+   "qr",
+   "quantile",
+   "rdft",
+   "rdft_frequencies",
+   "resample_poly",
+   "rms_norm",
+   "rrelu",
+   "rts_step",
+   "runs",
+   "sar_log_density",
+   "scale_weight",
+   "scan",
+   "scatter_add",
+   "sdeint",
+   "segment_max",
+   "segment_min",
+   "segment_sum",
+   "segmented_fir",
+   "series_covariance_log_density",
+   "slice",
+   "slogdet",
+   "softmax",
+   "softmax_axis",
+   "softmin",
+   "softshrink",
+   "solve",
+   "sort",
+   "sort_axis",
+   "sosfilt",
+   "sosfiltfilt",
+   "sparse_logdet",
+   "sparse_matvec",
+   "sparse_quadratic_form",
+   "sparse_solve",
+   "sph_harm_real",
+   "sph_harm_real_table",
+   "sqrtm_spd",
+   "std",
+   "string",
+   "string_compare",
+   "string_hash",
+   "sum_axis",
+   "svd",
+   "svdvals",
+   "swish",
+   "tanhshrink",
+   "taper",
+   "threshold",
+   "topk",
+   "trace",
+   "transpose",
+   "triangular_solve",
+   "unflatten",
+   "var",
+   "vector_norm",
+   "weight_value",
+   "whittle_log_likelihood",
+   "window"
+  ],
+  "class": [
+   "&&",
+   "||",
+   "not",
+   "index",
+   "acos",
+   "adjoint",
+   "alpha_dropout",
+   "analytic",
+   "ar_to_pacf",
+   "arma_autocovariance",
+   "arma_log_density",
+   "arma_log_spectral_density",
+   "asin",
+   "assoc_legendre",
+   "assoc_legendre_normalized",
+   "assoc_legendre_table",
+   "atanh",
+   "bernstein_basis",
+   "betainc",
+   "betaincc",
+   "bspline_basis",
+   "celu",
+   "cholesky",
+   "cholesky_solve",
+   "cis",
+   "clamp",
+   "cluster_t_maximum",
+   "compact",
+   "complex",
+   "concat",
+   "concat_axis",
+   "cond",
+   "conj",
+   "connected_components",
+   "convolve",
+   "correlate",
+   "cumsum",
+   "cumsum_axis",
+   "cyclic_bspline_basis",
+   "det",
+   "dft",
+   "dft_frequencies",
+   "diag",
+   "diagonal",
+   "directed_tree_log_partition",
+   "dpp_log_prob",
+   "dpss",
+   "dropout",
+   "eigh",
+   "eigvalsh",
+   "erfinv",
+   "expm",
+   "filter",
+   "filtfilt",
+   "flatten",
+   "fold",
+   "fourier_basis",
+   "gather",
+   "gauss_hermite",
+   "gauss_jacobi",
+   "gauss_laguerre",
+   "gauss_legendre",
+   "gaussian_covariance",
+   "glu",
+   "gmrf_log_density",
+   "hardshrink",
+   "hardsigmoid",
+   "hardswish",
+   "hardtanh",
+   "idft",
+   "interpolate",
+   "interval_upper",
+   "inverse",
+   "irdft",
+   "ispline_basis",
+   "jacobi",
+   "kaiser_taper",
+   "kalman_predict",
+   "kalman_predict_factor",
+   "kalman_update",
+   "kalman_update_factor",
+   "kron",
+   "layer_norm",
+   "leaky_relu",
+   "legendre_table",
+   "lfilter",
+   "lfilter_zi",
+   "log1mexp",
+   "log_betainc",
+   "log_betaincc",
+   "log_mass",
+   "log_prob",
+   "log_probability",
+   "log_softmax",
+   "log_softmax_axis",
+   "logdet_pd",
+   "logm_spd",
+   "logsumexp",
+   "logsumexp_axis",
+   "logsumexp_over",
+   "lstsq",
+   "map",
+   "matmul",
+   "matrix_norm",
+   "matrix_power",
+   "matrix_rank",
+   "max_axis",
+   "mean",
+   "mean_axis",
+   "median",
+   "min_axis",
+   "mspline_basis",
+   "natural_spline_basis",
+   "ndtri",
+   "neg",
+   "norm",
+   "normalize",
+   "normalize_axis",
+   "odeint",
+   "ordered_window_sum",
+   "outer",
+   "pacf_to_ar",
+   "pacf_to_ma",
+   "pairwise_slope_medians",
+   "pinv",
+   "polar",
+   "powm_spd",
+   "prelu",
+   "prod_axis",
+   "projective_tree_partition",
+   "qr",
+   "quantile",
+   "rdft",
+   "rdft_frequencies",
+   "resample_poly",
+   "rms_norm",
+   "rrelu",
+   "rts_step",
+   "runs",
+   "sar_log_density",
+   "scale_weight",
+   "scan",
+   "scatter_add",
+   "sdeint",
+   "segment_max",
+   "segment_min",
+   "segment_sum",
+   "segmented_fir",
+   "series_covariance_log_density",
+   "slice",
+   "slogdet",
+   "softmax",
+   "softmax_axis",
+   "softmin",
+   "softshrink",
+   "solve",
+   "sort",
+   "sort_axis",
+   "sosfilt",
+   "sosfiltfilt",
+   "sparse_logdet",
+   "sparse_matvec",
+   "sparse_quadratic_form",
+   "sparse_solve",
+   "sph_harm_real",
+   "sph_harm_real_table",
+   "sqrtm_spd",
+   "std",
+   "string_compare",
+   "string_hash",
+   "sum_axis",
+   "svd",
+   "svdvals",
+   "swish",
+   "tanhshrink",
+   "taper",
+   "threshold",
+   "topk",
+   "trace",
+   "transpose",
+   "triangular_solve",
+   "unflatten",
+   "var",
+   "vector_norm",
+   "weight_value",
+   "whittle_log_likelihood",
+   "window"
+  ],
+  "truth": [
+   "%",
+   "*",
+   "+",
+   "-",
+   "/",
+   "<",
+   "<=",
+   ">",
+   ">=",
+   "-",
+   "index",
+   "abs",
+   "acos",
+   "acosh",
+   "adjoint",
+   "alpha_dropout",
+   "amax",
+   "amin",
+   "analytic",
+   "ar_to_pacf",
+   "arg",
+   "argmax",
+   "argmin",
+   "argsort",
+   "arma_autocovariance",
+   "arma_log_density",
+   "arma_log_spectral_density",
+   "asin",
+   "asinh",
+   "assoc_legendre",
+   "assoc_legendre_normalized",
+   "assoc_legendre_table",
+   "atan",
+   "atanh",
+   "bernstein",
+   "bernstein_basis",
+   "betainc",
+   "betaincc",
+   "bspline_basis",
+   "ceil",
+   "celu",
+   "chebyshev_t",
+   "chebyshev_u",
+   "cholesky",
+   "cholesky_solve",
+   "cis",
+   "clamp",
+   "cluster_t_maximum",
+   "compact",
+   "complex",
+   "concat",
+   "concat_axis",
+   "cond",
+   "conj",
+   "connected_components",
+   "convolve",
+   "correlate",
+   "cos",
+   "cosh",
+   "cummax",
+   "cummin",
+   "cumprod",
+   "cumsum",
+   "cumsum_axis",
+   "cyclic_bspline_basis",
+   "det",
+   "dft",
+   "dft_frequencies",
+   "diag",
+   "diagonal",
+   "digamma",
+   "directed_tree_log_partition",
+   "dpp_log_prob",
+   "dpss",
+   "dropout",
+   "eigh",
+   "eigvalsh",
+   "elu",
+   "erf",
+   "erfc",
+   "erfcx",
+   "erfinv",
+   "exp",
+   "expm",
+   "expm1",
+   "filter",
+   "filtfilt",
+   "finite",
+   "flatten",
+   "floor",
+   "fold",
+   "fourier_basis",
+   "gammainc",
+   "gammaincc",
+   "gather",
+   "gauss_hermite",
+   "gauss_jacobi",
+   "gauss_laguerre",
+   "gauss_legendre",
+   "gaussian_covariance",
+   "gegenbauer",
+   "gelu",
+   "glu",
+   "gmrf_log_density",
+   "hardshrink",
+   "hardsigmoid",
+   "hardswish",
+   "hardtanh",
+   "hermite",
+   "hermite_e",
+   "i0",
+   "i0e",
+   "i1",
+   "i1e",
+   "idft",
+   "im",
+   "interpolate",
+   "interval_upper",
+   "inverse",
+   "irdft",
+   "ispline_basis",
+   "jacobi",
+   "kaiser_taper",
+   "kalman_predict",
+   "kalman_predict_factor",
+   "kalman_update",
+   "kalman_update_factor",
+   "kron",
+   "laguerre",
+   "layer_norm",
+   "leaky_relu",
+   "legendre",
+   "legendre_table",
+   "lfilter",
+   "lfilter_zi",
+   "lgamma",
+   "log",
+   "log10",
+   "log1mexp",
+   "log1p",
+   "log1pexp",
+   "log2",
+   "log_add",
+   "log_betainc",
+   "log_betaincc",
+   "log_diff",
+   "log_gammainc",
+   "log_gammaincc",
+   "log_mass",
+   "log_ndtr",
+   "log_prob",
+   "log_probability",
+   "log_softmax",
+   "log_softmax_axis",
+   "logdet_pd",
+   "logm_spd",
+   "logsigmoid",
+   "logsumexp",
+   "logsumexp_axis",
+   "logsumexp_over",
+   "lstsq",
+   "map",
+   "matmul",
+   "matrix_norm",
+   "matrix_power",
+   "matrix_rank",
+   "max",
+   "max_axis",
+   "mean",
+   "mean_axis",
+   "median",
+   "min",
+   "min_axis",
+   "mish",
+   "mspline_basis",
+   "natural_spline_basis",
+   "ndtr",
+   "ndtri",
+   "neg",
+   "norm",
+   "normalize",
+   "normalize_axis",
+   "observation_status",
+   "observation_weight",
+   "odeint",
+   "ordered_window_sum",
+   "outer",
+   "pacf_to_ar",
+   "pacf_to_ma",
+   "pairwise_slope_medians",
+   "pinv",
+   "polar",
+   "polygamma",
+   "positive_parameter",
+   "pow",
+   "powm_spd",
+   "prelu",
+   "prod",
+   "prod_axis",
+   "projective_tree_partition",
+   "qr",
+   "quantile",
+   "rdft",
+   "rdft_frequencies",
+   "re",
+   "reciprocal",
+   "relu",
+   "relu6",
+   "resample_poly",
+   "rms_norm",
+   "round",
+   "rrelu",
+   "rsqrt",
+   "rts_step",
+   "runs",
+   "sar_log_density",
+   "scale_weight",
+   "scan",
+   "scatter_add",
+   "sdeint",
+   "segment_max",
+   "segment_min",
+   "segment_sum",
+   "segmented_fir",
+   "selu",
+   "series_covariance_log_density",
+   "sigmoid",
+   "sign",
+   "silu",
+   "sin",
+   "sinc",
+   "sinh",
+   "slice",
+   "slogdet",
+   "softmax",
+   "softmax_axis",
+   "softmin",
+   "softplus",
+   "softshrink",
+   "softsign",
+   "solve",
+   "sort",
+   "sort_axis",
+   "sosfilt",
+   "sosfiltfilt",
+   "sparse_logdet",
+   "sparse_matvec",
+   "sparse_quadratic_form",
+   "sparse_solve",
+   "sph_harm_real",
+   "sph_harm_real_table",
+   "sqrt",
+   "sqrtm_spd",
+   "square",
+   "std",
+   "string",
+   "string_compare",
+   "string_hash",
+   "sum",
+   "sum_axis",
+   "svd",
+   "svdvals",
+   "swish",
+   "tan",
+   "tanh",
+   "tanhshrink",
+   "taper",
+   "threshold",
+   "topk",
+   "trace",
+   "transpose",
+   "triangular_solve",
+   "trunc",
+   "unflatten",
+   "var",
+   "vector_norm",
+   "weight",
+   "weight_value",
+   "whittle_log_likelihood",
+   "window",
+   "xlog1py",
+   "xlogy"
+  ]
+ },
+ "cases": [
+  {
+   "kernel": "count",
+   "name": "!=",
+   "expression": "x != 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      true
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "!=",
+   "expression": "x != 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      true
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "%",
+   "expression": "x % 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      1
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "*",
+   "expression": "x * 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      6
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      8
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "*",
+   "expression": "x * 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      4.5
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      6.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "+",
+   "expression": "x + 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      5
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "+",
+   "expression": "x + 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      4.5
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      5.5
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "-",
+   "expression": "x - 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      1
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "-",
+   "expression": "x - 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      1.5
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      2.5
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "/",
+   "expression": "x / 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      1
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "/",
+   "expression": "x / 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      2.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      2.6666666666666665
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "<",
+   "expression": "x < 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      false
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "<",
+   "expression": "x < 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      false
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "<=",
+   "expression": "x <= 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      false
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "<=",
+   "expression": "x <= 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      false
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "==",
+   "expression": "x == 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      false
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "==",
+   "expression": "x == 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      false
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": ">",
+   "expression": "x > 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      true
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": ">",
+   "expression": "x > 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      true
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": ">=",
+   "expression": "x >= 2",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      true
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": ">=",
+   "expression": "x >= 1.5",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      true
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "index",
+   "expression": "v[x]",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.5
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.5
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "list",
+   "expression": "[x, x]",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3
+      ],
+      [
+       3
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4
+      ],
+      [
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "abs",
+   "expression": "abs([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3
+      ],
+      [
+       3
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4
+      ],
+      [
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "acosh",
+   "expression": "acosh([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.762747174039086
+      ],
+      [
+       1.762747174039086
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       2.0634370688955608
+      ],
+      [
+       2.0634370688955608
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "amax",
+   "expression": "amax([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "amin",
+   "expression": "amin([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "arg",
+   "expression": "arg([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.0
+      ],
+      [
+       0.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.0
+      ],
+      [
+       0.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "argmax",
+   "expression": "argmax([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0,
+      0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "argmin",
+   "expression": "argmin([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0,
+      0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "argsort",
+   "expression": "argsort([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "asinh",
+   "expression": "asinh([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.8184464592320668
+      ],
+      [
+       1.8184464592320668
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       2.0947125472611012
+      ],
+      [
+       2.0947125472611012
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "assoc_legendre",
+   "expression": "assoc_legendre(2, x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "assoc_legendre",
+   "expression": "assoc_legendre(2, x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "assoc_legendre_normalized",
+   "expression": "assoc_legendre_normalized(2, x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "assoc_legendre_normalized",
+   "expression": "assoc_legendre_normalized(2, x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "atan",
+   "expression": "atan([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.2490457723982544
+      ],
+      [
+       1.2490457723982544
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.3258176636680326
+      ],
+      [
+       1.3258176636680326
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "bernstein",
+   "expression": "bernstein(x, 2, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -12.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      24.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "bernstein",
+   "expression": "bernstein(x, 2, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -3.375
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      3.375
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "ceil",
+   "expression": "ceil([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "chebyshev_t",
+   "expression": "chebyshev_t(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      26.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      97.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "chebyshev_u",
+   "expression": "chebyshev_u(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      56.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      209.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "concat",
+   "expression": "concat(x, x)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "cos",
+   "expression": "cos([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       -0.9899924966004454
+      ],
+      [
+       -0.9899924966004454
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       -0.6536436208636119
+      ],
+      [
+       -0.6536436208636119
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "cosh",
+   "expression": "cosh([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       10.067661995777765
+      ],
+      [
+       10.067661995777765
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       27.308232836016487
+      ],
+      [
+       27.308232836016487
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "cummax",
+   "expression": "cummax([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3
+      ],
+      [
+       3
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4
+      ],
+      [
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "cummin",
+   "expression": "cummin([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3
+      ],
+      [
+       3
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4
+      ],
+      [
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "cumprod",
+   "expression": "cumprod([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3
+      ],
+      [
+       3
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4
+      ],
+      [
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "digamma",
+   "expression": "digamma([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.922784335098467
+      ],
+      [
+       0.922784335098467
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.2561176684318003
+      ],
+      [
+       1.2561176684318003
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "elu",
+   "expression": "elu([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "erf",
+   "expression": "erf([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.9999779095030014
+      ],
+      [
+       0.9999779095030014
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.9999999845827421
+      ],
+      [
+       0.9999999845827421
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "erfc",
+   "expression": "erfc([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       2.209049699858544e-05
+      ],
+      [
+       2.209049699858544e-05
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.541725790028002e-08
+      ],
+      [
+       1.541725790028002e-08
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "erfcx",
+   "expression": "erfcx([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.17900115118138998
+      ],
+      [
+       0.17900115118138998
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.1369994576250614
+      ],
+      [
+       0.1369994576250614
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "exp",
+   "expression": "exp([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       20.085536923187668
+      ],
+      [
+       20.085536923187668
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       54.598150033144236
+      ],
+      [
+       54.598150033144236
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "expm1",
+   "expression": "expm1([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       19.085536923187668
+      ],
+      [
+       19.085536923187668
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       53.598150033144236
+      ],
+      [
+       53.598150033144236
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "finite",
+   "expression": "finite([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       true
+      ],
+      [
+       true
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       true
+      ],
+      [
+       true
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "flatten",
+   "expression": "flatten([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "flip",
+   "expression": "flip([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3
+      ],
+      [
+       3
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4
+      ],
+      [
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "floor",
+   "expression": "floor([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gammainc",
+   "expression": "gammainc(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.32332358381693643
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.142876539501453
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gammainc",
+   "expression": "gammainc(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.19115316946194183
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.0656424543784501
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gammaincc",
+   "expression": "gammaincc(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.6766764161830635
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.857123460498547
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gammaincc",
+   "expression": "gammaincc(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.8088468305380582
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      0.9343575456215499
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gather",
+   "expression": "gather(v, x)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.5
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.5
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gegenbauer",
+   "expression": "gegenbauer(x, 2, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      232.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      1091.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gegenbauer",
+   "expression": "gegenbauer(x, 2, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      90.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      300.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "gelu",
+   "expression": "gelu([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       2.99595030590511
+      ],
+      [
+       2.99595030590511
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       3.9998733150326675
+      ],
+      [
+       3.9998733150326675
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "hermite",
+   "expression": "hermite(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      40.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      76.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "hermite",
+   "expression": "hermite(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      9.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -15.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "hermite_e",
+   "expression": "hermite_e(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      2.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -5.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "hermite_e",
+   "expression": "hermite_e(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -1.125
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -5.4375
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "i0",
+   "expression": "i0([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       4.880792585865024
+      ],
+      [
+       4.880792585865024
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       11.30192195213633
+      ],
+      [
+       11.30192195213633
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "i0e",
+   "expression": "i0e([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.24300035416182536
+      ],
+      [
+       0.24300035416182536
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.20700192122398672
+      ],
+      [
+       0.20700192122398672
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "i1",
+   "expression": "i1([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.9533702174026093
+      ],
+      [
+       3.9533702174026093
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       9.759465153704449
+      ],
+      [
+       9.759465153704449
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "i1e",
+   "expression": "i1e([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.19682671329730084
+      ],
+      [
+       0.19682671329730084
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.1787508395024353
+      ],
+      [
+       0.1787508395024353
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "im",
+   "expression": "im([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.0
+      ],
+      [
+       0.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.0
+      ],
+      [
+       0.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "int",
+   "expression": "int([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3
+      ],
+      [
+       3
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4
+      ],
+      [
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "interval_upper",
+   "expression": "interval_upper(2, x)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "interval_upper",
+   "expression": "interval_upper(1.5, x)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "laguerre",
+   "expression": "laguerre(x, 2, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -1.3333333333333333
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -2.333333333333333
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "laguerre",
+   "expression": "laguerre(x, 2, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.0625
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -1.2890625
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "legendre",
+   "expression": "legendre(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      17.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      55.375
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "legendre",
+   "expression": "legendre(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      6.1875
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      14.0859375
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "length",
+   "expression": "length([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": 2
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "lgamma",
+   "expression": "lgamma([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.6931471805599453
+      ],
+      [
+       0.6931471805599453
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.791759469228055
+      ],
+      [
+       1.791759469228055
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log",
+   "expression": "log([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.0986122886681098
+      ],
+      [
+       1.0986122886681098
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.3862943611198906
+      ],
+      [
+       1.3862943611198906
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log10",
+   "expression": "log10([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.47712125471966244
+      ],
+      [
+       0.47712125471966244
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.6020599913279624
+      ],
+      [
+       0.6020599913279624
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log1p",
+   "expression": "log1p([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.3862943611198906
+      ],
+      [
+       1.3862943611198906
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.6094379124341003
+      ],
+      [
+       1.6094379124341003
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log1pexp",
+   "expression": "log1pexp([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.048587351573742
+      ],
+      [
+       3.048587351573742
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0181499279178094
+      ],
+      [
+       4.0181499279178094
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log2",
+   "expression": "log2([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.584962500721156
+      ],
+      [
+       1.584962500721156
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       2.0
+      ],
+      [
+       2.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_add",
+   "expression": "log_add(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.313261687518223
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.126928011042972
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_add",
+   "expression": "log_add(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.2014132779827524
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.07888973429255
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_diff",
+   "expression": "log_diff(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      2.541324854612918
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      3.854586542131141
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_diff",
+   "expression": "log_diff(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      2.7475175410745463
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      3.914349516257962
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_gammainc",
+   "expression": "log_gammainc(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -1.129101649750929
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -1.9457743817619384
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_gammainc",
+   "expression": "log_gammainc(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -1.654680237957342
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -2.723532621953349
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_gammaincc",
+   "expression": "log_gammaincc(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -0.39056208756589944
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -0.15417330950166927
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_gammaincc",
+   "expression": "log_gammaincc(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      -0.21214571169336185
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -0.06789610284881518
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "log_ndtr",
+   "expression": "log_ndtr([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       -0.001350809964748192
+      ],
+      [
+       -0.001350809964748192
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       -3.1671743377489226e-05
+      ],
+      [
+       -3.1671743377489226e-05
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "logsigmoid",
+   "expression": "logsigmoid([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       -0.04858735157374206
+      ],
+      [
+       -0.04858735157374206
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       -0.018149927917809738
+      ],
+      [
+       -0.018149927917809738
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "max",
+   "expression": "max([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "max",
+   "expression": "max(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "min",
+   "expression": "min([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "min",
+   "expression": "min(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      1.5
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      1.5
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "mish",
+   "expression": "mish([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       2.9865350049679575
+      ],
+      [
+       2.9865350049679575
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       3.9974128069762385
+      ],
+      [
+       3.9974128069762385
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "ndtr",
+   "expression": "ndtr([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.9986501019683699
+      ],
+      [
+       0.9986501019683699
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.9999683287581669
+      ],
+      [
+       0.9999683287581669
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "observation_weight",
+   "expression": "observation_weight([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "polygamma",
+   "expression": "polygamma(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      0.49393940226682925
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      -0.8862661234408785
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "positive_parameter",
+   "expression": "positive_parameter([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "pow",
+   "expression": "pow(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      9.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      16.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "pow",
+   "expression": "pow(x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      5.196152422706632
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      8.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "prod",
+   "expression": "prod([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "re",
+   "expression": "re([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "real",
+   "expression": "real([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "reciprocal",
+   "expression": "reciprocal([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.3333333333333333
+      ],
+      [
+       0.3333333333333333
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.25
+      ],
+      [
+       0.25
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "relu",
+   "expression": "relu([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "relu6",
+   "expression": "relu6([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "round",
+   "expression": "round([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "rsqrt",
+   "expression": "rsqrt([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.5773502691896258
+      ],
+      [
+       0.5773502691896258
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.5
+      ],
+      [
+       0.5
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "select",
+   "expression": "select(true, x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "select",
+   "expression": "select(true, x, 1.5)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.0
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "selu",
+   "expression": "selu([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.1521029620664414
+      ],
+      [
+       3.1521029620664414
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.202803949421922
+      ],
+      [
+       4.202803949421922
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "sigmoid",
+   "expression": "sigmoid([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.9525741268224334
+      ],
+      [
+       0.9525741268224334
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.9820137900379085
+      ],
+      [
+       0.9820137900379085
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "sign",
+   "expression": "sign([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.0
+      ],
+      [
+       1.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.0
+      ],
+      [
+       1.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "silu",
+   "expression": "silu([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       2.8577223804672998
+      ],
+      [
+       2.8577223804672998
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       3.928055160151634
+      ],
+      [
+       3.928055160151634
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "sin",
+   "expression": "sin([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.1411200080598672
+      ],
+      [
+       0.1411200080598672
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       -0.7568024953079282
+      ],
+      [
+       -0.7568024953079282
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "sinc",
+   "expression": "sinc([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.8981718325193755e-17
+      ],
+      [
+       3.8981718325193755e-17
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       -3.8981718325193755e-17
+      ],
+      [
+       -3.8981718325193755e-17
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "sinh",
+   "expression": "sinh([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       10.017874927409903
+      ],
+      [
+       10.017874927409903
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       27.289917197127753
+      ],
+      [
+       27.289917197127753
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "softplus",
+   "expression": "softplus([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.048587351573742
+      ],
+      [
+       3.048587351573742
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0181499279178094
+      ],
+      [
+       4.0181499279178094
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "softsign",
+   "expression": "softsign([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.75
+      ],
+      [
+       0.75
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.8
+      ],
+      [
+       0.8
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "sqrt",
+   "expression": "sqrt([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       1.7320508075688772
+      ],
+      [
+       1.7320508075688772
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       2.0
+      ],
+      [
+       2.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "square",
+   "expression": "square([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       9.0
+      ],
+      [
+       9.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       16.0
+      ],
+      [
+       16.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "sum",
+   "expression": "sum([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3,
+      3
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "tan",
+   "expression": "tan([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       -0.1425465430742778
+      ],
+      [
+       -0.1425465430742778
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       1.1578212823495775
+      ],
+      [
+       1.1578212823495775
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "tanh",
+   "expression": "tanh([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       0.9950547536867305
+      ],
+      [
+       0.9950547536867305
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       0.999329299739067
+      ],
+      [
+       0.999329299739067
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "trunc",
+   "expression": "trunc([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "weight",
+   "expression": "weight([x, x])",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      [
+       3.0
+      ],
+      [
+       3.0
+      ]
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      [
+       4.0
+      ],
+      [
+       4.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "xlog1py",
+   "expression": "xlog1py(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      3.295836866004329
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      4.394449154672439
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "count",
+   "name": "xlogy",
+   "expression": "xlogy(x, 2)",
+   "draws": [
+    {
+     "site": [
+      3
+     ],
+     "value": [
+      2.0794415416798357
+     ]
+    },
+    {
+     "site": [
+      4
+     ],
+     "value": [
+      2.772588722239781
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "!=",
+   "expression": "x != 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": true
+    },
+    {
+     "site": 2,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "!=",
+   "expression": "x != 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": true
+    },
+    {
+     "site": 2,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "%",
+   "expression": "x % 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1
+    },
+    {
+     "site": 2,
+     "value": 0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "*",
+   "expression": "x * 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2
+    },
+    {
+     "site": 2,
+     "value": 4
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "*",
+   "expression": "x * 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.5
+    },
+    {
+     "site": 2,
+     "value": 3.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "+",
+   "expression": "x + 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": 3
+    },
+    {
+     "site": 2,
+     "value": 4
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "+",
+   "expression": "x + 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2.5
+    },
+    {
+     "site": 2,
+     "value": 3.5
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "-",
+   "expression": "x - 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": -1
+    },
+    {
+     "site": 2,
+     "value": 0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "-",
+   "expression": "x - 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": -0.5
+    },
+    {
+     "site": 2,
+     "value": 0.5
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "/",
+   "expression": "x / 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0
+    },
+    {
+     "site": 2,
+     "value": 1
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "/",
+   "expression": "x / 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.6666666666666666
+    },
+    {
+     "site": 2,
+     "value": 1.3333333333333333
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "<",
+   "expression": "x < 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": true
+    },
+    {
+     "site": 2,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "<",
+   "expression": "x < 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": true
+    },
+    {
+     "site": 2,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "<=",
+   "expression": "x <= 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": true
+    },
+    {
+     "site": 2,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "<=",
+   "expression": "x <= 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": true
+    },
+    {
+     "site": 2,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "==",
+   "expression": "x == 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": false
+    },
+    {
+     "site": 2,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "==",
+   "expression": "x == 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": false
+    },
+    {
+     "site": 2,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": ">",
+   "expression": "x > 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": false
+    },
+    {
+     "site": 2,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": ">",
+   "expression": "x > 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": false
+    },
+    {
+     "site": 2,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": ">=",
+   "expression": "x >= 2",
+   "draws": [
+    {
+     "site": 1,
+     "value": false
+    },
+    {
+     "site": 2,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": ">=",
+   "expression": "x >= 1.5",
+   "draws": [
+    {
+     "site": 1,
+     "value": false
+    },
+    {
+     "site": 2,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "list",
+   "expression": "[x, x]",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "abs",
+   "expression": "abs([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "acosh",
+   "expression": "acosh([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.3169578969248166,
+      1.3169578969248166
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "amax",
+   "expression": "amax([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1
+    },
+    {
+     "site": 2,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "amin",
+   "expression": "amin([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1
+    },
+    {
+     "site": 2,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "arg",
+   "expression": "arg([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.0,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "argmax",
+   "expression": "argmax([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0
+    },
+    {
+     "site": 2,
+     "value": 0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "argmin",
+   "expression": "argmin([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0
+    },
+    {
+     "site": 2,
+     "value": 0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "argsort",
+   "expression": "argsort([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "asinh",
+   "expression": "asinh([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.881373587019543,
+      0.881373587019543
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.4436354751788103,
+      1.4436354751788103
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "atan",
+   "expression": "atan([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.7853981633974483,
+      0.7853981633974483
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.1071487177940904,
+      1.1071487177940904
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "bernstein",
+   "expression": "bernstein(x, 2, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.0
+    },
+    {
+     "site": 2,
+     "value": 4.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "bernstein",
+   "expression": "bernstein(x, 2, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.0
+    },
+    {
+     "site": 2,
+     "value": 2.25
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "ceil",
+   "expression": "ceil([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "chebyshev_t",
+   "expression": "chebyshev_t(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2.0
+    },
+    {
+     "site": 2,
+     "value": 7.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "chebyshev_u",
+   "expression": "chebyshev_u(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 4.0
+    },
+    {
+     "site": 2,
+     "value": 15.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "cos",
+   "expression": "cos([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.5403023058681398,
+      0.5403023058681398
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      -0.4161468365471424,
+      -0.4161468365471424
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "cosh",
+   "expression": "cosh([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.5430806348152437,
+      1.5430806348152437
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      3.7621956910836314,
+      3.7621956910836314
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "cummax",
+   "expression": "cummax([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "cummin",
+   "expression": "cummin([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "cumprod",
+   "expression": "cumprod([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "digamma",
+   "expression": "digamma([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      -0.5772156649015328,
+      -0.5772156649015328
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.422784335098467,
+      0.422784335098467
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "elu",
+   "expression": "elu([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "erf",
+   "expression": "erf([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.8427007929497149,
+      0.8427007929497149
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.9953222650189527,
+      0.9953222650189527
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "erfc",
+   "expression": "erfc([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.15729920705028513,
+      0.15729920705028513
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.004677734981047265,
+      0.004677734981047265
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "erfcx",
+   "expression": "erfcx([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.427583576155807,
+      0.427583576155807
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.2553956763105058,
+      0.2553956763105058
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "exp",
+   "expression": "exp([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      2.718281828459045,
+      2.718281828459045
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      7.38905609893065,
+      7.38905609893065
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "expm1",
+   "expression": "expm1([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.7182818284590453,
+      1.7182818284590453
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      6.38905609893065,
+      6.38905609893065
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "finite",
+   "expression": "finite([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      true,
+      true
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      true,
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "flip",
+   "expression": "flip([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "floor",
+   "expression": "floor([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "gammainc",
+   "expression": "gammainc(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.8646647167633873
+    },
+    {
+     "site": 2,
+     "value": 0.5939941502901616
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "gammainc",
+   "expression": "gammainc(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.77686983985157
+    },
+    {
+     "site": 2,
+     "value": 0.4421745996289253
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "gammaincc",
+   "expression": "gammaincc(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.1353352832366127
+    },
+    {
+     "site": 2,
+     "value": 0.4060058497098384
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "gammaincc",
+   "expression": "gammaincc(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.22313016014842998
+    },
+    {
+     "site": 2,
+     "value": 0.5578254003710746
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "gegenbauer",
+   "expression": "gegenbauer(x, 2, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 8.0
+    },
+    {
+     "site": 2,
+     "value": 46.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "gegenbauer",
+   "expression": "gegenbauer(x, 2, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 6.0
+    },
+    {
+     "site": 2,
+     "value": 25.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "gelu",
+   "expression": "gelu([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.841344746068543,
+      0.841344746068543
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.9544997361036416,
+      1.9544997361036416
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "hermite",
+   "expression": "hermite(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 4.0
+    },
+    {
+     "site": 2,
+     "value": 14.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "hermite",
+   "expression": "hermite(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 3.0
+    },
+    {
+     "site": 2,
+     "value": 7.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "hermite_e",
+   "expression": "hermite_e(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2.0
+    },
+    {
+     "site": 2,
+     "value": 3.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "hermite_e",
+   "expression": "hermite_e(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.5
+    },
+    {
+     "site": 2,
+     "value": 1.25
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "i0",
+   "expression": "i0([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.2660658777520082,
+      1.2660658777520082
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.279585302336067,
+      2.279585302336067
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "i0e",
+   "expression": "i0e([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.46575960759364043,
+      0.46575960759364043
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.308508322553671,
+      0.308508322553671
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "i1",
+   "expression": "i1([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.5651591039924851,
+      0.5651591039924851
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.5906368546373295,
+      1.5906368546373295
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "i1e",
+   "expression": "i1e([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.2079104153497085,
+      0.2079104153497085
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.2152692892489377,
+      0.2152692892489377
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "im",
+   "expression": "im([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.0,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "int",
+   "expression": "int([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "laguerre",
+   "expression": "laguerre(x, 2, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.0
+    },
+    {
+     "site": 2,
+     "value": 0.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "laguerre",
+   "expression": "laguerre(x, 2, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.5
+    },
+    {
+     "site": 2,
+     "value": 1.125
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "legendre",
+   "expression": "legendre(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2.0
+    },
+    {
+     "site": 2,
+     "value": 5.5
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "legendre",
+   "expression": "legendre(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.5
+    },
+    {
+     "site": 2,
+     "value": 2.875
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "length",
+   "expression": "length([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2
+    },
+    {
+     "site": 2,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "lgamma",
+   "expression": "lgamma([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.0,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log",
+   "expression": "log([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.6931471805599453,
+      0.6931471805599453
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log10",
+   "expression": "log10([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.3010299956639812,
+      0.3010299956639812
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log1p",
+   "expression": "log1p([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.6931471805599453,
+      0.6931471805599453
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.0986122886681098,
+      1.0986122886681098
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log1pexp",
+   "expression": "log1pexp([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.3132616875182228,
+      1.3132616875182228
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.1269280110429727,
+      2.1269280110429727
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log2",
+   "expression": "log2([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.0,
+      1.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_add",
+   "expression": "log_add(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2.313261687518223
+    },
+    {
+     "site": 2,
+     "value": 2.6931471805599454
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_add",
+   "expression": "log_add(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.9740769841801067
+    },
+    {
+     "site": 2,
+     "value": 2.4740769841801065
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_diff",
+   "expression": "log_diff(x, x)",
+   "draws": [
+    {
+     "site": 1,
+     "value": -Infinity
+    },
+    {
+     "site": 2,
+     "value": -Infinity
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_diff",
+   "expression": "log_diff(y, x)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.5413248546129181
+    },
+    {
+     "site": 2,
+     "value": -Infinity
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_gammainc",
+   "expression": "log_gammainc(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": -0.14541345786885906
+    },
+    {
+     "site": 2,
+     "value": -0.5208858076643449
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_gammainc",
+   "expression": "log_gammainc(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": -0.2524824589254542
+    },
+    {
+     "site": 2,
+     "value": -0.8160504531201047
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_gammaincc",
+   "expression": "log_gammaincc(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": -2.0
+    },
+    {
+     "site": 2,
+     "value": -0.9013877113318896
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_gammaincc",
+   "expression": "log_gammaincc(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": -1.4999999999999993
+    },
+    {
+     "site": 2,
+     "value": -0.5837092681258447
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "log_ndtr",
+   "expression": "log_ndtr([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      -0.17275377902344982,
+      -0.17275377902344982
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      -0.02301290932896348,
+      -0.02301290932896348
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "logsigmoid",
+   "expression": "logsigmoid([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      -0.31326168751822286,
+      -0.31326168751822286
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      -0.1269280110429725,
+      -0.1269280110429725
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "max",
+   "expression": "max([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1
+    },
+    {
+     "site": 2,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "max",
+   "expression": "max(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.5
+    },
+    {
+     "site": 2,
+     "value": 2.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "min",
+   "expression": "min([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1
+    },
+    {
+     "site": 2,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "min",
+   "expression": "min(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.0
+    },
+    {
+     "site": 2,
+     "value": 1.5
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "mish",
+   "expression": "mish([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.8650983882673103,
+      0.8650983882673103
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.9439589595339946,
+      1.9439589595339946
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "ndtr",
+   "expression": "ndtr([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.8413447460685429,
+      0.8413447460685429
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.9772498680518208,
+      0.9772498680518208
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "observation_status",
+   "expression": "observation_status([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1,
+      1
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "observation_weight",
+   "expression": "observation_weight([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "polygamma",
+   "expression": "polygamma(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.6449340668482264
+    },
+    {
+     "site": 2,
+     "value": -0.40411380631918853
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "positive_parameter",
+   "expression": "positive_parameter([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "pow",
+   "expression": "pow(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.0
+    },
+    {
+     "site": 2,
+     "value": 4.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "pow",
+   "expression": "pow(x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.0
+    },
+    {
+     "site": 2,
+     "value": 2.8284271247461903
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "prod",
+   "expression": "prod([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1
+    },
+    {
+     "site": 2,
+     "value": 4
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "re",
+   "expression": "re([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "real",
+   "expression": "real([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "reciprocal",
+   "expression": "reciprocal([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.5,
+      0.5
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "relu",
+   "expression": "relu([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "relu6",
+   "expression": "relu6([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "round",
+   "expression": "round([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "rsqrt",
+   "expression": "rsqrt([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.7071067811865475,
+      0.7071067811865475
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "select",
+   "expression": "select(true, x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1
+    },
+    {
+     "site": 2,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "select",
+   "expression": "select(true, x, 1.5)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.0
+    },
+    {
+     "site": 2,
+     "value": 2.0
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "selu",
+   "expression": "selu([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0507009873554805,
+      1.0507009873554805
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.101401974710961,
+      2.101401974710961
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "sigmoid",
+   "expression": "sigmoid([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.7310585786300049,
+      0.7310585786300049
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.8807970779778823,
+      0.8807970779778823
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "sign",
+   "expression": "sign([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.0,
+      1.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "silu",
+   "expression": "silu([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.7310585786300049,
+      0.7310585786300049
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.7615941559557646,
+      1.7615941559557646
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "sin",
+   "expression": "sin([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.8414709848078965,
+      0.8414709848078965
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.9092974268256817,
+      0.9092974268256817
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "sinc",
+   "expression": "sinc([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      3.8981718325193755e-17,
+      3.8981718325193755e-17
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      -3.8981718325193755e-17,
+      -3.8981718325193755e-17
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "sinh",
+   "expression": "sinh([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.1752011936438014,
+      1.1752011936438014
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      3.6268604078470186,
+      3.6268604078470186
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "softplus",
+   "expression": "softplus([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.3132616875182228,
+      1.3132616875182228
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.1269280110429727,
+      2.1269280110429727
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "softsign",
+   "expression": "softsign([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.5,
+      0.5
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.6666666666666666,
+      0.6666666666666666
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "sqrt",
+   "expression": "sqrt([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      1.4142135623730951,
+      1.4142135623730951
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "square",
+   "expression": "square([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      4.0,
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "string",
+   "expression": "string(x)",
+   "draws": [
+    {
+     "site": 1,
+     "value": "1"
+    },
+    {
+     "site": 2,
+     "value": "2"
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "sum",
+   "expression": "sum([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": 2
+    },
+    {
+     "site": 2,
+     "value": 4
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "tan",
+   "expression": "tan([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.5574077246549023,
+      1.5574077246549023
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      -2.185039863261519,
+      -2.185039863261519
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "tanh",
+   "expression": "tanh([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      0.7615941559557649,
+      0.7615941559557649
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      0.9640275800758169,
+      0.9640275800758169
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "trunc",
+   "expression": "trunc([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "weight",
+   "expression": "weight([x, x])",
+   "draws": [
+    {
+     "site": 1,
+     "value": [
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "site": 2,
+     "value": [
+      2.0,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "xlog1py",
+   "expression": "xlog1py(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 1.0986122886681098
+    },
+    {
+     "site": 2,
+     "value": 2.1972245773362196
+    }
+   ]
+  },
+  {
+   "kernel": "class",
+   "name": "xlogy",
+   "expression": "xlogy(x, 2)",
+   "draws": [
+    {
+     "site": 1,
+     "value": 0.6931471805599453
+    },
+    {
+     "site": 2,
+     "value": 1.3862943611198906
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "!=",
+   "expression": "x != true",
+   "draws": [
+    {
+     "site": false,
+     "value": true
+    },
+    {
+     "site": true,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "&&",
+   "expression": "x && true",
+   "draws": [
+    {
+     "site": false,
+     "value": false
+    },
+    {
+     "site": true,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "==",
+   "expression": "x == true",
+   "draws": [
+    {
+     "site": false,
+     "value": false
+    },
+    {
+     "site": true,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "||",
+   "expression": "x || true",
+   "draws": [
+    {
+     "site": false,
+     "value": true
+    },
+    {
+     "site": true,
+     "value": true
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "not",
+   "expression": "not x",
+   "draws": [
+    {
+     "site": false,
+     "value": true
+    },
+    {
+     "site": true,
+     "value": false
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "list",
+   "expression": "[x, x]",
+   "draws": [
+    {
+     "site": false,
+     "value": [
+      false,
+      false
+     ]
+    },
+    {
+     "site": true,
+     "value": [
+      true,
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "flip",
+   "expression": "flip([x, x])",
+   "draws": [
+    {
+     "site": false,
+     "value": [
+      false,
+      false
+     ]
+    },
+    {
+     "site": true,
+     "value": [
+      true,
+      true
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "int",
+   "expression": "int([x, x])",
+   "draws": [
+    {
+     "site": false,
+     "value": [
+      0,
+      0
+     ]
+    },
+    {
+     "site": true,
+     "value": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "length",
+   "expression": "length([x, x])",
+   "draws": [
+    {
+     "site": false,
+     "value": 2
+    },
+    {
+     "site": true,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "real",
+   "expression": "real([x, x])",
+   "draws": [
+    {
+     "site": false,
+     "value": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "site": true,
+     "value": [
+      1.0,
+      1.0
+     ]
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "select",
+   "expression": "select(x, 2, 2)",
+   "draws": [
+    {
+     "site": false,
+     "value": 2
+    },
+    {
+     "site": true,
+     "value": 2
+    }
+   ]
+  },
+  {
+   "kernel": "truth",
+   "name": "select",
+   "expression": "select(x, 2, 1.5)",
+   "draws": [
+    {
+     "site": false,
+     "value": 1.5
+    },
+    {
+     "site": true,
+     "value": 2.0
+    }
+   ]
+  }
+ ]
+}

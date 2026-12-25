@@ -758,8 +758,13 @@ before any refusal. A value whose type mentions a
 reported."""
 
 
-class ClassDraw(dx.Model):
-    """A kernel draw read at its finite codomain as an element of ``Fin K``.
+class CodomainDraw(ValueModel):
+    """A kernel draw read at its codomain as values of another type.
+
+    A family's samples have an element type of its own: ``Int`` for a class
+    position or a count, ``Bool`` for a truth value. A kernel drawing from it
+    binds elements of its codomain: ``Fin K`` at a finite set, a number at a
+    coordinate space.
 
     Parameters
     ----------
@@ -777,8 +782,10 @@ class ClassDraw(dx.Model):
         Its column, when the step records it, else ``None``.
     morphism
         The kernel drawn through.
+    element
+        The family's own element type.
     extent
-        ``K``, when static, else ``None``.
+        ``K``, at a finite codomain of a static size, else ``None``.
     """
 
     program: str
@@ -788,6 +795,7 @@ class ClassDraw(dx.Model):
     binder_line: int | None
     binder_col: int | None
     morphism: str
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     extent: int | None
 
 
@@ -845,16 +853,18 @@ program has reported them, and again once every extent the comparison fixes
 is read, so the last report of a site is its final type."""
 
 
-ClassDrawObserver = Callable[[ClassDraw], None]
-"""Called with each kernel draw read at its codomain as ``Fin K``."""
+CodomainDrawObserver = Callable[[CodomainDraw], None]
+"""Called with each kernel draw read at its codomain as another type."""
 
-CLASS_DRAW_OBSERVER: ContextVar[ClassDrawObserver | None] = ContextVar(
-    "CLASS_DRAW_OBSERVER", default=None
+CODOMAIN_DRAW_OBSERVER: ContextVar[CodomainDrawObserver | None] = ContextVar(
+    "CODOMAIN_DRAW_OBSERVER", default=None
 )
-"""The observer of every kernel draw retyped to ``Fin K`` in this context.
+"""The observer of every kernel draw read at another type in this context.
 
-The draw typing calls it once per step whose draw is read at a finite
-codomain, and never for a draw that keeps its family's own type."""
+The draw typing calls it once per step whose draw is read at its kernel's
+codomain, as an element of ``Fin K`` or through a conversion of its values
+([`draw_reading`][quivers.dsl._codomain_readings.draw_reading]), and never
+for a draw that keeps its family's own type."""
 
 
 _CALL_LABEL_ROLES: frozenset[ParameterRole] = frozenset(
@@ -12630,7 +12640,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         refused there. The declaration was checked to have the reading
         (`_refuse_unread_kernel_supports`): a literal class vector has one
         entry per element, and a learned head has one logit per element.
-        Every other draw keeps its family's own sample type.
+        Every other draw keeps its family's own sample type, and one whose
+        values a conversion reads at the codomain is converted where its
+        name is bound (`_read_draw`).
 
         Parameters
         ----------
@@ -12642,8 +12654,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         node : SampleStep | ObserveStep | MarginalizeStep
             The step.
         site : str
-            The name the step binds, reported to `CLASS_DRAW_OBSERVER`
-            when the draw is read as ``Fin K``.
+            The name the step binds, reported to `CODOMAIN_DRAW_OBSERVER`
+            when the draw is read at another type.
 
         Returns
         -------
@@ -12660,21 +12672,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return sample_type
         record = self._kernel_family(morphism)
         info = self._program_objects.get(morphism.codomain.name)
-        if (
-            record is None
-            or not record.class_count
-            or info is None
-            or not info.finite
-            or info.declared_type is not None
-            or info.extent is None
-        ):
+        if record is None or info is None:
             return sample_type
-        reading = read_as_classes(sample_type, _extent(info.extent))
-        observer = CLASS_DRAW_OBSERVER.get()
+        reading = sample_type
+        if (
+            record.class_count
+            and info.finite
+            and info.declared_type is None
+            and info.extent is not None
+        ):
+            reading = read_as_classes(sample_type, _extent(info.extent))
+        elif draw_reading(record, info) is None:
+            return sample_type
+        observer = CODOMAIN_DRAW_OBSERVER.get()
         state = self._program_state
         if observer is not None and state is not None:
             observer(
-                ClassDraw(
+                CodomainDraw(
                     program=state.declaration.name,
                     binder=site,
                     step_line=node.line,
@@ -12682,7 +12696,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     binder_line=None,
                     binder_col=None,
                     morphism=node.morphism,
-                    extent=info.extent if isinstance(info.extent, int) else None,
+                    element=record.element,
+                    extent=info.extent
+                    if info.finite and isinstance(info.extent, int)
+                    else None,
                 )
             )
         return reading

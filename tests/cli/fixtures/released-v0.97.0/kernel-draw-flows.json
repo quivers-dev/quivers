@@ -1,0 +1,709 @@
+{
+ "package": "quivers 0.97.0",
+ "cases": [
+  {
+   "name": "indexed-in-an-argument",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(i : Int) : In -> Out\n    let x <- sample kernel\n    let w <- sample Binomial(total_count=x[i], probs=0.5)\n    let r = real(w) + real(x[i] / 2)\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "i": 0,
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "x",
+    "w"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": 3.0,
+     "log_joint": -2.5427965889665964
+    },
+    {
+     "seed": 1,
+     "value": 2.0,
+     "log_joint": -2.0376794653602444
+    },
+    {
+     "seed": 2,
+     "value": 1.0,
+     "log_joint": -2.730826645920189
+    },
+    {
+     "seed": 3,
+     "value": 3.0,
+     "log_joint": -2.730826645920189
+    }
+   ]
+  },
+  {
+   "name": "indexed-labeled",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog : In -> Out * Out\n    let x <- sample kernel\n    let r = x[0] / 2\n    return (held: x, half: r)\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      [
+       3
+      ],
+      1
+     ],
+     "log_joint": -1.5619673359548707
+    },
+    {
+     "seed": 1,
+     "value": [
+      [
+       2
+      ],
+      1
+     ],
+     "log_joint": -1.3445322848002985
+    },
+    {
+     "seed": 2,
+     "value": [
+      [
+       2
+      ],
+      1
+     ],
+     "log_joint": -1.3445322848002985
+    },
+    {
+     "seed": 3,
+     "value": [
+      [
+       2
+      ],
+      1
+     ],
+     "log_joint": -1.3445322848002985
+    }
+   ]
+  },
+  {
+   "name": "inplace-derived",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let k = x + 1\n    return k\n\nprogram prog : In -> Out\n    let z <- program inner()\n    let r = z / 2\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "z$u",
+    "z$x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1
+     ],
+     "log_joint": -2.7563706832558528
+    },
+    {
+     "seed": 1,
+     "value": [
+      2
+     ],
+     "log_joint": -3.2531057216936796
+    },
+    {
+     "seed": 2,
+     "value": [
+      1
+     ],
+     "log_joint": -5.674085838887805
+    },
+    {
+     "seed": 3,
+     "value": [
+      2
+     ],
+     "log_joint": -2.504941273673673
+    }
+   ]
+  },
+  {
+   "name": "inplace-returned",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    return x\n\nprogram prog : In -> Out\n    let z <- program inner()\n    let r = z / 2\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "z$u",
+    "z"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1
+     ],
+     "log_joint": -2.7563706832558528
+    },
+    {
+     "seed": 1,
+     "value": [
+      1
+     ],
+     "log_joint": -3.2531057216936796
+    },
+    {
+     "seed": 2,
+     "value": [
+      0
+     ],
+     "log_joint": -5.674085838887805
+    },
+    {
+     "seed": 3,
+     "value": [
+      1
+     ],
+     "log_joint": -2.504941273673673
+    }
+   ]
+  },
+  {
+   "name": "lambda",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = sum(map([x, x], n -> n / 2))\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1,
+      1
+     ],
+     "log_joint": -1.5619673359548707
+    },
+    {
+     "seed": 1,
+     "value": [
+      1,
+      1
+     ],
+     "log_joint": -1.3445322848002985
+    },
+    {
+     "seed": 2,
+     "value": [
+      1,
+      1
+     ],
+     "log_joint": -1.3445322848002985
+    },
+    {
+     "seed": 3,
+     "value": [
+      1,
+      1
+     ],
+     "log_joint": -1.3445322848002985
+    }
+   ]
+  },
+  {
+   "name": "plated",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nobject Row : FinSet 2\n\nprogram prog(v : Real[Fin Row, Fin 1]) : In -> Out\n    let x : Row <- sample kernel(v)\n    let r = sum(x / 2)\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "v": [
+     [
+      0.3
+     ],
+     [
+      0.6
+     ]
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1,
+      1
+     ],
+     "log_joint": -3.100273169619118
+    },
+    {
+     "seed": 1,
+     "value": [
+      1,
+      1
+     ],
+     "log_joint": -2.709900266523511
+    },
+    {
+     "seed": 2,
+     "value": [
+      1,
+      0
+     ],
+     "log_joint": -2.9424275226906422
+    },
+    {
+     "seed": 3,
+     "value": [
+      1,
+      1
+     ],
+     "log_joint": -2.709900266523511
+    }
+   ]
+  },
+  {
+   "name": "reduced",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = sum(x) / 2\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": 1,
+     "log_joint": -1.5619673359548707
+    },
+    {
+     "seed": 1,
+     "value": 1,
+     "log_joint": -1.3445322848002985
+    },
+    {
+     "seed": 2,
+     "value": 1,
+     "log_joint": -1.3445322848002985
+    },
+    {
+     "seed": 3,
+     "value": 1,
+     "log_joint": -1.3445322848002985
+    }
+   ]
+  },
+  {
+   "name": "returned-in-a-tuple",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out * Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    return (x, u)\n\nprogram prog : In -> Out\n    let (a, b) <- program inner()\n    let r = a / 2\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "b",
+    "a"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1
+     ],
+     "log_joint": -2.7563706832558528
+    },
+    {
+     "seed": 1,
+     "value": [
+      1
+     ],
+     "log_joint": -3.2531057216936796
+    },
+    {
+     "seed": 2,
+     "value": [
+      0
+     ],
+     "log_joint": -5.674085838887805
+    },
+    {
+     "seed": 3,
+     "value": [
+      1
+     ],
+     "log_joint": -2.504941273673673
+    }
+   ]
+  },
+  {
+   "name": "returned-through-a-let",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let y = x\n    return y\n\nprogram prog : In -> Out\n    let z <- program inner()\n    let r = z / 2\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "z$u",
+    "z$x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1
+     ],
+     "log_joint": -2.7563706832558528
+    },
+    {
+     "seed": 1,
+     "value": [
+      1
+     ],
+     "log_joint": -3.2531057216936796
+    },
+    {
+     "seed": 2,
+     "value": [
+      0
+     ],
+     "log_joint": -5.674085838887805
+    },
+    {
+     "seed": 3,
+     "value": [
+      1
+     ],
+     "log_joint": -2.504941273673673
+    }
+   ]
+  },
+  {
+   "name": "returned-twice",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    return x\n\nprogram middle : In -> Out\n    let y <- program inner()\n    return y\n\nprogram prog : In -> Out\n    let z <- program middle()\n    let r = z / 2\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "z$u",
+    "z"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1
+     ],
+     "log_joint": -2.7563706832558528
+    },
+    {
+     "seed": 1,
+     "value": [
+      1
+     ],
+     "log_joint": -3.2531057216936796
+    },
+    {
+     "seed": 2,
+     "value": [
+      0
+     ],
+     "log_joint": -5.674085838887805
+    },
+    {
+     "seed": 3,
+     "value": [
+      1
+     ],
+     "log_joint": -2.504941273673673
+    }
+   ]
+  },
+  {
+   "name": "scored",
+   "files": {
+    "main.qvr": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    score s = 1.0 * sum(x / 2)\n    let r = 1.0\n    return r\nexport prog\n"
+   },
+   "entry": "prog",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": 1.0,
+     "log_joint": -0.5619673359548707
+    },
+    {
+     "seed": 1,
+     "value": 1.0,
+     "log_joint": -0.3445322848002985
+    },
+    {
+     "seed": 2,
+     "value": 1.0,
+     "log_joint": -0.3445322848002985
+    },
+    {
+     "seed": 3,
+     "value": 1.0,
+     "log_joint": -0.3445322848002985
+    }
+   ]
+  },
+  {
+   "name": "returned-by-another-file",
+   "files": {
+    "inner.qvr": "export object In : Real 1\nexport object Draw : Real 1\nexport object Out : Real 1\n\nexport morphism kernel : In -> Draw ~ Poisson\n\nexport program inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    return x\n\nexport program derived : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let k = x + 1\n    return k\n",
+    "main.qvr": "import inner\n\nprogram prog : inner.In -> inner.Out\n    let z <- program inner.inner()\n    let r = z / 2\n    return r\n\nprogram other : inner.In -> inner.Out\n    let z <- program inner.derived()\n    let r = z / 2\n    return r\n\nexport prog\nexport other\n"
+   },
+   "entry": "prog",
+   "data": {
+    "inner:in": [
+     0.3
+    ],
+    "inner:kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "inner:kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "z$u",
+    "z"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1
+     ],
+     "log_joint": -2.7563706832558528
+    },
+    {
+     "seed": 1,
+     "value": [
+      1
+     ],
+     "log_joint": -3.2531057216936796
+    },
+    {
+     "seed": 2,
+     "value": [
+      0
+     ],
+     "log_joint": -5.674085838887805
+    },
+    {
+     "seed": 3,
+     "value": [
+      1
+     ],
+     "log_joint": -2.504941273673673
+    }
+   ]
+  },
+  {
+   "name": "computed-in-another-file",
+   "files": {
+    "inner.qvr": "export object In : Real 1\nexport object Draw : Real 1\nexport object Out : Real 1\n\nexport morphism kernel : In -> Draw ~ Poisson\n\nexport program inner : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    return x\n\nexport program derived : In -> Out\n    let u <- sample Normal(loc=0.0, scale=1.0)\n    let x <- sample kernel(u)\n    let k = x + 1\n    return k\n",
+    "main.qvr": "import inner\n\nprogram prog : inner.In -> inner.Out\n    let z <- program inner.inner()\n    let r = z / 2\n    return r\n\nprogram other : inner.In -> inner.Out\n    let z <- program inner.derived()\n    let r = z / 2\n    return r\n\nexport prog\nexport other\n"
+   },
+   "entry": "other",
+   "data": {
+    "inner:in": [
+     0.3
+    ],
+    "inner:kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "inner:kernel_param_bias": [
+     2.2
+    ]
+   },
+   "sites": [
+    "z$u",
+    "z$x"
+   ],
+   "runs": [
+    {
+     "seed": 0,
+     "value": [
+      1
+     ],
+     "log_joint": -2.7563706832558528
+    },
+    {
+     "seed": 1,
+     "value": [
+      2
+     ],
+     "log_joint": -3.2531057216936796
+    },
+    {
+     "seed": 2,
+     "value": [
+      1
+     ],
+     "log_joint": -5.674085838887805
+    },
+    {
+     "seed": 3,
+     "value": [
+      2
+     ],
+     "log_joint": -2.504941273673673
+    }
+   ]
+  }
+ ]
+}
