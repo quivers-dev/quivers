@@ -234,6 +234,7 @@ def test_reference_category_selects_the_free_parameters():
     source = formula_to_qvr(
         "y ~ x", data=frame, family=family, distributional={"muA": "~ z"}
     )
+    assert "program model : Resp -> FormulaCategory" in source
     assert "dpar_muA_beta_z" in source and "dpar_muB_beta_x" in source
     assert "dpar_muC" not in source
     with pytest.raises(ValueError, match="unknown category parameters"):

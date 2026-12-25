@@ -98,6 +98,7 @@ from quivers.qiec.reference_support import (
     probability as _probabilities,
     real_parameter as _real,
     simplex as _simplex,
+    category_log_probabilities as _category_log_probabilities,
     vector_parameter as _vector,
     log1p_square,
 )
@@ -1052,11 +1053,11 @@ def _categorical_density(a: Mapping[str, object], value: object) -> float:
     float
         The log density, ``-inf`` outside the support.
     """
-    probs = _simplex(a, "Categorical")
+    scores = _category_log_probabilities(a, "Categorical")
     index = _integer_observation(value, "Categorical")
-    if index is None or not 0 <= index < len(probs) or probs[index] <= 0:
+    if index is None or not 0 <= index < len(scores):
         return -math.inf
-    return math.log(probs[index])
+    return scores[index]
 
 
 def _beta_sample(a: Mapping[str, object], rng: random.Random) -> object:

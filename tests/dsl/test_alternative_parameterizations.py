@@ -486,6 +486,26 @@ def test_both_paths_score_the_torch_density_of_the_written_parameterization(
     assert reference == pytest.approx(expected, rel=1e-9, abs=1e-9)
 
 
+@pytest.mark.parametrize("law", ["OneHotCategorical", "Multinomial"])
+def test_a_constant_log_weight_fills_the_event_axis(law: str) -> None:
+    arguments = "total_count=1," if law == "Multinomial" else ""
+    source = (
+        _HEADER + "program p : One -> Integers\n"
+        f"    observe y : Row <- {law}({arguments}logits=0.0) [over=Two]\n"
+        "    return y\nexport p\n"
+    )
+    program = loads(source)
+    rows = ((0, 1), (1, 0), (0, 1), (0, 1))
+    observed = {"y": torch.tensor(rows)}
+    expected = -len(rows) * math.log(2)
+    assert float(program.run("p", data={"y": rows}).log_joint) == pytest.approx(
+        expected
+    )
+    assert float(
+        program.morphism.log_joint(torch.zeros(1, 1), observed).sum()
+    ) == pytest.approx(expected)
+
+
 #: The case each alternative is told apart from: the same values read
 #: under the canonical parameterization score another density.
 _MISREAD: dict[str, Oracle] = {

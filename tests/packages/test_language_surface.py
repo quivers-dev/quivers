@@ -16,6 +16,7 @@ from quivers.cli import migrate as migrate_cli  # noqa: E402
 from quivers.cli.migrations import CHAIN  # noqa: E402
 from quivers.dsl.source_files import recorded_source_reads  # noqa: E402
 from quivers.packages import surface  # noqa: E402
+from quivers.packages._runtime import runtime_version  # noqa: E402
 from quivers.packages.atindex import COLLECTION  # noqa: E402
 from quivers.packages.index import parse_entry, render_entry  # noqa: E402
 from quivers.packages.lockfile import (  # noqa: E402
@@ -52,6 +53,7 @@ from tests.packages._support import (  # noqa: E402
 )
 
 RELEASE = "v0.97.0"
+_RUNTIME_LINE = f"{runtime_version().major}.{runtime_version().minor}"
 
 PAIRS = """export family Pair : Type
     constructor Both : Real * Real -> Pair
@@ -413,7 +415,7 @@ def test_a_surface_later_than_the_compilers_is_refused(tmp_path: Path) -> None:
         (">=0.87,<2", "v0.87.0"),
         (">=0.87.3", "v0.87.0"),
         ("~=0.96", "v0.96.0"),
-        ("==0.97.*", "v0.97.0"),
+        (f"=={_RUNTIME_LINE}.*", f"v{_RUNTIME_LINE}.0"),
         (">=0.87,>=0.97", "v0.97.0"),
     ],
 )

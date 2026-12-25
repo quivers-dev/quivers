@@ -202,18 +202,74 @@ def simplex(arguments: Mapping[str, object], family: str) -> tuple[float, ...]:
             raise DistributionError(f"{family} probs must have a positive total")
         return probs
     if "logits" in arguments:
-        logits = vector_parameter(arguments, "logits", family)
-        if not logits or any(math.isnan(item) or item == math.inf for item in logits):
-            raise DistributionError(
-                f"{family} logits must be finite or negative infinity"
-            )
-        peak = max(logits)
-        if peak == -math.inf:
-            raise DistributionError(f"{family} logits must include a finite category")
+        logits, peak = _category_logits(arguments, family)
         weights = [math.exp(item - peak) for item in logits]
         total = sum(weights)
         return tuple(item / total for item in weights)
     raise DistributionError(f"{family} needs probs or logits")
+
+
+def _category_logits(
+    arguments: Mapping[str, object], family: str
+) -> tuple[tuple[float, ...], float]:
+    """The log weights and their finite maximum.
+
+    Parameters
+    ----------
+    arguments : Mapping[str, object]
+        The named distribution arguments.
+    family : str
+        The family, for the diagnostic.
+
+    Returns
+    -------
+    tuple[tuple[float, ...], float]
+        The log weights and the greatest of them.
+
+    Raises
+    ------
+    DistributionError
+        If a row has no finite maximum.
+    """
+    logits = vector_parameter(arguments, "logits", family)
+    if not logits or any(math.isnan(item) or item == math.inf for item in logits):
+        raise DistributionError(f"{family} logits must be finite or negative infinity")
+    peak = max(logits)
+    if peak == -math.inf:
+        raise DistributionError(f"{family} logits must include a finite category")
+    return logits, peak
+
+
+def category_log_probabilities(
+    arguments: Mapping[str, object], family: str
+) -> tuple[float, ...]:
+    """The log mass of each category, keeping finite penalties in log space.
+
+    Parameters
+    ----------
+    arguments : Mapping[str, object]
+        The named parameters, including either probabilities or log weights.
+    family : str
+        The family, for the diagnostic.
+
+    Returns
+    -------
+    tuple[float, ...]
+        Log probabilities, with negative infinity for a zero probability.
+
+    Raises
+    ------
+    DistributionError
+        If the weights do not define a distribution.
+    """
+    if "probs" in arguments:
+        return tuple(
+            math.log(p) if p > 0 else -math.inf for p in simplex(arguments, family)
+        )
+    logits, peak = _category_logits(arguments, family)
+    shifted = tuple(value - peak for value in logits)
+    normalizer = math.log(sum(math.exp(value) for value in shifted))
+    return tuple(value - normalizer for value in shifted)
 
 
 def log_choose(n: float, k: float) -> float:

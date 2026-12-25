@@ -179,7 +179,7 @@ from quivers.qiec.effects import (
 from quivers.qiec.discharge import clause_requests
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
 from quivers.qiec.family_shapes import (
-    ENTRYWISE_CONSTRAINTS,
+    SCALAR_FILLABLE_CONSTRAINTS,
     family_shape_equations,
     instantiate_family_shapes,
     match_family_shapes,
@@ -567,7 +567,7 @@ def _spread_literal(
     -------
     bool
         True for a literal filling a parameter of positive rank whose
-        constraint holds entrywise; it is lowered once the draw fixes the
+        constraint admits constant tensors. It is lowered once the draw fixes the
         parameter's extents.
 
     Raises
@@ -583,7 +583,7 @@ def _spread_literal(
         or _scalar_literal(argument) is None
     ):
         return False
-    if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+    if parameter.constraint not in SCALAR_FILLABLE_CONSTRAINTS:
         raise ValueError(
             f"family {record.name!r} takes its {parameter.name!r} as a "
             f"tensor of {parameter.rank} axis(es) under the constraint "

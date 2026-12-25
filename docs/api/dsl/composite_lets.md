@@ -10,3 +10,5 @@ exposes their dependencies to later stages.
     part of the public API, and they may change without notice.
 
 ::: quivers.dsl.composite_lets
+
+::: quivers.dsl.plated_programs

@@ -1,7 +1,7 @@
 """Tabulations run on whole tensors, in the dtype of what they read.
 
 A program whose ``let`` tabulates, ``for k : Fin K, c : Fin C, n : Fin N.
-x[c, n] * tapers[k, n]``, runs on the compiled runtime through the checked
+x[c, n] * tapers[k, n]``, runs on native steps and through the checked
 evaluator. The nested comprehension is one table over the product of its
 index ranges, evaluated by mapping the body over every index tuple, so
 the run does a fixed number of tensor operations whatever the table's
@@ -20,7 +20,8 @@ import torch.distributions as D
 import quivers.qiec.evaluator as evaluator_module
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
-from quivers.effects.checked_program import CheckedProgram
+from quivers.inference import trace
+from tests.dsl._checked_runtime import checked_program
 
 _SOURCE = """object K : FinSet 3
 object C : FinSet 4
@@ -91,7 +92,11 @@ def test_float32_data_and_run_compute_in_float32(default_dtype: torch.dtype) -> 
     torch.set_default_dtype(default_dtype)
     try:
         run = torch.zeros(1, 1, dtype=torch.float32)
-        joint = _model().log_joint(run, given).sum()
+        model = _model()
+        joint = model.log_joint(run, given).sum()
+        traced = trace(model, run, observations=given).log_joint
+        assert traced is not None
+        torch.testing.assert_close(traced.sum(), joint)
     finally:
         torch.set_default_dtype(previous)
     assert joint.dtype == torch.float32
@@ -117,8 +122,7 @@ def test_a_checked_table_replays_with_new_values_and_gradients(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The warm score uses changed table data and computes fresh gradients."""
-    model = _model()
-    assert isinstance(model, CheckedProgram)
+    model = checked_program(_SOURCE)
     calls = 0
     original = model._calls
 
@@ -203,7 +207,9 @@ def test_an_index_read_from_data_selects_entries() -> None:
 
 
 def test_an_out_of_range_index_in_a_table_is_refused() -> None:
-    with pytest.raises(Exception, match="outside 5 slices"):
+    with pytest.raises(
+        ValueError, match=r"index datum 'idx' must contain indices in \[0, 5\)"
+    ):
         _indexed((4, 0, 7, 2, 1))
 
 

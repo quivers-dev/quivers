@@ -29,6 +29,28 @@ module Pass(O : Order)
 """
 
 CHECKING_GAP = """\
+signature Order
+    family State : Type
+
+module Pass(O : Order)
+    program step(x : O.State) : O.State -> O.State
+        let y = external_helper(x)
+        return y
+    export step
+"""
+
+PROGRAM_GAP = (
+    CHECKING_GAP
+    + """\
+
+module Two : Order
+    export family State : Type = Real[Fin 2]
+
+module PassTwo = Pass(Two)
+"""
+)
+
+CHECKING_AXIS = """\
 import std.weights as weights
 
 instance score : Score
@@ -52,8 +74,8 @@ module ArChain(O : Order)
     export law
 """
 
-PROGRAM_GAP = (
-    CHECKING_GAP
+PROGRAM_AXIS = (
+    CHECKING_AXIS
     + """\
     export define run[n : Nat](entries : Real[Fin n, Fin 2], residual : Real[Fin n]) : O.State * LogWeight !{} =
         handle score with weights.weigh in
@@ -78,6 +100,8 @@ CASES = {
         "qiec-program-gap",
     ),
     "a program gap of the module itself": (PROGRAM_GAP, "qiec-program-gap"),
+    "an abstract axis in a functor body": (CHECKING_AXIS, "qiec-axis"),
+    "an abstract axis in an instantiated functor": (PROGRAM_AXIS, "qiec-axis"),
     "a compile refusal of a module with no QIEC surface": (LEGACY_COMPILE, "compile"),
 }
 

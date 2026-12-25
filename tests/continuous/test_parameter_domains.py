@@ -221,6 +221,7 @@ def _outside(constraint: str, value: Entry) -> list[Entry]:
         "unit_interval_half_open": (1.0, -0.5, _NAN),
         "unit_interval_open_left": (0.0, 1.5, _NAN),
         "simplex": (0.9, -0.5, _NAN),
+        "category_logits": (_INF, _NAN),
         "lower_cholesky": (-1.0, 0.0, _NAN),
         "complex_lower_cholesky": (-1.0, 0.0),
         "positive_definite": (-5.0, _NAN),
@@ -599,6 +600,16 @@ def test_the_members_of_each_set_of_numbers(
 ) -> None:
     entries = _tensor((-_INF, -2.5, -1.0, 0.0, 0.5, 1.0, 3.0, _INF, _NAN))
     assert entries[entrywise(constraint)(entries)].tolist() == members
+
+
+@pytest.mark.parametrize("family", ["Categorical", "OneHotCategorical", "Multinomial"])
+def test_a_logit_row_must_allow_at_least_one_category(family: str) -> None:
+    domain = _domain((family, "logits"))
+    logits = _tensor(((0.0, -_INF), (-_INF, -1.0)))
+    demand_parameter(logits, family, "logits", domain)
+    logits[1, 1] = -_INF
+    with pytest.raises(ParameterDomainError, match="finite maximum"):
+        demand_parameter(logits, family, "logits", domain)
 
 
 def test_every_constraint_of_the_registry_is_decided() -> None:

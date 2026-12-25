@@ -509,7 +509,16 @@ def _make_family(
     is_discrete = _resolve_discrete(dist_class, discrete)
     if dsl_name is None:
         dsl_name = name.removeprefix("Conditional")
-    out_support = stated_support(dsl_name)
+    from quivers.qiec.families import FAMILIES
+
+    if dsl_name in FAMILIES:
+        out_support = stated_support(dsl_name)
+    else:
+        # A Python-only law has no source declaration. Its distribution
+        # class must state the support shared by its parameterizations.
+        out_support = getattr(dist_class, "support", None)
+        if not isinstance(out_support, _constraints.Constraint):
+            raise ValueError(f"{dsl_name} needs a parameter-independent support")
 
     class _Cls(_IndependentConditional):
         __doc__ = doc

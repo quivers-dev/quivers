@@ -82,6 +82,19 @@ def test_the_length_is_written_where_the_codomain_gave_it(
     assert hop.migrate(migrated) == migrated
 
 
+def test_an_integral_literal_pins_the_same_length() -> None:
+    source = (
+        HEAD
+        + b"program p : Cat -> Cat\n"
+        + SPREAD.replace(b"1.0", b"1")
+        + b"    return pc\n"
+    )
+    migrated = hop.migrate(source)
+    assert b"sample Dirichlet(concentration=1) [over=Cat]" in migrated
+    assert _events(migrated)["p", "pc"] == ("3",)
+    assert hop.migrate(migrated) == migrated
+
+
 def test_a_replicated_draw_keeps_its_other_axis() -> None:
     source = HEAD + (
         b"program p : Cat -> Point\n"

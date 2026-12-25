@@ -18,7 +18,9 @@ def test_a_released_let_step_keeps_its_source(probe: IdentityProbe) -> None:
     """Migrate let steps unchanged, with one tree at both revisions.
 
     The step that returns is `return_values`' own, reshaped by that row, so
-    the trees are compared for the file up to it.
+    the trees are compared for the file up to it. The Normal draw uses
+    the names the target grammar gives ordinary named arguments and
+    numeric literals.
 
     Parameters
     ----------
@@ -29,8 +31,16 @@ def test_a_released_let_step_keeps_its_source(probe: IdentityProbe) -> None:
     stop = probe.source.index(b"    return ")
     released, working = (
         {
-            entry
-            for entry in tree_signature(parse_at(revision, probe.source))
+            ("name", *entry[1:])
+            if entry[:2] == ("parameter", "let_named_argument")
+            else entry
+            for entry in tree_signature(
+                parse_at(revision, probe.source),
+                {
+                    "named_draw_arg": "let_named_argument",
+                    "signed_number": "let_literal",
+                },
+            )
             if entry[5] < stop
         }
         for revision in (hop.SOURCE_REVISION, hop.TARGET_REVISION)

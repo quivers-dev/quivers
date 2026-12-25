@@ -653,7 +653,9 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(
                 name="probs", constraint="simplex", rank=1, event_dims=(0,)
             ),
-            FamilyParameter(name="logits", constraint="real", rank=1, event_dims=(0,)),
+            FamilyParameter(
+                name="logits", constraint="category_logits", rank=1, event_dims=(0,)
+            ),
         ),
         support="nonnegative_integer",
         element=INT,
@@ -2089,7 +2091,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         name="Categorical",
         parameters=(
             FamilyParameter(name="probs", constraint="simplex", rank=1),
-            FamilyParameter(name="logits", constraint="real", rank=1),
+            FamilyParameter(name="logits", constraint="category_logits", rank=1),
         ),
         support="dependent",
         enclosing_support="nonnegative_integer",
@@ -2301,7 +2303,9 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(
                 name="probs", constraint="simplex", rank=1, event_dims=(0,)
             ),
-            FamilyParameter(name="logits", constraint="real", rank=1, event_dims=(0,)),
+            FamilyParameter(
+                name="logits", constraint="category_logits", rank=1, event_dims=(0,)
+            ),
         ),
         support="one_hot",
         element=INT,

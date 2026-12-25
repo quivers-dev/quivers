@@ -373,7 +373,7 @@ value: its extents in order, separated by spaces."""
 
 QVR_PROGRAM_PROTOCOL: panproto.Protocol = panproto.define_protocol(
     {
-        "name": "qvr_program_2",
+        "name": "qvr_program_3",
         # Reuse the brat schema/instance theories: both shape graphs with
         # vertices, edges, and constraint metadata; the kinds and rules above
         # are what specialize them to the compiled-quivers shape.

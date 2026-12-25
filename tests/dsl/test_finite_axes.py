@@ -11,6 +11,7 @@ from quivers.dsl import Compiler, loads, parse
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.emit import module_to_source
 from quivers.effects.checked_program import CheckedProgram
+from tests.dsl._checked_runtime import checked_program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import AxisExtent, render_static, run_named
 from quivers.qiec.canonical import tensor_shape
@@ -322,9 +323,19 @@ export irt
 """
 
 
-def test_a_program_over_finite_axes_loads_as_its_checked_computation() -> None:
-    program = loads(PROGRAM)
-    assert isinstance(program.morphism, CheckedProgram)
+def test_a_program_over_finite_axes_agrees_with_its_checked_computation() -> None:
+    program = loads(PROGRAM).morphism
+    assert not isinstance(program, CheckedProgram)
+    checked = checked_program(PROGRAM)
+    values = {
+        "ability": torch.tensor([0.1, -0.3, 0.5]),
+        "difficulty": torch.tensor([0.7, 0.2]),
+        "y": torch.arange(6.0).reshape(3, 2),
+    }
+    run = torch.zeros(1, 1)
+    torch.testing.assert_close(
+        program.log_joint(run, values), checked.log_joint(run, values)
+    )
 
 
 _PLACE = (

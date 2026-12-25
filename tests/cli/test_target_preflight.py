@@ -11,6 +11,7 @@ from quivers.dsl import parse
 from quivers.dsl.qiec_tooling import analyze_module, target_diagnostics
 from quivers.lsp.document import DocumentState
 from quivers.qiec.discharge import discharge_module
+from quivers.qiec.elimination import first_order_module
 from quivers.transpile.plan import Lower, _Planner, checked_program_plan
 from quivers.transpile.qiec_ir import (
     IRQiecModule,
@@ -98,13 +99,17 @@ def test_target_preflight_reuses_checked_evidence_and_skips_blocked_plan(
     assert capabilities.call_count == 1
     projection, selected_target = capabilities.call_args.args
     assert isinstance(projection, IRQiecModule) and selected_target == target
-    discharge.assert_called_once_with(checked)
+    # The first-order module reads each categorical value as its position.
+    # Discharge, projection and planning must all share that module.
+    lower.assert_called_once_with(checked)
+    assert lower.call_args.args[0] is checked
+    discharge.assert_called_once_with(first_order_module(checked))
+    prepared = discharge.call_args.args[0]
     redischarge.assert_not_called()
     project.assert_called_once()
     reproject.assert_not_called()
-    assert project.call_args.args[0] is checked
+    assert project.call_args.args[0] is prepared
     assert project.call_args.args[2] == target
-    assert lower.call_count == 1
     assert bool(diagnostics) is has_diagnostics
     if has_capabilities:
         plan.assert_not_called()
@@ -114,9 +119,9 @@ def test_target_preflight_reuses_checked_evidence_and_skips_blocked_plan(
         assert plan.call_count == 1
         planner = plan.call_args.args[0]
         assert planner.preparation.source is syntax
-        assert (
-            planner.module is checked and planner.preparation.projection is projection
-        )
+        assert planner.preparation.checked.module is checked
+        assert planner.module is prepared
+        assert planner.preparation.projection is projection
         if has_diagnostics:
             assert [d.code for d in diagnostics] == ["marginalize:reduction:sum"]
             assert [(d.line, d.col) for d in diagnostics] == [(0, 0)]

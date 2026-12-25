@@ -221,11 +221,12 @@ def test_an_object_parameter_takes_only_a_name() -> None:
         )
 
 
-def test_a_static_draw_under_an_index_is_refused_where_it_is_written() -> None:
+def test_an_indexed_static_draw_keeps_both_axes() -> None:
     source = (
         HEAD
-        + SUB
-        + """program outer(scale : Real) : Row -> Out
+        + "object Two : FinSet 2\n"
+        + SUB.replace("n -> Out", "n -> n")
+        + """program outer(scale : Real) : Row -> Row * Two
     let z : Row <- program sub[2](scale)
     return z
 
@@ -233,9 +234,11 @@ define applied = outer(sigma)
 export applied
 """
     )
-    with pytest.raises((CompileError, QiecDiagnosticError)) as refused:
-        loads(source)
-    assert "static arguments" in str(refused.value)
+    values = torch.linspace(-0.5, 0.5, 6).reshape(3, 2)
+    sigma = torch.tensor(0.7)
+    torch.testing.assert_close(
+        _density(loads(source), values, sigma=sigma), _normal(values, sigma)
+    )
 
 
 def test_internal_draws_keep_statics_apart_and_compare_by_them() -> None:

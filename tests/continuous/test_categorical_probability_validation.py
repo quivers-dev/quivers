@@ -134,7 +134,7 @@ def test_checked_source_fixed_and_dynamic_probabilities_reject_all_negative_weig
 
     static = """object Row : FinSet 2
 object Class : FinSet 3
-program model(y:Int[Fin Row]): Row -> Row
+program model(y:(Fin Class)[Fin Row]): Row -> Class
     observe y : Row <- Categorical(probs=[-1.0, -2.0, -3.0])
     return y
 export model
@@ -142,8 +142,8 @@ export model
     with pytest.raises(ValueError):
         Model(static).bind({"y": torch.tensor([0, 1])}).trace({})
     dynamic = static.replace(
-        "model(y:Int[Fin Row])",
-        "model(p:Real[Fin Class], y:Int[Fin Row])",
+        "model(y:(Fin Class)[Fin Row])",
+        "model(p:Real[Fin Class], y:(Fin Class)[Fin Row])",
     ).replace("probs=[-1.0, -2.0, -3.0]", "probs=p")
     with pytest.raises(ValueError, match="nonnegative"):
         Model(dynamic).bind(
@@ -170,3 +170,16 @@ def test_tied_maximum_weights_keep_second_derivatives_and_logits_zero_support():
         torch.autograd.grad(distribution.log_prob(torch.tensor(0)), logits)[0],
         torch.tensor([0.5, 0.0, -0.5], dtype=torch.double),
     )
+
+
+@pytest.mark.parametrize(
+    ("family", "rare", "absent"),
+    [("Categorical", 1, 2), ("OneHotCategorical", [0, 1, 0], [0, 0, 1])],
+)
+def test_the_reference_score_distinguishes_rare_and_impossible_categories(
+    family, rare, absent
+):
+    backend = ReferenceBackend()
+    parameters = {"logits": [0.0, -1000.0, -math.inf]}
+    assert backend.family_log_prob(family, parameters, rare) == -1000.0
+    assert backend.family_log_prob(family, parameters, absent) == -math.inf

@@ -60,7 +60,11 @@ if TYPE_CHECKING:
         IndexedParameter,
         index_map,
     )
-    from quivers.transpile.element_inputs import encode_inputs
+    from quivers.transpile.element_inputs import (
+        ElementLeaf,
+        element_leaves,
+        encode_inputs,
+    )
     from quivers.transpile._pipeline import (
         EmitPretty,
         parser_registry,
@@ -326,6 +330,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "IndexedAxis": "quivers.transpile.axis_layout",
     "IndexedParameter": "quivers.transpile.axis_layout",
     "index_map": "quivers.transpile.axis_layout",
+    "ElementLeaf": "quivers.transpile.element_inputs",
+    "element_leaves": "quivers.transpile.element_inputs",
     "encode_inputs": "quivers.transpile.element_inputs",
     "Backend": "quivers.transpile._support",
     "BackendRenderer": "quivers.transpile.renderer_registry",
@@ -816,6 +822,8 @@ __all__ = [
     "IndexMap",
     "IndexedAxis",
     "IndexedParameter",
+    "ElementLeaf",
+    "element_leaves",
     "encode_inputs",
     "index_map",
     "bridge_source",

@@ -243,6 +243,8 @@ class KernelArguments(ValueModel):
         order; None for that order.
     event : str or None
         Event axis of a vector response.
+    support : str or None
+        Object whose elements label the outcomes of a finite response.
     log_location : str or None
         Parameter that takes the linear predictor on the log scale in place
         of the location; None when the location is passed as it is.
@@ -257,6 +259,7 @@ class KernelArguments(ValueModel):
     values: tuple[str | int | float, ...]
     parameters: tuple[str, ...] | None = None
     event: str | None = None
+    support: str | None = None
     log_location: str | None = None
     lets: tuple[ProgramStep, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE

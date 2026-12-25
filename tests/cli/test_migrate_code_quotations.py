@@ -115,7 +115,7 @@ def test_contents_that_do_not_parse_are_refused_at_the_quotation() -> None:
         match=(
             r"line 2, column 17: the hop reads this SynDecl quotation's contents "
             r"as v0\.97\.0 source, and they do not parse at line 4, column 37, "
-            r"nor at HEAD$"
+            r"nor at v0\.98\.0$"
         ),
     ):
         _migrate(source)

@@ -11,6 +11,16 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.qiec.propositions import (
+        INFINITY,
+        NAMED_CONDITIONS,
+        NAMED_SUPPORTS,
+        ParameterProposition,
+        SupportProposition,
+        apply,
+        every,
+        number,
+    )
     from quivers.qiec.totality import (
         TotalityError,
         prove_total,
@@ -1619,6 +1629,14 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "INFINITY",
+    "NAMED_CONDITIONS",
+    "NAMED_SUPPORTS",
+    "ParameterProposition",
+    "SupportProposition",
+    "apply",
+    "every",
+    "number",
     "TotalityError",
     "prove_total",
     "index_sort_type",

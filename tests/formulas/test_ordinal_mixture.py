@@ -466,6 +466,15 @@ def test_probit_and_ratio_components_match_the_model_definitions():
     )
 
 
+def test_mixed_ordinal_laws_draw_the_same_finite_codes():
+    source = formula_to_qvr(
+        "y ~ x", data=_frame(), family=mixture("cumulative", "acat")
+    )
+    assert ": Resp -> dpar_mu1_FormulaOrdinalCategory" in source
+    for component in ("mu1", "mu2"):
+        assert f"Categorical(logits=dpar_{component}_ordinal_logits)" in source
+
+
 def test_family_rules_follow_brms():
     # brms: order = "none" by default for ordinal mixtures.
     assert mixture("cumulative", "cumulative").mixture.order == "none"

@@ -25,7 +25,7 @@ _SITES: dict[str, tuple[str, HostValue, str, HostValue]] = {
         "Categorical(probs=[0.2, 0.3, 0.5])",
         1.0,
         r"the value given for site 'v', 1\.0, does not inhabit the site's "
-        r"checked type Int$",
+        r"checked type Fin 3$",
         1,
     ),
     "OneHotCategorical": (
@@ -58,8 +58,9 @@ def _site_program(draw: str) -> str:
     str
         The module source.
     """
+    codomain = "K" if draw.startswith("Categorical(") else "One"
     return (
-        _HEADER + f"program p : One -> One\n    let v <- sample {draw}\n"
+        _HEADER + f"program p : One -> {codomain}\n    let v <- sample {draw}\n"
         "    return v\nexport p\n"
     )
 
@@ -83,15 +84,15 @@ def test_a_clamped_site_of_its_checked_type_is_scored(family: str) -> None:
 
 def test_a_host_datum_of_the_wrong_element_type_is_refused_by_name() -> None:
     program = loads(
-        _HEADER + "program p : Resp -> Resp\n"
+        _HEADER + "program p : Resp -> K\n"
         "    observe y : Resp <- Categorical(probs=[0.2, 0.3, 0.5])\n"
         "    return y\nexport p\n"
     )
     with pytest.raises(
         ExecutionFailure,
         match=(
-            r"argument 0 \(y\) does not inhabit Int\[Fin 4\]: \$y\[0\] does not "
-            r"read as Int: 0\.0 is not an integer"
+            r"argument 0 \(y\) does not inhabit \(Fin 3\)\[Fin 4\]: \$y\[0\] does not "
+            r"read as Fin 3: 0\.0 is not an integer"
         ),
     ):
         program.run("p", data={"y": (0.0, 1.0, 2.0, 1.0)})

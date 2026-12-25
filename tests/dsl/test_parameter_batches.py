@@ -22,7 +22,7 @@ from quivers.qiec.types import IndexLiteral, IndexTerm
 
 HEAD = """object A : FinSet 2
 object Val : Real 1
-object Classes : Int
+object Classes : FinSet 3
 program p{parameters} : A -> {codomain}
 {body}
     return {result}
@@ -49,7 +49,7 @@ def _source(
         The program's parameter list, with its parentheses, if any.
     codomain : str
         The program's codomain: ``Val`` for real values, ``Classes`` for
-        integer ones.
+        the three possible classes.
 
     Returns
     -------
@@ -272,8 +272,10 @@ def test_a_categorical_draws_one_class_per_row_of_its_probabilities() -> None:
     w = torch.tensor([2, 1])
     expected = D.Categorical(torch.tensor(POINTS)).log_prob(w).sum()
     torch.testing.assert_close(_joint(source, {"w": w}), expected)
-    # Control: the classes are integers, which a codomain of reals does not hold.
-    with pytest.raises(QiecDiagnosticError, match="returns 'w' of type Int\\[Fin 2\\]"):
+    # Control: the classes are finite positions, which a codomain of reals does not hold.
+    with pytest.raises(
+        QiecDiagnosticError, match=r"returns 'w' of type \(Fin 3\)\[Fin 2\]"
+    ):
         loads(source.replace("A -> Classes", "A -> Val"))
 
 

@@ -280,7 +280,7 @@ def test_a_program_over_a_finite_family_is_emitted(target: str) -> None:
 
 def test_a_host_element_is_an_integer_in_the_target() -> None:
     text = str(transpile(parse(PROGRAM), target="stan"))
-    assert "int c;" in text
+    assert "int<lower=0,upper=8>c;" in text.replace(" ", "")
     assert "real c;" not in text
 
 

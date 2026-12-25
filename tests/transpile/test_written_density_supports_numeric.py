@@ -231,10 +231,18 @@ def test_a_target_gives_an_impossible_row_no_mass(
     if not _docker.image_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     rows = [*inside, *outside]
+    source = transpile(parse(_source(family)), target=backend)
+    if backend == "stan":
+        # Stan rejects these rows at data loading, before running the
+        # density. Check the emitted bounds, then exercise the actual
+        # lpdf on the whole real line, including the impossible rows.
+        bounded = rb"real\s*<lower\s*=\s*0\s*,\s*upper\s*=\s*1>\s+y;"
+        source, changes = re.subn(bounded, b"real y;", source)
+        assert changes == 1
     raw = _docker.run_probe(
         image=image,
         script=pathlib.Path(__file__).parent / "probes" / "_scripts" / script_name,
-        source=transpile(parse(_source(family)), target=backend),
+        source=source,
         source_ext=extension,
         points=[{"params": {}, "data": {"y": [inside[0], row]}} for row in rows],
         scratch=scratch / family / backend,

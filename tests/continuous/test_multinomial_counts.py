@@ -535,10 +535,11 @@ def test_literal_vector_real_parameters_survive_integer_program_domain(family):
     )
     event = "" if family == "Categorical" else ", Fin Category"
     axes = "" if family == "Categorical" else " [over=Category]"
-    element = "Real" if family == "Dirichlet" else "Int"
+    element = {"Dirichlet": "Real", "Categorical": "(Fin Category)"}.get(family, "Int")
+    output = "Category" if family == "Categorical" else "Row"
     source = f"""object Row : FinSet 2
 object Category : FinSet 3
-program model(y:{element}[Fin Row{event}]):Row->Row
+program model(y:{element}[Fin Row{event}]):Row->{output}
     observe y:Row <- {family}({counts}{parameter}={vector}){axes}
     return y
 export model

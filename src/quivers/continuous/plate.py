@@ -355,9 +355,12 @@ class PlateDraw(ContinuousMorphism):
         self._index_size = index_size
         self._index_shape = shape
         self._family = family
+        from quivers.continuous.families import LKJCorrelationFactor
         from quivers.continuous.inline import FixedDistribution
 
-        self._fixed_parameters = isinstance(family, FixedDistribution)
+        self._fixed_parameters = isinstance(
+            family, FixedDistribution | LKJCorrelationFactor
+        )
         self._per_row_shape = per_row_shape
         self._per_row_dim = per_row_dim
         # Width of the conditioning input a single row of the family

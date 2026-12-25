@@ -115,7 +115,10 @@ from quivers.qiec.families import (
     ParameterConstraint,
     constraint_element,
 )
-from quivers.qiec.family_shapes import ENTRYWISE_CONSTRAINTS, literal_extent_sources
+from quivers.qiec.family_shapes import (
+    SCALAR_FILLABLE_CONSTRAINTS,
+    literal_extent_sources,
+)
 from quivers.qiec.types import REAL
 from quivers.dsl.ast_nodes import (
     DrawArg,
@@ -5070,6 +5073,24 @@ def make_inline_distribution(
         variable_types,
         value_extents,
     )
+    # A vector of class counts determines the width of a constant row of
+    # logits directly, even when no other argument carries the class axis.
+    # A scalar Categorical draw has no such axis.
+    for i, ((kind, value), rank) in enumerate(
+        zip(param_spec, fam_event_ranks, strict=True)
+    ):
+        if kind != "lit" or rank != 1:
+            continue
+        if _registry_constraint(family, param_names[i], families) != "category_logits":
+            continue
+        record = (families if families is not None else FAMILIES)[family]
+        width = getattr(codomain, "dim", None)
+        if record.event_rank == 1 and isinstance(width, int) and width > 0:
+            assert isinstance(value, int | float)
+            param_spec[i] = (
+                "const",
+                torch.tensor(value, dtype=torch.float64).expand(width),
+            )
     total_var_dim = sum(
         1 if value is None else int(value)
         for kind, value in param_spec
@@ -5266,7 +5287,7 @@ def _literal_axes(
     axes: list[tuple[tuple[int, int], ...] | None] = [None] * len(param_spec)
     for position in spread:
         parameter = record.parameter(semantic[position])
-        if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+        if parameter.constraint not in SCALAR_FILLABLE_CONSTRAINTS:
             raise ValueError(
                 f"{family} takes its {parameters[position]!r} as a tensor under "
                 f"the constraint {parameter.constraint!r}, which holds of the "
@@ -5872,6 +5893,8 @@ __all__ = [
     "OPERATOR_FAMILIES",
     "FixedDistribution",
     "MixedInlineDistribution",
+    "ParameterCondition",
+    "ParameterDomain",
     "get_inline_param_names",
     "get_inline_parameterizations",
     "make_fixed_bernoulli",

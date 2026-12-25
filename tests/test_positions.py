@@ -252,6 +252,26 @@ def test_mapped_interval_replay_rechecks_the_extrema(
             cache.call_flat(check, (), check, (rows,), physical=True)
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -0.5])
+def test_single_run_interval_replay_rechecks_interior_entries(bad: float) -> None:
+    """A scalar guard against extrema still detects an invalid interior value."""
+    cache = GraphCache()
+    series = torch.ones(2048, dtype=torch.float64)
+
+    def check(values: torch.Tensor) -> torch.Tensor:
+        demand_parameter(values, "law", "scale", "positive")
+        return values * 2
+
+    with torch.no_grad():
+        for _ in range(2):
+            actual = cache.call_flat(check, (), check, (series,), physical=True)
+            assert torch.equal(actual, series * 2)
+        assert isinstance(cache._graphs[check][()], list)
+        series[733] = bad
+        with pytest.raises(ValueError, match="scale"):
+            cache.call_flat(check, (), check, (series,), physical=True)
+
+
 def test_mapped_integer_interval_does_not_certify_fractional_entries() -> None:
     """The two extrema cannot witness integrality of the entries in between."""
     rows = torch.zeros((128, 16))

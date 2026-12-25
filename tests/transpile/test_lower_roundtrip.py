@@ -22,6 +22,7 @@ import pytest
 from quivers.dsl.ast_nodes import (
     CallStep,
     DrawArgName,
+    LetExprCall,
     LetExprVar,
     LetStep,
     MarginalizeStep,
@@ -36,6 +37,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.declarations import ExportDecl
 from quivers.dsl.program_templates import instantiate_program, template_bindings
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.transpile._builtin_spellings import FINITE_POSITION
 from quivers.transpile._expand_composites import expand_composite_lets
 from quivers.transpile.ir import (
     IRArg,
@@ -57,7 +59,7 @@ from quivers.transpile.lower import (
     _names_in_raw_arg,
     free_vars_in_let,
 )
-from quivers.transpile.plan import Lower
+from quivers.transpile.plan import Lower, target_name
 from tests._gallery import gallery_module, gallery_stems
 
 
@@ -137,7 +139,7 @@ def test_lower_roundtrip(stem: str) -> None:
             if isinstance(s, ProgramDecl) and s.name == program.name
         ),
     )
-    source_free = _source_free_names(expanded_program)
+    source_free = {target_name(n) for n in _source_free_names(expanded_program)}
     ir_bound = _ir_bound_names(ir)
     ir_input_names = {inp.name for inp in ir.inputs}
     missing = source_free - ir_bound - ir_input_names
@@ -151,9 +153,24 @@ def test_lower_roundtrip(stem: str) -> None:
     #
     # Parameter maps and inlined computation calls can add intermediate
     # deterministic bindings. Require each introduced binding to be read.
-    source_bound = _source_bound_names(expanded_program)
+    # Even a source binding synthesized for a return expression has a
+    # target spelling. For instance, return$value becomes return____value.
+    source_bound = {target_name(n) for n in _source_bound_names(expanded_program)}
     introduced = _introduced_deterministic_bindings(ir.body, source_bound)
+    # The plan also binds an input check for its effect. Its result must be
+    # unused, and the checked position must come from the program's inputs.
+    checks = set()
+    for node in ir.body:
+        if (
+            isinstance(node, IRDeterministic)
+            and isinstance(node.expr, LetExprCall)
+            and node.expr.func == FINITE_POSITION
+        ):
+            assert set(free_vars_in_let(node.expr)) <= ir_input_names
+            checks.add(node.name)
     dangling = _unread_bindings(ir.body, introduced)
+    assert checks <= dangling
+    dangling -= checks
     assert not dangling, (
         f"{stem}: introduced deterministic bindings were never read: {sorted(dangling)}"
     )

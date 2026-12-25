@@ -32,7 +32,10 @@ def test_inline_scale_underflow_rejects_proposal() -> None:
 
 
 def test_invalid_initial_scale_still_raises() -> None:
-    with pytest.raises(ValueError, match="positive parameter"):
+    with pytest.raises(
+        ValueError,
+        match="at site 'x', Normal scale must be a finite positive real number",
+    ):
         _potential().check_initial(torch.tensor([-1000.0]))
 
 

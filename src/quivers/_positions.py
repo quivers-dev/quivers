@@ -1854,6 +1854,17 @@ def _beneath() -> Iterator[None]:
         _FRAME.reset(token)
 
 
+def _bulk_candidate(entries: torch.Tensor) -> bool:
+    """Whether a CPU reduction can replace a large entrywise interval check."""
+    return (
+        type(entries) is torch.Tensor
+        and entries.device.type == "cpu"
+        and entries.dtype in (torch.float32, torch.float64)
+        and entries.is_contiguous()
+        and entries.numel() >= 1024
+    )
+
+
 def _bulk_extrema(value: torch.Tensor, *, both: bool = False) -> torch.Tensor | None:
     """Read the minimum or both extrema beneath one implicit position axis.
 
@@ -1879,13 +1890,7 @@ def _bulk_extrema(value: torch.Tensor, *, both: bool = False) -> torch.Tensor | 
     ):
         return None
     entries, _ = _unwrap_batched(value, frame.level)
-    if (
-        type(entries) is torch.Tensor
-        and entries.device.type == "cpu"
-        and entries.dtype in (torch.float32, torch.float64)
-        and entries.is_contiguous()
-        and entries.numel() >= 1024
-    ):
+    if _bulk_candidate(entries):
         with _beneath():
             if maybe_current_level() is None:
                 data = entries.detach()
@@ -1898,7 +1903,7 @@ def _bulk_extrema(value: torch.Tensor, *, both: bool = False) -> torch.Tensor | 
 def mapped_interval(
     value: torch.Tensor, member: Callable[[torch.Tensor], torch.Tensor]
 ) -> bool:
-    """Certify an interval constraint at every mapped position.
+    """Certify an interval constraint for a single run or mapped positions.
 
     Parameters
     ----------
@@ -1914,6 +1919,17 @@ def mapped_interval(
         caller checks each position, preserving its refusal and index.
         A recorded scalar read guards this decision on replay.
     """
+    # A single run can itself contain a long series. In this case there
+    # is no mapped interpreter to pop. Keep the reductions visible to
+    # replay so mutation or replacement invalidates the scalar guard.
+    if (
+        _FRAME.get() is None
+        and _bulk_candidate(value)
+        and maybe_current_level() is None
+        and not torch.compiler.is_compiling()
+    ):
+        data = value.detach()
+        return bool(member(torch.stack((data.amin(), data.amax()))).all())
     bounds = _bulk_extrema(value, both=True)
     if bounds is None:
         return False

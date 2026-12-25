@@ -29,6 +29,7 @@ from quivers.continuous.programs import MonadicProgram
 from quivers.core import signal
 from quivers.core.exact import RationalTensor
 from quivers.dsl import loads
+from tests.dsl._checked_runtime import checked_program
 from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec import BOOL, INT, REAL, Evaluator, LiteralValue, Return
 from quivers.qiec.canonical import tensor_type
@@ -491,8 +492,11 @@ def test_a_table_of_selections_allocates_only_its_entries() -> None:
     assert tabulated.total <= reference.total + 9 * (3 + 4 + 5) + 16
 
 
-def test_squared_table_mean_preserves_warm_scores_and_derivatives(monkeypatch) -> None:
-    program = loads("""
+@pytest.mark.parametrize("checked", [False, True], ids=["native", "checked"])
+def test_squared_table_mean_preserves_warm_scores_and_derivatives(
+    monkeypatch, checked: bool
+) -> None:
+    source = """
 object Taper : FinSet 3
 object Channel : FinSet 11
 object Sample : FinSet 4000
@@ -505,8 +509,10 @@ program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sampl
     observe y : One <- Normal(loc=power, scale=1.0)
     return y
 export density
-""").morphism
+"""
+    program = checked_program(source) if checked else loads(source).morphism
     assert isinstance(program, MonadicProgram)
+    assert isinstance(program, CheckedProgram) is checked
     generator = torch.Generator().manual_seed(33)
     x = torch.randn(11, 4000, dtype=torch.float64, generator=generator)
     h = torch.randn(3, 4000, dtype=torch.float64, generator=generator)
@@ -575,9 +581,9 @@ program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sampl
     return y
 export density
 """
-    program = loads(source).morphism
+    program = checked_program(source)
     assert isinstance(program, CheckedProgram)
-    eager = loads(source).morphism
+    eager = checked_program(source)
     assert isinstance(eager, CheckedProgram)
     generator = torch.Generator().manual_seed(549)
     x = torch.randn(5, 31, dtype=torch.float64, generator=generator)

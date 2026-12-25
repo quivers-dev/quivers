@@ -46,8 +46,15 @@ def _is_hermitian(value: torch.Tensor) -> torch.Tensor:
     return same & (torch.linalg.eigvalsh(value) > 0).all(-1)
 
 
+def _is_category_logits(value: torch.Tensor) -> torch.Tensor:
+    """Each row permits zero masses and has a nonzero normalizer."""
+    finite = torch.isfinite(value)
+    return (finite | torch.isneginf(value)).all(-1) & finite.any(-1)
+
+
 PREDICATES: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
     "boolean": constraints.boolean.check,
+    "category_logits": _is_category_logits,
     "complex_lower_cholesky": _is_factor,
     "complex_symmetric": _is_symmetric,
     "hermitian_positive_definite": _is_hermitian,
@@ -73,6 +80,7 @@ UNASKED = frozenset({"bijection", "complex", "dependent", "numeric", "sampleable
 one whose values depend on other parameters, which the family checks."""
 
 RANKS = {
+    "category_logits": 1,
     "complex_lower_cholesky": 2,
     "complex_symmetric": 2,
     "hermitian_positive_definite": 2,

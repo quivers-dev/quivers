@@ -33,6 +33,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - `Categorical(probs=p)` requires probabilities that sum to one. For unnormalized nonnegative weights, use `normalize` to divide each row by its sum. The migration checks literal probabilities and rewrites computations that used the implicit normalization of 0.97.0.
 - Each round of chart construction adds new derivations to the previous chart. A program that reads a chart by position can thus observe a different listing order. The migration identifies these reads for review.
 - A package can state its language version in `package.language`. Lockfile format 5 records the language version and surface of a dependency. The resolver migrates fetched sources to the compiler's language version, and a publisher records the language of the released sources. A git dependency needs a language version or a lower bound on `quivers`.
+- The program schema `qvr_program_3` records whether a declared value type carries counting measure. To compare a program with an earlier version, extract both schemas with the same compiler.
+- In Python, `Context.var(sort, index)` and `Context.type_of(sort, index)` count only variables of the indicated sort. For instance, binding a proof leaves the index of a term variable unchanged.
 - In Python, `VectorisedObserve` takes the number of batch dimensions as `array_batch_ndims` in place of the flag `array_is_batch`. `quivers.testing.law_at_instance(module, text, *, syntax=None)` takes a `SignatureLawText`. The `quivers.testing.Json` alias has been removed.
 
 ### Fixed
@@ -46,6 +48,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - The tensor compiler now scores every coordinate of a vector observation whose distribution parameter is computed in a `let` binding. In 0.97.0 the compiled `cell` in `scan_cell_reads_matrix_data.qvr` scored a single coordinate.
 - A draw or observation over independent axes uses the parameters at each position. A scan over a program cell includes the scores of the observations in the cell. Marginalization accounts for each observation in the scope of the latent variable.
 - Scalar and vector pushforwards give observations outside their image zero density. Stick breaking retains a positive final coordinate even when the preceding coordinates sum to one in floating point.
+- A categorical logit of negative infinity gives the corresponding class zero probability. Each row must contain at least one finite logit. The reference machine retains finite log probabilities even when exponentiation would underflow.
 - Kumaraswamy log densities retain precision near zero and one in the reference machine and in compiled programs.
 - Edward2 uses `CholeskyLKJ` to score the factor. Its previous score omitted the Jacobian of the change of variables. The WebPPL density includes the normalizing term that varies with concentration.
 - An index passed to a generated model is checked against its finite type. For shared PyMC data the check runs when the model is evaluated. WebPPL draws from half-normal, half-Cauchy and half-Student distributions have nonnegative support.

@@ -1096,6 +1096,13 @@ PURE_BUILTINS: frozenset[str] = frozenset(
     name for name, spec in BUILTIN_REGISTRY.items() if spec.qiec_form != "host-only"
 )
 
+#: String operations retain their host operands in an inlined computation.
+STRING_PRIMITIVES: Mapping[LetBinaryOperator, str] = {
+    operator: by_type[STRING]
+    for operator, by_type in _BINARY_PRIMITIVES.items()
+    if STRING in by_type
+}
+
 #: The operator each binary primitive reads back as.
 PRIMITIVE_OPERATORS: Mapping[str, LetBinaryOperator] = {
     primitive: operator

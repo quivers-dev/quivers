@@ -77,7 +77,7 @@ program p : Step -> Val
     let r <- sample Gamma(concentration=2.0, rate=1.0)
     let prior = factor k : K in 0.25
     marginalize z{index} <- Categorical(probs=prior) [reduction=logsumexp]
-        let rate = r * real(z + 1)
+        let rate = r * real(int(z) + 1)
         observe y : Step <- Poisson(rate=rate)
     return r
 

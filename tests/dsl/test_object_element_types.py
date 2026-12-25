@@ -70,7 +70,7 @@ def _elaborator(source: str) -> tuple[_Elaborator, ProgramDecl]:
         ("Line", "Real[Fin 1]"),
         ("Plane", "Real[Fin 2]"),
         ("Wave", "Complex[Fin 2]"),
-        ("Pairs", "Fin 9"),
+        ("Pairs", "Product2[Fin 3, Named]"),
     ],
 )
 def test_an_object_has_the_element_type_of_its_declaration(

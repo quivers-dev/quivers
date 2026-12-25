@@ -48,6 +48,7 @@ from quivers.qiec.reference_support import (
     finite_value,
     _integer_observation,
     log_probabilities,
+    category_log_probabilities,
     normal_log_prob,
     probability,
     real_parameter,
@@ -2402,16 +2403,15 @@ def _onehotcategorical_density(a: Mapping[str, object], value: object) -> float:
         The log probability of the indicated category, ``-inf`` for a
         vector that is not an indicator.
     """
-    probabilities = simplex(a, "OneHotCategorical")
+    scores = category_log_probabilities(a, "OneHotCategorical")
     point = _as_vector(value, "OneHotCategorical point")
     if (
-        len(point) != len(probabilities)
+        len(point) != len(scores)
         or sum(point) != 1.0
         or any(item not in (0.0, 1.0) for item in point)
     ):
         return -math.inf
-    mass = probabilities[point.index(1.0)]
-    return math.log(mass) if mass > 0.0 else -math.inf
+    return scores[point.index(1.0)]
 
 
 def _relaxedonehot_sample(a: Mapping[str, object], rng: random.Random) -> object:

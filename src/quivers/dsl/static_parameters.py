@@ -94,14 +94,22 @@ def static_tensor(value: Value) -> torch.Tensor | None:
     Returns
     -------
     torch.Tensor | None
-        Its value in double precision, or ``None`` when it reads a variable
+        Its tensor value, or ``None`` when an integer is outside the
+        machine's range, when it reads a variable
         or has a form other than a literal, a tensor of fixed entries, a
-        fixed value repeated along a fixed extent, or a primitive of fixed
-        numbers.
+        fixed value repeated along a fixed extent, or a primitive defined
+        at fixed numbers. If the primitive is undefined at these numbers,
+        there is no parameter value to check.
     """
     if isinstance(value, LiteralValue):
         if not isinstance(value.value, bool | int | float):
             return None
+        if type(value.value) is int:
+            limits = torch.iinfo(torch.int64)
+            if not limits.min <= value.value <= limits.max:
+                # Leave an unrepresentable count to the family's shape
+                # check, which names the argument and its allowed range.
+                return None
         return evaluated(value)
     if isinstance(value, TensorValue):
         items = [static_tensor(item) for item in value.items]
@@ -120,7 +128,12 @@ def static_tensor(value: Value) -> torch.Tensor | None:
         parts = [static_tensor(argument) for argument in value.arguments]
         if any(part is None or part.dim() for part in parts):
             return None
-        return evaluated(value)
+        try:
+            return evaluated(value)
+        except ArithmeticError, ValueError:
+            # As in Evaluator._value, these signal a partial primitive. It
+            # fails only if execution reaches it, in source operand order.
+            return None
     return None
 
 

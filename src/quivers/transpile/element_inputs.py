@@ -26,6 +26,7 @@ from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.evaluator import element_tree
 from quivers.qiec.host_values import typed_host_value
 from quivers.qiec.module import QiecModule, declaration_registry
+from quivers.qiec.names import source_spelling
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.types import TypeExpr, fin_extent, render_static
 
@@ -89,7 +90,11 @@ def _leaves(
     """
     if layout.held_as_ordinal(type_):
         return (
-            ElementLeaf(path=path, type=render_static(type_), size=layout.size(type_)),
+            ElementLeaf(
+                path=path,
+                type=render_static(type_, source_spelling),
+                size=layout.size(type_),
+            ),
         )
     return tuple(
         leaf

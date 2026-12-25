@@ -26,3 +26,5 @@ requires its own dimensions.
 ::: quivers.qiec.families
 
 ::: quivers.qiec.family_shapes
+
+::: quivers.qiec.propositions

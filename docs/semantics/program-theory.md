@@ -58,7 +58,7 @@ so a module that mixes them has one call graph.
 ## 2. Extraction
 
 `extract_program_schema(compiler)` reads a compiled `Compiler` and returns a `panproto.Schema` with the
-protocol name `qvr_program_2`.
+protocol name `qvr_program_3`.
 [`extract_deduction_schema`](../api/dsl/program_theory.md#quivers.dsl.program_theory.extract_deduction_schema)`(compiler)`
 returns a schema in the
 `qvr_deduction` protocol, with a vertex for each deduction, each of its rules, and each premise and
