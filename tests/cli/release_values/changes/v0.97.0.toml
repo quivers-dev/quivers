@@ -66,6 +66,12 @@ reason = "The released tensor plan for prior >> likelihood redrew the intermedia
 changelog = "The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site."
 
 [[uncompared]]
+file = "docs/examples/source/hmm.qvr"
+program = "hmm_step"
+cause = "it is no entry point of its module"
+reason = "The scan binds the transition and emission tables. The comparison runs hmm.path_chain_row and the enclosing hmm."
+
+[[uncompared]]
 file = "embedded/tests/cli/test_migrate_named_law_values_line_135_0.qvr"
 program = "native"
 cause = "it is no entry point"
