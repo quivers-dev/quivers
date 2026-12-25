@@ -36,7 +36,7 @@ from quivers.transpile import (
     transpile,
 )
 from tests.transpile._offsets import owed_offset
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_scheme, require_tool
 
 DECLARATIONS = """\
 object Shade : {red, green, blue}
@@ -284,7 +284,7 @@ def church_accepts(source: str, c: str, scratch: pathlib.Path) -> bool:
         emitted + "\n(model " + " ".join(values[name] for name in order) + ")\n"
     )
     finished = subprocess.run(
-        [require_tool("chez"), "--script", str(path)],
+        [require_scheme(), "--script", str(path)],
         capture_output=True,
         text=True,
         timeout=60,

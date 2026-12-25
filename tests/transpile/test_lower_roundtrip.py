@@ -22,6 +22,7 @@ import pytest
 from quivers.dsl.ast_nodes import (
     CallStep,
     DrawArgName,
+    LetExprCall,
     LetExprVar,
     LetStep,
     MarginalizeStep,
@@ -36,6 +37,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.declarations import ExportDecl
 from quivers.dsl.program_templates import instantiate_program, template_bindings
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.transpile._builtin_spellings import FINITE_POSITION
 from quivers.transpile._expand_composites import expand_composite_lets
 from quivers.transpile.ir import (
     IRArg,
@@ -153,7 +155,20 @@ def test_lower_roundtrip(stem: str) -> None:
     # deterministic bindings. Require each introduced binding to be read.
     source_bound = _source_bound_names(expanded_program)
     introduced = _introduced_deterministic_bindings(ir.body, source_bound)
+    # The plan also binds an input check for its effect. Its result must be
+    # unused, and the checked position must come from the program's inputs.
+    checks = set()
+    for node in ir.body:
+        if (
+            isinstance(node, IRDeterministic)
+            and isinstance(node.expr, LetExprCall)
+            and node.expr.func == FINITE_POSITION
+        ):
+            assert set(free_vars_in_let(node.expr)) <= ir_input_names
+            checks.add(node.name)
     dangling = _unread_bindings(ir.body, introduced)
+    assert checks <= dangling
+    dangling -= checks
     assert not dangling, (
         f"{stem}: introduced deterministic bindings were never read: {sorted(dangling)}"
     )

@@ -192,7 +192,7 @@ def test_an_observed_half_support_row_is_truncated() -> None:
     for target in ("jags", "bugs"):
         out = _dense(transpile(parse(src), target=target).decode())
         assert "sigma~dnorm(0,1/(1*1))T(0,)" in out
-        assert "y[n]~dnorm(0,1/(sigma*sigma))T(0,)" in out
+        assert "for(m_Obsin1:8){y[m_Obs]~dnorm(0,1/(sigma*sigma))T(0,)}" in out
 
 
 def test_jags_bugs_truncated_normal_keeps_both_bounds() -> None:

@@ -2443,6 +2443,12 @@ def _render_head(
         return _render_family_ref_kind(backend, tail, explained)
     if head == "morphism":
         return _render_morphism_kind(backend, tail, explained)
+    if head == "value-expression-arg":
+        return (
+            "a draw takes a value expression that the intermediate representation "
+            "cannot encode as an argument. Bind the expression with `let` before "
+            "the draw and pass its name as the argument."
+        )
     if head == "nested-distribution-arg":
         return _render_nested_distribution_kind(backend, tail)
     if head in {"index", "user-index", "subscript-arg"}:

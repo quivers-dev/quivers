@@ -9,17 +9,17 @@ from quivers.transpile import transpile
 
 
 SOURCE = """\
-define scalar_law() : Sampleable[Real] !{} =
-    return MixtureNormal(loc=[log(-1.0), 0.0], weights=[sqrt(-1.0), 0.5], scale=[1.0, 1.0])
+define scalar_law(bad : Real) : Sampleable[Real] !{} =
+    return MixtureNormal(loc=[log(bad), 0.0], weights=[sqrt(bad), 0.5], scale=[1.0, 1.0])
 export scalar_law
 """
 
 
 def test_target_parameter_order_does_not_change_the_first_partial_error():
     parsed = parse(SOURCE)
-    core = lower_qvr_to_qiec(parsed)
+    law = lower_qvr_to_qiec(parsed).computations[0]
     with pytest.raises(EvaluationError, match="primitive 'log' failed"):
-        Evaluator().evaluate(core.computations[0].body)
+        Evaluator().evaluate(law.body, {law.parameters[0]: -1.0})
 
     namespace = {}
     exec(transpile(parsed, target="pyro"), namespace)
@@ -32,7 +32,7 @@ def test_target_parameter_order_does_not_change_the_first_partial_error():
 
     namespace["_qvr_qiec_primitive"] = observe
     with pytest.raises(ValueError, match="positive input"):
-        namespace["qiec_scalar_law"]()
+        namespace["qiec_scalar_law"](-1.0)
     assert names == ["log"]
 
 
@@ -40,14 +40,14 @@ def test_target_parameter_adaptation_does_not_mask_the_later_operand_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = """\
-define scalar_law() : Sampleable[Real] !{} =
-    return MixtureNormal(weights=[-1.0, 2.0], loc=[log(-1.0), 0.0], scale=[1.0, 1.0])
+define scalar_law(bad : Real) : Sampleable[Real] !{} =
+    return MixtureNormal(weights=[bad, 2.0], loc=[log(bad), 0.0], scale=[1.0, 1.0])
 export scalar_law
 """
     parsed = parse(source)
-    core = lower_qvr_to_qiec(parsed)
+    law = lower_qvr_to_qiec(parsed).computations[0]
     with pytest.raises(EvaluationError, match="primitive 'log' failed"):
-        Evaluator().evaluate(core.computations[0].body)
+        Evaluator().evaluate(law.body, {law.parameters[0]: -1.0})
 
     namespace = {}
     exec(transpile(parsed, target="pyro"), namespace)
@@ -59,21 +59,23 @@ export scalar_law
 
     monkeypatch.setattr(namespace["pyro"].distributions, "Categorical", invalid_weights)
     with pytest.raises(ValueError, match="positive input"):
-        namespace["qiec_scalar_law"]()
+        namespace["qiec_scalar_law"](-1.0)
 
 
 def test_target_retains_validation_during_a_nested_operand(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = """\
-define scalar_law() : Sampleable[Real] !{} =
-    return Normal(loc=weight_value(log_mass(Normal(loc=0.0, scale=-1.0))), scale=sqrt(-1.0))
+define scalar_law(bad : Real) : Sampleable[Real] !{} =
+    return Normal(loc=weight_value(log_mass(Normal(loc=0.0, scale=bad))), scale=sqrt(bad))
 export scalar_law
 """
     parsed = parse(source)
-    core = lower_qvr_to_qiec(parsed)
-    with pytest.raises(EvaluationError, match="primitive 'sqrt' failed"):
-        Evaluator().evaluate(core.computations[0].body)
+    law = lower_qvr_to_qiec(parsed).computations[0]
+    with pytest.raises(
+        EvaluationError, match="Normal scale must be a finite positive real number"
+    ):
+        Evaluator().evaluate(law.body, {law.parameters[0]: -1.0})
 
     namespace = {}
     exec(transpile(parsed, target="pyro"), namespace)
@@ -84,4 +86,4 @@ export scalar_law
 
     monkeypatch.setattr(namespace["pyro"].distributions, "Normal", validate_normal)
     with pytest.raises(ValueError, match="Expected parameter scale"):
-        namespace["qiec_scalar_law"]()
+        namespace["qiec_scalar_law"](-1.0)
