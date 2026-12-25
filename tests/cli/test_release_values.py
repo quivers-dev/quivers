@@ -22,8 +22,10 @@ from tests.cli.release_values.compare_releases import (
     Finding,
     compare,
     copy_sources,
+    extract_revision,
     import_units,
     migrate,
+    migrate_batch,
     packed,
     report,
     source_files,
@@ -195,6 +197,26 @@ def test_a_package_is_copied_with_its_build(tmp_path: Path) -> None:
     copied = {str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()}
     assert copied == set(kept)
     assert source_files(target) == ("src/a.qvr", "src/b.qvr.md")
+
+
+def test_a_revision_is_read_with_its_manifests_and_data(tmp_path: Path) -> None:
+    extract_revision("v0.97.0", tmp_path / "tree")
+    package = tmp_path / "tree/docs/examples/source/ccg"
+    assert (package / "qvr.toml").is_file()
+    assert (package / "ccg/lexicon.qvr").is_file()
+    assert (tmp_path / "tree/demos/noisy-parser/candidate-a.json").is_file()
+    assert not (tmp_path / "tree/grammars").exists()
+
+
+def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
+    """A module that does not resolve leaves the rest of its batch migrated."""
+    (tmp_path / "good.qvr").write_text("object A : FinSet 2\n")
+    (tmp_path / "lost.qvr").write_text("import absent.module as absent\n")
+    names = ("good.qvr", "lost.qvr")
+    refused = migrate_batch(tmp_path, names, "v0.97.0", Batches())
+    assert list(refused) == ["lost.qvr"]
+    assert "does not resolve" in refused["lost.qvr"]
+    assert not refused["lost.qvr"].startswith(str(tmp_path))
 
 
 def test_files_that_import_each_other_stay_in_one_batch(tmp_path: Path) -> None:

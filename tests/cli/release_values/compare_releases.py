@@ -53,7 +53,7 @@ TOLERANCE = 1e-12
 SOURCES = (".qvr", ".qvr.md")
 """The endings of the files read."""
 
-CARRIED = (*SOURCES, ".toml", ".lock", ".json")
+CARRIED = (*SOURCES, ".toml", ".lock", ".json", ".csv", ".tsv")
 """The endings of the files copied, a package's manifest and data included."""
 
 
@@ -141,6 +141,9 @@ def copy_sources(source: Path, target: Path) -> None:
 def extract_revision(revision: str, target: Path) -> None:
     """Write the repository's QVR files at a revision into a directory.
 
+    The manifests and data of each top directory that holds a QVR file are
+    written with them.
+
     Parameters
     ----------
     revision : str
@@ -153,8 +156,21 @@ def extract_revision(revision: str, target: Path) -> None:
     subprocess.CalledProcessError
         If the repository has no such revision.
     """
+    git = ("git", "-C", str(REPOSITORY))
+    listed = subprocess.run(
+        [*git, "ls-tree", "-r", "-z", "--name-only", revision],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")
+    tops = {Path(path).parts[0] for path in listed if path.endswith(SOURCES)}
     archive = subprocess.run(
-        ["git", "-C", str(REPOSITORY), "archive", revision, "--", ":(glob)**/*.qvr"],
+        [*git, "--literal-pathspecs", "archive", revision, "--"]
+        + [
+            path
+            for path in listed
+            if path.endswith(CARRIED) and Path(path).parts[0] in tops
+        ],
         capture_output=True,
         check=True,
     ).stdout
@@ -352,8 +368,9 @@ def migrate_batch(
     -------
     dict[str, str]
         Why each file the migration refuses is refused, by path. The others
-        are migrated. Where the process ends without naming a file, the
-        batch is halved, so one file alone is refused with that ending.
+        are migrated. A reason that opens with another file of the batch is
+        that file's. Where the process ends without naming a file, the batch
+        is halved, so one file alone is refused with that ending.
     """
     refused: dict[str, str] = {}
     remaining = list(files)
@@ -371,13 +388,17 @@ def migrate_batch(
         )
         if done.returncode == 0:
             return refused
-        named = {
-            file: line.removeprefix(prefix)
-            for file in remaining
-            for prefix in (f"qvr migrate: {root / file}: ",)
-            for line in done.stderr.splitlines()
-            if line.startswith(prefix)
-        }
+        named: dict[str, str] = {}
+        for file in remaining:
+            prefix = f"qvr migrate: {root / file}: "
+            for line in done.stderr.splitlines():
+                if line.startswith(prefix):
+                    reason = line.removeprefix(prefix)
+                    cause = next(
+                        (o for o in remaining if reason.startswith(f"{root / o}: ")),
+                        file,
+                    )
+                    named[cause] = reason.removeprefix(f"{root / cause}: ")
         if not named and len(remaining) > 1:
             middle = len(remaining) // 2
             for half in (remaining[:middle], remaining[middle:]):
