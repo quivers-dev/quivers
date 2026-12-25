@@ -22,6 +22,7 @@ from quivers.dsl.loading import check_flat_program
 from quivers.dsl.modules import MappingLoader, interpret, load_source_graph
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_lowering import _Elaborator
+from quivers.incremental import engine as engine_module
 from quivers.incremental.bodies import BODIES_NAMESPACE, StoredBodies
 from quivers.incremental.store import ArtifactStore
 from quivers.qiec import KernelError
@@ -467,6 +468,20 @@ def test_bodies_stored_one_after_another_are_read_together(
     for name, body in bodies.items():
         holder.keep("closure", {name: body})
     assert set(StoredBodies(store, "engine").bodies("closure")) == set(bodies)
+
+
+def test_bodies_another_version_stored_are_not_read(
+    store: ArtifactStore, held: _Recorded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store holds what one version of Quivers wrote for that version alone,
+    though the sources, the kernel ABI and the closure are the same."""
+    _check("alpha", ALPHA)
+    bodies = held.kept[0]
+    StoredBodies(store, engine_module.engine_identity()).keep("closure", bodies)
+    again = StoredBodies(store, engine_module.engine_identity())
+    assert set(again.bodies("closure")) == set(bodies) != set()
+    monkeypatch.setattr(engine_module, "__version__", "0.0.0")
+    assert not StoredBodies(store, engine_module.engine_identity()).bodies("closure")
 
 
 def test_an_entry_that_does_not_decode_is_removed(
