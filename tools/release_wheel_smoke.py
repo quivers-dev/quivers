@@ -327,7 +327,7 @@ export counts
     if missing:
         raise SystemExit(f"wheel is missing parser assets for: {sorted(missing)}")
     for revision in CHAIN:
-        migration_grammar.registry_for(revision)
+        migration_grammar.load(revision)
 
     source = b"bundle installed_wheel = [first, second]\n"
     expected = b"bundle installed_wheel : [first, second]\n"

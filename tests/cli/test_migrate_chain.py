@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 from concurrent.futures import ThreadPoolExecutor
 import shutil
 import stat
@@ -9,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+import panproto
 import pytest
 
 from quivers.cli import migrate as migrate_cli
@@ -25,6 +27,7 @@ from quivers.cli.migrations import (
 )
 from quivers import _grammar_manifest as _manifest
 from quivers.cli.migrations import _assets, _grammar, _identity
+from quivers.cli.migrations._common import parse_validated_source
 from quivers.cli.migrations import v0_14_0_to_v0_15_0 as hop_14_15
 from quivers.cli.migrations import v0_18_0_to_v0_19_0 as hop_18_19
 from quivers.cli.migrations import v0_19_0_to_v0_62_0 as hop_19_62
@@ -620,12 +623,78 @@ def test_packaged_source_snapshot_compiles_without_prebuilt_library(
     monkeypatch.setattr(
         _grammar.tempfile, "gettempdir", lambda: str(tmp_path / "cache")
     )
-    _grammar._REGISTRIES.clear()
-    _grammar._LIB_KEEPALIVE.clear()
+    monkeypatch.setattr(_grammar, "_LIBRARIES", {})
 
-    registry = _grammar.registry_for("v0.18.0")
-    schema = registry.lens("qvr").parse(b"bundle demo : [first]\n")
+    schema = _grammar.parse("v0.18.0", b"bundle demo : [first]\n")
     assert not [vertex for vertex in schema.vertices if vertex.kind == "ERROR"]
+
+
+def test_every_revision_shares_one_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[panproto.AstParserRegistry] = []
+    registry = panproto.AstParserRegistry
+
+    def counted() -> panproto.AstParserRegistry:
+        built.append(registry())
+        return built[-1]
+
+    monkeypatch.setattr(_grammar.panproto, "AstParserRegistry", counted)
+    monkeypatch.setattr(_grammar, "_LIBRARIES", {})
+    monkeypatch.setattr(
+        _grammar, "_registry", functools.cache(_grammar._registry.__wrapped__)
+    )
+    source = b"object A : FinSet 3\n"
+    for revision in ("v0.15.0", "v0.18.0", "v0.71.0", "HEAD"):
+        first = _grammar.parse(revision, source)
+        assert _grammar.parse(revision, source).vertex_count == first.vertex_count
+    assert len(built) == 1
+    # v0.18.0 has the parser snapshot of v0.15.0
+    assert set(_grammar._LIBRARIES) == {"v0.15.0", "v0.71.0", "HEAD"}
+
+
+#: Programs one of two adjacent parser snapshots refuses: the older, the
+#: newer, whether the older is the one that accepts it, and the program.
+_TOLD_APART = (
+    ("v0.3.0", "v0.4.0", True, "program p : A -> B\n    draw x ~ f\n    return x"),
+    ("v0.6.0", "v0.7.0", False, "algebra product_fuzzy\ncategory S, NP, N, VP"),
+    ("v0.9.0", "v0.11.0", False, "loss neg\n    -x + 1.0"),
+    ("v0.14.0", "v0.15.0", True, "let h = f >> g @ k"),
+    ("v0.14.0", "v0.15.0", True, "bundle demo = [first]"),
+    ("v0.15.0", "v0.19.0", False, "define one() : Int !{} =\n    return -1"),
+    ("v0.62.0", "v0.65.0", True, "rule lift (A, B) : A \u22a2 B / (A \\ B)"),
+    (
+        "named-law-values",
+        "explicit-model-bindings",
+        True,
+        "program p : A -> B\n    sample x <- f\n    return x",
+    ),
+    ("v0.72.0", "v0.73.0", False, "syntax Sig\n    sorts\n        E : object"),
+    (
+        "v0.84.0",
+        "v0.86.0",
+        False,
+        "signature Study\n    alphabet Sigma\n\nobject alphabet : FinSet 1",
+    ),
+    ("v0.97.0", "HEAD", False, "schema pairup [x y : A, z : B] : A -> A * B"),
+)
+
+
+def _accepts(revision: str, source: str) -> bool:
+    try:
+        parse_validated_source(revision, source.encode() + b"\n")
+    except MigrationError:
+        return False
+    return True
+
+
+def test_each_release_is_parsed_by_its_own_grammar() -> None:
+    # every grammar is held at once, so any of them could answer
+    for revision in _grammar.available_revisions():
+        _grammar.load(revision)
+    for older, newer, older_accepts, source in _TOLD_APART:
+        assert _accepts(older, source) is older_accepts, (older, source)
+        assert _accepts(newer, source) is not older_accepts, (newer, source)
 
 
 def test_source_fallback_reports_missing_compiler(
