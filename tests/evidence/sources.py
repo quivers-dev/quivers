@@ -136,7 +136,7 @@ object V : Real 1
 program mixture : Obs -> V
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [over=G]
-        let rate = 0.125 + 0.5 * real(a)
+        let rate = 0.125 + 0.5 * real(int(a))
         observe y : Obs <- Bernoulli(probs=rate) [via=idx]
     return prior
 export mixture
@@ -150,7 +150,7 @@ object V : Real 1
 program mixture : Obs -> V
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
-        let rate = 0.125 + 0.5 * real(a)
+        let rate = 0.125 + 0.5 * real(int(a))
         observe y : Obs <- Bernoulli(probs=rate)
     return prior
 export mixture
@@ -164,9 +164,9 @@ object V : Real 1
 program mixture : Obs -> V
     let prior <- sample Dirichlet(concentration=1.0) [over=K]
     marginalize a : K <- Categorical(probs=prior) [reduction=logsumexp]
-        let row = [0.25 + 0.5 * real(a), 0.75 - 0.5 * real(a)]
+        let row = [0.25 + 0.5 * real(int(a)), 0.75 - 0.5 * real(int(a))]
         marginalize b : K <- Categorical(probs=row) [reduction=logsumexp]
-            let rate = 0.125 + 0.25 * real(a) + 0.5 * real(b)
+            let rate = 0.125 + 0.25 * real(int(a)) + 0.5 * real(int(b))
             observe y : Obs <- Bernoulli(probs=rate)
     return prior
 export mixture
