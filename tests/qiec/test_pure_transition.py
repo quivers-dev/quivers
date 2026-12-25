@@ -342,11 +342,11 @@ def test_target_stages_keep_legacy_small_artifacts_and_execute_the_pyro_source()
     assert pyro.projection == "source"
     assert pyro.stages[0].stage == "source-handler"
     pyro_artifact = transpile(parsed, target="pyro")
-    # Pyro embeds the complex-number and loop runtime for this source too.
+    # Pyro embeds the finite-position, complex-number and loop runtime for this source too.
     assert (
         pyro.artifact_digest
         == sha256(pyro_artifact).hexdigest()
-        == "111f0ddd39f60175fedcf917f39b8b487db94c20d6419302604b1aca2ffcc6d0"
+        == "5bb0c49b2015b1e3d34bdbbeb16648cd41d9102f162b13c906c6dd8cd7d7e000"
     )
     namespace = {}
     exec(pyro_artifact, namespace)
