@@ -24,6 +24,7 @@ from itertools import product
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprBool,
@@ -58,7 +59,7 @@ type Substitution = Mapping[str, ObjectExpr]
 """The term each solved variable stands for."""
 
 
-class TermEquation(dx.Model):
+class TermEquation(ValueModel):
     """An equation between two terms of a schema's variables.
 
     Parameters
@@ -67,8 +68,8 @@ class TermEquation(dx.Model):
         The sides, in the syntax of patterns.
     """
 
-    left: ObjectExpr = dx.field(opaque=True)
-    right: ObjectExpr = dx.field(opaque=True)
+    left: ObjectExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    right: ObjectExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 type Alternative = tuple[TermEquation, ...]
