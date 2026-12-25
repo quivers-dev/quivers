@@ -199,7 +199,9 @@ _REGRESSION = """
 object Row : FinSet 6
 object Column : FinSet 3
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+object Values : Real 1
+
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Values
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let mean = matmul(design, beta)
     let sigma <- sample LogNormal(loc=0.0, scale=0.5)
@@ -412,7 +414,9 @@ def test_a_mapped_plan_rechecks_external_indices() -> None:
     """Values at a warm layout still pass the external index check."""
     program = _program("""
 object One : FinSet 1
-program lookup(table : Real[Fin 3], i : Int) : One -> One
+object Values : Real 1
+
+program lookup(table : Real[Fin 3], i : Int) : One -> Values
     let loc = table[i]
     observe y : One <- Normal(loc=loc, scale=1.0)
     return y
@@ -511,7 +515,9 @@ def test_a_draw_its_family_refuses_is_refused() -> None:
     """
     source = """
 object Obs : FinSet 3
-program uniform_fixture : Obs -> Obs
+object Values : Real 1
+
+program uniform_fixture : Obs -> Values
     observe y : Obs <- Uniform(low=1.0, high=0.0)
     return y
 export uniform_fixture

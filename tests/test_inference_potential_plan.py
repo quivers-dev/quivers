@@ -102,7 +102,9 @@ _INPUTS = {"product_input": torch.tensor([[0.5, -0.3]])}
 _HIERARCHICAL = """
 object Group : FinSet 4
 object Obs : FinSet 12
-program hier : Obs -> Obs
+object Values : Real 1
+
+program hier : Obs -> Values
     let mu <- sample Normal(loc=0.0, scale=5.0)
     let tau <- sample HalfNormal(scale=2.0)
     let sigma <- sample HalfNormal(scale=2.0)
@@ -605,7 +607,9 @@ def test_new_conditioning_scores_its_own_values_and_layouts() -> None:
     another length) prepares a plan of its own."""
     source = """
 object Obs : FinSet 6
-program p : Obs -> Obs
+object Values : Real 1
+
+program p : Obs -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=1.0)
     return mu

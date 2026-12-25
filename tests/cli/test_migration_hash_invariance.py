@@ -35,7 +35,9 @@ object Resp : FinSet 6
 define shift(v : Real) : Real !{} =
     return v + 1.0
 
-program model : Resp -> Resp
+object Values : Real 1
+
+program model : Resp -> Values
     let level <- sample Normal(loc=0.0, scale=5.0)
     let moved <- shift(level)
     observe y : Resp <- Normal(loc=moved, scale=1.0)

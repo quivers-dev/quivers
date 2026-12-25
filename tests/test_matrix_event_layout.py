@@ -90,7 +90,9 @@ def test_rectangular_matrix_normal_retains_both_intrinsic_axes():
     source = """object Obs : FinSet 5
 object Rows : FinSet 2
 object Cols : FinSet 3
-program model : Obs -> Obs
+object Values : Real 1
+
+program model : Obs -> Values
     observe y : Obs <- MatrixNormal(loc=[[0.1,0.2,0.3],[-0.1,-0.2,-0.3]],row_covariance=[[0.64,0.16],[0.16,0.53]],col_covariance=[[0.81,0.09,-0.18],[0.09,0.65,0.06],[-0.18,0.06,0.54]]) [over=[Rows,Cols]]
     return y
 export model

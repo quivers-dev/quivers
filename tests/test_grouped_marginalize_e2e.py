@@ -57,7 +57,9 @@ def _two_class_mixture_model() -> str:
     object Resp : FinSet 8
     object Class : FinSet 2
 
-    program two_class_mix : Resp -> Resp
+    object Values : Real 1
+
+    program two_class_mix : Resp -> Values
         let probs <- sample Dirichlet(concentration=1.0) [over=Class]
         let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
@@ -105,7 +107,9 @@ def test_grouped_categorical_logits_use_log_softmax() -> None:
     object Resp : FinSet 4
     object Class : FinSet 2
 
-    program mix : Resp -> Resp
+    object Values : Real 1
+
+    program mix : Resp -> Values
         let logits : Class <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(logits=logits) [over=Item]
             observe r : Resp <- Normal(loc=0.0, scale=1.0) [via=idx]
@@ -211,7 +215,9 @@ def _recovery_model() -> str:
     object Resp : FinSet 40
     object Class : FinSet 2
 
-    program recovery : Resp -> Resp
+    object Values : Real 1
+
+    program recovery : Resp -> Values
         let probs <- sample Dirichlet(concentration=1.0) [over=Class]
         let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
@@ -295,7 +301,9 @@ def _two_task_mixture_model() -> str:
     object RespB : FinSet 6
     object Class : FinSet 2
 
-    program two_task_mix : Item -> Item
+    object Values : Real 1
+
+    program two_task_mix : Item -> Values
         let probs <- sample Dirichlet(concentration=1.0) [over=Class]
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r_a : RespA <- HalfNormal(scale=1.0) [via=idx_a]

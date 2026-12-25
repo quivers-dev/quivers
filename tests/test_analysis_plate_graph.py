@@ -146,7 +146,9 @@ def test_let_step_appears_as_deterministic_node():
 
         object Resp : FinSet 50
 
-        program reg : Resp -> Resp
+        object Values : Real 1
+
+        program reg : Resp -> Values
             let alpha <- sample Normal(loc=0.0, scale=5.0)
             let beta <- sample Normal(loc=0.0, scale=2.0)
             let sigma <- sample HalfCauchy(scale=1.0)
@@ -171,7 +173,9 @@ def test_observe_with_index_on_response_plate():
         composition log_prob [level=algebra]
         object Resp : FinSet 50
 
-        program reg : Resp -> Resp
+        object Values : Real 1
+
+        program reg : Resp -> Values
             let mu : Resp <- sample Normal(loc=0.0, scale=1.0)
             observe y : Resp <- Normal(loc=mu, scale=0.1)
             return mu
@@ -204,7 +208,9 @@ def test_doubly_nested_marginalize():
         object Sense : FinSet 2
         object Word : FinSet 200
 
-        program lda2 : Word -> Word
+        object Values : Real 1
+
+        program lda2 : Word -> Values
             let theta : Doc <- sample Dirichlet(concentration=1.0) [over=Topic, iid_over=Doc]
             let phi : Topic <- sample Dirichlet(concentration=1.0) [over=Word, iid_over=Topic]
             let psi : Topic <- sample Dirichlet(concentration=1.0) [over=Sense, iid_over=Topic]

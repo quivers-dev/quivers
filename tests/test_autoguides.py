@@ -47,7 +47,7 @@ def _normal_normal_model():
     conjugate one-parameter model."""
     return loads(
         "object Obs : FinSet 10\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram p : Obs -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"
@@ -61,7 +61,7 @@ def _two_latent_model():
     dependencies."""
     return loads(
         "object Obs : FinSet 8\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram p : Obs -> Values\n"
         "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let b <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let mu = sigmoid(a + b)\n"
@@ -76,7 +76,7 @@ def _hierarchical_model():
     return loads(
         "object Subj : FinSet 4\n"
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = sigmoid(by_subj[subj_idx])\n"

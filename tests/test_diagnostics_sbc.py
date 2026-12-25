@@ -52,7 +52,9 @@ NUM_REFERENCE = 4999
 SOURCE = """
 object Item : FinSet 3
 
-program regression : Item -> Item
+object Values : Real 1
+
+program regression : Item -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let beta : Item <- sample Normal(loc=0.0, scale=2.0)
     let m = mu + beta * x_design

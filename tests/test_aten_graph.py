@@ -315,7 +315,9 @@ _SOURCE = """
 object Row : FinSet 12
 object Column : FinSet 3
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+object Values : Real 1
+
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Values
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let mean = matmul(design, beta)

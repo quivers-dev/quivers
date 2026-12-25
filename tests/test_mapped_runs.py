@@ -34,7 +34,9 @@ from quivers.inference.trace import trace
 
 _PROGRAM = """
 object Row : FinSet 5
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let s <- sample LogNormal(loc=0.0, scale=0.3)
     let twice = mu + mu

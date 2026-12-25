@@ -211,7 +211,9 @@ class TestGroupedMarginalizeSurface:
         object Resp : FinSet 10
         object Class : FinSet 3
 
-        program demo : Item -> Item
+        object Values : Real 1
+
+        program demo : Item -> Values
             let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
                 observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
@@ -309,7 +311,9 @@ class TestGroupedMarginalizeSurface:
         object Item : FinSet 5
         object Class : FinSet 3
 
-        program demo : Item -> Item
+        object Values : Real 1
+
+        program demo : Item -> Values
             let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs)
                 let z : Item <- sample Normal(loc=0.0, scale=1.0)

@@ -164,7 +164,9 @@ class TestCompose:
             covariates={"rt": "x_rt"},
         )
         body = """
-program demo : Verb -> Verb
+object Values : Real 1
+
+program demo : Verb -> Values
     let mu : Verb <- sample Normal(loc=0.0, scale=1.0)
     return mu
 
@@ -183,7 +185,9 @@ export demo
         body = """
 object Verb : FinSet 99
 
-program demo : Verb -> Verb
+object Values : Real 1
+
+program demo : Verb -> Values
     let mu : Verb <- sample Normal(loc=0.0, scale=1.0)
     return mu
 

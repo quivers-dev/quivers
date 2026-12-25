@@ -13,7 +13,7 @@ def _program(weighted=False):
     weight = " [weights=weights]" if weighted else ""
     return loads(
         "object Row : FinSet 3\n"
-        "program model(raw: Real[Fin Row], weights: Real[Fin Row]) : Row -> Row\n"
+        "object Values : Real 1\nprogram model(raw: Real[Fin Row], weights: Real[Fin Row]) : Row -> Values\n"
         "    let theta <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let y = 2.0 * raw + theta\n"
         f"    observe y : Row <- Normal(loc=theta, scale=1.0){weight}\n"

@@ -29,7 +29,9 @@ object Rows : FinSet {rows}
 object Columns : FinSet {columns}
 object Batch : FinSet 2
 object One : FinSet 1
-program matrices : One -> One
+object Values : Real 1
+
+program matrices : One -> Values
     let value{binding} <- sample MatrixNormal(loc={torch.zeros(rows, columns).tolist()}, row_covariance={torch.eye(rows).tolist()}, col_covariance={torch.eye(columns).tolist()}) [over=[Rows, Columns]]
     return value
 export matrices
@@ -145,7 +147,9 @@ def test_amortized_structured_positive_plates_preserve_jacobian_and_subsampling(
 object Row : FinSet 2
 object Column : FinSet 3
 object One : FinSet 1
-program p : One -> One
+object Values : Real 1
+
+program p : One -> Values
     let value : Row <- sample HalfNormal(scale=1.0) [over=[Column,One]]
     return value
 export p
@@ -200,7 +204,9 @@ def test_nonlinear_support_events_have_finite_density_and_parameter_gradients(
 object One : FinSet 1
 object Dim : FinSet 2
 object Component : FinSet 3
-program p : One -> One
+object Values : Real 1
+
+program p : One -> Values
     let value <- sample {law}
     return value
 export p
@@ -225,7 +231,9 @@ def test_positive_definite_density_reduces_event_jacobian_once_and_keeps_runs(pl
 object Row : FinSet 2
 object Dim : FinSet 2
 object One : FinSet 1
-program p : One -> One
+object Values : Real 1
+
+program p : One -> Values
     let value <- sample Wishart(df=4.0,scale_tril=[[1.0,0.0],[0.0,1.0]]) [over=[Dim,Dim]]
     return value
 export p

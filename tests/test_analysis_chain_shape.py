@@ -57,7 +57,9 @@ composition product_fuzzy [level=algebra]
 object A : FinSet 4
 object B : FinSet 4
 
-program model : A -> A
+object Values : Real 1
+
+program model : A -> Values
     let sigma <- sample HalfNormal(scale=1.0)
     let y = (sigma + 0.5)
     observe r : A <- Normal(loc=y, scale=sigma)
@@ -72,7 +74,9 @@ composition product_fuzzy [level=algebra]
 
 object A : FinSet 8
 
-program model : A -> A
+object Values : Real 1
+
+program model : A -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let c <- sample Normal(loc=0.0, scale=1.0)
@@ -120,7 +124,9 @@ class TestChainShape:
         program_no_algebra = """
 object A : FinSet 2
 
-program model : A -> A
+object Values : Real 1
+
+program model : A -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     observe r : A <- Normal(loc=x, scale=0.1)
     return r
@@ -223,7 +229,9 @@ class TestRecommendInit:
         prog_no_algebra_keyword = """
 object A : FinSet 2
 
-program model : A -> A
+object Values : Real 1
+
+program model : A -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     observe r : A <- Normal(loc=x, scale=0.1)
     return r
@@ -285,7 +293,9 @@ composition real [level=algebra]
 
 object A : FinSet 4
 
-program model : A -> A
+object Values : Real 1
+
+program model : A -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     observe r : A <- Normal(loc=x, scale=0.1)
     return r
