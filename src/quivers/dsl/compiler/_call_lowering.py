@@ -1586,7 +1586,16 @@ def _names_elements(computation: Computation) -> bool:
     """
     return any(
         isinstance(node, BuiltData | StaticElement)
-        or (isinstance(node, Ordinal | FromOrdinal) and fin_extent(node.axis) is None)
+        or (isinstance(node, Ordinal) and fin_extent(node.axis) is None)
+        or (
+            isinstance(node, FromOrdinal)
+            and fin_extent(
+                node.result_type
+                if (shape := tensor_shape(node.result_type)) is None
+                else shape[0]
+            )
+            is None
+        )
         or (isinstance(node, Gather) and _has_named_axis(node.value))
         for node in nodes(computation)
     )
