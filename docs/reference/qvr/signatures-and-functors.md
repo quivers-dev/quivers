@@ -582,10 +582,51 @@ extending the deduction signature `S`, and states, besides its items, the member
 provides, over a weight sort `D.W` it holds abstract. `Deduction[W = I] extends S`, in the bracket
 a deduction's header takes, constrains `D.W` to be the carrier of the semiring instance `I` and
 admits only deductions that run in `I`'s algebra on that carrier; a Boolean instance also gives
-the finite witnesses. Both bounds type a computation's module parameter ([what every deduction
-provides](composable-deductions.md#what-every-deduction-provides)). A functor parameter bounded
-by a deduction signature is refused where it is declared (`module-abstraction`): a functor takes
-modules, and a deduction is not one, so no application could satisfy it.
+the finite witnesses. Both bounds type a computation's module parameter and a functor's ([what every
+deduction provides](composable-deductions.md#what-every-deduction-provides)).
+
+### Functors over deductions
+
+A functor whose parameter has a deduction bound is applied to a deduction as to a module, and the
+rule that admits a deduction for a computation's module parameter admits it here:
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Steps
+    atoms start, done
+    rule finish : start |- done
+
+deduction Direct[W = std.semiring.Boolean] : Domain -> Domain
+    extends Steps
+
+signature Prover
+    family Goal : Type
+    define proves(goal : Goal) : Bool !{}
+
+module Proves(K : Deduction[W = std.semiring.Boolean] extends Steps) : Prover
+    export family Goal : Type = K.Item
+
+    export define proves(goal : Goal) : Bool !{} =
+        let facts = K.weighted_cons(K.start, true, K.weighted_nil)
+        let result <- K.Certificate.search(facts, goal, 10, 100)
+        case result
+            K.WitnessResult.Proved(_) =>
+                return true
+            _ =>
+                return false
+
+module P = Proves(Direct)
+```
+
+The body is checked once at the bound, and an application that the bound does not admit is refused
+where it is written (`signature-mismatch`). A functor may pass its parameter on to another functor
+or to a computation with a module parameter, and may
+[interpret its certificates](composable-deductions.md#interpreting-the-certificates-of-a-parameter).
+A deduction is an argument and not a module: `module X = Direct` is refused (`module-application`).
 
 ### Applicative and generative functors
 
@@ -728,7 +769,7 @@ determined by the module, so the specialization takes it at that type [@white201
 | `sharing-mismatch` | an argument for which a sharing constraint does not hold |
 | `signature-item` | an item a signature cannot state, or a specification outside a signature |
 | `module-abstraction` | an abstract family of a parameter or a sealed module used as a concrete type: generic code gives a value of the family where another type is required, takes a value of another type as the family, or reads the family's values or operations (a constructor, a symbol, an operator, or a member derived for it such as `K.T.show`) where only an instantiation fixes them |
-| `module-application` | applying a non-functor, the wrong number of arguments, a functor's members before application, a module where a value is expected |
+| `module-application` | applying a non-functor, the wrong number of arguments, a functor's members before application, a module where a value is expected, a deduction named as a module (`module X = D`) |
 | `module-recursion` | modules or family aliases defined in terms of themselves |
 | `implicit-ambiguous`, `implicit-missing` | an implicit module parameter with two solutions, or none |
 

@@ -109,7 +109,8 @@ a row $\rho$ of the constructors the other parts add: $G.\mathrm{Item} = \mathrm
 $\iota_G : S.\mathrm{Item} \to G.\mathrm{Item}$ sends each core constructor to its image.
 
 The sorts of the core's slots are those $S$'s own rules fix. A slot a numeral fills is a
-position, a slot an atom, an application, or a bound variable fills is an item, and the relation
+position, a slot an atom, an application, or a bound variable fills is an item, and so is one filled by a
+variable that is itself a premise or conclusion; the relation
 "a rule fills both with one variable" generates classes of slots that share a sort in every
 extension, because in each extension one variable fills them all. A class with a fixed slot has
 that slot's sort; every other class is *open*, and its sort is a parameter of the signature that
@@ -253,6 +254,35 @@ $\iota_G$ keeps every number and hence every binding, and a binder's clause rece
 abstraction as its bound-variable item and its body. Each extension's law is
 generated as a property over $S.\mathrm{Item}$ and checked by `qvr test`; it fails exactly when
 the extension's own clause for a core constructor disagrees with the core's.
+
+*The fold with a signature's cases.* Write $F_S$ for the functor of the constructors of $S$ whose
+slots $S$ fixes, and $\mathrm{case}_S : G.\mathrm{Item} \to F_S(G.\mathrm{Item}) + G.\mathrm{Item}$
+for the map that reads an item built by one of them as its fields and sends any other item to the
+right. For $q : F_S(R) \to R$ and $o : G.\mathrm{Item} \to R$, `G.Item.fold.S` is the map
+$f : G.\mathrm{Item} \to R$ with
+
+$$f = [\, q \circ F_S(f),\; o \,] \circ \mathrm{case}_S,$$
+
+unique because each field is a smaller item. Neither its type nor its equation names $\rho$, so it is
+a member of the bound. It is $\mathrm{fold}_{q'}$ whenever some algebra $q'$ of $G$ agrees with $q$
+on $F_S$ and returns $o$ of the item on every other constructor.
+
+*Interpretations of a parameter's certificates.* Let $\mathrm{Slots}(G)$ be the rules, laws and
+leaves of $G$, and let an interpretation over $K : \texttt{Deduction[W = } I\texttt{] extends } S$
+give clauses $c$ on a set $C$ of names. It is well formed when $\mathrm{Slots}(S) \subseteq C$ and
+each $c_s$ with $s \in \mathrm{Slots}(S)$ has the type $s$ offers over abstract items. At an
+application it is restricted to the argument:
+
+$$
+\frac{K : B \vdash c : C \to T \qquad G : B \qquad \mathrm{Slots}(G) \subseteq C
+      \qquad c_s[G/K] : s \to T \text{ for each } s \in \mathrm{Slots}(G)}
+     {(\mathrm{interpret}\; c)[G/K] = \mathrm{interpret}\; c[G/K]|_{\mathrm{Slots}(G)}}
+$$
+
+The right side is the interpretation written over $G$ itself, so an application adds no meaning of
+its own. If $G$ extends $G'$ and both match the bound, the fold at $G$ of a certificate whose every
+step is by a rule or law of $G'$ is the fold at $G'$, because the two have the same clause at each
+of its nodes.
 
 ## 7. Conservativity of an extension
 

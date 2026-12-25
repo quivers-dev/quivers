@@ -350,6 +350,9 @@ type. A container may apply itself at other arguments as long as the types it re
 many: `Swap[A, B]` holding `Swap[B, A]` folds, and `Nest[A]` holding `Nest[A * A]`, directly or
 through another family, is refused. The members of a group declare the same static parameters.
 
+A function of the wrong type is refused with the constructor it is for, as in `for the case of
+constructor 'Leaf'`.
+
 The prelude's `Seq[A]` derives `Fold`, so meta code folds a sequence with
 `Seq.fold[A, R](nil, cons, xs)`, where `nil : Unit -> R` and `cons : A * R -> R`. A module's own
 clause for `Seq` is refused, since the family exists in the meta phase only.

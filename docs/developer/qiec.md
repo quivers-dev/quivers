@@ -189,6 +189,20 @@ do not read (under a semiring with no learned weights) is still part of the
 deduction's meaning, and its learned parameters are still allocated by the
 runtime built from the declaration.
 
+#### Interpretations of a parameter's certificates
+
+The families the checking program declares for a deduction parameter hold no node for a rule, so
+that generic code cannot assume the bound's rules are all there are. An interpretation over the
+parameter still has to be checked against those nodes. The module elaborator therefore records each
+such bound beside the program, as a
+[`DeductionBound`][quivers.dsl.ast_nodes.DeductionBound] in `Module.bounds`, and the elaborator
+builds the nodes' types from its composed declaration for the clause check alone. The checked fold
+is stated and not defined: its body calls itself, as every computation known by its type alone does.
+Each application of the functor contributes the interpretation over its argument to the run-time
+program, and the same declaration to the checking program at a line that locates a refusal at the
+application. The run-time folds are ordinary computations, named
+`main.Sizes(main.Long):size`, with `main.Sizes(main.Long):size.convert` where the argument has laws.
+
 #### Requirements of generic code
 
 Generic code over `module D : Deduction extends S` is checked against an item

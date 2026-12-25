@@ -23,8 +23,8 @@ checking. [The semantics](../../semantics/composable-deductions.md) defines the 
 | `Y \|e Z ... n` | rule pattern of a schema | `Y` taking `n` arguments through the slash `e` |
 | `e(z ... n, B)` | rule pattern of a schema | `e` applied once per name `z_1` through `z_n`, nested to the right ([name sequences](#name-sequences)) |
 | `#[shared = F(n)]` | a rule's pragma | the rule's weight is the learnable family `F` at `n` |
-| `module D : Deduction extends S` | computation's module parameter | any deduction extending `S` that runs in a semiring instance |
-| `module D : Deduction[W = I] extends S` | computation's module parameter | any deduction extending `S` that runs in the instance `I` |
+| `module D : Deduction extends S` | computation's module parameter, or `D : Deduction extends S` for a functor's | any deduction extending `S` that runs in a semiring instance |
+| `module D : Deduction[W = I] extends S` | computation's module parameter, or `D : Deduction[W = I] extends S` for a functor's | any deduction extending `S` that runs in the instance `I` |
 
 The words `extends`, `rules`, and `Deduction` are keywords only where these forms start, so each
 can still name an atom, a rule, a computation, or a signature; `lexicon` starts a lexicon module
@@ -744,7 +744,11 @@ cuts the closure off. A malformed query gives
 and use `D.WitnessResult.Invalid_query` for malformed certificate-checking
 inputs. A path uses `D.CertificatePath.root` and
 `D.CertificatePath.child(index, tail)` to identify a node by zero-based premise
-positions. Exhausting QIEC execution fuel raises an execution error.
+positions. Two further families describe one use of a [structural law](#structural-laws):
+`D.StructuralSubstitution`, the items its variables stand for, and
+`D.StructuralPosition`, where in the item it applies. Every deduction with
+these members has both, whether or not it is taken modulo laws, so generic code
+can name them at any deduction. Exhausting QIEC execution fuel raises an execution error.
 
 The `D.Certificate` constructor for rule `r` is `D.Certificate.rule.r`. Its
 fields hold the conclusion item, the ground bindings in telescope order, and
@@ -761,8 +765,8 @@ respect the declared `depth`. They accept finite derivations independently of
 the search order and its limits.
 
 A deduction provides these members only when the program names one of them.
-Every member lies below `D.Certificate`, `D.CertificatePath`, or
-`D.WitnessResult`, so an atom such as `Proved` or a rule such as `search`
+Every member lies below `D.Certificate`, `D.CertificatePath`,
+`D.WitnessResult`, `D.StructuralSubstitution`, or `D.StructuralPosition`, so an atom such as `Proved` or a rule such as `search`
 never shares a name with a generated member. The supported rules have closed
 premises, checked guards, and constructor slots that preserve their judgment
 sorts. A deduction outside this fragment, one weighted in another semiring,
@@ -1014,6 +1018,84 @@ define read(tokens : String[Fin 2]) : Int !{} =
 test "a two-word certificate has two lexical leaves and one join" =
     expect read(["left", "right"]) == 3
 ```
+
+### Interpreting the certificates of a parameter
+
+An interpretation may name the deduction parameter of a
+[functor](signatures-and-functors.md#functors). It is checked once, at the
+functor, and each application gives the interpretation of its argument.
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Steps
+    atoms need, done, a, b
+    rule open : need(a) |- done(a)
+
+deduction Short[W = std.semiring.Boolean] : Domain -> Domain
+    extends Steps
+
+deduction Long[W = std.semiring.Boolean] : Domain -> Domain
+    extends Steps
+    rule chain : done(a), need(b) |- done(b)
+
+module Sizes(K : Deduction[W = std.semiring.Boolean] extends Steps)
+    export interpret size : K -> Int
+        rule open = above
+        rule chain = beside
+        axiom fact = given
+
+    define given() : Int !{} =
+        return 1
+
+    define above(child : Int) : Int !{} =
+        return child + 1
+
+    define beside(left : Int, right : Int) : Int !{} =
+        return left + right + 1
+
+    export define measure(goal : K.Item) : Int !{} =
+        let facts = K.weighted_cons(K.need(K.a), true, K.weighted_cons(K.need(K.b), true, K.weighted_nil))
+        let result <- K.Certificate.search(facts, goal, 10, 100)
+        case result
+            K.WitnessResult.Proved(proof) =>
+                size(proof)
+            _ =>
+                return 0
+
+module ShortSizes = Sizes(Short)
+module LongSizes = Sizes(Long)
+
+test "one interpretation measures the proofs of both" =
+    expect ShortSizes.measure(Short.done(Short.a)) == 2
+    expect ShortSizes.measure(Short.done(Short.b)) == 0
+    expect LongSizes.measure(Long.done(Long.b)) == 4
+```
+
+At the functor, the bound's rules, its structural laws and `axiom fact` each
+need a clause, whose operation takes what the table above says with the
+parameter's items held abstract. A clause may also name what only an extension
+of the bound has: `rule chain` above, a structural law, or `axiom lexical`. Its
+operation is checked there for its result type and its effects, and the
+functor's body may call `size` at the row that all the clauses give.
+
+An application gives the interpretation of its argument with the clauses that
+name a rule, law or leaf of it, exactly as if they were written over the
+argument. A clause that names nothing in the argument is unused there. A rule,
+law or lexicon of the argument with no clause is refused at the application
+(`signature-mismatch`), and the refusal lists both the slots left without a
+clause and the clauses that name nothing in the argument. So an interpretation
+with clauses beyond its bound narrows the deductions its functor takes, and the
+functor's interface says so: [`qvr doc`](execution-and-tooling.md) lists
+`interprets rule chain of K beyond Steps, in size` after its declaring line.
+
+The bound must give the [finite witnesses](#finite-boolean-witnesses), as a
+Boolean instance does; over any other bound the interpretation is refused with
+the reason (`name-unknown`). A `case` on a parameter's certificates needs a last
+case (`_ =>`), since the rules of an extension are not named there.
 
 ## Inline rule guards
 
@@ -1389,11 +1471,12 @@ A member derived for the items, such as the fold `deriving (Fold)` on `S` gives,
 the bound. Each deduction declares its own, and an extension may add constructors, so the fold of
 one deduction takes a case for a constructor that the fold of another lacks. Generic code that
 names `D.Item.fold` is refused where it names it (`module-abstraction`). The bound admits items it does not name, so a
-generic operation over `D.Item` is a case analysis with a case for each constructor the bound names
-and a case (`_ =>`) for the items it does not name; that last case is the operation's content at an
-extension, not a gap in it. A program folds the items of a particular deduction `N` by naming its
-fold, `N.Item.fold`, and generic code may build items of `D` with the core's constructors for such
-a program to fold.
+generic operation over `D.Item` has a case for them: a case analysis ends in `_ =>`, and the
+[fold with the core's cases](#folding-with-a-signatures-cases), `D.Item.fold.S`, takes a function for
+them; that case is the operation's content at an extension, not a gap in it. A program folds the
+items of a particular deduction `N` with a case for every constructor by naming its fold,
+`N.Item.fold`, and generic code may build items of `D` with the core's constructors for such a
+program to fold.
 
 A constructor's slots are typed as `S`'s own declarations and rules type them. A slot that holds
 data, such as the slot of `constructor hyp : Formula -> Item` or a slot the rules fill with a
@@ -1450,6 +1533,53 @@ arity or other slot sorts is refused at the application, with the use that fixed
 (`signature-mismatch`). An open atom generic code never names is left to the wildcard over the
 extension's constructors and matches whatever arity a deduction gives it.
 
+### Folding with a signature's cases
+
+A signature `S` that derives `Fold` gives every deduction `D` extending it a second fold,
+`D.Item.fold.S`, whose cases are the constructors `S` fixes:
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Trees deriving (Fold)
+    atoms leaf
+    constructor fork : Item, Item -> Item
+    rule split : fork(X, leaf) |- X
+
+deduction Marked[W = std.semiring.Boolean] : Domain -> Domain
+    extends Trees
+    constructor mark : Item -> Item
+    rule unmark : mark(X) |- X
+
+define leaves(module D : Deduction extends Trees, tree : D.Item) : Int !{} =
+    D.Item.fold.Trees[Int](one, sum, none, tree)
+where
+    define one(u : Unit) : Int !{} =
+        return 1
+    define sum(left : Int, right : Int) : Int !{} =
+        return left + right
+    define none(item : D.Item) : Int !{} =
+        return 0
+
+test "an extension's items reach the last case" =
+    expect leaves(Marked, Marked.fork(Marked.leaf, Marked.fork(Marked.leaf, Marked.leaf))) == 3
+    expect leaves(Marked, Marked.fork(Marked.leaf, Marked.mark(Marked.leaf))) == 1
+```
+
+`D.Item.fold.S[R](cases.., other, x)` takes a function for each constructor whose every slot `S`
+fixes, in the order of `S`'s item family, then `other`, then the item. An item slot arrives folded,
+at every depth, and a slot of data arrives as it is. Every other item goes to `other` whole: one an
+extension's constructor builds, such as `Marked.mark(Marked.leaf)` inside a `fork` above, and one
+built by an atom whose slots `S` leaves open, as it does those of an atom its rules never write. The type names `S` and the items of `D` alone, so it
+is the same at a parameter and at each deduction, and the fold agrees with `N.Item.fold` at a
+deduction `N` when the further cases of that fold return `other` of the item they were built from.
+
+`S` is written by its own name, without a path. If two signatures a deduction extends have one
+name, the fold of that name is refused. A refused case is reported with the constructor it is for.
+
 ### What every deduction provides
 
 A bound states, besides the item family and the core's constructors, the members every deduction
@@ -1466,7 +1596,7 @@ carrier by that theory's sort, `D.W`, and their operations by its operations:
 | `D.WeightedItems`, `D.weighted_nil`, `D.weighted_cons(D.Item, D.W, D.WeightedItems)` | the weighted fact list | facts |
 | `D.goals`, `D.closure` | `(D.WeightedItems) -> D.WeightedItems` | facts |
 | `D.WeightedItems.fold[R]` | `(Unit -> R, D.Item * D.W * R -> R, D.WeightedItems) -> R` | facts |
-| `D.Certificate`, `D.CertificatePath`, `D.WitnessResult` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
+| `D.Certificate`, `D.CertificatePath`, `D.WitnessResult`, `D.StructuralSubstitution`, `D.StructuralPosition` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
 | `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int) -> D.WitnessResult` | witness |
 | `D.Certificate.check` | `(D.WeightedItems, D.Item, D.Certificate) -> D.WitnessResult` | witness |
 
@@ -1551,7 +1681,7 @@ rules) and the members a program names share the names below it, in three namesp
 
 | Namespace | Members a program names | Beside a vocabulary symbol of the same name |
 | --- | --- | --- |
-| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
+| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `StructuralPosition`, `StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
 | handlers | `search`, `collect`, `settle` | both stand: a handler is named only after `with` |
 | values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, `chart_nil`, `chart_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
 
@@ -1965,7 +2095,9 @@ obligation without importing the predicate. In generic code, a parameter bounded
 | `qiec-rule-assert` | a rule set that fails a static assertion of the deduction or of a signature it extends, or an assertion that is not total |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
-| `module-abstraction` | generic code assuming the core's constructors are all there are, naming a member derived for the bound's items such as `D.Item.fold` or a constructor of its certificates such as `D.Certificate.rule.r`, or using an open atom with two arities or one slot as an `Int` and as an item |
-| `signature-mismatch` | a deduction that does not extend the signature, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require, a deduction in another semiring than a bound's bracket fixes, a deduction generic over a semiring theory, a parameter bounded without a bracket passed to a bound with one, a fact query called on a deduction with a lexicon |
+| `module-abstraction` | generic code assuming the core's constructors are all there are, naming a member derived for the bound's items such as `D.Item.fold` (the refusal names the folds with a signature's cases the bound has) or a constructor of its certificates such as `D.Certificate.rule.r`, or using an open atom with two arities or one slot as an `Int` and as an item |
+| `qiec-interpretation` | an interpretation of a parameter's certificates with no clause for a rule or law of the bound, two clauses for one, an `axiom` clause that names no leaf, or an operation that does not take what its rule offers |
+| `module-application` | an interpretation over a module that is no deduction |
+| `signature-mismatch` | a deduction that does not extend the signature, a functor's argument with a rule, law or lexicon that an interpretation in the functor has no clause for, a module for a deduction, other slot sorts, an open atom with another arity or other slot sorts than generic code's uses require, a deduction in another semiring than a bound's bracket fixes, a deduction generic over a semiring theory, a parameter bounded without a bracket passed to a bound with one, a fact query called on a deduction with a lexicon |
 | `signature-item` | a bound's bracket ranging over a theory, `Deduction[W : T] extends S` |
-| `name-unknown` | an extension's constructor named in generic code over the core, a witness member under a bound that fixes no Boolean instance, a provided member an atom of the core shadows |
+| `name-unknown` | an extension's constructor named in generic code over the core, a witness member, or an interpretation of the certificates, under a bound that fixes no Boolean instance, a provided member an atom of the core shadows |

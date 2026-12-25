@@ -4,6 +4,20 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- A functor's parameter may be a deduction bound: `module F(K : Deduction[W = I] extends S)` is checked once at `S` and applied to any deduction that extends it, `F(D)`.
+- `interpret n : K -> T` over a functor's deduction parameter. It is checked at the functor, with a clause for every rule and structural law of the bound and for `axiom fact`. Each application gives the interpretation of its argument, with the clauses for the rules, laws and lexicon the argument has. An argument with a rule, law or lexicon the clauses leave out is refused where the functor is applied, and the functor's interface lists the rules and laws it covers beyond its bound.
+- `D.Item.fold.S[R](cases.., other, x)`, the fold over a deduction's items with a case for each constructor the signature `S` fixes and one for every other item. It has one type at a deduction and at a parameter bounded by `S`, so generic code can call it.
+- `D.StructuralPosition` and `D.StructuralSubstitution` are families of every deduction with finite witnesses, with or without structural laws, and a deriving clause may name them.
+- A constructor field of a declared family may have the type of a family a deduction generates, such as `D.Item`, for a deduction or a module parameter. A class derived for the holding family derives its instance there.
+
+### Fixed
+
+- A slot filled by a variable that is itself a premise or conclusion, such as `X` of `X, imp(X, Y) |- Y`, holds an item in generic code over the signature.
+- A signature that derives a class and leaves open a slot that an extension fills with data no longer fails with an internal error.
+- A refused argument of a call is reported with the name of the parameter it is for, and a refused case of a derived fold with its constructor, as in `argument 2: expected Real, got Int, for the case of constructor 'Node'`.
+
 ## [0.97.0] - 2026-12-22
 
 ### Added

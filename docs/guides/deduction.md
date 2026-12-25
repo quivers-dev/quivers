@@ -150,6 +150,13 @@ bound `Deduction[W = std.semiring.Boolean] extends S` fixes the weights to truth
 Boolean calculus extending `S`
 ([what every deduction provides](../reference/qvr/composable-deductions.md#what-every-deduction-provides)).
 
+An interpretation can be stated once for a family of calculi in the same way. A functor
+`module Sizes(K : Deduction[W = std.semiring.Boolean] extends S)` holds an `interpret` declaration
+over `K`, with a clause for each rule of `S` and for the rules and laws the extensions add, and
+`Sizes(Calculus)` is that interpretation at one of them. A calculus with a rule that the clauses
+leave out is refused where the functor is applied
+([interpreting the certificates of a parameter](../reference/qvr/composable-deductions.md#interpreting-the-certificates-of-a-parameter)).
+
 A library's rules and entries are unweighted; the deduction that extends a signature or takes a
 lexicon module chooses how to weigh them, per entry of its `extends` and `lexicon` lines:
 
@@ -246,7 +253,8 @@ hypothesis too.
 A deduction's atoms, binders and item constructors share the names below it with the members it
 generates. A program reads a name there by its position. A type position, or a path below a
 family such as `D.Certificate.search`, reads the families `Item`, `W`, `WeightedItems`,
-`Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
+`Certificate`, `CertificatePath`, `WitnessResult`, `StructuralPosition`,
+`StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
 `Proofs` and `BooleanOutcomes`. A handler position reads `search`, `collect` and `settle`. A value
 position reads a local binder first, then a constructor, then a computation, so `D.need` is the
 atom's constructor. The values a program names, `closure`, `goals`, `run`, `show`, the
