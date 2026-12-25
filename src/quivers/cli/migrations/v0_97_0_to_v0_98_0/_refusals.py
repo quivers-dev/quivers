@@ -50,6 +50,10 @@ class NewRefusal(dx.Model):
         Whether the diagnostic must be located at the construct's first
         character, line and column, as a diagnostic the compiler places at
         a call is; ``at`` is then not read.
+    enclosing : bool
+        Whether the diagnostic must be located between the construct's first
+        and last characters, as one the compiler places at a part of the
+        construct is; ``at`` is then not read.
     """
 
     kinds: tuple[str, ...]
@@ -59,6 +63,7 @@ class NewRefusal(dx.Model):
     requires: tuple[str, ...] = ()
     at: tuple[str, ...] = ()
     exact: bool = False
+    enclosing: bool = False
 
 
 def _lines(view: SchemaView, vid: str) -> tuple[int, int]:
@@ -166,6 +171,15 @@ def refused_at(
                 vid
                 for vid in sites
                 if line_column(view.source, view.span(vid)[0]) == place
+            ]
+        elif refusal.enclosing:
+            place = (checked.failure_line, checked.failure_column + 1)
+            holding = [
+                vid
+                for vid in sites
+                if line_column(view.source, view.span(vid)[0])
+                <= place
+                < line_column(view.source, view.span(vid)[1])
             ]
         else:
             holding = [
