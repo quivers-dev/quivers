@@ -8,7 +8,7 @@ program p : Row -> Class
     let probs <- sample Dirichlet(concentration=1.0) [over=Class]
     let mu : Class <- sample Normal(loc=0.0, scale=1.0)
     let z : Row <- sample Categorical(probs=probs)
-    let loc = mu[z] + real(z)
+    let loc = mu[z] + real(int(z))
     observe x : Row <- Normal(loc=loc, scale=1.0)
     return z
 

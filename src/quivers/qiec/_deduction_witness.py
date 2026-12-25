@@ -67,7 +67,6 @@ from quivers.qiec.rules import (
     canonical_arguments,
     check_derivation,
     evaluate_index,
-    instances_defined,
     is_schematic,
     judgment_matches,
     match_index,
@@ -168,10 +167,14 @@ def _presentation(adapter: DeductionWitness) -> RulePresentation:
         If the adapter does not carry supported unit rules.
     """
     if not isinstance(adapter.presentation, RulePresentation):
-        raise KernelError("finite witnesses require a checked rule presentation")
+        raise KernelError(
+            "finite witnesses require a checked rule presentation", "qiec-foreign"
+        )
     refusal = witness_refusal(adapter.presentation)
     if refusal is not None:
-        raise KernelError(f"finite witnesses require ordinary unit rules: {refusal}")
+        raise KernelError(
+            f"finite witnesses require ordinary unit rules: {refusal}", "qiec-foreign"
+        )
     return adapter.presentation
 
 
@@ -512,13 +515,15 @@ def witness_layout(
         ):
             if label in constructors:
                 raise KernelError(
-                    f"conflicting deduction certificate constructor {label!r}"
+                    f"conflicting deduction certificate constructor {label!r}",
+                    "qiec-duplicate",
                 )
             try:
                 constructor_name = member_name(owner, *label.split(MEMBER_SEPARATOR))
             except ValueError as error:
                 raise KernelError(
-                    f"certificate constructor {label!r} is not a qualified name"
+                    f"certificate constructor {label!r} is not a qualified name",
+                    "qiec-foreign",
                 ) from error
             if recursive is not None:
                 data = (
@@ -886,7 +891,7 @@ def validate_witness(
     presentation = _presentation(adapter)
     refusal = budget_refusal(adapter)
     if refusal is not None:
-        raise KernelError(f"invalid finite witness budgets: {refusal}")
+        raise KernelError(f"invalid finite witness budgets: {refusal}", "qiec-foreign")
     owner = presentation.name
     item = registry.families.get(
         FamilyId.owned(
@@ -894,16 +899,16 @@ def validate_witness(
         )
     )
     if item is None:
-        raise KernelError("invalid finite witness item family")
+        raise KernelError("invalid finite witness item family", "qiec-foreign")
     bridge = _ItemBridge(adapter, registry.constructors, registry.families)
     bridge.terms.validate(owner, item)
     bridge.terms.check_presentation(presentation)
     for family in layout.families:
         if registry.families.get(family.id) != family:
-            raise KernelError("invalid finite witness family")
+            raise KernelError("invalid finite witness family", "qiec-foreign")
     for declaration in layout.constructors.values():
         if registry.constructors.get(declaration.id) != declaration:
-            raise KernelError("invalid finite witness constructor")
+            raise KernelError("invalid finite witness constructor", "qiec-foreign")
     for identity, fields in (
         (layout.fact_nil, ()),
         (layout.fact_cons, (adapter.item_type, BOOL, layout.facts)),
@@ -923,7 +928,7 @@ def validate_witness(
             or declaration.result_indices
             or tuple(field.type for field in declaration.fields) != fields
         ):
-            raise KernelError("invalid finite witness fact constructor")
+            raise KernelError("invalid finite witness fact constructor", "qiec-foreign")
     try:
         for _, arguments in cast(
             tuple[tuple[str, tuple[Ground, ...]], ...], adapter.lexicon
@@ -933,7 +938,9 @@ def validate_witness(
                 Item(family=bridge.forms["span"], arguments=(0, 1, *arguments)),
             )
     except (KeyError, ValueError, dx.ValidationError) as error:
-        raise KernelError("invalid finite witness lexical input") from error
+        raise KernelError(
+            "invalid finite witness lexical input", "qiec-foreign"
+        ) from error
     interface = registry.effects[definition.effect.id]
     scoped = adapter.mode == "check_step" or bool(adapter.lexicon)
     if (
@@ -944,15 +951,15 @@ def validate_witness(
         or len(definition.clauses) != 1
         or definition.clauses[0].grade != ResumptionGrade.LINEAR
     ):
-        raise KernelError("finite witnesses handle one linear query")
+        raise KernelError("finite witnesses handle one linear query", "qiec-foreign")
     (operation,) = interface.operations
     if len(operation.telescope) != int(scoped):
-        raise KernelError("invalid finite witness query telescope")
+        raise KernelError("invalid finite witness query telescope", "qiec-foreign")
     name = "n"
     if scoped:
         (binder,) = operation.telescope
         if not isinstance(binder, IndexBinder) or binder.sort != NAT:
-            raise KernelError("invalid finite witness query extent")
+            raise KernelError("invalid finite witness query extent", "qiec-foreign")
         name = binder.name
     if (
         tuple(argument.type for argument in operation.arguments)
@@ -961,7 +968,7 @@ def validate_witness(
         or definition.input_type != layout.verdict
         or definition.output_type != layout.verdict
     ):
-        raise KernelError("invalid finite witness operation signature")
+        raise KernelError("invalid finite witness operation signature", "qiec-foreign")
     return presentation
 
 
@@ -1078,11 +1085,6 @@ def _rule_step(
         raise _Malformed(f"{rule.name!r} rejects the image of a view")
     if any(name not in binding for name in schematic_variables(rule)):
         binding = _schematic_binding(presentation, rule, goal, binding, normal)
-    if not instances_defined(rule, binding):
-        raise _Malformed(
-            f"{rule.name!r} instantiates a body that names a parameter other "
-            "than as a variable of its sort, so it has no instance at its binding"
-        )
     actual = Item(
         family=rule.conclusion.family,
         arguments=tuple(
@@ -1293,8 +1295,9 @@ class _WitnessQuery:
         Returns
         -------
         tuple of StructuralStep
-            Steps turning the conclusion the rule's binding instantiates into
-            the canonical member of its class, which the chart stores.
+            Steps turning the conclusion the rule's binding instantiates,
+            each term of a normalized slot at its normal form, into the
+            canonical member of its class, which the chart stores.
         """
         quotient = self.quotient
         assert quotient is not None

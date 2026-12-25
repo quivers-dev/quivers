@@ -180,6 +180,11 @@ class ContextSort(QiecModel):
     tag: Literal["context"] = "context"
 
 
+type BinderDepths = tuple[int, ...]
+"""How many variables of each space a scope holds, by the space's position in
+`UserIndexSort.variable_sorts`."""
+
+
 class UserIndexSort(QiecModel):
     """A closed user-defined index datatype.
 
@@ -208,25 +213,33 @@ class UserIndexSort(QiecModel):
         Strictly increasing pairs of zero-based constructor and argument
         indices for integer fields. The natural-number, string and integer
         fields are disjoint, and every other field recurses at this sort.
-    binding_fields : tuple[tuple[int, int, int], ...]
-        Strictly increasing triples of a constructor, one of its recursive
-        arguments, and how many variables that argument binds: the
-        argument is a body in the scope extended by that many variables,
-        the last innermost, with variables numbered from the innermost
-        (de Bruijn indices).
-    variable_constructors : tuple[int, ...]
-        Strictly increasing indices of the constructors whose terms are
-        variables: each takes one natural-number field, the variable's de
-        Bruijn index. Substitution replaces these terms and renumbers
-        them; every other constructor it rebuilds.
-    reference_fields : tuple[tuple[int, int], ...]
-        Strictly increasing pairs of a constructor that is no variable
-        constructor and one of its natural-number fields whose value names
-        a variable by its de Bruijn index rather than counting: a field of
-        an index sort of a term syntax. Shifting renumbers it as it does a
-        variable, and substitution gives it the index of the variable that
-        replaces the one it names; a term that is no variable cannot stand
-        there.
+    variable_sorts : tuple[str, ...]
+        The names of the sorts whose terms or references are variables,
+        in the order their syntax declares them. Each has its own de
+        Bruijn indices: the ``i``-th variable of a sort is the ``i``-th
+        enclosing binder of that sort, counted from the innermost, and a
+        binder of another sort does not move it (Stark, Schäfer and
+        Kaiser 2019). A position in this tuple is a *variable space*, and
+        a `BinderDepths` holds one count per space.
+    variable_constructors : tuple[tuple[int, int], ...]
+        Strictly increasing pairs of a constructor whose terms are
+        variables and their space. Each takes one natural-number field,
+        the variable's de Bruijn index in its space. Substitution replaces
+        these terms and renumbers them; every other constructor it
+        rebuilds.
+    binding_fields : tuple[tuple[int, int, int, int], ...]
+        Strictly increasing quadruples of a constructor, one of its
+        recursive arguments, a space, and how many variables of that space
+        the argument binds: the argument is a body in the scope extended
+        by them, the last innermost.
+    reference_fields : tuple[tuple[int, int, int], ...]
+        Strictly increasing triples of a constructor that is no variable
+        constructor, one of its natural-number fields whose value names a
+        variable by its de Bruijn index rather than counting, and the
+        variable's space: a field of an index sort of a term syntax.
+        Shifting renumbers it as it does a variable, and substitution
+        gives it the index of the variable that replaces the one it
+        names; a term that is no variable cannot stand there.
     tag : Literal["user"]
         Discriminator for the index-sort union.
     """
@@ -243,13 +256,16 @@ class UserIndexSort(QiecModel):
     int_fields: tuple[tuple[int, int], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
-    binding_fields: tuple[tuple[int, int, int], ...] = dx.field(
+    variable_sorts: tuple[str, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
-    variable_constructors: tuple[int, ...] = dx.field(
+    variable_constructors: tuple[tuple[int, int], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
-    reference_fields: tuple[tuple[int, int], ...] = dx.field(
+    binding_fields: tuple[tuple[int, int, int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    reference_fields: tuple[tuple[int, int, int], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["user"] = "user"
@@ -265,9 +281,10 @@ class UserIndexSort(QiecModel):
             constructor name repeats, the arities do not align with the
             constructors, an arity is negative, Nat, text or Int fields are
             out of order, repeated or outside a constructor, a field is of
-            two of these sorts, or a reference field is no natural-number
-            field of a constructor
-            that is no variable constructor.
+            two of these sorts, a reference field is no natural-number field
+            of a constructor that is no variable constructor, a binder,
+            variable or reference has no variable sort, or a variable sort
+            has both a variable constructor and a reference field.
         """
         if not self.name:
             raise ValueError("user index sort name cannot be empty")
@@ -301,25 +318,31 @@ class UserIndexSort(QiecModel):
             if data & set(fields):
                 raise ValueError("a field cannot be of two of the sorts Nat, text, Int")
             data |= set(fields)
+        if len(set(self.variable_sorts)) != len(self.variable_sorts):
+            raise ValueError("a variable sort is named once")
+        spaces = range(len(self.variable_sorts))
         if tuple(sorted(set(self.binding_fields))) != self.binding_fields:
             raise ValueError("binding fields must be distinct and in constructor order")
-        for constructor, argument, count in self.binding_fields:
+        for constructor, argument, space, count in self.binding_fields:
             if not (
                 0 <= constructor < len(self.constructors)
                 and 0 <= argument < self.arities[constructor]
             ):
                 raise ValueError("binding field outside index constructor layout")
+            if space not in spaces:
+                raise ValueError("a binding field binds variables of a variable sort")
             if (constructor, argument) in data or count < 1:
                 raise ValueError(
                     "a binding field is a recursive field binding at least one variable"
                 )
-        if len({field[:2] for field in self.binding_fields}) != len(
+        if len({field[:3] for field in self.binding_fields}) != len(
             self.binding_fields
         ):
-            raise ValueError("a field binds variables once")
-        if tuple(sorted(set(self.variable_constructors))) != self.variable_constructors:
+            raise ValueError("a field binds the variables of one sort once")
+        variables = tuple(constructor for constructor, _ in self.variable_constructors)
+        if tuple(sorted(set(variables))) != variables:
             raise ValueError("variable constructors must be distinct and in order")
-        for constructor in self.variable_constructors:
+        for constructor, space in self.variable_constructors:
             if not (
                 0 <= constructor < len(self.constructors)
                 and self.arities[constructor] == 1
@@ -328,17 +351,43 @@ class UserIndexSort(QiecModel):
                 raise ValueError(
                     "a variable constructor takes one natural-number field, its index"
                 )
-        if tuple(sorted(set(self.reference_fields))) != self.reference_fields:
+            if space not in spaces:
+                raise ValueError(
+                    "a variable constructor builds a variable sort's terms"
+                )
+        named = {space for _, space in self.variable_constructors}
+        fields = tuple(field[:2] for field in self.reference_fields)
+        if tuple(sorted(set(fields))) != fields:
             raise ValueError("reference fields must be distinct and in order")
-        for field in self.reference_fields:
-            if field not in self.nat_fields or field[0] in self.variable_constructors:
+        for constructor, argument, space in self.reference_fields:
+            if (
+                constructor,
+                argument,
+            ) not in self.nat_fields or constructor in variables:
                 raise ValueError(
                     "a reference field is a natural-number field of a constructor "
                     "that is no variable constructor"
                 )
+            if space not in spaces:
+                raise ValueError("a reference field names a variable sort's variable")
+            if space in named:
+                raise ValueError(
+                    "the variables of a sort are its terms or its references, not both"
+                )
 
-    def binds(self, name: str) -> tuple[int, ...]:
-        """How many variables each argument of a constructor binds.
+    @property
+    def empty_scope(self) -> BinderDepths:
+        """The scope outside every binder.
+
+        Returns
+        -------
+        BinderDepths
+            A depth of zero for each variable sort.
+        """
+        return (0,) * len(self.variable_sorts)
+
+    def binds(self, name: str) -> tuple[BinderDepths, ...]:
+        """The variables each argument of a constructor binds.
 
         Parameters
         ----------
@@ -347,8 +396,8 @@ class UserIndexSort(QiecModel):
 
         Returns
         -------
-        tuple[int, ...]
-            One count per argument, zero for an argument that binds none.
+        tuple[BinderDepths, ...]
+            One scope per argument, empty for an argument that binds none.
 
         Raises
         ------
@@ -357,14 +406,14 @@ class UserIndexSort(QiecModel):
         """
         arity = self.constructor_arity(name)
         constructor = self.constructors.index(name)
-        counts = [0] * arity
-        for owner, argument, count in self.binding_fields:
+        counts = [list(self.empty_scope) for _ in range(arity)]
+        for owner, argument, space, count in self.binding_fields:
             if owner == constructor:
-                counts[argument] = count
-        return tuple(counts)
+                counts[argument][space] = count
+        return tuple(tuple(scope) for scope in counts)
 
-    def references(self, name: str) -> tuple[bool, ...]:
-        """Which arguments of a constructor name a variable by its index.
+    def references(self, name: str) -> tuple[int | None, ...]:
+        """The space of the variable each argument of a constructor names.
 
         Parameters
         ----------
@@ -373,8 +422,9 @@ class UserIndexSort(QiecModel):
 
         Returns
         -------
-        tuple[bool, ...]
-            One flag per argument, true for a reference field.
+        tuple[int | None, ...]
+            One space per argument, ``None`` for an argument that is no
+            reference field.
 
         Raises
         ------
@@ -383,13 +433,15 @@ class UserIndexSort(QiecModel):
         """
         arity = self.constructor_arity(name)
         constructor = self.constructors.index(name)
-        return tuple(
-            (constructor, argument) in self.reference_fields
-            for argument in range(arity)
-        )
+        named = {
+            argument: space
+            for owner, argument, space in self.reference_fields
+            if owner == constructor
+        }
+        return tuple(named.get(argument) for argument in range(arity))
 
     def is_variable(self, name: str) -> bool:
-        """Whether a constructor's terms are variables.
+        """Whether a constructor builds variables.
 
         Parameters
         ----------
@@ -399,7 +451,22 @@ class UserIndexSort(QiecModel):
         Returns
         -------
         bool
-            Whether it is one of `variable_constructors`.
+            True for a variable constructor of any space.
+        """
+        return self.variable_space(name) is not None
+
+    def variable_space(self, name: str) -> int | None:
+        """The space of the variables a constructor builds.
+
+        Parameters
+        ----------
+        name : str
+            The constructor name.
+
+        Returns
+        -------
+        int | None
+            The space of a variable constructor, ``None`` for any other.
 
         Raises
         ------
@@ -407,7 +474,7 @@ class UserIndexSort(QiecModel):
             If the sort has no such constructor.
         """
         self.constructor_arity(name)
-        return self.constructors.index(name) in self.variable_constructors
+        return dict(self.variable_constructors).get(self.constructors.index(name))
 
     def constructor_arity(self, name: str) -> int:
         """The number of arguments one constructor takes.
@@ -601,6 +668,7 @@ __all__ = [
     "ROW",
     "RowKind",
     "SHAPE",
+    "BinderDepths",
     "ShapeSort",
     "TEXT",
     "TYPE",

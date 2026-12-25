@@ -104,6 +104,8 @@ from quivers.dsl.ast_nodes import (
     ObserveStep,
     ProgramDecl,
     ProgramSpec,
+    DistributionSpec,
+    QiecDistributionDecl,
     ProgramStep,
     QiecEffectRow,
     QiecReturnComputation,
@@ -127,6 +129,7 @@ from quivers.dsl.compiler._options import get_program_effects
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl, TestInstance
+from quivers.dsl.ast_nodes.theories import TheoryDecl, ViewDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.deduction_schemata import USES_OPTION
 from quivers.dsl.deduction_reification import (
@@ -145,7 +148,7 @@ from quivers.dsl.modules.generic_uses import (
     infer_requirements,
     render_slots,
 )
-from quivers.dsl.modules.graph import ModuleGraph
+from quivers.dsl.modules.graph import LoadedModule, ModuleGraph, load_source
 from quivers.dsl.modules.identity import (
     AppliedModule,
     HoleModule,
@@ -154,6 +157,7 @@ from quivers.dsl.modules.identity import (
     NestedModule,
     ParameterModule,
     SealedModule,
+    StatedSignature,
     flat_name,
     module_display,
 )
@@ -162,6 +166,7 @@ from quivers.dsl.modules.interface import (
     ModuleInterface,
     WithheldName,
 )
+from quivers.dsl.modules.loader import ModuleSource
 from quivers.dsl.modules.linking import linked_identity, unfilled
 from quivers.dsl.ast_nodes.module import ScopeSpelling, Spellings, WrittenName
 from quivers.dsl.modules.type_objects import type_initializer
@@ -171,11 +176,22 @@ from quivers.dsl.modules.signature_laws import (
     SignatureLawText,
     implies,
 )
+from quivers.dsl.modules.theory_signatures import (
+    STATED_NAME,
+    StatedSource,
+    state_theory,
+    state_view,
+    unstatable,
+)
+from quivers.dsl.theories import TheoryError, TheoryLayer
+from quivers.dsl.theories.presentation import operations_of, sorts_of
+from quivers.dsl.theories.values import TheoryValue
 from quivers.dsl.modules.resolve import (
     CheckedModule,
     ModuleScope,
     Resolution,
     Symbol,
+    check_module,
     check_region,
     file_scope,
     resolve_occurrence,
@@ -185,7 +201,7 @@ from quivers.dsl.parser.core import walk_statements
 from quivers.dsl.parser.module_language import walk_signature_law
 from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
 from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError, unfinished_form
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
@@ -243,11 +259,18 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "computation_spec",
         "deduction_spec",
         "program_spec",
+        "distribution_spec",
         "module_spec",
         "signature_include",
     }
 )
 """Statement kinds elaboration consumes rather than walks into the program."""
+
+SIGNATURE_KINDS = frozenset({"signature", "theory"})
+"""The kinds of a declaration that states a signature."""
+
+MODULE_KINDS = frozenset({"module", "model"})
+"""The kinds of a declaration whose members code names below it."""
 
 _MODULE_PARAMETER_KINDS = frozenset(
     {"qiec_module_parameter", "qiec_implicit_module_parameter"}
@@ -260,6 +283,7 @@ _SPECIFICATION_FORMS: Mapping[str, ItemForm] = {
     "computation_spec": "value",
     "deduction_spec": "deduction",
     "program_spec": "program",
+    "distribution_spec": "distribution",
     "module_spec": "module",
 }
 """The statements that state a signature item by its kind, type, or header."""
@@ -269,6 +293,7 @@ _SPECIFICATION_WHATS: Mapping[str, str] = {
     "computation_spec": "a computation without a body",
     "deduction_spec": "a deduction without rules",
     "program_spec": "a program without a body",
+    "distribution_spec": "a distribution without a density",
     "module_spec": "a module without a body",
 }
 """The specification statements a module body refuses, as people read them."""
@@ -686,8 +711,9 @@ def written_text(
     """A message with each flat name in it written by a spelling.
 
     A flat name qualified by its module is spelled as no source spells
-    one, and the program's record lists every one there is, so each
-    occurrence of a recorded name is that item.
+    one: an item the program's record lists, or a name qualified by a
+    module parameter it lists (`Spellings.parameters`), whose items no
+    region declares. Each occurrence of either is that item.
 
     Parameters
     ----------
@@ -705,15 +731,24 @@ def written_text(
     """
     if spellings is None or ":" not in text:
         return text
-    named = sorted(
+    listed = sorted(
         (name for name in spellings.qualified_names() if name in text),
         key=len,
         reverse=True,
     )
+    parameters = sorted(
+        (display for display in spellings.parameters() if f"{display}:" in text),
+        key=len,
+        reverse=True,
+    )
+    named = [
+        *map(re.escape, listed),
+        *(rf"{re.escape(display)}:[A-Za-z_]\w*(?:\.\w+)*" for display in parameters),
+    ]
     if not named:
         return text
     return re.sub(
-        rf"(?<![\w.:#])(?:{'|'.join(map(re.escape, named))})(?!:?\w|#)",
+        rf"(?<![\w.#])(?:{'|'.join(named)})(?!:?\w|#)",
         lambda match: spell(match.group()),
         text,
     )
@@ -748,7 +783,81 @@ def written_refusal(
     str
         The message.
     """
-    scope = spellings.at(error.line) if spellings is not None else None
+    render: Callable[[Callable[[str], str]], str] = (
+        error.written
+        if isinstance(error, QiecDiagnosticError)
+        else lambda _spell: error.message
+    )
+    return _written_message(render, error.line, spellings)
+
+
+def written_message(text: str, line: int, spellings: Spellings | None) -> str:
+    """A message about a flat line, each name written as its scope writes it.
+
+    What `written_refusal` does for a compile error, for a message that is
+    not raised as one: a test's, or a report of a run.
+
+    Parameters
+    ----------
+    text : str
+        The message, with names as they are stored.
+    line : int
+        The flat line it concerns, or 0 for none.
+    spellings : Spellings | None
+        The program's scope spellings; None for a module read alone.
+
+    Returns
+    -------
+    str
+        The message.
+    """
+    return _written_message(lambda _spell: text, line, spellings)
+
+
+def name_writer(spellings: Spellings | None) -> Callable[[str, int], str]:
+    """How a program's reports write a name at a flat line.
+
+    Parameters
+    ----------
+    spellings : Spellings | None
+        The program's scope spellings; None for a module read alone.
+
+    Returns
+    -------
+    Callable[[str, int], str]
+        `written_item` in the scope of the line, given the stored name and
+        the line, 0 for a report with no line.
+    """
+
+    def write(name: str, line: int) -> str:
+        return written_item(name, None if spellings is None else spellings.at(line))
+
+    return write
+
+
+def _written_message(
+    render: Callable[[Callable[[str], str]], str],
+    line: int,
+    spellings: Spellings | None,
+) -> str:
+    """A message rendered with the names its line's scope writes.
+
+    Parameters
+    ----------
+    render : Callable[[Callable[[str], str]], str]
+        Renders the message, given how to write a stored name it mentions.
+    line : int
+        The flat line it concerns.
+    spellings : Spellings | None
+        The program's scope spellings.
+
+    Returns
+    -------
+    str
+        The message, with the names its text holds written by `written_text`
+        and the application it is about, when it is about one.
+    """
+    scope = spellings.at(line) if spellings is not None else None
     met: list[str] = []
 
     def spell(name: str) -> str:
@@ -756,9 +865,7 @@ def written_refusal(
         return written_item(name, scope)
 
     message = written_text(
-        error.written(spell)
-        if isinstance(error, QiecDiagnosticError)
-        else error.message,
+        render(spell),
         spell,
         spellings,
     )
@@ -877,6 +984,7 @@ ItemForm: TypeAlias = Literal[
     "value",
     "deduction",
     "program",
+    "distribution",
     "morphism",
     "module",
     "member",
@@ -936,6 +1044,24 @@ class SignatureItem(dx.Model):
     origin: ModuleIdentity | None = None
     line: int = 0
     column: int = 0
+
+
+class _SharedItem(dx.Model):
+    """An item a theory states and the signature's item of its name.
+
+    Attributes
+    ----------
+    kept : SignatureItem
+        The item the signature has.
+    theory : SignatureItem
+        The theory's.
+    location : SourceLocation
+        Where the second of them enters the signature.
+    """
+
+    kept: SignatureItem
+    theory: SignatureItem
+    location: SourceLocation
 
 
 class DeductionSymbol(dx.Model):
@@ -1360,16 +1486,18 @@ class ModuleValue(dx.Model):
         The module.
     interface : ModuleInterface
         The names it exports.
-    form : Literal["structure", "functor", "parameter", "sealed", "deduction"]
+    form : Literal["structure", "functor", "parameter", "sealed", "deduction", "model"]
         A structure, a functor (whose members cannot be named until it is
-        applied), a functor parameter, a sealed module, or a deduction
+        applied), a functor parameter, a sealed module, a deduction
         (passed for a ``Deduction extends S`` parameter; its members are
-        its item family ``Item`` and its constructors, by atom).
+        its item family ``Item`` and its constructors, by atom), or a model
+        of a theory (its members are what interprets each sort and
+        operation).
     """
 
     identity: ModuleIdentity
     interface: ModuleInterface
-    form: Literal["structure", "functor", "parameter", "sealed", "deduction"]
+    form: Literal["structure", "functor", "parameter", "sealed", "deduction", "model"]
 
 
 class Context:
@@ -1436,8 +1564,8 @@ class Witness:
 
     Parameters
     ----------
-    statements : a computation, interpretation, relation, or tuple of statements
-        The module boundary's realized computation or relation, an
+    statements : a computation, interpretation, relation, distribution, or tuple of statements
+        The module boundary's realized computation, relation or distribution, an
         interpretation at a functor's argument, or the declarations a
         program item's witness consists of.
     message : str
@@ -1451,12 +1579,17 @@ class Witness:
         statements: QiecComputationDecl
         | QiecInterpretationDecl
         | RelationSpec
+        | DistributionSpec
         | tuple[QiecComputationDecl | ProgramDecl, ...],
         message: str,
         location: SourceLocation,
     ) -> None:
         self.statements: tuple[
-            QiecComputationDecl | QiecInterpretationDecl | RelationSpec | ProgramDecl,
+            QiecComputationDecl
+            | QiecInterpretationDecl
+            | RelationSpec
+            | DistributionSpec
+            | ProgramDecl,
             ...,
         ] = statements if isinstance(statements, tuple) else (statements,)
         self.message = message
@@ -1860,6 +1993,9 @@ class ModuleSystem:
         self._starts: dict[RegionRef, dict[int, Resolution]] = {}
         self._contexts: dict[ModuleIdentity, Context] = {}
         self._values: dict[ModuleIdentity, ModuleValue] = {}
+        # The signatures written from theories and views into signatures,
+        # each by the file its regions are of.
+        self._stated: dict[ModuleIdentity, tuple[LoadedModule, StatedSource]] = {}
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._signature_stack: list[ModuleIdentity] = []
         self._nested_signatures: dict[NestedModule, SignatureValue] = {}
@@ -1944,6 +2080,23 @@ class ModuleSystem:
 
     # -- regions ----------------------------------------------------------
 
+    def _loaded(self, file: ModuleIdentity) -> LoadedModule:
+        """The source, tree, and names of a file, or of a stated signature.
+
+        Parameters
+        ----------
+        file : ModuleIdentity
+            A file of the graph, or a `StatedSignature` this elaboration
+            wrote.
+
+        Returns
+        -------
+        LoadedModule
+            Its record.
+        """
+        found = self._stated.get(file)
+        return self.graph.loaded[file] if found is None else found[0]
+
     def names(self, region: RegionRef) -> FileNames:
         """The names of a region.
 
@@ -1957,7 +2110,7 @@ class ModuleSystem:
         FileNames
             Its occurrences and declarations.
         """
-        return self.graph.loaded[region.file].names.region(region.vid)
+        return self._loaded(region.file).names.region(region.vid)
 
     def info(self, region: RegionRef) -> Region | None:
         """The record of a region, ``None`` for a file.
@@ -1974,7 +2127,7 @@ class ModuleSystem:
         """
         if not region.vid:
             return None
-        return self.graph.loaded[region.file].names.region_info(region.vid)
+        return self._loaded(region.file).names.region_info(region.vid)
 
     def tree(self, region: RegionRef) -> _Tree:
         """The parse tree a region is part of.
@@ -1989,7 +2142,7 @@ class ModuleSystem:
         _Tree
             Its file's tree.
         """
-        return self.graph.loaded[region.file].tree
+        return self._loaded(region.file).tree
 
     def location(self, region: RegionRef, line: int, column: int) -> SourceLocation:
         """A location in a region's file.
@@ -2004,10 +2157,15 @@ class ModuleSystem:
         Returns
         -------
         SourceLocation
-            The location.
+            The location; in a stated signature, where the theory or the
+            view it states declares what the line says.
         """
+        stated = self._stated.get(region.file)
+        if stated is not None:
+            place = stated[1].place(line)
+            return self._flat_location(place.line, place.col)
         return SourceLocation(
-            file=self.graph.loaded[region.file].source.label, line=line, column=column
+            file=self._loaded(region.file).source.label, line=line, column=column
         )
 
     def vertex_location(self, region: RegionRef, vid: str) -> SourceLocation:
@@ -2068,7 +2226,7 @@ class ModuleSystem:
             The region, or ``None`` when no module, signature, or template
             of that name is declared there.
         """
-        for info in self.graph.loaded[region.file].names.children_of(region.vid):
+        for info in self._loaded(region.file).names.children_of(region.vid):
             if info.name == name:
                 return RegionRef(file=region.file, vid=info.vid)
         return None
@@ -2114,6 +2272,13 @@ class ModuleSystem:
         if found is not None:
             return found
         info = self.info(region)
+        if info is None and region.file in self._stated:
+            loaded = self._loaded(region.file)
+            checked = check_module(loaded.source, loaded.names, (), {}, {})
+            scope = file_scope(loaded.source, loaded.names, (), {}, {})
+            self._scopes[region] = scope
+            self._checked[region] = checked
+            return scope
         if info is None:
             checked = self.graph.checked[region.file]
             interfaces = {
@@ -2218,7 +2383,7 @@ class ModuleSystem:
             for a file, the declaration that opens it for a region inside
             one.
         """
-        text = self.graph.loaded[region.file].source.text
+        text = self._loaded(region.file).source.text
         offset = self.offsets.get(region.file, 0)
         if not region.vid:
             return offset + 1, offset + max(1, text.count("\n") + 1)
@@ -2504,12 +2669,13 @@ class ModuleSystem:
                 NestedModule(parent=symbol.module, name=symbol.name),
                 self._bound_weights(region, signature_vid, instance_symbol),
             )
-        if "signature" not in symbol.kinds or resolution.path:
+        if SIGNATURE_KINDS.isdisjoint(symbol.kinds) or resolution.path:
             raise module_error(
                 "signature-item",
                 f"{occurrence.text!r} is not a signature",
                 location,
             )
+        self._refuse_unstatable(symbol, location)
         return self.signature(NestedModule(parent=symbol.module, name=symbol.name))
 
     # -- contexts and values ------------------------------------------------
@@ -2543,6 +2709,11 @@ class ModuleSystem:
         elif isinstance(identity, NestedModule):
             parent = self.context(identity.parent)
             region = self.child(parent.region, identity.name)
+            if region is None and self._names_theory(identity):
+                self._contexts[identity] = self._state(
+                    identity, self._theory_source(identity)
+                )
+                return self._contexts[identity]
             if region is None:
                 raise module_error(
                     "name-unknown",
@@ -2644,6 +2815,9 @@ class ModuleSystem:
             deduction = self.deduction_value(identity)
             if deduction is not None:
                 return deduction
+            model = self.model_value(identity)
+            if model is not None:
+                return model
             revealed = self.reveal(identity, "checking")
             if revealed != identity:
                 return self.value(revealed)
@@ -3002,7 +3176,9 @@ class ModuleSystem:
             raise module_error("name-unknown", f"{text!r} names no module", location)
         symbol = self._instantiate(resolution.symbol, context)
         symbol, path = self.dereference(symbol, resolution.path, location)
-        admitted = {"module", "deduction"} if deduction else {"module"}
+        admitted = (
+            {"module", "model", "deduction"} if deduction else {"module", "model"}
+        )
         if path or not admitted & set(symbol.kinds):
             raise module_error(
                 "module-application",
@@ -3041,7 +3217,7 @@ class ModuleSystem:
             If a module exports no such member, or a functor is named into
             before it is applied.
         """
-        while path and "module" in symbol.kinds:
+        while path and not MODULE_KINDS.isdisjoint(symbol.kinds):
             value = self.value(NestedModule(parent=symbol.module, name=symbol.name))
             if value.form == "functor":
                 raise module_error(
@@ -3317,8 +3493,6 @@ class ModuleSystem:
         ModuleError
             If an item is not a form a signature can state, or two items
             of one name are neither the same item nor a refinement.
-        QiecDiagnosticError
-            If an item is written with a form no construct gives a meaning.
         """
         info = self.info(context.region)
         assert info is not None
@@ -3326,6 +3500,7 @@ class ModuleSystem:
         items: dict[str, SignatureItem] = {}
         constraints: list[SharingSpec] = []
         laws: list[SignatureLaw] = []
+        shared: list[_SharedItem] = []
         for vid in self.statements(context.region):
             if tree.kind(vid) != "signature_include":
                 continue
@@ -3351,6 +3526,7 @@ class ModuleSystem:
                     item.with_(origin=origin),
                     identity,
                     self.vertex_location(context.region, vid),
+                    shared,
                 )
             constraints.extend(included.constraints)
             laws.extend(law for law in included.laws if law not in laws)
@@ -3366,7 +3542,6 @@ class ModuleSystem:
                     "are plain declarations, all of which a matching module exports",
                     location,
                 )
-            _refuse_unfinished_forms(tree, vid, location.file)
             form = self._item_form(tree, vid, declared.kind, declared.name, location)
             self._merge_item(
                 items,
@@ -3380,11 +3555,15 @@ class ModuleSystem:
                 ),
                 identity,
                 location,
+                shared,
             )
+        for repeated in shared:
+            self._check_shared(identity, items, repeated)
         laws.extend(
             SignatureLaw(origin=identity, vid=vid)
             for vid in tree.fields(info.vid, "laws")
         )
+        laws.extend(self._view_laws(identity, context.region, items))
         value = SignatureValue(
             identity=identity,
             items=tuple(items.values()),
@@ -3452,6 +3631,7 @@ class ModuleSystem:
         item: SignatureItem,
         signature: ModuleIdentity,
         location: SourceLocation,
+        shared: list[_SharedItem],
     ) -> None:
         """Add one item to a signature's items, merging it with one of its name.
 
@@ -3459,7 +3639,10 @@ class ModuleSystem:
         item. Abstract families of one name and kind are one family, so two
         included signatures share it. A signature's own family of a type, or
         with constructors, refines an included abstract family of its name.
-        Any other repetition of a name is refused.
+        A theory's sorts and operations are the signature's own families
+        and computations of their names (`_check_shared`), so including a
+        theory states its laws of them. Any other repetition of a name is
+        refused.
 
         Parameters
         ----------
@@ -3471,6 +3654,9 @@ class ModuleSystem:
             The signature being read.
         location : SourceLocation
             Where the item enters the signature.
+        shared : list[_SharedItem]
+            Receives the pairs of a theory's item and another of its name,
+            which must agree once every item is known.
 
         Raises
         ------
@@ -3500,6 +3686,12 @@ class ModuleSystem:
         ):
             items[item.name] = item
             return
+        stated = self._names_theory(found.origin), self._names_theory(item.origin)
+        if any(stated):
+            kept, dropped = (found, item) if stated[1] else (item, found)
+            items[item.name] = kept
+            shared.append(_SharedItem(kept=kept, theory=dropped, location=location))
+            return
         sources = sorted(
             {
                 self.written_module_at(
@@ -3516,6 +3708,386 @@ class ModuleSystem:
             "refines an included abstract family",
             location,
         )
+
+    def _check_shared(
+        self,
+        signature: ModuleIdentity,
+        items: Mapping[str, SignatureItem],
+        shared: _SharedItem,
+    ) -> None:
+        """Refuse a theory's item another item of its name does not state.
+
+        A sort is a family without parameters or indices, and an operation
+        a pure computation of the operation's type. The types agree when
+        they are equal once each family the signature defines as a type is
+        read as that type.
+
+        Parameters
+        ----------
+        signature : ModuleIdentity
+            The signature that includes the theory.
+        items : Mapping[str, SignatureItem]
+            All its items.
+        shared : _SharedItem
+            The theory's item and the one that stands for it.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, where the two meet.
+        """
+        aliases = {
+            item.name: self._alias_definition(signature, item)
+            for item in items.values()
+            if item.form == "alias"
+        }
+
+        def unfold(node: dx.Model) -> dx.Model | None:
+            if isinstance(node, QiecTypeName) and node.name in aliases:
+                return map_type(aliases[node.name], unfold)
+            return None
+
+        def stated(item: SignatureItem) -> str:
+            walked = self.walk_item(signature, item)
+            if isinstance(walked, QiecFamilySpec | QiecFamilyDecl):
+                parameters = len(walked.parameters) + len(walked.indices)
+                return (
+                    "a family of types"
+                    if not parameters
+                    else f"a family with {parameters} parameter(s)"
+                )
+            if isinstance(walked, QiecComputationSpec) and not walked.binders:
+                types = [
+                    _display_type(map_type(part, unfold), str)
+                    for part in (
+                        *(parameter.type_expr for parameter in walked.parameters),
+                        walked.result_type,
+                    )
+                ]
+                row = walked.effects
+                effects = " with effects" if row.entries or row.tail else ""
+                return (
+                    f"a computation ({', '.join(types[:-1])}) -> {types[-1]}{effects}"
+                )
+            return f"a {item.kind} of another form"
+
+        required, given = stated(shared.theory), stated(shared.kept)
+        if required == given:
+            return
+        origin = shared.theory.origin
+        if origin is None:
+            raise TypeError("a theory's item has the theory as its origin")
+        name = shared.kept.name
+        raise module_error(
+            "signature-item",
+            f"signature {self.written_module_at(signature, shared.location)} includes "
+            f"theory {self.written_module_at(origin, shared.location)}, whose {name!r} "
+            f"is {required}, and states {name!r} as {given}; a theory's laws are "
+            "stated of the items of its names, so the two must agree",
+            shared.location,
+        )
+
+    def _alias_definition(
+        self, signature: ModuleIdentity, item: SignatureItem
+    ) -> QiecTypeExpr:
+        """The type a signature defines a family as, as written.
+
+        Parameters
+        ----------
+        signature : ModuleIdentity
+            The signature.
+        item : SignatureItem
+            A family item with a definition.
+
+        Returns
+        -------
+        QiecTypeExpr
+            The type.
+        """
+        walked = self.walk_item(signature, item)
+        if not isinstance(walked, QiecFamilySpec) or walked.definition is None:
+            raise TypeError(f"family item {item.name!r} walked to {walked.kind}")
+        return walked.definition
+
+    def _names_theory(self, identity: ModuleIdentity | None) -> bool:
+        """Whether an identity names a declared theory.
+
+        Parameters
+        ----------
+        identity : ModuleIdentity | None
+            A name declared in a module, or None.
+
+        Returns
+        -------
+        bool
+            Whether a ``theory`` declares it.
+        """
+        return (
+            identity is not None
+            and self._declared_as(identity, frozenset({"theory_decl"})) is not None
+        )
+
+    def _state(self, identity: NestedModule, source: StatedSource) -> Context:
+        """The region of the signature a theory or a view states.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            The theory or the view.
+        source : StatedSource
+            The signature it states.
+
+        Returns
+        -------
+        Context
+            The signature's region, its generic identity instantiated as
+            the theory or the view.
+        """
+        file = StatedSignature(declaration=identity)
+        first = source.places[0]
+        place = self._flat_location(first.line, first.col)
+        loaded = load_source(
+            ModuleSource(identity=file, text=source.text, label=place.file)
+        )
+        self._stated[file] = (loaded, source)
+        region = self.child(RegionRef(file=file), STATED_NAME)
+        if region is None:
+            raise TypeError("a stated source declares one signature")
+        return Context(region, identity, {self.generic(region): identity})
+
+    def _theory_value(self, symbol: Symbol) -> TheoryValue:
+        """A declared theory, elaborated.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            The theory.
+
+        Returns
+        -------
+        TheoryValue
+            Its presentation, its sorts' and operations' names as written.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, where the theory layer refuses
+            the theory.
+        """
+        found: dict[NestedModule, Statement] = {}
+        self._theory_parts(symbol, found)
+        layer = TheoryLayer()
+        try:
+            for statement in found.values():
+                if not isinstance(statement, TheoryDecl | ViewDecl):
+                    raise TypeError(f"a theory names {type(statement).__name__}")
+                layer.declare(statement)
+        except TheoryError as error:
+            raise self._theory_refusal(error) from error
+        last = found[NestedModule(parent=symbol.module, name=symbol.name)]
+        if not isinstance(last, TheoryDecl):
+            raise TypeError(f"{symbol.name!r} is not a theory")
+        return layer.theory(last.name)
+
+    def _theory_refusal(self, error: TheoryError) -> ModuleError:
+        """A refusal of the theory layer, located in its file."""
+        return module_error(
+            "signature-item",
+            error.message,
+            self._flat_location(error.line, error.col),
+        )
+
+    def _refuse_unstatable(self, symbol: Symbol, location: SourceLocation) -> None:
+        """Refuse a theory no signature states where one is used as one.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            A signature or a theory.
+        location : SourceLocation
+            The use.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, for a theory whose sorts depend
+            on the elements of other sorts.
+        """
+        if "theory" not in symbol.kinds:
+            return
+        reason = unstatable(self._theory_value(symbol), symbol.name)
+        if reason is not None:
+            raise module_error("signature-item", reason, location)
+
+    def _theory_source(self, identity: NestedModule) -> StatedSource:
+        """The signature a declared theory states.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            The theory.
+
+        Returns
+        -------
+        StatedSource
+            The signature.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, if the theory is refused.
+        """
+        value = self._theory_value(
+            Symbol(module=identity.parent, name=identity.name, kinds=("theory",))
+        )
+        return state_theory(value)
+
+    def _view_signature(self, context: Context, vid: str) -> Symbol | None:
+        """The signature a view maps a theory into, if its codomain is one.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance that declares the view.
+        vid : str
+            A statement.
+
+        Returns
+        -------
+        Symbol | None
+            The signature; ``None`` for a view into a theory and for any
+            other statement.
+        """
+        tree = self.tree(context.region)
+        inner = _unwrap(tree, vid)
+        if tree.kind(inner) != "view_decl":
+            return None
+        codomain = tree.field(inner, "codomain")
+        if codomain is None:
+            return None
+        resolution = self.resolution(context.region, codomain)
+        if resolution is None or resolution.symbol is None:
+            return None
+        symbol, path = self.dereference(
+            self._instantiate(resolution.symbol, context),
+            resolution.path,
+            self.vertex_location(context.region, codomain),
+        )
+        return symbol if "signature" in symbol.kinds and not path else None
+
+    def _view_laws(
+        self,
+        signature: ModuleIdentity,
+        region: RegionRef,
+        items: Mapping[str, SignatureItem],
+    ) -> Iterator[SignatureLaw]:
+        """The laws the views into a signature state of it.
+
+        A view into a signature is declared beside it, so the signature
+        states the same laws wherever it is used.
+
+        Parameters
+        ----------
+        signature : ModuleIdentity
+            The signature.
+        region : RegionRef
+            Its region.
+        items : Mapping[str, SignatureItem]
+            Its items.
+
+        Yields
+        ------
+        SignatureLaw
+            The block of laws of each view, in source order.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, at the view, if it is not a
+            morphism of the theory into the signature.
+        """
+        info = self.info(region)
+        if info is None or not isinstance(signature, NestedModule):
+            raise TypeError("a declared signature has a region inside a module")
+        parent = self.context(signature.parent)
+        for vid in self.statements(parent.region):
+            symbol = self._view_signature(parent, vid)
+            if symbol is None or signature != NestedModule(
+                parent=symbol.module, name=symbol.name
+            ):
+                continue
+            tree = self.tree(parent.region)
+            inner = _unwrap(tree, vid)
+            name_vid, domain_vid = (
+                tree.field(inner, "name"),
+                tree.field(inner, "domain"),
+            )
+            if name_vid is None or domain_vid is None:
+                raise TypeError("a view has a name and a domain")
+            theory = self._theory_symbol(parent, domain_vid, "theory")
+            if theory is None:
+                raise module_error(
+                    "signature-item",
+                    f"view {_raw(tree, name_vid)!r} maps {_raw(tree, domain_vid)!r}, "
+                    "which is not a theory, into a signature",
+                    self.vertex_location(parent.region, domain_vid),
+                )
+            value = self._theory_value(theory)
+            families: list[str] = []
+            computations: dict[str, QiecComputationSpec] = {}
+            for item in items.values():
+                if item.kind not in ("family", "computation"):
+                    continue
+                if item.form == "member":
+                    continue
+                walked = self.walk_item(signature, item)
+                if isinstance(walked, QiecComputationSpec):
+                    computations[item.name] = walked
+                elif isinstance(walked, QiecFamilySpec | QiecFamilyDecl) and not (
+                    walked.parameters or walked.indices
+                ):
+                    families.append(item.name)
+            identity = NestedModule(parent=parent.identity, name=_raw(tree, name_vid))
+            decl = self._walked_view(parent, vid)
+            try:
+                source = state_view(decl, value, theory.name, families, computations)
+            except TheoryError as error:
+                raise self._theory_refusal(error) from error
+            if not source.laws:
+                continue
+            stated = self._state(identity, source)
+            self._contexts[identity] = stated
+            stated_info = self.info(stated.region)
+            assert stated_info is not None
+            for block in self.tree(stated.region).fields(stated_info.vid, "laws"):
+                yield SignatureLaw(origin=identity, vid=block)
+
+    def _walked_view(self, context: Context, vid: str) -> ViewDecl:
+        """A view declaration, its names as written.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance that declares it.
+        vid : str
+            Its statement.
+
+        Returns
+        -------
+        ViewDecl
+            The view, its lines counted through the whole program.
+        """
+        tree = self.tree(context.region)
+        tree.set_view(NameView(line_offset=self.offsets.get(context.region.file, 0)))
+        (walked,) = walk_statements(
+            tree,
+            self.names(context.region),
+            ((self.statements(context.region).index(vid), vid),),
+            self._loaded(context.region.file).source.label,
+        ).statements
+        if not isinstance(walked, ViewDecl):
+            raise TypeError(f"a view walked to {type(walked).__name__}")
+        return walked
 
     def _family_kinds(
         self, signature: ModuleIdentity, item: SignatureItem
@@ -3572,7 +4144,7 @@ class ModuleSystem:
             tree,
             self.names(context.region),
             ((statements.index(item.statement), item.statement),),
-            self.graph.loaded[context.region.file].source.label,
+            self._loaded(context.region.file).source.label,
         ).statements
         if not walked:
             raise TypeError(f"signature item {item.name!r} walks to no statement")
@@ -3634,10 +4206,11 @@ class ModuleSystem:
         symbol, path = self.dereference(
             self._instantiate(resolution.symbol, context), resolution.path, location
         )
-        if path or "signature" not in symbol.kinds:
+        if path or SIGNATURE_KINDS.isdisjoint(symbol.kinds):
             raise module_error(
                 "signature-item", f"{_raw(tree, base)!r} is not a signature", location
             )
+        self._refuse_unstatable(symbol, location)
         signature = self.signature(NestedModule(parent=symbol.module, name=symbol.name))
         constraints = list(signature.constraints)
         for constraint in tree.fields(vid, "constraints"):
@@ -4226,6 +4799,8 @@ class ModuleSystem:
             found[declaration.name] = declaration
             if isinstance(declaration, QiecFamilyDecl):
                 pending.extend(_qiec_type_names(declaration))
+            else:
+                pending.extend(declaration.extends)
         return tuple(found.values())
 
     def _data_declaration(self, name: str) -> QiecFamilyDecl | SyntaxDecl | None:
@@ -4563,6 +5138,285 @@ class ModuleSystem:
             ),
             form="deduction",
         )
+
+    def model_value(self, identity: NestedModule) -> ModuleValue | None:
+        """A model of a theory seen as the module of its interpretations.
+
+        A sort or operation of an interpreted model names the declaration
+        that interprets it, so the computation code calls through the model
+        is the one the model's laws are checked of. A reduct names, for
+        each symbol its view sends to a symbol, what the source model names
+        for that one.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            A name declared in a module.
+
+        Returns
+        -------
+        ModuleValue | None
+            The model's members, or ``None`` when the name declares no
+            model. A member no declaration interprets is withheld with the
+            reason.
+
+        Raises
+        ------
+        ModuleError
+            If a value is a member of a module that exports none of its
+            name, or the source of a reduct names no model.
+        """
+        declared = self._declared_as(identity, frozenset({"model_decl"}))
+        if declared is None:
+            return None
+        context, vid = declared
+        vid = _unwrap(self.tree(context.region), vid)
+        entries, withheld = (
+            self._interpreted_members(identity, context, vid)
+            if self.tree(context.region).field(vid, "theory") is not None
+            else self._constructed_members(context, vid)
+        )
+        return ModuleValue(
+            identity=identity,
+            interface=ModuleInterface(
+                identity=identity,
+                entries=tuple(entries[name] for name in sorted(entries)),
+                withheld=tuple(
+                    WithheldName(name=name, reason=reason)
+                    for name, reason in sorted(withheld.items())
+                ),
+            ),
+            form="model",
+        )
+
+    def _interpreted_members(
+        self, identity: NestedModule, context: Context, vid: str
+    ) -> tuple[dict[str, InterfaceEntry], dict[str, str]]:
+        """The members of a model given by its interpretations.
+
+        Parameters
+        ----------
+        identity : NestedModule
+            The model.
+        context : Context
+            The region instance that declares it.
+        vid : str
+            Its declaration.
+
+        Returns
+        -------
+        tuple[dict[str, InterfaceEntry], dict[str, str]]
+            The members by name, and the reason for each one withheld.
+        """
+        tree = self.tree(context.region)
+        entries: dict[str, InterfaceEntry] = {}
+        withheld: dict[str, str] = {}
+        for interpretation in tree.fields(vid, "interpretations"):
+            symbol_vid = tree.field(interpretation, "symbol")
+            value_vid = tree.field(interpretation, "value")
+            if symbol_vid is None or value_vid is None:
+                raise TypeError("an interpretation has a symbol and a value")
+            name, written = _raw(tree, symbol_vid), _raw(tree, value_vid)
+            resolution = self.resolution(context.region, value_vid)
+            if resolution is None or resolution.symbol is None:
+                # A name nothing declares is a built-in type, which the
+                # model's check refuses when there is none of it.
+                entries[name] = InterfaceEntry(
+                    name=name, origin=identity, origin_name=name, kinds=("family",)
+                )
+                continue
+            symbol, path = self.dereference(
+                self._instantiate(resolution.symbol, context),
+                resolution.path,
+                self.vertex_location(context.region, value_vid),
+            )
+            if path:
+                withheld[name] = (
+                    f"{written!r} interprets it, a member generated for "
+                    f"{symbol.name!r}, which code names itself"
+                )
+                continue
+            entries[name] = InterfaceEntry(
+                name=name,
+                origin=symbol.module,
+                origin_name=symbol.name,
+                kinds=symbol.kinds,
+            )
+        return entries, withheld
+
+    def _interpreting(self, symbol: Symbol, model: NestedModule) -> Symbol | None:
+        """The declaration that interprets a symbol of a model.
+
+        Parameters
+        ----------
+        symbol : Symbol
+            A sort or operation, as a member of the model.
+        model : NestedModule
+            The model.
+
+        Returns
+        -------
+        Symbol | None
+            The declaration, or ``None`` for a sort that a built-in type
+            interprets.
+        """
+        value = self.model_value(model)
+        entry = None if value is None else value.interface.get(symbol.name)
+        if not isinstance(entry, InterfaceEntry):
+            raise TypeError(f"{module_display(model)} has no member {symbol.name!r}")
+        if entry.origin == model:
+            return None
+        return Symbol(module=entry.origin, name=entry.origin_name, kinds=entry.kinds)
+
+    def _builtin_carrier(self, model: ModuleIdentity, sort: str) -> str:
+        """The built-in type that interprets a sort of a model.
+
+        Parameters
+        ----------
+        model : ModuleIdentity
+            The model.
+        sort : str
+            The sort, which no declaration interprets.
+
+        Returns
+        -------
+        str
+            The type's name.
+        """
+        declared = self._declared_as(model, frozenset({"model_decl"}))
+        if declared is None:
+            raise TypeError(f"{module_display(model)} is not a model")
+        context, vid = declared
+        tree = self.tree(context.region)
+        for interpretation in tree.fields(_unwrap(tree, vid), "interpretations"):
+            symbol_vid = tree.field(interpretation, "symbol")
+            value_vid = tree.field(interpretation, "value")
+            if (
+                symbol_vid is not None
+                and value_vid is not None
+                and _raw(tree, symbol_vid) == sort
+            ):
+                return _raw(tree, value_vid)
+        raise TypeError(f"no sort {sort!r} of {module_display(model)}")
+
+    def _constructed_members(
+        self, context: Context, vid: str
+    ) -> tuple[dict[str, InterfaceEntry], dict[str, str]]:
+        """The members of a reduct or a free model.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance that declares the model.
+        vid : str
+            Its declaration.
+
+        Returns
+        -------
+        tuple[dict[str, InterfaceEntry], dict[str, str]]
+            The members by name, and the reason for each one withheld.
+        """
+        tree = self.tree(context.region)
+        construction = tree.field(vid, "construction")
+        source_vid, view_vid = tree.field(vid, "source"), tree.field(vid, "view")
+        if construction is None or source_vid is None or view_vid is None:
+            raise TypeError("a constructed model has a source and a view")
+        view = self._theory_symbol(context, view_vid, "view")
+        if view is None:
+            return {}, {}
+        found: dict[NestedModule, Statement] = {}
+        self._theory_parts(view, found)
+        decl = found[NestedModule(parent=view.module, name=view.name)]
+        if not isinstance(decl, ViewDecl):
+            raise TypeError(f"{view.name!r} is not a view")
+        free = _raw(tree, construction) == "free"
+        theory = self._view_theory(view, "codomain" if free else "domain")
+        if theory is None:
+            return {}, {}
+        value = self._theory_value(theory)
+        names = (*sorts_of(value.theory), *operations_of(value.theory))
+        if free:
+            return {}, {
+                name: "a free extension's elements are terms the theory layer "
+                "generates, which no declaration of the program holds"
+                for name in names
+            }
+        source = self.module_named(source_vid, context)
+        images = {item.source.name: item.target for item in decl.mappings}
+        entries: dict[str, InterfaceEntry] = {}
+        withheld: dict[str, str] = {}
+        for name in names:
+            target = images.get(name)
+            if target is not None and target.kind != "name":
+                withheld[name] = (
+                    f"view {view.name!r} sends it to a term, which no "
+                    "declaration of the program computes"
+                )
+                continue
+            # A symbol the view leaves unmapped is sent to itself.
+            entry = source.interface.get(name if target is None else target.name)
+            if isinstance(entry, InterfaceEntry):
+                entries[name] = entry.with_(name=name)
+            elif entry is not None:
+                withheld[name] = entry.reason
+        return entries, withheld
+
+    def _theory_symbol(self, context: Context, vid: str, kind: str) -> Symbol | None:
+        """The theory or view a token names.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance it is written in.
+        vid : str
+            The token.
+        kind : str
+            ``theory`` or ``view``.
+
+        Returns
+        -------
+        Symbol | None
+            The declaration; ``None`` when the token names no such
+            declaration, which the theory layer refuses.
+        """
+        resolution = self.resolution(context.region, vid)
+        if resolution is None or resolution.symbol is None:
+            return None
+        symbol, path = self.dereference(
+            self._instantiate(resolution.symbol, context),
+            resolution.path,
+            self.vertex_location(context.region, vid),
+        )
+        return symbol if kind in symbol.kinds and not path else None
+
+    def _view_theory(
+        self, view: Symbol, side: Literal["domain", "codomain"]
+    ) -> Symbol | None:
+        """The theory on one side of a view.
+
+        Parameters
+        ----------
+        view : Symbol
+            The view.
+        side : Literal["domain", "codomain"]
+            The side.
+
+        Returns
+        -------
+        Symbol | None
+            The theory, or ``None`` when the side names none.
+        """
+        declared = self._declared_as(
+            NestedModule(parent=view.module, name=view.name), frozenset({"view_decl"})
+        )
+        if declared is None:
+            raise TypeError(f"{view.name!r} is not a view")
+        context, vid = declared
+        tree = self.tree(context.region)
+        token = tree.field(_unwrap(tree, vid), side)
+        if token is None:
+            raise TypeError(f"view {view.name!r} has no {side}")
+        return self._theory_symbol(context, token, "theory")
 
     def _deduction_skolem(
         self, signature: SignatureValue, module: ModuleIdentity
@@ -5595,15 +6449,15 @@ class ModuleSystem:
         Returns
         -------
         tuple[SignatureLawText, ...]
-            The laws, in order.
+            The laws, in order; one that reaches the signature along two
+            includes is one law.
         """
-        return tuple(
-            text
-            for law in signature.laws
-            for text in self._block_laws(
-                law, self.signature_context(law.origin, module), mode
-            )
-        )
+        found: dict[str, SignatureLawText] = {}
+        for law in signature.laws:
+            context = self.signature_context(law.origin, module)
+            for text in self._block_laws(law, context, mode):
+                found.setdefault(comparable(text), text)
+        return tuple(found.values())
 
     def _block_laws(
         self, block: SignatureLaw, context: Context, mode: Mode
@@ -5636,7 +6490,7 @@ class ModuleSystem:
             used = {item.name: item for item in self._law_references(context, vid)}
             texts.append(
                 SignatureLawText(
-                    law=law,
+                    law=self._stated_law(context.region, law),
                     names=tuple(
                         LawName(
                             name=name,
@@ -5650,6 +6504,35 @@ class ModuleSystem:
                 )
             )
         return tuple(texts)
+
+    def _stated_law(self, region: RegionRef, law: LawDecl) -> LawDecl:
+        """A law under the name and at the place diagnostics give it.
+
+        Parameters
+        ----------
+        region : RegionRef
+            The region that states it.
+        law : LawDecl
+            The law, as walked.
+
+        Returns
+        -------
+        LawDecl
+            The law itself, or, in a signature a theory or a view states,
+            the law named by the theory that declares it, as
+            ``Semilattice.idempotent``, and located there.
+        """
+        stated = self._stated.get(region.file)
+        if stated is None:
+            return law
+        origin = stated[1].law(law.name)
+        place = stated[1].place(law.line)
+        name = f"{written_item(origin.origin)}.{origin.local}"
+        return law.with_(
+            name=f"{name} (by view {origin.via})" if origin.via else name,
+            line=self._flat_location(place.line, place.col).line,
+            col=place.col,
+        )
 
     def _law_references(self, context: Context, vid: str) -> tuple[_LawReference, ...]:
         """The names a law reads from its scope, each token as written.
@@ -5994,9 +6877,14 @@ class ModuleSystem:
             item walks to another statement.
         """
         own_families = tuple(
-            item.name for item in signature.items if item.form in ("abstract", "alias")
+            item.name for item in signature.items if item.form == "abstract"
         )
         families = {name: prefix + name for name in own_families}
+        definitions = {
+            item.name: self._alias_definition(signature.identity, item)
+            for item in signature.items
+            if item.form == "alias"
+        }
         nested_parts: list[_LawPart] = []
         for item in signature.items:
             if item.form != "module":
@@ -6026,6 +6914,14 @@ class ModuleSystem:
             nested_parts.append(part)
             for sort in part.sorts:
                 families[sort.removeprefix(prefix)] = sort
+        # A family defined as a type is that type, so it has its sort.
+        for name in definitions:
+            reached = name
+            seen: set[str] = set()
+            while reached in definitions and reached not in seen:
+                seen.add(reached)
+                reached = _law_sort(definitions[reached], {})
+            families[name] = families.get(reached, reached)
         operations: list[LawOperation] = []
         computations: list[str] = []
         for item in signature.items:
@@ -6289,6 +7185,15 @@ class ModuleSystem:
                 raise TypeError(f"program item {item.name!r} walked to {spec.kind}")
             self._match_program(item, spec, symbol, declared, prefix, location, probe)
             return
+        if item.form == "distribution":
+            if not isinstance(spec, DistributionSpec):
+                raise TypeError(
+                    f"distribution item {item.name!r} walked to {spec.kind}"
+                )
+            self._match_distribution(
+                item, spec, symbol, declared, prefix, location, probe
+            )
+            return
         if item.form == "morphism":
             if not isinstance(spec, MorphismDecl) or not isinstance(
                 declared, MorphismDecl
@@ -6539,6 +7444,112 @@ class ModuleSystem:
             )
         )
 
+    def _match_distribution(
+        self,
+        item: SignatureItem,
+        spec: DistributionSpec,
+        symbol: Symbol,
+        declared: Statement,
+        prefix: str,
+        location: SourceLocation,
+        probe: ModuleIdentity,
+    ) -> None:
+        """Check a module's distribution against a signature's distribution item.
+
+        The parameters must have the specified names in the specified order,
+        since a draw may give an argument by name. The distribution must
+        have a ``log_density`` and every member the specification lists; each
+        is witnessed by a computation that calls it at the specified type
+        and row. The support and the constraints are compared by the
+        contracts the two headers declare.
+
+        Parameters
+        ----------
+        item : SignatureItem
+            The item.
+        spec : DistributionSpec
+            Its walked specification.
+        symbol : Symbol
+            The module's declaration of it.
+        declared : Statement
+            That declaration, walked.
+        prefix : str
+            The mismatch message's opening.
+        location : SourceLocation
+            Where the match is required.
+        probe : ModuleIdentity
+            The transparent sealing the match is checked through.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-mismatch`` for a declaration that is not a
+            distribution, another telescope or parameter list, or a missing
+            member.
+        """
+        callee = self.realize(symbol, "checking")
+        if not isinstance(
+            declared, QiecDistributionDecl | DistributionSpec
+        ) or not isinstance(callee, NamedRealization):
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: {item.name!r} is not a distribution",
+                location,
+            )
+        if _kinds(spec.binders) != _kinds(declared.binders):
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: distribution {item.name!r} has "
+                f"{len(declared.binders)} static binder(s) and the signature "
+                f"specifies {len(spec.binders)}, or their kinds differ",
+                location,
+            )
+        names = tuple(parameter.name for parameter in spec.parameters)
+        found = tuple(parameter.name for parameter in declared.parameters)
+        if names != found:
+            raise module_error(
+                "signature-mismatch",
+                f"{prefix}: distribution {item.name!r} takes the parameters "
+                f"({', '.join(found)}), and the signature specifies "
+                f"({', '.join(names)})",
+                location,
+            )
+        members = _specified_members(spec)
+        provided = {member.name for member in _declared_member_headers(declared)}
+        required = ", ".join(repr(member.name) for member in members)
+        for member in members:
+            if member.name not in provided:
+                raise module_error(
+                    "signature-mismatch",
+                    f"{prefix}: distribution {item.name!r} has no member "
+                    f"{member.name!r}; the signature requires {required}"
+                    + ("" if spec.members else " alone, as its header lists no member"),
+                    location,
+                )
+        witness_name = flat_name(probe, item.name)
+        for member in members:
+            self.witnesses.append(
+                Witness(
+                    _member_call(
+                        spec,
+                        member,
+                        member_name(witness_name, member.name),
+                        member_name(callee.name, member.name),
+                    ),
+                    f"{prefix}: member {member.name!r} of distribution "
+                    f"{item.name!r} does not have the specified type and effect row",
+                    location,
+                )
+            )
+        self.witnesses.append(
+            Witness(
+                spec.with_(name=witness_name, realization=callee.name),
+                f"{prefix}: distribution {item.name!r} has another support or "
+                "another parameter constraint than the signature specifies",
+                location,
+            )
+        )
+
     def program_effects(
         self, symbol: Symbol, visiting: frozenset[str]
     ) -> frozenset[str]:
@@ -6715,6 +7726,14 @@ class ModuleSystem:
             return self._abstract(
                 module, self.hole_signature(module), symbol.name, mode
             )
+        if isinstance(module, NestedModule) and (
+            self._declared_as(module, frozenset({"model_decl"})) is not None
+        ):
+            interpreting = self._interpreting(symbol, module)
+            if interpreting is None:
+                carrier = self._builtin_carrier(module, symbol.name)
+                return TypeRealization(type_expr=QiecTypeName(name=carrier))
+            return self.realize(interpreting, mode)
         declared = self._declared_as(module, frozenset({"deduction_decl"}))
         if declared is not None:
             assert isinstance(module, NestedModule)
@@ -7383,7 +8402,7 @@ class ModuleSystem:
             tree,
             self.names(context.region),
             statements,
-            self.graph.loaded[context.region.file].source.label,
+            self._loaded(context.region.file).source.label,
         )
         if (
             collect
@@ -7406,6 +8425,18 @@ class ModuleSystem:
         ):
             self.experiments = (*self.experiments, *walked.experiments)
         statements = tuple(self.expand(statement) for statement in walked.statements)
+        stated = self._stated.get(context.region.file)
+        if stated is not None:
+            source = stated[1]
+
+            def placed(node: dx.Model) -> dx.Model | None:
+                line = getattr(node, "line", 0)
+                if not line:
+                    return None
+                place = source.place(line)
+                return node.with_(line=place.line, col=place.col)
+
+            statements = tuple(map_statement(item, placed) for item in statements)
         if not any(
             isinstance(statement, DeductionDecl | DeductionSignatureDecl)
             and statement.rules
@@ -7597,7 +8628,8 @@ class ModuleSystem:
         -------
         Statement | None
             The declaration as its instance has it, the skolem of an item
-            of a parameter or a sealed module, or ``None`` for a constructor.
+            of a parameter or a sealed module, or ``None`` for a constructor
+            and for a sort of a model that a built-in type interprets.
         """
         module = symbol.module
         if isinstance(module, SealedModule):
@@ -7621,6 +8653,13 @@ class ModuleSystem:
                 return self.walk_items(signature, module, mode).get(symbol.name)
         if self._declared_as(module, frozenset({"deduction_decl"})) is not None:
             return None
+        if isinstance(module, NestedModule) and (
+            self._declared_as(module, frozenset({"model_decl"})) is not None
+        ):
+            interpreting = self._interpreting(symbol, module)
+            return (
+                None if interpreting is None else self.declaration(interpreting, mode)
+            )
         context = self.context(module)
         vid = self.declaring_statement(context.region, symbol.name)
         if vid is None:
@@ -7664,6 +8703,9 @@ class ModuleSystem:
         kind = tree.kind(inner)
         if kind in MODULE_LANGUAGE_KINDS:
             return True
+        if kind == "view_decl":
+            context = self.context(self.generic(region))
+            return self._view_signature(context, vid) is not None
         return kind == "computation_decl" and any(
             tree.kind(item) in _MODULE_PARAMETER_KINDS
             for item in tree.fields(inner, "parameters")
@@ -8037,7 +9079,9 @@ class ModuleSystem:
         ]
         if not missing:
             return
-        unread = [f"{kind} {name!r}" for kind, name in given if (kind, name) not in held]
+        unread = [
+            f"{kind} {name!r}" for kind, name in given if (kind, name) not in held
+        ]
         shown = self.written_module_at(argument, self._sites[application])
         raise module_error(
             "signature-mismatch",
@@ -8197,6 +9241,39 @@ class ModuleSystem:
             )
         return scope_statement(statement, active), active
 
+    def _check_signature_view(self, context: Context, vid: str) -> None:
+        """Check a view into a signature where it is declared.
+
+        Parameters
+        ----------
+        context : Context
+            The region instance that declares it.
+        vid : str
+            The view.
+
+        Raises
+        ------
+        ModuleError
+            With code ``signature-item``, if the signature is declared in
+            another module, or the view is not a morphism of the theory
+            into the signature.
+        """
+        symbol = self._view_signature(context, vid)
+        if symbol is None:
+            raise TypeError("the view maps into no signature")
+        identity = NestedModule(parent=symbol.module, name=symbol.name)
+        if symbol.module != context.identity:
+            location = self.vertex_location(context.region, vid)
+            raise module_error(
+                "signature-item",
+                f"the view states laws of {self.written_module_at(identity, location)}, "
+                "a signature of another module; every use of a signature reads the "
+                "same laws, so a view into it is declared beside it, or into a "
+                "signature of this module that includes it",
+                location,
+            )
+        self.signature(identity)
+
     def _emit_nested(
         self,
         context: Context,
@@ -8217,6 +9294,9 @@ class ModuleSystem:
                     "module-application", "empty implicit module", location
                 )
             vid, kind = inner, tree.kind(inner)
+        if kind == "view_decl":
+            self._check_signature_view(context, vid)
+            return
         name_vid = tree.field(vid, "name")
         name = _raw(tree, name_vid) if name_vid is not None else ""
         info = self.info(context.region)
@@ -8419,7 +9499,7 @@ class ModuleSystem:
                 applied = isinstance(target, AppliedModule)
                 if applied:
                     region = self.context(target).region
-                    file = self.graph.loaded[region.file].source.label
+                    file = self._loaded(region.file).source.label
                     tests.extend(
                         self._located_test(test).with_(
                             name=f"{name}: {test.name}",
@@ -8428,6 +9508,7 @@ class ModuleSystem:
                                 file=file,
                                 line=location.line,
                                 col=location.column,
+                                flat_line=test.line,
                             ),
                         )
                         for test in declared(target)
@@ -8970,7 +10051,7 @@ class ModuleSystem:
             if module is not None:
                 return module
             named = self._named.get(argument.name)
-            if named is not None and "deduction" in named.kinds:
+            if named is not None and not {"deduction", "model"}.isdisjoint(named.kinds):
                 return NestedModule(parent=named.module, name=named.name)
             return None
         if isinstance(argument, LetExprCall):
@@ -9067,7 +10148,7 @@ class ModuleSystem:
             tree,
             self.names(template_context.region),
             ((0, info.vid),),
-            self.graph.loaded[template_context.region.file].source.label,
+            self._loaded(template_context.region.file).source.label,
         ).statements[0]
         if not isinstance(declaration, QiecComputationDecl):
             raise TypeError("a template is a computation")
@@ -9723,7 +10804,7 @@ class ModuleSystem:
         identity = context.identity
         region: RegionRef | None = context.region
         while region is not None:
-            for info in self.graph.loaded[region.file].names.children_of(region.vid):
+            for info in self._loaded(region.file).names.children_of(region.vid):
                 if info.implicit:
                     found.append(NestedModule(parent=identity, name=info.name))
             current = self.info(region)
@@ -10261,7 +11342,109 @@ def _postulated(statement: Statement) -> tuple[str, ...]:
         return (statement.name + PROGRAM_VALUE,)
     if isinstance(statement, QiecComputationSpec):
         return (statement.name,)
+    if isinstance(statement, DistributionSpec):
+        return tuple(
+            member_name(statement.name, member.name)
+            for member in _specified_members(statement)
+        )
     return ()
+
+
+def _specified_members(spec: DistributionSpec) -> tuple[QiecComputationSpec, ...]:
+    """The members a distribution's specification requires.
+
+    Parameters
+    ----------
+    spec : DistributionSpec
+        The specification.
+
+    Returns
+    -------
+    tuple[QiecComputationSpec, ...]
+        The members it lists, after the ``log_density`` every distribution
+        has when it does not list one.
+    """
+    if any(member.name == "log_density" for member in spec.members):
+        return spec.members
+    taken = {parameter.name for parameter in spec.parameters}
+    value = "value"
+    while value in taken:
+        value += "'"
+    density = QiecComputationSpec(
+        name="log_density",
+        parameters=(QiecValueParameter(name=value, type_expr=spec.result_type),),
+        result_type=QiecTypeName(name="Real"),
+        effects=QiecEffectRow(),
+        line=spec.line,
+        col=spec.col,
+    )
+    return (density, *spec.members)
+
+
+def _declared_member_headers(
+    declared: QiecDistributionDecl | DistributionSpec,
+) -> tuple[QiecComputationDecl | QiecComputationSpec, ...]:
+    """The members a distribution is known to have.
+
+    Parameters
+    ----------
+    declared : QiecDistributionDecl | DistributionSpec
+        The distribution, declared in full or known by its specification.
+
+    Returns
+    -------
+    tuple[QiecComputationDecl | QiecComputationSpec, ...]
+        Its members.
+    """
+    if isinstance(declared, DistributionSpec):
+        return _specified_members(declared)
+    return declared.members
+
+
+def _member_call(
+    spec: DistributionSpec, member: QiecComputationSpec, name: str, callee: str
+) -> QiecComputationDecl:
+    """A computation of a member's specified type that calls a computation.
+
+    Parameters
+    ----------
+    spec : DistributionSpec
+        The specification of the member's distribution, whose binders and
+        parameters every member takes before its own.
+    member : QiecComputationSpec
+        The member.
+    name : str
+        The computation's name.
+    callee : str
+        The computation it calls, at the same arguments.
+
+    Returns
+    -------
+    QiecComputationDecl
+        The computation.
+    """
+    binders = (*spec.binders, *member.binders)
+    parameters = (*spec.parameters, *member.parameters)
+    return QiecComputationDecl(
+        name=name,
+        binders=binders,
+        parameters=parameters,
+        result_type=member.result_type,
+        effects=member.effects,
+        body=QiecCallComputation(
+            callee=callee,
+            static_arguments=tuple(
+                QiecTypeName(name=binder) for binder in _binder_names(binders)
+            ),
+            arguments=tuple(
+                LetExprVar(name=parameter.name) for parameter in parameters
+            ),
+            line=member.line,
+            col=member.col,
+        ),
+        line=member.line,
+        col=member.col,
+    )
 
 
 def _program_skolem(spec: ProgramSpec) -> tuple[Statement, ...]:
@@ -10441,6 +11624,28 @@ def _skolem(statement: Statement) -> Statement:
             line=statement.line,
             col=statement.col,
         )
+    if isinstance(statement, DistributionSpec):
+        # Each member calls itself, so it is typed as specified and never
+        # run; a member's computation takes the header's binders and
+        # parameters, which the declaration gives every member.
+        return QiecDistributionDecl(
+            name=statement.name,
+            binders=statement.binders,
+            parameters=statement.parameters,
+            result_type=statement.result_type,
+            options=statement.options,
+            members=tuple(
+                _member_call(
+                    statement,
+                    member,
+                    member.name,
+                    member_name(statement.name, member.name),
+                ).with_(binders=member.binders, parameters=member.parameters)
+                for member in _specified_members(statement)
+            ),
+            line=statement.line,
+            col=statement.col,
+        )
     if isinstance(statement, QiecComputationSpec):
         return QiecComputationDecl(
             name=statement.name,
@@ -10507,48 +11712,6 @@ def _render_goal(
         for name in sorted(goal)
     )
     return base + constraints
-
-
-def _refuse_unfinished_forms(tree: _Tree, vid: str, file: str) -> None:
-    """Refuse a signature item written with a form that has no meaning.
-
-    A signature's item is compared with a module's declaration and never
-    elaborated itself, so the refusals of elaboration do not reach it.
-
-    Parameters
-    ----------
-    tree : _Tree
-        The signature's tree.
-    vid : str
-        The item's statement.
-    file : str
-        The file it is written in.
-
-    Raises
-    ------
-    QiecDiagnosticError
-        If a syntax of the item extends another, or a scoped sort in it
-        carries more than one bound.
-    """
-    pending = [vid]
-    while pending:
-        node = pending.pop()
-        pending.extend(edge.tgt for edge in tree.children.get(node, ()))
-        kind = tree.kind(node)
-        extended = tree.fields(node, "extends") if kind == "syntax_decl" else []
-        bounds = tree.fields(node, "scope") if kind == "qiec_user_index_sort" else []
-        if not extended and len(bounds) < 2:
-            continue
-        name = tree.field(node, "name")
-        assert name is not None
-        parts = ", ".join(tree.text(part) for part in extended or bounds)
-        raise unfinished_form(
-            f"syntax {tree.text(name)} extends {parts}"
-            if extended
-            else f"{tree.text(name)}[{parts}]",
-            *tree.line_col(node),
-            file=file,
-        )
 
 
 def _sharing_keyword(item: SignatureItem | None) -> SharingForm:
@@ -10677,14 +11840,16 @@ def uses_module_language(graph: ModuleGraph) -> bool:
     -------
     bool
         Whether some file declares a module, a signature, a computation
-        with module parameters, or a specification.
+        with module parameters, a specification, or a model, whose members
+        code names as a module's.
     """
     for identity in graph.order:
         loaded = graph.loaded[identity]
         if loaded.names.regions:
             return True
         for vid in top_level(loaded.tree):
-            if loaded.tree.kind(_unwrap(loaded.tree, vid)) in MODULE_LANGUAGE_KINDS:
+            kind = loaded.tree.kind(_unwrap(loaded.tree, vid))
+            if kind in MODULE_LANGUAGE_KINDS or kind == "model_decl":
                 return True
     return False
 

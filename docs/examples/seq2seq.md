@@ -91,7 +91,7 @@ program seq2seq : TgtPos -> TgtPos
 
     let logits = factor p : TgtPos, t : Token in sum(factor d : Emb in O[p, d] * E[t, d])
     observe target : TgtPos <- Categorical(logits=logits)
-    return target
+    return int(target)
 
 export seq2seq
 ```
@@ -119,7 +119,7 @@ Every weight carries a prior, `Normal(0, 1)` for the embeddings and positions an
 - `int(source[p])` reads the token at source position `p` from the data and indexes the embedding with it. `previous` and `target` are data in the same way.
 - `softmax` acts along the last axis, so `softmax(S_enc)` normalizes each query position's scores over the key positions.
 - `mask` is 1 exactly when `j <= i`, from the integer clamp `min(1, max(0, i - j + 1))`.
-- `observe target : TgtPos <- Categorical(logits=logits)` scores the target token at every target position.
+- `observe target : TgtPos <- Categorical(logits=logits)` scores the target token at every target position. Each entry of `target` is an element of `Fin 6`, a token, and `return int(target)` gives the tokens' positions.
 - The [support matrix](../transpile-support.md) records backend coverage for the attention and observation operations.
 
 ## Try it

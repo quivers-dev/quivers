@@ -9,8 +9,8 @@ its sort families, next to the term operations of
   returning ``Sig.S.Step.some(u)``, or ``Sig.S.Step.none`` when the root is
   not a redex. Matching is a nested case analysis on the rule's left side;
   a repeated metavariable compares with ``eq``, and a metavariable under
-  binders it does not take must not use them (``occurs``) and is lowered
-  out of them (``shift`` by a negative amount). A data metavariable binds
+  binders it does not take must not use them (``occurs.V``) and is lowered
+  out of them (``shift.V`` by a negative amount) at each sort they bind. A data metavariable binds
   the data field at its position, and a repeated one compares with the
   primitive equality of its data.
 - ``Sig.S.normalize(t)``: innermost normalization (normalize the
@@ -25,11 +25,15 @@ variables past the right side's binders and substituting the arguments
 one at a time with ``subst``. A metavariable on a left side must be applied
 to exactly the binders around it, innermost last, or to none of them; other
 Miller patterns are decided on the host (`quivers.structural.rewriting`)
-and refused here with that reason.
+and refused here with that reason. A pattern numbers the binders of every
+sort together and the generated operations those of each sort on their own,
+so the code renumbers a pattern's variables by the sorts of the binders
+around them.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
@@ -50,12 +54,14 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import BOOL, REAL, TypeApplication, TypeExpr
 from quivers.dsl._signature_operations import SignatureOperations
+from quivers.structural.binding import argument_context
 from quivers.structural.patterns import (
     Metavariable,
     MetaSort,
     PatternApplication,
     PatternArgument,
     PatternVariable,
+    argument_index,
 )
 from quivers.structural.rewriting import Equation, Strategy
 from quivers.structural.theories.theory import SignatureTheory
@@ -71,12 +77,13 @@ class _Match:
     Parameters
     ----------
     solutions : dict of str to tuple
-        Each metavariable's local and the number of binders around it.
+        Each metavariable's local and whether it took the binders around
+        it.
     """
 
     __slots__ = ("solutions",)
 
-    def __init__(self, solutions: dict[str, tuple[Local, int]] | None = None) -> None:
+    def __init__(self, solutions: dict[str, tuple[Local, bool]] | None = None) -> None:
         self.solutions = dict(solutions or {})
 
 
@@ -118,15 +125,15 @@ class SignatureNormalizer:
             binders around it in order.
         """
 
-        def visit(pattern: PatternArgument, depth: int) -> None:
+        def visit(pattern: PatternArgument, around: tuple[str, ...]) -> None:
             """Check the metavariables of a left side.
 
             Parameters
             ----------
             pattern : PatternArgument
                 The pattern.
-            depth : int
-                The binders around it.
+            around : tuple of str
+                The sorts of the binders around it, outermost first.
 
             Raises
             ------
@@ -134,10 +141,11 @@ class SignatureNormalizer:
                 If an occurrence is not supported.
             """
             if isinstance(pattern, Metavariable):
-                indices = [
-                    a.index for a in pattern.args if isinstance(a, PatternVariable)
-                ]
-                if indices and indices != list(range(depth - 1, -1, -1)):
+                every = tuple(
+                    PatternVariable(sort=sort, index=argument_index(around, position))
+                    for position, sort in enumerate(around)
+                )
+                if pattern.args and pattern.args != every:
                     raise NormalizerRefusal(
                         f"rule {rule.name!r}: metavariable {pattern.name!r} takes "
                         "some of its binders or reorders them; the generated QIEC "
@@ -146,11 +154,15 @@ class SignatureNormalizer:
                     )
                 return
             if isinstance(pattern, PatternApplication):
-                constructor = self.ops.signature.constructor(pattern.op)
                 for position, argument in enumerate(pattern.args):
-                    visit(argument, depth + len(constructor.bound_at(position)))
+                    visit(
+                        argument,
+                        argument_context(
+                            self.ops.signature, pattern.op, position, around
+                        ),
+                    )
 
-        visit(rule.left, 0)
+        visit(rule.left, ())
 
     # -- declarations ----------------------------------------------------
 
@@ -379,7 +391,8 @@ class SignatureNormalizer:
         self,
         pattern: PatternArgument,
         value: Local,
-        depth: int,
+        sort: str,
+        context: tuple[str, ...],
         state: _Match,
         metas: dict[str, MetaSort],
         then: Callable[[_Match], Computation],
@@ -394,8 +407,10 @@ class SignatureNormalizer:
             The pattern.
         value : Local
             The value.
-        depth : int
-            The pattern binders around it.
+        sort : str
+            The value's sort.
+        context : tuple of str
+            The sorts of the pattern's binders around it, outermost first.
         state : _Match
             The bindings so far.
         metas : dict of str to MetaSort
@@ -414,9 +429,15 @@ class SignatureNormalizer:
         """
         ops = self.ops
         if isinstance(pattern, PatternVariable):
-            sort = value.type
-            assert isinstance(sort, TypeApplication)
-            family_sort = self._sort_of(sort)
+            if pattern.sort != sort:
+                return fail()
+            named = ops.integer(pattern.index)
+            if ops.kind(sort) == "index":
+                return If(
+                    condition=ops.prim("eq_int", Var(local=value), named),
+                    then=then(state),
+                    otherwise=fail(),
+                )
 
             def branch(constructor: str, fields: tuple[Local, ...]) -> Computation:
                 """Accept only the variable with the pattern's index.
@@ -436,20 +457,20 @@ class SignatureNormalizer:
                 if not ops.is_variable(constructor):
                     return fail()
                 return If(
-                    condition=ops.prim(
-                        "eq_int", Var(local=fields[0]), ops.integer(pattern.index)
-                    ),
+                    condition=ops.prim("eq_int", Var(local=fields[0]), named),
                     then=then(state),
                     otherwise=fail(),
                 )
 
-            return ops.case(Var(local=value), family_sort, result, branch)
+            return ops.case(Var(local=value), sort, result, branch)
         if isinstance(pattern, Metavariable):
             sort = metas[pattern.name].result
             solved = state.solutions.get(pattern.name)
             if ops.signature.sorts[sort].kind == "data":
                 if solved is None:
-                    return then(_Match({**state.solutions, pattern.name: (value, 0)}))
+                    return then(
+                        _Match({**state.solutions, pattern.name: (value, False)})
+                    )
                 return ops.bind(
                     "same",
                     BOOL,
@@ -474,7 +495,7 @@ class SignatureNormalizer:
                 """
                 if solved is None:
                     extended = _Match(
-                        {**state.solutions, pattern.name: (local, len(pattern.args))}
+                        {**state.solutions, pattern.name: (local, bool(pattern.args))}
                     )
                     return then(extended)
                 return ops.bind(
@@ -488,17 +509,23 @@ class SignatureNormalizer:
                     ),
                 )
 
-            if pattern.args or depth == 0:
+            if pattern.args or not context:
                 return bind(value)
+            around = Counter(context)
             checks = [
-                ops.call(ops.op(sort, "occurs"), Var(local=value), ops.integer(index))
-                for index in range(depth)
+                ops.call(
+                    ops.op(sort, "occurs", bound),
+                    Var(local=value),
+                    ops.integer(index),
+                )
+                for bound, count in around.items()
+                for index in range(count)
             ]
-            lowered = ops.call(
-                ops.op(sort, "shift"),
+            lowered = ops.weakened(
                 Var(local=value),
-                ops.integer(0),
-                ops.integer(-depth),
+                sort,
+                {bound: -count for bound, count in around.items()},
+                lambda moved: Return(value=moved),
             )
             return ops.bind(
                 "uses",
@@ -551,11 +578,12 @@ class SignatureNormalizer:
                     return then(current)
                 sub = pattern.args[position]
                 field = fields[position]
-                inner = depth + len(constructor.bound_at(position))
+                inner = argument_context(ops.signature, pattern.op, position, context)
                 if isinstance(sub, PatternApplication | Metavariable | PatternVariable):
                     return self._match(
                         sub,
                         field,
+                        constructor.domain[position],
                         inner,
                         current,
                         metas,
@@ -573,23 +601,6 @@ class SignatureNormalizer:
             return argument(0, state)
 
         return ops.case(Var(local=value), family_sort, result, node)
-
-    def _sort_of(self, type_: TypeApplication) -> str:
-        """The sort of a family type.
-
-        Parameters
-        ----------
-        type_ : TypeApplication
-            The type.
-
-        Returns
-        -------
-        str
-            Its sort.
-        """
-        found = self.ops.families.sort_of_type(type_)
-        assert found is not None
-        return found
 
     def _leaf(self, leaf: PatternArgument) -> tuple[str, Value]:
         """The equality primitive and literal of a pattern's data leaf.
@@ -621,7 +632,7 @@ class SignatureNormalizer:
         self,
         pattern: PatternArgument,
         sort: str,
-        depth: int,
+        context: tuple[str, ...],
         state: _Match,
         metas: dict[str, MetaSort],
         then: Callable[[Value], Computation],
@@ -634,8 +645,9 @@ class SignatureNormalizer:
             The right side, or part of it.
         sort : str
             Its sort.
-        depth : int
-            The right side's binders around it.
+        context : tuple of str
+            The sorts of the right side's binders around it, outermost
+            first.
         state : _Match
             The left side's bindings.
         metas : dict of str to MetaSort
@@ -650,20 +662,48 @@ class SignatureNormalizer:
         """
         ops = self.ops
         if isinstance(pattern, PatternVariable):
-            return then(ops.variable(sort, ops.integer(pattern.index)))
+            named = ops.integer(pattern.index)
+            return then(
+                named if ops.kind(sort) == "index" else ops.variable(sort, named)
+            )
         if isinstance(pattern, Metavariable):
-            local, arity = state.solutions[pattern.name]
+            local, applied = state.solutions[pattern.name]
             meta = metas[pattern.name]
             if ops.signature.sorts[meta.result].kind == "data":
                 return then(Var(local=local))
-            body: Computation = Return(value=Var(local=local))
-            if depth:
-                body = ops.call(
-                    ops.op(meta.result, "shift"),
-                    Var(local=local),
-                    ops.integer(arity),
-                    ops.integer(depth),
+            taken = Counter(meta.arguments if applied else ())
+
+            def moved(value: Value, around: tuple[tuple[str, int], ...]) -> Computation:
+                """Move the solution under the right side's binders.
+
+                Parameters
+                ----------
+                value : Value
+                    The solution so far.
+                around : tuple of tuple of str and int
+                    The sorts still to move past and their binders.
+
+                Returns
+                -------
+                Computation
+                    The solution, its parameters kept.
+                """
+                if not around:
+                    return Return(value=value)
+                (bound, count), *rest = around
+                return ops.bind(
+                    "moved",
+                    ops.type_of(meta.result),
+                    ops.call(
+                        ops.op(meta.result, "shift", bound),
+                        value,
+                        ops.integer(taken[bound]),
+                        ops.integer(count),
+                    ),
+                    lambda next_: moved(Var(local=next_), tuple(rest)),
                 )
+
+            body = moved(Var(local=local), tuple(Counter(context).items()))
 
             def substitute(position: int, current: Computation) -> Computation:
                 """Substitute the arguments from the innermost out.
@@ -706,22 +746,17 @@ class SignatureNormalizer:
                         "body",
                         ops.type_of(meta.result),
                         current,
-                        lambda body_local: ops.bind(
-                            "lifted",
-                            ops.type_of(argument_sort),
-                            ops.call(
-                                ops.op(argument_sort, "shift"),
-                                value,
-                                ops.integer(0),
-                                ops.integer(position),
-                            ),
+                        lambda body_local: ops.weakened(
+                            value,
+                            argument_sort,
+                            Counter(meta.arguments[:position]),
                             lambda lifted: substitute(
                                 position - 1,
                                 ops.call(
                                     ops.op(meta.result, "subst", argument_sort),
                                     Var(local=body_local),
                                     ops.integer(0),
-                                    Var(local=lifted),
+                                    lifted,
                                 ),
                             ),
                         ),
@@ -730,7 +765,7 @@ class SignatureNormalizer:
                 return self._build(
                     pattern.args[position],
                     argument_sort,
-                    depth,
+                    context,
                     state,
                     metas,
                     with_argument,
@@ -766,7 +801,7 @@ class SignatureNormalizer:
                 return self._build(
                     sub,
                     constructor.domain[position],
-                    depth + len(constructor.bound_at(position)),
+                    argument_context(ops.signature, pattern.op, position, context),
                     state,
                     metas,
                     lambda value: argument(position + 1, (*built, value)),
@@ -777,6 +812,24 @@ class SignatureNormalizer:
         return then(literal)
 
     # -- the computations ------------------------------------------------
+
+    def _attempt(self, sort: str, rule: str) -> str:
+        """The computation that tries one rule at the root of a term.
+
+        Parameters
+        ----------
+        sort : str
+            The sort the rule rewrites.
+        rule : str
+            The rule's name, which its sort qualifies when the sort
+            inherits the rule from the sort it extends.
+
+        Returns
+        -------
+        str
+            ``Sig.S.rewrite.rule``, whose path names the sort once.
+        """
+        return self.ops.op(sort, "rewrite", rule.rpartition(".")[2])
 
     def _declare_rewrite(self, sort: str) -> None:
         """Declare ``Sig.S.rewrite``: one contraction at the root.
@@ -824,13 +877,14 @@ class SignatureNormalizer:
                 return self._match(
                     rule.left,
                     term,
-                    0,
+                    sort,
+                    (),
                     _Match(),
                     metas,
                     lambda state: self._build(
                         rule.right,
                         sort,
-                        0,
+                        (),
                         state,
                         metas,
                         lambda value: self._some(sort, value),
@@ -840,7 +894,11 @@ class SignatureNormalizer:
                 )
 
             ops.declare(
-                ops.op(sort, "rewrite", rule.name), (family,), step, attempt, ("t",)
+                self._attempt(sort, rule.name),
+                (family,),
+                step,
+                attempt,
+                ("t",),
             )
 
         def body(parameters: tuple[Local, ...]) -> Computation:
@@ -875,9 +933,7 @@ class SignatureNormalizer:
                     return self._none(sort)
                 return self._on_step(
                     sort,
-                    ops.call(
-                        ops.op(sort, "rewrite", rules[index].name), Var(local=term)
-                    ),
+                    ops.call(self._attempt(sort, rules[index].name), Var(local=term)),
                     lambda contractum: self._some(sort, Var(local=contractum)),
                     lambda: attempt(index + 1),
                     step,
@@ -1221,7 +1277,7 @@ class SignatureNormalizer:
                 return self._reduce_root(sort, node)
 
             ops.declare(
-                ops.op(sort, "build", constructor.name), types, family, body, hints
+                ops.op(sort, "build", constructor.member), types, family, body, hints
             )
 
     def _declare_equal_modulo(self, sort: str) -> None:

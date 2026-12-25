@@ -33,6 +33,7 @@ from __future__ import annotations
 import ast
 import itertools
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Literal
 
@@ -40,11 +41,12 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.structural.binding import (
-    BOUND_VAR,
+    Binding,
     free_variables,
     instantiate,
 )
 from quivers.structural.signature import (
+    BOUND_VAR,
     DataLeaf,
     Signature,
     Substitution,
@@ -52,6 +54,7 @@ from quivers.structural.signature import (
     TermArg,
     bound_var,
     substitute,
+    variable_of,
 )
 
 
@@ -68,10 +71,14 @@ class PatternVariable(dx.Model):
 
     Parameters
     ----------
+    sort : str
+        The variable's sort.
     index : int
-        The index, counting from the innermost enclosing binder.
+        Its index among the variables of that sort, counting from the
+        innermost enclosing binder.
     """
 
+    sort: str
     index: int
 
 
@@ -141,19 +148,25 @@ class MetaSort(dx.Model):
 
 
 class Solution(ValueModel):
-    """The value of a metavariable: a body in the scope of ``arity`` variables.
+    """The value of a metavariable: a body in the scope of its arguments.
 
     Parameters
     ----------
-    arity : int
-        The number of variables the body binds; the last is index 0.
+    binders : tuple of str
+        The sorts of the variables the body binds, one per argument of the
+        metavariable, outermost first.
     body : Term or DataLeaf
-        The body, in the matched redex's context extended by ``arity``;
-        for a data metavariable, the data value, with ``arity`` zero.
+        The body, in the matched redex's context extended by ``binders``;
+        for a data metavariable, the data value, with no binders.
     """
 
-    arity: int
+    binders: tuple[str, ...] = ()
     body: Term | DataLeaf = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @property
+    def arity(self) -> int:
+        """How many variables the body binds."""
+        return len(self.binders)
 
     def same(self, other: Solution) -> bool:
         """Whether two solutions are equal, a data value's type included.
@@ -166,11 +179,11 @@ class Solution(ValueModel):
         Returns
         -------
         bool
-            ``True`` when both bind the same number of variables and have
+            ``True`` when both bind variables of the same sorts and have
             equal bodies; data bodies must also have the same type, so
             ``1`` and ``True`` differ.
         """
-        if self.arity != other.arity:
+        if self.binders != other.binders:
             return False
         if isinstance(self.body, Term) or isinstance(other.body, Term):
             return self.body == other.body
@@ -191,9 +204,8 @@ def from_term(term: Term) -> Pattern:
         The same tree.
     """
     if term.op == BOUND_VAR:
-        index = term.args[0]
-        assert isinstance(index, int)
-        return PatternVariable(index=index)
+        sort, index = variable_of(term)
+        return PatternVariable(sort=sort, index=index)
     return PatternApplication(
         op=term.op,
         args=tuple(from_term(a) if isinstance(a, Term) else a for a in term.args),
@@ -226,6 +238,9 @@ def metavariables(pattern: PatternArgument) -> Iterator[Metavariable]:
 def render_pattern(pattern: PatternArgument, signature: Signature) -> str:
     """The text of a pattern, with ``#i`` for a bound variable by index.
 
+    A variable is written after its sort's name when the signature has
+    variables of several sorts.
+
     Parameters
     ----------
     pattern : PatternArgument
@@ -239,7 +254,8 @@ def render_pattern(pattern: PatternArgument, signature: Signature) -> str:
         The text.
     """
     if isinstance(pattern, PatternVariable):
-        return f"#{pattern.index}"
+        several = len(signature.variable_sorts) > 1
+        return f"{pattern.sort if several else ''}#{pattern.index}"
     if isinstance(pattern, FreeVariable):
         return f"_{pattern.name}"
     if isinstance(pattern, Metavariable):
@@ -328,9 +344,11 @@ def check_pattern_sorts(
         If the pattern is ill-sorted.
     """
     if isinstance(pattern, PatternVariable):
-        if not 0 <= pattern.index < len(context):
-            raise PatternError(f"variable #{pattern.index} is out of scope")
-        found = context[-1 - pattern.index]
+        if not 0 <= pattern.index < context.count(pattern.sort):
+            raise PatternError(
+                f"variable {render_pattern(pattern, signature)} is out of scope"
+            )
+        found = pattern.sort
     elif isinstance(pattern, Metavariable):
         argument_sorts = tuple(
             check_pattern_sorts(a, signature, context, None, metas)
@@ -481,7 +499,7 @@ def check_miller_pattern(pattern: Pattern, signature: Signature) -> None:
             f"{render_pattern(pattern, signature)}"
         )
     for occurrence in metavariables(pattern):
-        indices: list[int] = []
+        variables: list[PatternVariable] = []
         for argument in occurrence.args:
             if not isinstance(argument, PatternVariable):
                 raise PatternError(
@@ -489,8 +507,8 @@ def check_miller_pattern(pattern: Pattern, signature: Signature) -> None:
                     "fragment: a metavariable on a left side is applied to "
                     "variables only"
                 )
-            indices.append(argument.index)
-        if len(set(indices)) != len(indices):
+            variables.append(argument)
+        if len(set(variables)) != len(variables):
             raise PatternError(
                 f"{render_pattern(occurrence, signature)} is outside the pattern "
                 "fragment: its variables must be distinct"
@@ -551,25 +569,30 @@ def match(
         The unique solution, or ``None`` when the term does not match.
     """
     found: dict[str, Solution] = dict(solutions or {})
-    stack: list[tuple[PatternArgument, TermArg, int]] = [(pattern, term, 0)]
+    stack: list[tuple[PatternArgument, TermArg, tuple[str, ...]]] = [
+        (pattern, term, ())
+    ]
     while stack:
-        current, value, depth = stack.pop()
+        current, value, around = stack.pop()
         if isinstance(current, PatternVariable):
             if isinstance(value, Term):
-                if value.op != BOUND_VAR or value.args[0] != current.index:
+                if value.op != BOUND_VAR or variable_of(value) != (
+                    current.sort,
+                    current.index,
+                ):
                     return None
             elif value != current.index or isinstance(value, bool):
                 return None
             continue
         if isinstance(current, Metavariable):
             if isinstance(value, Term):
-                solution = _abstract(value, current, depth, signature)
+                solution = _abstract(value, current, around, signature)
                 if solution is None:
                     return None
             elif current.args:
                 return None
             else:
-                solution = Solution(arity=0, body=value)
+                solution = Solution(body=value)
             known = found.get(current.name)
             if known is None:
                 found[current.name] = solution
@@ -585,7 +608,7 @@ def match(
             for position, (sub, arg) in enumerate(
                 zip(current.args, value.args, strict=True)
             ):
-                inner = depth + len(constructor.bound_at(position))
+                inner = around + tuple(v.sort for v in constructor.bound_at(position))
                 if isinstance(sub, PatternApplication | Metavariable | PatternVariable):
                     stack.append((sub, arg, inner))
                 elif not _equal_leaf(arg, sub):
@@ -595,10 +618,28 @@ def match(
     return found
 
 
+def argument_index(sorts: tuple[str, ...], position: int) -> int:
+    """The index of one variable of a binder in the scope of the binder.
+
+    Parameters
+    ----------
+    sorts : tuple of str
+        The sorts of the variables, outermost first.
+    position : int
+        The variable's position.
+
+    Returns
+    -------
+    int
+        How many variables of its sort the binder has after it.
+    """
+    return sorts[position + 1 :].count(sorts[position])
+
+
 def _abstract(
-    term: Term, occurrence: Metavariable, depth: int, signature: Signature
+    term: Term, occurrence: Metavariable, around: tuple[str, ...], signature: Signature
 ) -> Solution | None:
-    """The solution of ``M[x_1..x_k]`` matched against a term at a depth.
+    """The solution of ``M[x_1..x_k]`` matched against a term under binders.
 
     A variable of the term bound by the pattern must be one of the
     ``x_i`` and becomes the solution's ``i``-th bound variable; a variable
@@ -610,8 +651,9 @@ def _abstract(
         The term at the occurrence.
     occurrence : Metavariable
         The occurrence, applied to pattern variables.
-    depth : int
-        The number of pattern binders around the occurrence.
+    around : tuple of str
+        The sorts of the pattern's binders around the occurrence, outermost
+        first.
     signature : Signature
         The signature.
 
@@ -621,27 +663,33 @@ def _abstract(
         The body, or ``None`` when the term uses a pattern-bound variable
         not among the arguments.
     """
-    arity = len(occurrence.args)
-    positions: dict[int, int] = {}
-    for position, argument in enumerate(occurrence.args):
+    arguments: list[PatternVariable] = []
+    for argument in occurrence.args:
         assert isinstance(argument, PatternVariable)
-        positions[argument.index] = position
-    for index in free_variables(term, signature):
-        if index < depth and index not in positions:
+        arguments.append(argument)
+    binders = tuple(argument.sort for argument in arguments)
+    images = {
+        (argument.sort, argument.index): argument_index(binders, position)
+        for position, argument in enumerate(arguments)
+    }
+    for sort, index in free_variables(term, signature):
+        if index < around.count(sort) and (sort, index) not in images:
             return None
-    targets = tuple(
-        arity - 1 - positions[index] if index in positions else 0
-        for index in range(depth)
+    renaming = Substitution.renaming(
+        {
+            sort: tuple(images.get((sort, i), 0) for i in range(around.count(sort)))
+            for sort in set(around)
+        },
+        Counter(binders),
     )
-    body = substitute(term, Substitution.renaming(targets, arity), signature)
-    return Solution(arity=arity, body=body)
+    return Solution(binders=binders, body=substitute(term, renaming, signature))
 
 
 def instantiate_pattern(
     pattern: PatternArgument,
     solutions: Mapping[str, Solution],
     signature: Signature,
-    depth: int = 0,
+    around: tuple[str, ...] = (),
 ) -> TermArg:
     """The term a pattern denotes under metavariable solutions.
 
@@ -653,13 +701,13 @@ def instantiate_pattern(
         A solution for every metavariable it uses.
     signature : Signature
         The signature.
-    depth : int
-        The number of pattern binders around it.
+    around : tuple of str
+        The sorts of the pattern's binders around it, outermost first.
 
     Returns
     -------
     TermArg
-        The term, in the redex's context extended by ``depth``.
+        The term, in the redex's context extended by ``around``.
 
     Raises
     ------
@@ -667,7 +715,7 @@ def instantiate_pattern(
         If a metavariable has no solution or the wrong number of arguments.
     """
     if isinstance(pattern, PatternVariable):
-        return bound_var(pattern.index)
+        return bound_var(pattern.sort, pattern.index)
     if isinstance(pattern, Metavariable):
         solution = solutions.get(pattern.name)
         if solution is None:
@@ -681,15 +729,12 @@ def instantiate_pattern(
             return solution.body
         values = []
         for argument in pattern.args:
-            value = instantiate_pattern(argument, solutions, signature, depth)
+            value = instantiate_pattern(argument, solutions, signature, around)
             assert isinstance(value, Term)
             values.append(value)
         moved = substitute(
             solution.body,
-            Substitution(
-                replacements=tuple(bound_var(i) for i in range(solution.arity)),
-                shift=solution.arity + depth,
-            ),
+            Substitution.weakening(around).lift(solution.binders, signature),
             signature,
         )
         return instantiate(moved, values, signature)
@@ -697,9 +742,13 @@ def instantiate_pattern(
         constructor = signature.constructor(pattern.op)
         arguments: list[TermArg] = []
         for position, argument in enumerate(pattern.args):
-            inner = depth + len(constructor.bound_at(position))
+            inner = around + tuple(v.sort for v in constructor.bound_at(position))
             arguments.append(
-                instantiate_pattern(argument, solutions, signature, inner)
+                index_or_term(
+                    instantiate_pattern(argument, solutions, signature, inner),
+                    constructor.domain[position],
+                    signature,
+                )
                 if isinstance(
                     argument, PatternApplication | Metavariable | PatternVariable
                 )
@@ -711,8 +760,35 @@ def instantiate_pattern(
     return pattern
 
 
+def index_or_term(argument: TermArg, sort: str, signature: Signature) -> TermArg:
+    """An argument as a position of a sort holds it.
+
+    Parameters
+    ----------
+    argument : TermArg
+        The argument, a variable as a ``BoundVar`` term.
+    sort : str
+        The position's sort.
+    signature : Signature
+        The signature.
+
+    Returns
+    -------
+    TermArg
+        The variable's index at a position of an index sort, and otherwise
+        the argument.
+    """
+    if signature.sorts[sort].kind == "index" and isinstance(argument, Term):
+        return variable_of(argument)[1]
+    return argument
+
+
 # ---------------------------------------------------------------------------
 # Miller unification
+
+
+type _SolvedBody = tuple[tuple[str, ...], PatternArgument]
+"""The sorts of the variables a solution binds, outermost first, and its body."""
 
 
 class UnificationProblem:
@@ -735,7 +811,7 @@ class UnificationProblem:
     def __init__(self, signature: Signature, sorts: Mapping[str, MetaSort]) -> None:
         self.signature = signature
         self.sorts: dict[str, MetaSort] = dict(sorts)
-        self.solved: dict[str, PatternArgument] = {}
+        self.solved: dict[str, _SolvedBody] = {}
         self.free_sorts: dict[int, str] = {}
         self._fresh_free = itertools.count(1_000_000)
         self._fresh_meta = itertools.count()
@@ -759,17 +835,20 @@ class UnificationProblem:
         self.free_sorts[name] = sort
         return FreeVariable(name=name)
 
-    def open(self, body: PatternArgument, values: Sequence[Pattern]) -> PatternArgument:
-        """Replace the innermost ``len(values)`` bound variables of a body.
+    def open(
+        self, body: PatternArgument, values: Sequence[FreeVariable]
+    ) -> PatternArgument:
+        """Replace the variables of one binder in its body.
 
-        ``values[-1]`` replaces index 0. The values must not contain
-        pattern variables, so nothing is shifted.
+        Each value replaces a variable of its own sort, the last value of a
+        sort its index 0. The values are free variables, so nothing is
+        shifted.
 
         Parameters
         ----------
         body : PatternArgument
             The body.
-        values : Sequence of Pattern
+        values : Sequence of FreeVariable
             The replacements, outermost first.
 
         Returns
@@ -777,7 +856,8 @@ class UnificationProblem:
         PatternArgument
             The opened body.
         """
-        return _replace_indices(body, tuple(values), 0, self.signature)
+        sorts = tuple(self.free_sorts[value.name] for value in values)
+        return _replace_indices(body, sorts, tuple(values), (), self.signature)
 
     def close(self, body: PatternArgument, names: Sequence[int]) -> PatternArgument:
         """Bind free variables: the inverse of `open`.
@@ -792,9 +872,10 @@ class UnificationProblem:
         Returns
         -------
         PatternArgument
-            The body with ``names[-1]`` as index 0.
+            The body, the last name of each sort as that sort's index 0.
         """
-        return _bind_frees(body, tuple(names), 0, self.signature)
+        sorts = tuple(self.free_sorts[name] for name in names)
+        return _bind_frees(body, tuple(names), sorts, (), self.signature)
 
     # -- solutions -------------------------------------------------------
 
@@ -812,8 +893,8 @@ class UnificationProblem:
             A pattern whose head is not a solved metavariable.
         """
         while isinstance(pattern, Metavariable) and pattern.name in self.solved:
-            body = self.solved[pattern.name]
-            pattern = _replace_indices(body, pattern.args, 0, self.signature)
+            sorts, body = self.solved[pattern.name]
+            pattern = _replace_indices(body, sorts, pattern.args, (), self.signature)
         return pattern
 
     def full(self, pattern: PatternArgument) -> PatternArgument:
@@ -965,10 +1046,9 @@ class UnificationProblem:
             return True
         sort = self.sorts[left.name]
         fresh = self.fresh_meta(tuple(sort.arguments[i] for i in keep), sort.result)
-        arity = len(xs)
-        self.solved[left.name] = Metavariable(
-            name=fresh,
-            args=tuple(PatternVariable(index=arity - 1 - i) for i in keep),
+        self.solved[left.name] = (
+            sort.arguments,
+            Metavariable(name=fresh, args=_arguments_at(sort.arguments, keep)),
         )
         return True
 
@@ -999,7 +1079,10 @@ class UnificationProblem:
         pruned = self._prune(other, occurrence.name, allowed)
         if pruned is None:
             return False
-        self.solved[occurrence.name] = self.close(pruned, xs)
+        self.solved[occurrence.name] = (
+            tuple(self.free_sorts[name] for name in xs),
+            self.close(pruned, xs),
+        )
         return True
 
     def _prune(
@@ -1055,10 +1138,9 @@ class UnificationProblem:
                 return Metavariable(name=pattern.name, args=tuple(pruned_args))
             sort = self.sorts[pattern.name]
             fresh = self.fresh_meta(tuple(sort.arguments[i] for i in keep), sort.result)
-            arity = len(pattern.args)
-            self.solved[pattern.name] = Metavariable(
-                name=fresh,
-                args=tuple(PatternVariable(index=arity - 1 - i) for i in keep),
+            self.solved[pattern.name] = (
+                sort.arguments,
+                Metavariable(name=fresh, args=_arguments_at(sort.arguments, keep)),
             )
             return self._prune(pattern, owner, allowed)
         if isinstance(pattern, PatternApplication):
@@ -1081,24 +1163,68 @@ class UnificationProblem:
         return pattern
 
 
+def _arguments_at(
+    sorts: tuple[str, ...], positions: Sequence[int]
+) -> tuple[PatternVariable, ...]:
+    """Some of a metavariable's arguments, as variables of its solution's body.
+
+    Parameters
+    ----------
+    sorts : tuple of str
+        The sorts of all its arguments, outermost first.
+    positions : Sequence of int
+        The arguments.
+
+    Returns
+    -------
+    tuple of PatternVariable
+        The variable each argument is bound to in the body.
+    """
+    return tuple(
+        PatternVariable(sort=sorts[i], index=argument_index(sorts, i))
+        for i in positions
+    )
+
+
+def _under(signature: Signature, op: str, position: int) -> tuple[str, ...]:
+    """The sorts of the variables an argument of a constructor binds.
+
+    Parameters
+    ----------
+    signature : Signature
+        The signature.
+    op : str
+        The constructor.
+    position : int
+        The argument.
+
+    Returns
+    -------
+    tuple of str
+        The sorts, outermost first.
+    """
+    return tuple(v.sort for v in signature.constructor(op).bound_at(position))
+
+
 def _replace_indices(
     pattern: PatternArgument,
+    sorts: tuple[str, ...],
     values: tuple[PatternArgument, ...],
-    depth: int,
+    passed: tuple[str, ...],
     signature: Signature,
 ) -> PatternArgument:
-    """Substitute the outermost ``len(values)`` free indices of a body.
-
-    Index ``depth + j`` becomes ``values[-1 - j]`` shifted by ``depth``.
+    """Substitute the variables of one binder in its body.
 
     Parameters
     ----------
     pattern : PatternArgument
         The body.
+    sorts : tuple of str
+        The sorts of the binder's variables, outermost first.
     values : tuple of PatternArgument
-        The replacements, outermost first.
-    depth : int
-        The binders passed inside the body.
+        The replacement of each, in the binder's outer context.
+    passed : tuple of str
+        The sorts of the variables bound around ``pattern`` inside the body.
     signature : Signature
         The signature.
 
@@ -1107,28 +1233,36 @@ def _replace_indices(
     PatternArgument
         The result.
     """
-    count = len(values)
     if isinstance(pattern, PatternVariable):
-        if pattern.index < depth:
+        offset = pattern.index - passed.count(pattern.sort)
+        if offset < 0:
             return pattern
-        offset = pattern.index - depth
-        if offset < count:
-            return _shift(values[-1 - offset], depth, 0, signature)
-        return PatternVariable(index=pattern.index - count)
+        own = [
+            value
+            for sort, value in zip(sorts, values, strict=True)
+            if sort == pattern.sort
+        ]
+        if offset < len(own):
+            return _shift(own[-1 - offset], passed, (), signature)
+        return PatternVariable(sort=pattern.sort, index=pattern.index - len(own))
     if isinstance(pattern, Metavariable):
         return Metavariable(
             name=pattern.name,
             args=tuple(
-                _replace_indices(a, values, depth, signature) for a in pattern.args
+                _replace_indices(a, sorts, values, passed, signature)
+                for a in pattern.args
             ),
         )
     if isinstance(pattern, PatternApplication):
-        constructor = signature.constructor(pattern.op)
         return PatternApplication(
             op=pattern.op,
             args=tuple(
                 _replace_indices(
-                    a, values, depth + len(constructor.bound_at(i)), signature
+                    a,
+                    sorts,
+                    values,
+                    passed + _under(signature, pattern.op, i),
+                    signature,
                 )
                 if isinstance(a, PatternApplication | Metavariable | PatternVariable)
                 else a
@@ -1139,18 +1273,22 @@ def _replace_indices(
 
 
 def _shift(
-    pattern: PatternArgument, amount: int, cutoff: int, signature: Signature
+    pattern: PatternArgument,
+    added: tuple[str, ...],
+    passed: tuple[str, ...],
+    signature: Signature,
 ) -> PatternArgument:
-    """Raise the indices at or above a cutoff.
+    """Move a pattern under new variables.
 
     Parameters
     ----------
     pattern : PatternArgument
         The pattern.
-    amount : int
-        How far.
-    cutoff : int
-        The first index raised.
+    added : tuple of str
+        The sorts of the new variables.
+    passed : tuple of str
+        The sorts of the variables bound around ``pattern`` inside the
+        pattern that is moved, which stay in place.
     signature : Signature
         The signature.
 
@@ -1159,23 +1297,24 @@ def _shift(
     PatternArgument
         The shifted pattern.
     """
-    if amount == 0:
+    if not added:
         return pattern
     if isinstance(pattern, PatternVariable):
-        if pattern.index >= cutoff:
-            return PatternVariable(index=pattern.index + amount)
-        return pattern
+        if pattern.index < passed.count(pattern.sort):
+            return pattern
+        return PatternVariable(
+            sort=pattern.sort, index=pattern.index + added.count(pattern.sort)
+        )
     if isinstance(pattern, Metavariable):
         return Metavariable(
             name=pattern.name,
-            args=tuple(_shift(a, amount, cutoff, signature) for a in pattern.args),
+            args=tuple(_shift(a, added, passed, signature) for a in pattern.args),
         )
     if isinstance(pattern, PatternApplication):
-        constructor = signature.constructor(pattern.op)
         return PatternApplication(
             op=pattern.op,
             args=tuple(
-                _shift(a, amount, cutoff + len(constructor.bound_at(i)), signature)
+                _shift(a, added, passed + _under(signature, pattern.op, i), signature)
                 if isinstance(a, PatternApplication | Metavariable | PatternVariable)
                 else a
                 for i, a in enumerate(pattern.args)
@@ -1187,10 +1326,11 @@ def _shift(
 def _bind_frees(
     pattern: PatternArgument,
     names: tuple[int, ...],
-    depth: int,
+    sorts: tuple[str, ...],
+    passed: tuple[str, ...],
     signature: Signature,
 ) -> PatternArgument:
-    """Turn free variables into the outermost indices of a body.
+    """Turn free variables into the variables of a new outermost binder.
 
     Parameters
     ----------
@@ -1198,8 +1338,11 @@ def _bind_frees(
         The pattern.
     names : tuple of int
         The free variables, outermost first.
-    depth : int
-        The binders passed.
+    sorts : tuple of str
+        Their sorts.
+    passed : tuple of str
+        The sorts of the variables bound around ``pattern`` inside the
+        body.
     signature : Signature
         The signature.
 
@@ -1210,22 +1353,34 @@ def _bind_frees(
     """
     if isinstance(pattern, FreeVariable) and pattern.name in names:
         position = names.index(pattern.name)
-        return PatternVariable(index=depth + len(names) - 1 - position)
+        sort = sorts[position]
+        return PatternVariable(
+            sort=sort, index=passed.count(sort) + argument_index(sorts, position)
+        )
     if isinstance(pattern, PatternVariable):
-        if pattern.index >= depth:
-            return PatternVariable(index=pattern.index + len(names))
-        return pattern
+        if pattern.index < passed.count(pattern.sort):
+            return pattern
+        return PatternVariable(
+            sort=pattern.sort, index=pattern.index + sorts.count(pattern.sort)
+        )
     if isinstance(pattern, Metavariable):
         return Metavariable(
             name=pattern.name,
-            args=tuple(_bind_frees(a, names, depth, signature) for a in pattern.args),
+            args=tuple(
+                _bind_frees(a, names, sorts, passed, signature) for a in pattern.args
+            ),
         )
     if isinstance(pattern, PatternApplication):
-        constructor = signature.constructor(pattern.op)
         return PatternApplication(
             op=pattern.op,
             args=tuple(
-                _bind_frees(a, names, depth + len(constructor.bound_at(i)), signature)
+                _bind_frees(
+                    a,
+                    names,
+                    sorts,
+                    passed + _under(signature, pattern.op, i),
+                    signature,
+                )
                 if isinstance(
                     a,
                     PatternApplication | Metavariable | PatternVariable | FreeVariable,
@@ -1278,7 +1433,7 @@ class PatternSyntax(dx.Model):
 def resolve(
     syntax: PatternSyntax,
     signature: Signature,
-    scope: tuple[str, ...] = (),
+    scope: tuple[Binding, ...] = (),
 ) -> PatternArgument:
     """Resolve the names of a written pattern against a signature.
 
@@ -1294,8 +1449,9 @@ def resolve(
         The written pattern.
     signature : Signature
         The signature.
-    scope : tuple of str
-        The names bound around it, outermost first.
+    scope : tuple of tuple of str and str
+        The name and the sort of each variable bound around it, outermost
+        first.
 
     Returns
     -------
@@ -1312,9 +1468,14 @@ def resolve(
     if syntax.kind == "leaf":
         assert syntax.leaf is not None
         return syntax.leaf
+    names = tuple(name for name, _ in scope)
     if syntax.kind == "name":
-        if syntax.name in scope:
-            return PatternVariable(index=scope[::-1].index(syntax.name))
+        if syntax.name in names:
+            position = len(names) - 1 - names[::-1].index(syntax.name)
+            sorts = tuple(sort for _, sort in scope)
+            return PatternVariable(
+                sort=sorts[position], index=argument_index(sorts, position)
+            )
         constructor = signature.constructors.get(syntax.name)
         if constructor is not None:
             if constructor.arity:
@@ -1324,7 +1485,7 @@ def resolve(
             return PatternApplication(op=syntax.name)
         return Metavariable(name=syntax.name)
     if syntax.kind == "instance":
-        if syntax.name in scope or syntax.name in signature.constructors:
+        if syntax.name in names or syntax.name in signature.constructors:
             raise PatternError(
                 f"{syntax.name}[...] instantiates a metavariable, but "
                 f"{syntax.name!r} is a bound variable or a constructor"
@@ -1357,7 +1518,11 @@ def resolve(
                     f"{position + 1}, the pattern names {len(argument.names)}"
                 )
             (body,) = argument.args
-            arguments.append(resolve(body, signature, scope + argument.names))
+            named = tuple(
+                (name, variable.sort)
+                for name, variable in zip(argument.names, bound, strict=True)
+            )
+            arguments.append(resolve(body, signature, scope + named))
             continue
         if bound:
             raise PatternError(

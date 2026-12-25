@@ -24,7 +24,7 @@ and its soundness argument.
 | `program p(x : T) : A -> B [effects = [Sample]] returns U` | a program by its header, the effects it may perform, and the type of its value |
 | `morphism f : A -> B [role = parameter]` | a morphism by its type and the options stated |
 | `module M : S` | a nested module that matches the signature `S` |
-| `include S` | every item, law, and constraint of the signature `S` |
+| `include S` | every item, law, and constraint of the signature `S`, or of the signature a [theory](#theories-as-signatures) states |
 | any other declaration | the declaration itself, which a matching module states identically |
 
 <!-- compile: standalone -->
@@ -101,6 +101,74 @@ of one name and kind are one family, so `include Carrier` and `include Unit` sha
 declares it abstractly. A signature's own `family T : Type = Int`, or a family with constructors,
 refines an included abstract `T`. Any other name declared twice is refused (`signature-item`), and a
 signature that includes itself, directly or through others, is refused (`module-recursion`).
+
+### Theories as signatures
+
+A [theory](theories.md) without dependent sorts states a signature: an abstract family for each
+sort, a pure computation for each operation, and a law for each equation and rule. A theory can thus
+stand wherever a signature can, as the bound of a module parameter, in an ascription, and in
+`include`:
+
+<!-- compile: standalone -->
+```qvr
+theory Semilattice
+    sorts V
+    operations
+        meet : V, V -> V
+    equations
+        idempotent : meet(x, x) = x
+        commutative : meet(x, y) = meet(y, x)
+
+signature Values
+    family V : Type
+    define meet(x : V, y : V) : V !{}
+    define rank(x : V) : Int !{}
+    include Semilattice
+
+module And : Values
+    export family V : Type = Bool
+    export define meet(x : V, y : V) : V !{} =
+        return x && y
+    export define rank(x : V) : Int !{} =
+        return 0
+```
+
+A module that matches `Values` satisfies the equations of `Semilattice`, and a violation is reported
+under the theory's name for the equation, `Semilattice.idempotent`. A sort or operation of an
+included theory is the signature's own family or computation of the same name, when it has one. The
+two must agree: the family takes no parameters, and the computation is pure and has the operation's
+type, where a family the signature defines as a type is read as that type.
+
+When the names differ, a [view](theories.md#views) from the theory into the signature states the
+same laws. Its mappings send each sort to a family of the signature or to a type its computations
+use, and each operation to one of its computations or to a term over them:
+
+<!-- compile: standalone -->
+```qvr
+theory Semilattice
+    sorts V
+    operations
+        meet : V, V -> V
+    equations
+        commutative : meet(x, y) = meet(y, x)
+
+signature Overlap
+    family Region : Type
+    define common(a : Region, b : Region) : Region !{}
+
+view overlap : Semilattice -> Overlap
+    V => Region
+    meet => common
+```
+
+The image of each equation is a law of `Overlap`, reported as
+`Semilattice.commutative (by view overlap)`. The view is declared in the module that declares the
+signature, so every use of the signature reads the same laws, and it cannot `assume` an equation,
+since each matching module is checked against all of them. A view that is not a morphism into the
+signature is refused where it is declared (`signature-item`).
+
+A [model](theories.md#models) of a theory is a module that matches the theory, and can be the
+argument of a functor or of a computation with module parameters.
 
 ### Finite types
 
@@ -273,7 +341,7 @@ signature Clock
 A law with a guard or a tolerance is not the equality of its sides, and is never used as one. The
 laws that are equations between applications of the signature's computations form the
 signature's theory. A computation's parameter or result whose type applies one of the signature's
-families has that family's sort, and any other type, such as `Bool` or `Real[Fin 2]`, is a sort
+families has that family's sort (a family the signature defines as a type has the sort of that type), and any other type, such as `Bool` or `Real[Fin 2]`, is a sort
 of its own, named by its head; a computation's static binders are not written in a law's terms.
 Every module that matches the signature is checked against its laws once the program is compiled,
 by `load`, `loads`, `qvr check`, `qvr test`, and

@@ -8,7 +8,9 @@ accepted a functor that no file applied and whose body does not match;
 that file is refused at the functor, with the compiler's finding, since no
 rewrite gives the body the signature it claims. An applied functor whose
 body does not match was refused at v0.97.0 too, and is refused here at
-the functor. A functor whose body matches migrates unchanged.
+the functor. So is an ascription that names no signature, which v0.97.0
+read only at an application. A functor whose body matches migrates
+unchanged.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ _REFUSAL = NewRefusal(
     kinds=("module_decl",),
     requires=("parameters",),
     at=("signature", "sealed"),
-    codes=("signature-mismatch",),
+    codes=("signature-mismatch", "signature-item"),
     change=(
         "a functor's body is now matched against its ascription where the "
         "functor is declared, at its parameters' signatures, whether or not it "

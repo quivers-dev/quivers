@@ -288,15 +288,18 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         The same pairs for string fields.
     int_fields
         The same pairs for integer fields. Other fields recurse at this sort.
+    variable_sorts
+        The names of the sorts of variables the terms hold. Each numbers
+        its variables on its own, and its position here is its space.
     binding_fields
-        Triples of a constructor, a recursive argument, and how many
-        variables the argument binds.
+        Quadruples of a constructor, a recursive argument, a space, and
+        how many variables of that space the argument binds.
     variable_constructors
-        The constructors whose terms are variables, each with one
-        natural-number field, its de Bruijn index.
+        Pairs of a constructor whose terms are variables and their space;
+        each has one natural-number field, its de Bruijn index.
     reference_fields
-        Pairs of a constructor and a natural-number field whose value
-        names a variable by its de Bruijn index.
+        Triples of a constructor, a natural-number field whose value names
+        a variable by its de Bruijn index, and the variable's space.
     kind
         The discriminator; always ``"user"``.
     """
@@ -307,8 +310,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     nat_fields: tuple[tuple[int, ...], ...] = ()
     text_fields: tuple[tuple[int, ...], ...] = ()
     int_fields: tuple[tuple[int, ...], ...] = ()
+    variable_sorts: tuple[str, ...] = ()
     binding_fields: tuple[tuple[int, ...], ...] = ()
-    variable_constructors: tuple[int, ...] = ()
+    variable_constructors: tuple[tuple[int, ...], ...] = ()
     reference_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
@@ -2542,6 +2546,7 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             nat_fields=value.nat_fields,
             text_fields=value.text_fields,
             int_fields=value.int_fields,
+            variable_sorts=value.variable_sorts,
             binding_fields=value.binding_fields,
             variable_constructors=value.variable_constructors,
             reference_fields=value.reference_fields,
@@ -3196,12 +3201,15 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
     names: set[str] = set()
     for entry in module.entries:
         if entry.name in names:
-            raise KernelError(f"duplicate QIEC program entry {entry.name!r}")
+            raise KernelError(
+                f"duplicate QIEC program entry {entry.name!r}", "qiec-duplicate"
+            )
         names.add(entry.name)
         computation = computations.get(entry.computation)
         if computation is None:
             raise KernelError(
-                f"program entry {entry.name!r} names an undeclared computation"
+                f"program entry {entry.name!r} names an undeclared computation",
+                "qiec-unbound",
             )
         if signatures and (
             entry.telescope != computation.telescope
@@ -3211,15 +3219,18 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
             )
         ):
             raise KernelError(
-                f"program entry {entry.name!r} disagrees with its computation's parameters"
+                f"program entry {entry.name!r} disagrees with its computation's parameters",
+                "qiec-program",
             )
         if instances.get(entry.random_instance) != RANDOM.id:
             raise KernelError(
-                f"program entry {entry.name!r} has an invalid Random instance"
+                f"program entry {entry.name!r} has an invalid Random instance",
+                "qiec-program",
             )
         if instances.get(entry.score_instance) != SCORE.id:
             raise KernelError(
-                f"program entry {entry.name!r} has an invalid Score instance"
+                f"program entry {entry.name!r} has an invalid Score instance",
+                "qiec-program",
             )
         # The program wrapper handles the entry's particular instances.
         # An instance of the same effect can leave the actual request open.
@@ -3230,7 +3241,8 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
                 and effect.instance != handled[effect.effect.id]
             ):
                 raise KernelError(
-                    f"program entry {entry.name!r} disagrees with its computation's effect instances"
+                    f"program entry {entry.name!r} disagrees with its computation's effect instances",
+                    "qiec-program",
                 )
 
 
@@ -4406,11 +4418,15 @@ def _validate_target_dependencies(module: QiecModule) -> None:
         if missing := dependencies - graph.keys():
             missing_text = ", ".join(sorted(str(item) for item in missing))
             raise KernelError(
-                f"target computation {names[owner]!r} has unresolved dependencies {missing_text}"
+                f"target computation {names[owner]!r} has unresolved dependencies {missing_text}",
+                "qiec-unbound",
             )
     _validate_entry_wiring(module, signatures=False)
     if not _declared_member_ids(module) <= graph.keys():
-        raise KernelError("a target distribution or bijector has an undeclared member")
+        raise KernelError(
+            "a target distribution or bijector has an undeclared member",
+            "qiec-declared-law",
+        )
 
 
 @overload

@@ -230,7 +230,9 @@ def validate_linear_goal(
         or interface.ref.id
         != EffectId.owned(module, effect_name, "effect", effect_name)
     ):
-        raise KernelError("linear deduction goal names a different nominal recurrence")
+        raise KernelError(
+            "linear deduction goal names a different nominal recurrence", "qiec-foreign"
+        )
     if (
         definition.telescope
         or definition.introduced.entries
@@ -242,7 +244,10 @@ def validate_linear_goal(
         or len(interface.operations) != 1
         or interface.telescope
     ):
-        raise KernelError("linear deduction goal requires one closed LogWeight handler")
+        raise KernelError(
+            "linear deduction goal requires one closed LogWeight handler",
+            "qiec-foreign",
+        )
     (operation,) = interface.operations
     (clause,) = definition.clauses
     if (
@@ -255,7 +260,8 @@ def validate_linear_goal(
         or binder.sort != NAT
     ):
         raise KernelError(
-            "linear deduction goal requires a linear query with a Nat extent"
+            "linear deduction goal requires a linear query with a Nat extent",
+            "qiec-foreign",
         )
     extent = IndexVariable(name=binder.name, sort=NAT)
     count = IndexLiteral(
@@ -266,7 +272,9 @@ def validate_linear_goal(
         != (tensor_type(STRING, (extent,)), tensor_type(REAL, (count,)), INT)
         or operation.result_type != LOG_WEIGHT
     ):
-        raise KernelError("linear deduction goal has an invalid query signature")
+        raise KernelError(
+            "linear deduction goal has an invalid query signature", "qiec-foreign"
+        )
 
 
 def linear_goal_handler(

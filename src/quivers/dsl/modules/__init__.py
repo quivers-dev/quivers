@@ -68,6 +68,7 @@ if TYPE_CHECKING:
         NestedModule,
         ParameterModule,
         SealedModule,
+        StatedSignature,
     )
     from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
     from quivers.dsl.modules.interpret import (
@@ -236,6 +237,7 @@ __all__ = [
     "NestedModule",
     "ParameterModule",
     "SealedModule",
+    "StatedSignature",
     "ALLOCATING_EFFECTS",
     "PROGRAM_INSTANCES",
     "allocation",

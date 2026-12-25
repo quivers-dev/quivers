@@ -11,6 +11,7 @@ from typing import Protocol, Literal, cast
 import didactic.api as dx
 import torch
 
+from quivers.dsl.modules.elaborate import name_writer
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous import ContinuousSpace, MonadicProgram
 from quivers.dsl import Compiler, CompileError, Module, check_signature_laws
@@ -791,7 +792,11 @@ class Model:
             When the model has typed holes: a fit of an incomplete model
             would be a number about no model, so every hole is listed.
         """
-        refuse_holes(self.checked_module, action="fitting")
+        refuse_holes(
+            self.checked_module,
+            action="fitting",
+            write=name_writer(self.syntax.spellings),
+        )
         if cache is not None:
             return cast(
                 Result,

@@ -40,6 +40,7 @@ Exit codes:
 
 from __future__ import annotations
 
+from functools import partial
 import json
 import re
 import sys
@@ -49,6 +50,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.modules.elaborate import name_writer
 from quivers._values import HeldValue
 from quivers.cli._targets import interpret_target, parse_target
 from quivers.dsl import (
@@ -164,7 +166,8 @@ def hole_notes(
     qiec_module : QiecModule
         The checked module.
     module : Module
-        The parsed source, which locates type holes.
+        The parsed source, which locates type holes and holds how each
+        scope writes the names a goal mentions.
     file : str
         The checked file, named in each note.
 
@@ -174,6 +177,7 @@ def hole_notes(
         One ``qiec-hole`` note per type hole and per value hole occurrence.
     """
     notes: list[CheckDiagnostic] = []
+    write = name_writer(module.spellings)
     written = [
         hole
         for hole in surface_holes(module.statements)
@@ -191,10 +195,12 @@ def hole_notes(
                 col=site.col if site is not None else 0,
                 severity="note",
                 code="qiec-hole",
-                message=f"type hole ?{name} : Type",
+                message="type hole "
+                f"?{write(name, 0 if site is None else site.line)} : Type",
             )
         )
     for goal in hole_goals(qiec_module):
+        spell = partial(write, line=goal.origin.line or 0)
         notes.append(
             CheckDiagnostic(
                 file=file,
@@ -202,7 +208,7 @@ def hole_notes(
                 col=goal.origin.column or 0,
                 severity="note",
                 code="qiec-hole",
-                message=f"goal {goal.render()} in {goal.declaration}",
+                message=f"goal {goal.render(spell)} in {spell(goal.declaration)}",
             )
         )
     return notes

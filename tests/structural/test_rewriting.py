@@ -181,7 +181,10 @@ def test_normal_forms_are_memoized() -> None:
     term = _cases(1)[0]
     beta = Term(
         op="App",
-        args=(Term(op="Lam", args=(bound_var(0),)), Term(op="Const", args=("c",))),
+        args=(
+            Term(op="Lam", args=(bound_var("Term", 0),)),
+            Term(op="Const", args=("c",)),
+        ),
     )
     pair = Term(op="Pair", args=(term, beta))
     system.normalize(pair)
@@ -290,15 +293,15 @@ def test_a_left_side_outside_the_pattern_fragment_is_refused() -> None:
 def test_matching_abstracts_exactly_the_named_variables() -> None:
     """Require ``M[x]`` to capture the body and refuse a stray bound variable."""
     rule = pattern("Lam(x. Fst(M))", SIGNATURE)
-    inside = Term(op="Lam", args=(Term(op="Fst", args=(bound_var(0),)),))
-    outside = Term(op="Lam", args=(Term(op="Fst", args=(bound_var(1),)),))
+    inside = Term(op="Lam", args=(Term(op="Fst", args=(bound_var("Term", 0),)),))
+    outside = Term(op="Lam", args=(Term(op="Fst", args=(bound_var("Term", 1),)),))
     assert match(rule, inside, SIGNATURE) is None
     solved = match(rule, outside, SIGNATURE)
-    assert solved is not None and solved["M"].body == bound_var(0)
+    assert solved is not None and solved["M"].body == bound_var("Term", 0)
     found = match(pattern("Lam(x. M[x])", SIGNATURE), inside, SIGNATURE)
     assert found is not None
     constant = Term(op="Const", args=("c",))
-    solutions = {**found, "N": found["M"].with_(arity=0, body=constant)}
+    solutions = {**found, "N": found["M"].with_(binders=(), body=constant)}
     instance = instantiate_pattern(pattern("M[N]", SIGNATURE), solutions, SIGNATURE)
     assert instance == Term(op="Fst", args=(constant,))
 

@@ -37,6 +37,24 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.schema_restrictions import (
+        Alternative,
+        FixedVariable,
+        SequenceLength,
+        Substitution,
+        TermEquation,
+        TermScope,
+        compares_terms,
+        conjuncts,
+        restricted,
+        restriction_name,
+        solve,
+        substituted,
+    )
+    from quivers.dsl.syntax_extension import (
+        SyntaxExtensionError,
+        compose_syntaxes,
+    )
     from quivers.dsl.let_expr_traversal import (
         SelfTraversingExpression,
     )
@@ -156,6 +174,20 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "Alternative",
+    "FixedVariable",
+    "SequenceLength",
+    "Substitution",
+    "TermEquation",
+    "TermScope",
+    "compares_terms",
+    "conjuncts",
+    "restricted",
+    "restriction_name",
+    "solve",
+    "substituted",
+    "SyntaxExtensionError",
+    "compose_syntaxes",
     "SelfTraversingExpression",
     "CoordinateType",
     "SPACES",

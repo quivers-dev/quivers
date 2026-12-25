@@ -83,6 +83,19 @@ A sum is not idempotent: $P + P$ counts every derivation by $P$ twice. Two insta
 schema that are the same rule up to the names of their variables, such as the forward schema at
 $n = 0$ for either slash, are therefore refused, and the instantiation must exclude one.
 
+The constraints may also equate terms over the variables $V$ of the schema. At an assignment $a$
+they reduce to a disjunction $E_1 \lor \dots \lor E_m$ of finite sets of equations. Let $\sigma_i$
+be a most general unifier of $E_i$ in the free algebra of terms [@baader2001unification], with the
+solved variables replaced by terms over the others. The instances at $a$ are then the rules
+$r[a]\sigma_i$ for the solvable $E_i$. A ground instance $r[a]\theta$ satisfies $E_i$ exactly when
+$\theta$ factors through $\sigma_i$, so the rules $r[a]\sigma_i$ have exactly the ground instances of
+$r[a]$ that satisfy the constraints. The sum counts each once when no two $\sigma_i$ have a common
+instance. The compiler establishes this by unifying $E_i \cup E_j$ for each pair. If the union is
+unsolvable the two are disjoint; if its unifier is $\sigma_i$ then $r[a]\sigma_i$ is an instance of
+$r[a]\sigma_j$ and is dropped; and otherwise the pair is refused. A negated equation
+$x \neq t$ has no most general solution, so it is left to a rule's condition, which is decided on
+each ground match.
+
 ## 4. Shared weights
 
 A learnable rule reads a weight $\theta_r(\beta)$ for its non-position bindings $\beta$. A shared

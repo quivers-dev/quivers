@@ -1,213 +1,139 @@
-"""A class-valued name reads a table by position, on positional axes only.
+"""An element of an object selects the axes over that object, in any program.
 
-A program's input at a finite object, a class-valued draw, and a
-marginalized latent hold their elements as positions, ``Int`` values. A
-cell run on its own reads a free table by such a name, and the table's
-axes are positional, sized by the object the name ranges over. A scan
-gives its cell the table at the type the scanning program binds it at,
-whose axes are named by the object; the position selects none of them,
-so the cell is refused at its drawing step with the cause and the form
-that reads by position.
+A program's input at a finite object, a draw through a kernel into it, and a
+latent marginalized over it are elements of the object, so each reads a table
+whose axes the object names by its type. A cell run by a scan reads the table
+at the type the scanning program binds it at, by the same rule. A datum no
+header declares has positional axes, which the position ``int(x)`` reads. The
+chain is checked against its forward recursion on both runtimes.
 """
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
+import torch
 
-from quivers.dsl import load
-from quivers.dsl.program_elaboration import _ProgramElaboration
+from quivers.dsl import load, loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.qiec.canonical import tensor_type
-from quivers.qiec.types import (
-    BOOL,
-    INT,
-    NAT,
-    REAL,
-    AxisExtent,
-    IndexLiteral,
-    IndexTerm,
-    TypeExpr,
-    fin_type,
-)
 
-_CELL = """\
+_F64 = torch.float64
+
+CELL = """\
 object State : {low, high}
 object Input : {go}
+morphism step : State -> State ~ Categorical
 
 export program cell(input, previous) : Input * State -> State
-    let z : State <- sample Categorical(probs=transition[previous])
+    let z <- sample step(previous)
+    score extra = bonus[READ]
     return z
 """
 
-_STATE_CELL = """\
-object State : {low, high}
-
-export program cell(previous) : State -> State
-    let z : State <- sample Categorical(probs=transition[previous])
-    return z
-"""
-
-_SCANNED = """\
+CHAIN = """\
 object Tick : Real 1
 object State : {low, high}
-object Input : {go}
+object Input : {go, stay, wait}
 
 program cell(input, previous) : Input * State -> State
-    let z : State <- sample Categorical(probs=transition[previous])
-    return z
-
-define chain = scan(cell, init=start)
-
-export program law(start : Real[State], transition : Real[State, State]) : Input -> Tick
-    let path <- apply chain [start, transition]
-    let total = 0.0
-    return total
-"""
-
-_MARGINALIZED = """\
-object Tick : Real 1
-object State : {low, high}
-object Input : {go}
-
-program cell(input, previous) : Input * State -> State
-    marginalize z : State <- Categorical(probs=transition[previous])
+    marginalize z : State <- Categorical(probs=transition[input, previous])
         observe response <- Categorical(probs=emission[z])
     return z
 
 define chain = scan(cell, init=start)
 
-export program law(start : Real[State], transition : Real[State, State], emission : Real[State, Fin 2]) : Input -> Tick
+export program law(start : Real[State], transition : Real[AXES, State], emission : Real[State, Fin 3]) : Input -> Tick
     let path <- apply chain [start, transition, emission]
     let total = 0.0
     return total
 """
 
-
-@pytest.mark.parametrize("source", [_CELL, _STATE_CELL], ids=["input", "state"])
-def test_a_cell_run_on_its_own_reads_its_table_by_position(
-    tmp_path: Path, source: str
-) -> None:
-    path = tmp_path / "cell.qvr"
-    path.write_text(source)
-    load(path)
-
-
-@pytest.mark.parametrize(
-    ("source", "column"),
-    [(_SCANNED, 4), (_MARGINALIZED, 4)],
-    ids=["draw", "marginalized"],
+START = torch.tensor([0.6, 0.4], dtype=_F64)
+TRANSITION = torch.tensor(
+    [
+        [[0.9, 0.1], [0.3, 0.7]],
+        [[0.5, 0.5], [0.2, 0.8]],
+        [[0.25, 0.75], [0.65, 0.35]],
+    ],
+    dtype=_F64,
 )
-def test_a_scanned_cell_reading_a_named_table_by_position_is_refused_with_its_remedy(
-    tmp_path: Path, source: str, column: int
+EMISSION = torch.tensor([[0.5, 0.3, 0.2], [0.1, 0.2, 0.7]], dtype=_F64)
+INPUTS = (0, 2, 1, 1)
+RESPONSES = (2, 0, 1, 2)
+
+
+def _forward(*, transposed: bool) -> float:
+    """The forward recursion's log evidence, or its misread with rows as columns."""
+    filtered = START
+    evidence = 0.0
+    for chosen, response in zip(INPUTS, RESPONSES, strict=True):
+        moves = TRANSITION[chosen].T if transposed else TRANSITION[chosen]
+        joint = (filtered @ moves) * EMISSION[:, response]
+        evidence += math.log(float(joint.sum()))
+        filtered = joint / joint.sum()
+    return evidence
+
+
+@pytest.mark.parametrize("axes", ["Input, State", "State, Input"])
+def test_a_scanned_cell_reads_named_tables_at_its_entry_and_its_states(
+    axes: str,
 ) -> None:
-    path = tmp_path / "chain.qvr"
-    path.write_text(source)
-    with pytest.raises(QiecDiagnosticError) as refused:
-        load(path)
-    message = str(refused.value)
-    assert f"chain.qvr:6:{column}: [qiec-axis] " in message
-    assert message.endswith(
-        "'previous' holds its element as a position, an Int, which selects a "
-        "positional axis only, and the axes of 'transition' left for it are named: "
-        "'transition' is Real[State, State], as the program that scans this "
-        "one binds it. A program reads 'transition' by position when "
-        "'transition' is a datum of that program itself, written undeclared, "
-        "so the axis 'previous' reads is positional, sized by the object "
-        "'previous' ranges over: run this program on its own and give it "
-        "'transition' as its data, rather than reading it through the program "
-        "that scans it"
+    expected = _forward(transposed=False)
+    assert abs(expected - _forward(transposed=True)) > 1e-3
+    table = TRANSITION if axes == "Input, State" else TRANSITION.transpose(0, 1)
+    states, chosen = (
+        ["State.low", "State.high"],
+        ["Input.go", "Input.stay", "Input.wait"],
     )
+    # The two axes over State are told apart by their order.
+    coords = {"State#1": states, "Input": chosen, "State#2": states}
+    dims = ["Input", "State#1"] if axes == "Input, State" else ["State#1", "Input"]
+    source = CHAIN.replace("AXES", axes)
+    data = {
+        "start": {"dims": ["State"], "coords": {"State": states}, "data": START},
+        "transition": {
+            "dims": [*dims, "State#2"],
+            "coords": coords,
+            "data": table,
+        },
+        "emission": {
+            "dims": ["State", "Fin 3"],
+            "coords": {"State": states},
+            "data": EMISSION,
+        },
+        "response": torch.tensor(RESPONSES),
+    }
+    inputs = torch.tensor([list(INPUTS)])
+    module = loads(source)
+    run = module.run("law", data={**data, "input": inputs[0]}, seed=0)
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(expected, abs=1e-12)
+    tensors = {"start": START, "transition": table, "emission": EMISSION}
+    compiled = module.morphism.log_joint(
+        inputs, {**tensors, "response": torch.tensor(RESPONSES)}
+    )
+    assert float(compiled.sum()) == pytest.approx(expected, abs=1e-12)
 
 
-_LET_READ = _SCANNED.replace(
-    "    let z : State <- sample Categorical(probs=transition[previous])\n",
-    "    let row = transition[previous]\n"
-    "    let z : State <- sample Categorical(probs=row)\n",
-)
-
-
-def test_a_scanned_cell_reading_a_named_table_in_a_let_is_refused_at_the_let(
+def test_a_cell_run_on_its_own_reads_an_undeclared_table_at_the_position(
     tmp_path: Path,
 ) -> None:
-    path = tmp_path / "chain.qvr"
-    path.write_text(_LET_READ)
+    path = tmp_path / "cell.qvr"
+    path.write_text(CELL.replace("READ", "int(previous)"))
+    module = load(path)
+    (cell,) = [item for item in module.qiec.computations if item.name == "cell"]
+    assert "bonus" in {parameter.name for parameter in cell.parameters}
+
+
+def test_an_element_reading_a_positional_table_is_refused_with_its_position(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "cell.qvr"
+    path.write_text(CELL.replace("READ", "previous"))
     with pytest.raises(QiecDiagnosticError) as refused:
         load(path)
     message = str(refused.value)
-    assert "chain.qvr:6:4: [qiec-axis] 'previous' holds its element as a position" in (
-        message
-    )
-
-
-class _Binding:
-    """A name's binding as the scope holds it: only its type is read."""
-
-    def __init__(self, type_: TypeExpr) -> None:
-        self.type = type_
-
-
-class _Scope:
-    """A scope of named bindings."""
-
-    def __init__(self, bindings: dict[str, TypeExpr]) -> None:
-        self._bindings = {name: _Binding(type_) for name, type_ in bindings.items()}
-
-    def lookup(self, name: str) -> _Binding | None:
-        return self._bindings.get(name)
-
-
-class _State:
-    """A program's state: only the class-valued names are read."""
-
-    def __init__(self, alphabets: set[str]) -> None:
-        self.alphabets = dict.fromkeys(alphabets, "State")
-
-
-class _ReadProbe:
-    """The refusal of a position on named axes, over hand-built bindings.
-
-    Every class-valued name the surface reaches the refusal with is an
-    ``Int`` read on a table of named axes only, so the order of selection
-    and the guards on the reader are checked over bindings built
-    directly.
-    """
-
-    _position_reads_named_axis = _ProgramElaboration._position_reads_named_axis
-
-    def __init__(self) -> None:
-        self._pinned_types: dict[str, TypeExpr] = {}
-
-
-_NAMED = AxisExtent(value=2, sort=NAT, axis=BOOL, label="Bool")
-_POSITIONAL = IndexLiteral(value=2, sort=NAT)
-
-
-@pytest.mark.parametrize(
-    ("axes", "reader", "class_valued", "refused"),
-    [
-        ((_NAMED, _NAMED), INT, True, True),
-        ((_NAMED, _POSITIONAL), INT, True, False),
-        ((_NAMED, _NAMED), INT, False, False),
-        ((_NAMED,), fin_type(IndexLiteral(value=2, sort=NAT)), True, False),
-        ((_NAMED,), BOOL, True, False),
-    ],
-    ids=[
-        "class-int-on-named",
-        "class-int-takes-the-positional-axis",
-        "plain-int-left-to-the-selection",
-        "fin-left-to-the-selection",
-        "element-selects-its-axis",
-    ],
-)
-def test_the_refusal_follows_the_selection_order_and_holds_to_class_valued_ints(
-    axes: tuple[IndexTerm, ...], reader: TypeExpr, class_valued: bool, refused: bool
-) -> None:
-    probe = _ReadProbe()
-    scope = _Scope({"table": tensor_type(REAL, axes), "k": reader})
-    state = _State({"k"} if class_valued else set())
-    outcome = probe._position_reads_named_axis(  # type: ignore[arg-type]
-        "table", ("k",), scope, state
-    )
-    assert (outcome is not None) is refused
+    assert "cell.qvr:7:" in message
+    assert "the position of an element of a finite type is written `int(x)`" in message

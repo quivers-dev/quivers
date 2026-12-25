@@ -133,6 +133,13 @@ so `Weights[2, 3]` is the object of the values of that type, and in the header o
 `program p[R : Nat]` the object `Weights[R, 3]` varies with the program's own parameter. An object
 whose type has unboundedly many values is never an axis: it has no cardinality, so a plate over it is refused.
 
+Every finite object $X$ has one type of elements, $\mathrm{El}(X)$: `Fin n` for `FinSet n`, the type of
+the labels for an enumerated object, and $T$ for an object of the finite type $T$. A program's
+parameter at the factor $X$, and a latent or a class drawn at $X$, is a value of $\mathrm{El}(X)$, held as its
+position in the order of the set. Two objects of one size over different types thus have different
+elements, and only `int` reads one as a number ([classes are
+elements](../reference/qvr/probabilistic-programs.md#classes-are-elements)).
+
 The kind $\mathrm{FinSet}$ classifies the types with finitely many values. One judgement decides it
 for a tensor axis, a plate, the argument of a program's binder `[K : FinSet]`, and the type that
 matches a signature's `family T : FinSet`. In a functor's body such a `T` is an unknown finite set:

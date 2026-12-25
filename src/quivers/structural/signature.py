@@ -9,9 +9,10 @@ Term).Term -> Term`` binds one variable in its second argument only.
 
 Terms over a signature are first-class Python values (`Term`
 instances): each carries the constructor name and its positional
-arguments. Variables are de Bruijn indices: ``BoundVar(i)`` refers to
-the ``i``-th enclosing bound variable, counting from the innermost.
-Bound variable names are display names, so alpha-equivalent terms are
+arguments. Variables are de Bruijn indices, one numbering for each sort:
+``BoundVar(S, i)`` refers to the ``i``-th enclosing bound variable of sort
+``S``, counting from the innermost, and a binder of another sort does not
+count [@stark2019autosubst]. Bound variable names are display names, so alpha-equivalent terms are
 equal terms. The generated operations on terms (renaming, substitution,
 instantiation, free variables, equality, hashing, ordering, printing,
 and folds) are in `quivers.structural.binding`.
@@ -27,7 +28,8 @@ copying, and pickling.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cached_property
 from types import MappingProxyType
 from typing import Literal
@@ -47,7 +49,11 @@ error rather than coerced.
 type TermArg = Term | DataLeaf | int
 """A positional argument of a `Term`: a subterm at an object
 position, a `DataLeaf` at a data position, or an ``int`` at an index
-position."""
+position, the index of a variable among those of the position's sort."""
+
+type Variable = tuple[str, int]
+"""A variable in a context: its sort, and its de Bruijn index among the
+variables of that sort."""
 
 type SortKind = Literal["object", "index", "data"]
 """The kinds of sort a `Signature` can declare."""
@@ -142,6 +148,9 @@ class Sort(dx.Model):
         The value type a data sort states, if it states one.
     constant : str or None
         The written declared type of a constant data sort, if it is one.
+    extends : str or None
+        The inherited sort whose constructors an object sort copies, if it
+        extends one.
     """
 
     name: str
@@ -150,6 +159,7 @@ class Sort(dx.Model):
     vocab: tuple[SortVocabEntry, ...] = ()
     stated_type: DataValueType | None = None
     constant: str | None = None
+    extends: str | None = None
 
     @dx.model_validator()
     def _validate_values(self) -> None:
@@ -306,6 +316,10 @@ class Constructor(dx.Model):
     labels : tuple of str
         Empty, or a display label per argument, ``""`` where none is
         given; an annotation names its argument by label in source.
+    copies : str
+        Empty, or the name of the inherited constructor this one is the
+        copy of. The two have one name in a program, where the sort tells
+        them apart, and ``name`` is the copy's own name in the signature.
 
     Raises
     ------
@@ -319,6 +333,19 @@ class Constructor(dx.Model):
     codomain: str = ""
     scopes: tuple[tuple[BoundVariable, ...], ...] = ()
     labels: tuple[str, ...] = ()
+    copies: str = ""
+
+    @property
+    def member(self) -> str:
+        """The name of the constructor of the sort's family.
+
+        Returns
+        -------
+        str
+            The inherited constructor's name for a copy, and its own name
+            otherwise.
+        """
+        return self.copies or self.name
 
     @dx.model_validator()
     def _check_arities(self) -> None:
@@ -495,6 +522,21 @@ class EdgeKind(dx.Model):
 # ---------------------------------------------------------------------------
 
 
+class InheritedSort(dx.Model):
+    """A sort a signature has from one it extends.
+
+    Parameters
+    ----------
+    sort : str
+        The sort.
+    owner : str
+        The name of the signature that declares it.
+    """
+
+    sort: str
+    owner: str
+
+
 class Signature(dx.Model):
     """A multi-sorted second-order signature, or a graph signature.
 
@@ -521,6 +563,8 @@ class Signature(dx.Model):
         Its vertex kinds, for a graph signature.
     edge_kinds_t : tuple of EdgeKind
         Its edge kinds, for a graph signature.
+    inherited : tuple of InheritedSort
+        The sorts it has from the signatures it extends.
     """
 
     name: str
@@ -529,6 +573,56 @@ class Signature(dx.Model):
     constructors_t: tuple[Constructor, ...] = ()
     vertex_kinds_t: tuple[VertexKind, ...] = ()
     edge_kinds_t: tuple[EdgeKind, ...] = ()
+    inherited: tuple[InheritedSort, ...] = ()
+
+    # ---- the declarations it extends ----
+
+    @cached_property
+    def _owners(self) -> Mapping[str, str]:
+        """The signature that declares each inherited sort.
+
+        Returns
+        -------
+        Mapping[str, str]
+            A read-only table, built once.
+        """
+        return MappingProxyType({item.sort: item.owner for item in self.inherited})
+
+    def root_sort(self, sort: str) -> str:
+        """The sort at the start of the chain of extensions a sort ends.
+
+        Parameters
+        ----------
+        sort : str
+            A sort.
+
+        Returns
+        -------
+        str
+            The sort itself when it extends none.
+        """
+        extended = self.sorts[sort].extends
+        return sort if extended is None else self.root_sort(extended)
+
+    def owner(self, sort: str) -> str:
+        """The signature that declares a sort.
+
+        Terms of an inherited sort are terms of the signature that declares
+        it, so the pair of the owner and the sort identifies the sort across
+        signatures.
+
+        Parameters
+        ----------
+        sort : str
+            A sort of the signature.
+
+        Returns
+        -------
+        str
+            The name of the signature that declares it, this one's own when
+            it does not inherit the sort.
+        """
+        return self._owners.get(sort, self.name)
 
     # ---- dict-like lookups ----
     #
@@ -583,13 +677,14 @@ class Signature(dx.Model):
 
     @cached_property
     def variable_sorts(self) -> tuple[str, ...]:
-        """The sorts some argument binds a variable of, in sort order.
+        """The sorts that have variables, in sort order.
 
         Returns
         -------
         tuple of str
-            The sorts that have variables; a term of any other sort is
-            never a variable.
+            The index sorts, whose arguments name variables, and the
+            object sorts some argument binds a variable of; a term of any
+            other sort is never a variable.
         """
         bound = {
             variable.sort
@@ -597,7 +692,11 @@ class Signature(dx.Model):
             for scope in constructor.scopes
             for variable in scope
         }
-        return tuple(sort.name for sort in self.sorts_t if sort.name in bound)
+        return tuple(
+            sort.name
+            for sort in self.sorts_t
+            if sort.kind == "index" or sort.name in bound
+        )
 
     # ---- shape queries ----
 
@@ -781,6 +880,9 @@ class Signature(dx.Model):
 # ---------------------------------------------------------------------------
 
 
+BOUND_VAR = "BoundVar"
+"""The operator of a de Bruijn variable, reserved in every signature."""
+
 _DATA_LEAF_TYPES: tuple[type, ...] = (str, int, float, bytes, bool)
 """The Python types admitted as non-`Term` arguments of a `Term`."""
 
@@ -882,27 +984,59 @@ class Term(ValueModel):
         return tuple(out)
 
 
-def bound_var(index: int) -> Term:
+def bound_var(sort: str, index: int) -> Term:
     """A de-Bruijn variable reference.
 
     Parameters
     ----------
+    sort : str
+        The variable's sort.
     index : int
-        The de-Bruijn index: 0 refers to the innermost bound variable.
+        Its de-Bruijn index among the variables of that sort: 0 refers to
+        the innermost one.
 
     Returns
     -------
     Term
-        The term ``BoundVar(index)``.
+        The term ``BoundVar(sort, index)``.
 
     Raises
     ------
     TypeError
-        If ``index`` is not a non-negative ``int``.
+        If ``sort`` is not a string or ``index`` is not a non-negative
+        ``int``.
     """
-    if not isinstance(index, int) or index < 0:
+    if not isinstance(sort, str):
+        raise TypeError(f"bound_var requires a sort's name, got {sort!r}")
+    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
         raise TypeError(f"bound_var requires a non-negative int, got {index!r}")
-    return Term(op="BoundVar", args=(index,))
+    return Term(op=BOUND_VAR, args=(sort, index))
+
+
+def variable_of(term: Term) -> Variable:
+    """The variable a ``BoundVar`` term names.
+
+    Parameters
+    ----------
+    term : Term
+        The term.
+
+    Returns
+    -------
+    tuple of str and int
+        Its sort and its index among the variables of that sort.
+
+    Raises
+    ------
+    ValueError
+        If the term is not a well-formed variable.
+    """
+    if term.op != BOUND_VAR or len(term.args) != 2:
+        raise ValueError(f"{term!r} is not a variable with its sort and index")
+    sort, index = term.args
+    if not isinstance(sort, str) or not isinstance(index, int) or index < 0:
+        raise ValueError(f"{term!r} is not a variable with its sort and index")
+    return sort, index
 
 
 def make_term(op: str, *args) -> Term:
@@ -982,8 +1116,8 @@ class Context(ValueModel):
     """The de-Bruijn scope context threaded through encoder and
     decoder runtimes.
 
-    Position 0 is the most recently bound variable; lookup ``var(i)``
-    returns the i-th entry from the top.
+    Position 0 is the most recently bound variable; lookup ``var(S, i)``
+    returns the i-th entry of sort ``S`` from the top.
 
     Parameters
     ----------
@@ -1029,8 +1163,8 @@ class Context(ValueModel):
         Returns
         -------
         Context
-            A new context whose index 0 is the new variable; ``self``
-            is unchanged.
+            A new context whose variable 0 of the sort is the new one;
+            ``self`` is unchanged.
         """
         return Context(
             entries=(
@@ -1043,13 +1177,44 @@ class Context(ValueModel):
             + self.entries,
         )
 
-    def var(self, index: int) -> torch.Tensor:
+    def _entry(self, sort: str, index: int) -> ContextEntry:
+        """The entry of one variable.
+
+        Parameters
+        ----------
+        sort : str
+            Its sort.
+        index : int
+            Its de-Bruijn index among the variables of that sort.
+
+        Returns
+        -------
+        ContextEntry
+            The entry.
+
+        Raises
+        ------
+        IndexError
+            If ``index`` is negative or not below the number of variables
+            of the sort in scope.
+        """
+        entries = self.by_sort(sort)
+        if index < 0 or index >= len(entries):
+            raise IndexError(
+                f"variable {index} of sort {sort!r} is out of range "
+                f"({len(entries)} of that sort in scope)"
+            )
+        return entries[index][1]
+
+    def var(self, sort: str, index: int) -> torch.Tensor:
         """Return the embedding of a bound variable.
 
         Parameters
         ----------
+        sort : str
+            The variable's sort.
         index : int
-            The de-Bruijn index, counted from the innermost variable.
+            Its de-Bruijn index among the variables of that sort.
 
         Returns
         -------
@@ -1059,30 +1224,34 @@ class Context(ValueModel):
         Raises
         ------
         IndexError
-            If ``index`` is negative or not below the context depth.
+            If ``index`` is negative or not below the number of variables
+            of the sort in scope.
         """
-        if index < 0 or index >= len(self.entries):
-            raise IndexError(
-                f"Context.var({index}): out of range "
-                f"(context depth {len(self.entries)})"
-            )
-        return self.entries[index].embedding
+        return self._entry(sort, index).embedding
 
-    def type_of(self, index: int) -> Term | None:
+    def type_of(self, sort: str, index: int) -> Term | None:
         """Return the annotation term of a bound variable.
 
         Parameters
         ----------
+        sort : str
+            The variable's sort.
         index : int
-            The de-Bruijn index, counted from the innermost variable.
+            Its de-Bruijn index among the variables of that sort.
 
         Returns
         -------
         Term or None
             The annotation captured when the variable was bound, or
             ``None`` when it carries none.
+
+        Raises
+        ------
+        IndexError
+            If ``index`` is negative or not below the number of variables
+            of the sort in scope.
         """
-        return self.entries[index].type_term
+        return self._entry(sort, index).type_term
 
     def depth(self) -> int:
         """Return the number of variables in scope.
@@ -1095,9 +1264,8 @@ class Context(ValueModel):
         return len(self.entries)
 
     def by_sort(self, sort: str) -> list[tuple[int, ContextEntry]]:
-        """All entries whose ``var_sort`` matches; returned as
-        ``(depth-index, entry)`` pairs for the decoder's
-        categorical-over-in-scope-variables.
+        """The variables of one sort, as ``(index, entry)`` pairs, for the
+        decoder's categorical over the variables in scope.
 
         Parameters
         ----------
@@ -1107,10 +1275,10 @@ class Context(ValueModel):
         Returns
         -------
         list[tuple[int, ContextEntry]]
-            The matching entries with their de-Bruijn indices, innermost
-            first.
+            The sort's entries with their de-Bruijn indices among
+            themselves, innermost first.
         """
-        return [(i, e) for i, e in enumerate(self.entries) if e.var_sort == sort]
+        return list(enumerate(e for e in self.entries if e.var_sort == sort))
 
 
 EMPTY_CONTEXT = Context()
@@ -1126,21 +1294,21 @@ class SubstitutionError(ValueError):
     """A substitution cannot be applied to a term."""
 
 
-class Substitution(ValueModel):
-    """A simultaneous substitution of the free variables of de-Bruijn terms.
+class SortSubstitution(ValueModel):
+    """The images of the variables of one sort under a substitution.
 
     The variable with index ``i`` becomes ``replacements[i]`` when ``i`` is
-    below their number ``n``, and the variable ``i - n + shift``
-    otherwise. Every substitution of terms in a context of ``n + k``
-    variables by terms in a context of ``shift + k`` variables has this
-    form. A renaming is a substitution whose replacements are variables.
+    below their number ``n``, and the variable ``i - n + shift`` of the same
+    sort otherwise.
 
     Parameters
     ----------
+    sort : str
+        The sort.
     replacements : tuple of Term
-        The replacements of the innermost variables.
+        The replacements of its innermost variables.
     shift : int
-        Where the remaining variables go; at least zero.
+        Where its remaining variables go; at least zero.
 
     Raises
     ------
@@ -1148,6 +1316,7 @@ class Substitution(ValueModel):
         If the shift is negative.
     """
 
+    sort: str
     replacements: tuple[Term, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -1165,47 +1334,18 @@ class Substitution(ValueModel):
         if self.shift < 0:
             raise ValueError("a substitution's shift is at least zero")
 
-    @classmethod
-    def weakening(cls, amount: int) -> Substitution:
-        """The renaming that makes room for new innermost variables.
-
-        Parameters
-        ----------
-        amount : int
-            How many variables are added.
-
-        Returns
-        -------
-        Substitution
-            The variable ``i`` goes to ``i + amount``.
-        """
-        return cls(shift=amount)
-
-    @classmethod
-    def renaming(cls, targets: tuple[int, ...], shift: int) -> Substitution:
-        """The renaming that sends variable ``i`` to ``targets[i]``.
-
-        Parameters
-        ----------
-        targets : tuple of int
-            The new index of each of the innermost variables.
-        shift : int
-            Where the remaining variables go.
-
-        Returns
-        -------
-        Substitution
-            The renaming.
-        """
-        return cls(replacements=tuple(bound_var(i) for i in targets), shift=shift)
+    @property
+    def identity(self) -> bool:
+        """Whether every variable of the sort is left in place."""
+        return not self.replacements and self.shift == 0
 
     def image(self, index: int) -> Term:
-        """The replacement of one variable.
+        """The replacement of one variable of the sort.
 
         Parameters
         ----------
         index : int
-            The variable.
+            The variable's index among those of the sort.
 
         Returns
         -------
@@ -1214,15 +1354,187 @@ class Substitution(ValueModel):
         """
         if index < len(self.replacements):
             return self.replacements[index]
-        return bound_var(index - len(self.replacements) + self.shift)
+        return bound_var(self.sort, index - len(self.replacements) + self.shift)
 
-    def lift(self, count: int, signature: Signature) -> Substitution:
-        """The substitution under ``count`` new innermost variables.
+
+class Substitution(ValueModel):
+    """A simultaneous substitution of the free variables of de-Bruijn terms.
+
+    It has one component for each sort of variables, a vector of parallel
+    substitutions [@stark2019autosubst]. A sort without a component keeps
+    its variables. A renaming is a substitution whose replacements are
+    variables.
+
+    Parameters
+    ----------
+    sorts : tuple of SortSubstitution
+        The components that move a variable, by sort name in order.
+
+    Raises
+    ------
+    didactic.api.ValidationError
+        If the components are not in strict order of their sorts, or one
+        moves no variable.
+    """
+
+    sorts: tuple[SortSubstitution, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @dx.model_validator()
+    def _check_sorts(self) -> None:
+        """Require one component per sort, in order, each moving a variable.
+
+        Raises
+        ------
+        ValueError
+            If the components are not of that form.
+        """
+        names = [component.sort for component in self.sorts]
+        if names != sorted(set(names)):
+            raise ValueError("a substitution's components are in order of their sorts")
+        if any(component.identity for component in self.sorts):
+            raise ValueError("a component of a substitution moves some variable")
+
+    @classmethod
+    def of(cls, components: Iterable[SortSubstitution]) -> Substitution:
+        """The substitution with some components.
 
         Parameters
         ----------
-        count : int
-            The variables a binder introduces.
+        components : iterable of SortSubstitution
+            At most one component per sort, in any order; one that moves no
+            variable is left out.
+
+        Returns
+        -------
+        Substitution
+            The substitution.
+        """
+        moving = [component for component in components if not component.identity]
+        return cls(sorts=tuple(sorted(moving, key=lambda component: component.sort)))
+
+    @classmethod
+    def weakening(cls, binders: Sequence[str]) -> Substitution:
+        """The renaming that makes room for new innermost variables.
+
+        Parameters
+        ----------
+        binders : sequence of str
+            The sort of each variable that is added.
+
+        Returns
+        -------
+        Substitution
+            The variable ``i`` of a sort goes to ``i`` plus the number of
+            variables of that sort that are added.
+        """
+        return cls.of(
+            SortSubstitution(sort=sort, shift=count)
+            for sort, count in Counter(binders).items()
+        )
+
+    @classmethod
+    def renaming(
+        cls, targets: Mapping[str, Sequence[int]], shifts: Mapping[str, int]
+    ) -> Substitution:
+        """The renaming that sends variable ``i`` of a sort to ``targets[sort][i]``.
+
+        Parameters
+        ----------
+        targets : mapping of str to sequence of int
+            For each sort, the new index of each of its innermost variables.
+        shifts : mapping of str to int
+            For each sort, where its remaining variables go; a sort that is
+            absent goes to zero.
+
+        Returns
+        -------
+        Substitution
+            The renaming.
+        """
+        return cls.of(
+            SortSubstitution(
+                sort=sort,
+                replacements=tuple(bound_var(sort, i) for i in targets.get(sort, ())),
+                shift=shifts.get(sort, 0),
+            )
+            for sort in {**targets, **shifts}
+        )
+
+    @classmethod
+    def instantiating(
+        cls, binders: Sequence[str], values: Sequence[Term]
+    ) -> Substitution:
+        """The substitution of one value for each variable of a binder.
+
+        Parameters
+        ----------
+        binders : sequence of str
+            The sorts of the variables, outermost first.
+        values : sequence of Term
+            The value of each, in the binder's outer context.
+
+        Returns
+        -------
+        Substitution
+            The substitution from the extended context to the outer one.
+
+        Raises
+        ------
+        ValueError
+            If there are not as many values as variables.
+        """
+        images: dict[str, list[Term]] = {}
+        for sort, value in reversed(list(zip(binders, values, strict=True))):
+            images.setdefault(sort, []).append(value)
+        return cls.of(
+            SortSubstitution(sort=sort, replacements=tuple(replacements))
+            for sort, replacements in images.items()
+        )
+
+    def component(self, sort: str) -> SortSubstitution:
+        """What the substitution does to the variables of one sort.
+
+        Parameters
+        ----------
+        sort : str
+            The sort.
+
+        Returns
+        -------
+        SortSubstitution
+            Its component, the identity when the substitution has none.
+        """
+        for component in self.sorts:
+            if component.sort == sort:
+                return component
+        return SortSubstitution(sort=sort)
+
+    def image(self, sort: str, index: int) -> Term:
+        """The replacement of one variable.
+
+        Parameters
+        ----------
+        sort : str
+            The variable's sort.
+        index : int
+            Its index among the variables of that sort.
+
+        Returns
+        -------
+        Term
+            Its replacement.
+        """
+        return self.component(sort).image(index)
+
+    def lift(self, binders: Sequence[str], signature: Signature) -> Substitution:
+        """The substitution under new innermost variables.
+
+        Parameters
+        ----------
+        binders : sequence of str
+            The sorts of the variables a binder introduces.
         signature : Signature
             The signature of the terms.
 
@@ -1232,15 +1544,28 @@ class Substitution(ValueModel):
             The new variables go to themselves, and the replacements are
             weakened past them.
         """
-        if count == 0:
+        if not binders:
             return self
-        weaken = Substitution.weakening(count)
+        weaken = Substitution.weakening(binders)
+        counts = Counter(binders)
         return Substitution(
-            replacements=(
-                *(bound_var(i) for i in range(count)),
-                *(substitute(item, weaken, signature) for item in self.replacements),
-            ),
-            shift=self.shift + count,
+            sorts=tuple(
+                SortSubstitution(
+                    sort=component.sort,
+                    replacements=(
+                        *(
+                            bound_var(component.sort, i)
+                            for i in range(counts[component.sort])
+                        ),
+                        *(
+                            substitute(item, weaken, signature)
+                            for item in component.replacements
+                        ),
+                    ),
+                    shift=component.shift + counts[component.sort],
+                )
+                for component in self.sorts
+            )
         )
 
     def then(self, other: Substitution, signature: Signature) -> Substitution:
@@ -1259,17 +1584,28 @@ class Substitution(ValueModel):
             ``substitute(t, self.then(other)) == substitute(substitute(t,
             self), other)`` for every term ``t``.
         """
-        first = tuple(substitute(item, other, signature) for item in self.replacements)
-        count = len(other.replacements)
-        extra = other.replacements[self.shift :] if self.shift < count else ()
-        return Substitution(
-            replacements=(*first, *extra),
-            shift=other.shift + max(0, self.shift - count),
-        )
+        composed: list[SortSubstitution] = []
+        for sort in {component.sort for component in (*self.sorts, *other.sorts)}:
+            one, two = self.component(sort), other.component(sort)
+            count = len(two.replacements)
+            composed.append(
+                SortSubstitution(
+                    sort=sort,
+                    replacements=(
+                        *(
+                            substitute(item, other, signature)
+                            for item in one.replacements
+                        ),
+                        *two.replacements[one.shift :],
+                    ),
+                    shift=two.shift + max(0, one.shift - count),
+                )
+            )
+        return Substitution.of(composed)
 
 
-def _scopes(signature: Signature, op: str) -> tuple[tuple[str, int], ...]:
-    """The sort and the number of new variables of each argument position.
+def _scopes(signature: Signature, op: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The sort and the sorts of the new variables of each argument position.
 
     Parameters
     ----------
@@ -1280,8 +1616,9 @@ def _scopes(signature: Signature, op: str) -> tuple[tuple[str, int], ...]:
 
     Returns
     -------
-    tuple of tuple of str and int
-        For each position its sort and how many variables it is under.
+    tuple of tuple of str and tuple of str
+        For each position its sort and the sorts of the variables it is
+        under, outermost first.
 
     Raises
     ------
@@ -1293,7 +1630,10 @@ def _scopes(signature: Signature, op: str) -> tuple[tuple[str, int], ...]:
         raise SubstitutionError(
             f"op {op!r} is not a constructor of signature {signature.name!r}"
         )
-    return tuple(zip(constructor.domain, constructor.binding_arity, strict=True))
+    return tuple(
+        (sort, tuple(variable.sort for variable in constructor.bound_at(position)))
+        for position, sort in enumerate(constructor.domain)
+    )
 
 
 def substitute(term: Term, substitution: Substitution, signature: Signature) -> Term:
@@ -1326,7 +1666,9 @@ def substitute(term: Term, substitution: Substitution, signature: Signature) -> 
         term that is not a variable, or an argument's kind does not match
         its position.
     """
-    frames: list[tuple[Term, Substitution, tuple[tuple[str, int], ...]]] = []
+    frames: list[
+        tuple[Term, Substitution, tuple[tuple[str, tuple[str, ...]], ...]]
+    ] = []
     built: list[list[TermArg]] = []
     result: Term | None = None
 
@@ -1368,10 +1710,8 @@ def substitute(term: Term, substitution: Substitution, signature: Signature) -> 
         SubstitutionError
             If the operation is undeclared or has the wrong arity.
         """
-        if node.op == "BoundVar":
-            index = node.args[0]
-            assert isinstance(index, int)
-            return deliver(sigma.image(index))
+        if node.op == BOUND_VAR:
+            return deliver(sigma.image(*variable_of(node)))
         scopes = _scopes(signature, node.op)
         if len(scopes) != len(node.args):
             raise SubstitutionError(
@@ -1390,29 +1730,29 @@ def substitute(term: Term, substitution: Substitution, signature: Signature) -> 
             arguments = tuple(built.pop())
             result = deliver(Term(op=node.op, args=arguments))
             continue
-        sort, count = scopes[position]
+        sort, binders = scopes[position]
         argument = node.args[position]
-        inner = sigma.lift(count, signature)
+        inner = sigma.lift(binders, signature)
         if isinstance(argument, Term):
             result = enter(argument, inner)
             continue
         declared = signature.sorts.get(sort)
         if declared is not None and declared.kind == "index":
             assert isinstance(argument, int)
-            image = inner.image(argument)
-            if image.op != "BoundVar":
+            image = inner.image(sort, argument)
+            if image.op != BOUND_VAR:
                 raise SubstitutionError(
                     f"index position of {node.op!r} would receive a term that "
                     "is not a variable"
                 )
-            built[-1].append(image.args[0])
+            built[-1].append(variable_of(image)[1])
         else:
             built[-1].append(argument)
     assert result is not None
     return result
 
 
-def free_indices(term: Term, signature: Signature) -> frozenset[int]:
+def free_indices(term: Term, signature: Signature) -> frozenset[Variable]:
     """The free variables of a term.
 
     Parameters
@@ -1424,36 +1764,50 @@ def free_indices(term: Term, signature: Signature) -> frozenset[int]:
 
     Returns
     -------
-    frozenset of int
-        The indices of its free variables in its context.
+    frozenset of tuple of str and int
+        Its free variables, each the sort and the index among the variables
+        of that sort in the term's context.
 
     Raises
     ------
     SubstitutionError
         If an operation is undeclared.
     """
-    found: set[int] = set()
-    stack: list[tuple[Term, int]] = [(term, 0)]
+    found: set[Variable] = set()
+    stack: list[tuple[Term, tuple[str, ...]]] = [(term, ())]
+
+    def note(sort: str, index: int, bound: tuple[str, ...]) -> None:
+        """Record an occurrence of a variable, unless it is bound inside.
+
+        Parameters
+        ----------
+        sort : str
+            Its sort.
+        index : int
+            Its index where it occurs.
+        bound : tuple of str
+            The sorts of the variables bound around it inside the term.
+        """
+        inside = bound.count(sort)
+        if index >= inside:
+            found.add((sort, index - inside))
+
     while stack:
-        node, depth = stack.pop()
-        if node.op == "BoundVar":
-            index = node.args[0]
-            assert isinstance(index, int)
-            if index >= depth:
-                found.add(index - depth)
+        node, bound = stack.pop()
+        if node.op == BOUND_VAR:
+            note(*variable_of(node), bound)
             continue
-        for (sort, count), argument in zip(
+        for (sort, binders), argument in zip(
             _scopes(signature, node.op), node.args, strict=True
         ):
             if isinstance(argument, Term):
-                stack.append((argument, depth + count))
+                stack.append((argument, bound + binders))
             elif (
                 signature.sorts.get(sort) is not None
                 and signature.sorts[sort].kind == "index"
             ):
                 assert isinstance(argument, int)
-                if argument >= depth + count:
-                    found.add(argument - depth - count)
+                note(sort, argument, bound + binders)
     return frozenset(found)
 
 
@@ -1470,13 +1824,18 @@ __all__ = [
     "BoundVariable",
     "VertexKind",
     "EdgeKind",
+    "InheritedSort",
     "Signature",
     "Term",
+    "BOUND_VAR",
+    "Variable",
     "bound_var",
+    "variable_of",
     "make_term",
     "ContextEntry",
     "Context",
     "EMPTY_CONTEXT",
+    "SortSubstitution",
     "Substitution",
     "SubstitutionError",
     "free_indices",

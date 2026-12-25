@@ -44,28 +44,28 @@ _CASES: dict[str, tuple[str, dict[str, torch.Tensor], frozenset[str], torch.Tens
     "categorical-sampled-probs": (
         _CODES
         + _PROBS_PRIOR
-        + "    let z : Row <- sample Categorical(probs=probs)\n    return z\n",
+        + "    let z : Row <- sample Categorical(probs=probs)\n    let code = int(z)\n    return code\n",
         {"probs": _PROBS, "z": _Z},
         frozenset(),
         _DIRICHLET + _CATEGORICAL,
     ),
     "categorical-literal-probs": (
         _CODES
-        + "    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])\n    return z\n",
+        + "    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])\n    let code = int(z)\n    return code\n",
         {"z": _Z},
         frozenset(),
         _CATEGORICAL,
     ),
     "categorical-literal-logits": (
         _CODES
-        + "    let z : Row <- sample Categorical(logits=[0.1, -0.4, 0.9])\n    return z\n",
+        + "    let z : Row <- sample Categorical(logits=[0.1, -0.4, 0.9])\n    let code = int(z)\n    return code\n",
         {"z": _Z},
         frozenset(),
         D.Categorical(logits=_LOGITS).log_prob(_Z).sum(),
     ),
     "categorical-sampled-logits": (
         _CODES + "    let l <- sample Normal(loc=0.0, scale=1.0) [over=Class]\n"
-        "    let z : Row <- sample Categorical(logits=l)\n    return z\n",
+        "    let z : Row <- sample Categorical(logits=l)\n    let code = int(z)\n    return code\n",
         {"l": _LOGITS, "z": _Z},
         frozenset(),
         D.Normal(0.0, 1.0).log_prob(_LOGITS).sum()
@@ -87,15 +87,15 @@ _CASES: dict[str, tuple[str, dict[str, torch.Tensor], frozenset[str], torch.Tens
     ),
     "class-read-as-number": (
         _CODES + _PROBS_PRIOR + "    let z : Row <- sample Categorical(probs=probs)\n"
-        "    let loc = real(z)\n    return z\n",
+        "    let loc = real(int(z))\n    let code = int(z)\n    return code\n",
         {"probs": _PROBS, "z": _Z},
         frozenset(),
         _DIRICHLET + _CATEGORICAL,
     ),
     "class-read-as-number-observed": (
         _CODES + _PROBS_PRIOR + "    let z : Row <- sample Categorical(probs=probs)\n"
-        "    let loc = real(z)\n"
-        "    observe x : Row <- Normal(loc=loc, scale=1.0)\n    return z\n",
+        "    let loc = real(int(z))\n"
+        "    observe x : Row <- Normal(loc=loc, scale=1.0)\n    let code = int(z)\n    return code\n",
         {"probs": _PROBS, "z": _Z, "x": _X},
         frozenset({"x"}),
         _DIRICHLET + _CATEGORICAL + D.Normal(_Z.float(), 1.0).log_prob(_X).sum(),
@@ -105,7 +105,7 @@ _CASES: dict[str, tuple[str, dict[str, torch.Tensor], frozenset[str], torch.Tens
         + _PROBS_PRIOR
         + "    let w : Class <- sample Normal(loc=0.0, scale=2.0)\n"
         "    let z : Row <- sample Categorical(probs=probs)\n"
-        "    let m = w[z]\n    return z\n",
+        "    let m = w[z]\n    let code = int(z)\n    return code\n",
         {"probs": _PROBS, "w": _W, "z": _Z},
         frozenset(),
         _DIRICHLET + D.Normal(0.0, 2.0).log_prob(_W).sum() + _CATEGORICAL,
@@ -115,7 +115,7 @@ _CASES: dict[str, tuple[str, dict[str, torch.Tensor], frozenset[str], torch.Tens
         + _PROBS_PRIOR
         + "    let w : Class <- sample Normal(loc=0.0, scale=2.0)\n"
         "    let z : Row <- sample Categorical(probs=probs)\n"
-        "    observe x : Row <- Normal(loc=w[z], scale=1.0)\n    return z\n",
+        "    observe x : Row <- Normal(loc=w[z], scale=1.0)\n    let code = int(z)\n    return code\n",
         {"probs": _PROBS, "w": _W, "z": _Z, "x": _X},
         frozenset({"x"}),
         _DIRICHLET

@@ -1822,7 +1822,6 @@ class _Chart:
                 lambda extended: c.computed(
                     rule.conclusion,
                     extended,
-                    lambda: Return(value=accumulated),
                     concluded,
                 ),
                 "chart",

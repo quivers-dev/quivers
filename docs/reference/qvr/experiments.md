@@ -8,6 +8,9 @@ hashing, caching, and provenance rules.
 
 ## Form
 
+An experiment is declared at the top level of a file. One written in the body of a module or a
+signature is refused.
+
 ```qvr
 object Obs : FinSet 4
 

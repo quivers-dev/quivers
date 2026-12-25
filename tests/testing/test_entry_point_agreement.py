@@ -311,7 +311,7 @@ module Leak(A : Carrier)
         return x
 """
 
-CONCRETE_REFUSAL = "[qiec-kind] computation body returns A.T, expected Int"
+CONCRETE_REFUSAL = "[qiec-type] computation body returns A.T, expected Int"
 
 ABSTRACTION_NOTE = "is used as a concrete type"
 
@@ -407,7 +407,7 @@ def test_a_judgment_refused_by_the_core_and_the_statements_is_reported_once(
     ("source", "code", "message", "noted"),
     [
         (CONCRETE_USE, "module-abstraction", CONCRETE_REFUSAL, True),
-        (ACROSS_PARAMETERS, "qiec-kind", ACROSS_REFUSAL, False),
+        (ACROSS_PARAMETERS, "qiec-type", ACROSS_REFUSAL, False),
         (SELECTION, "qiec-axis", SELECTION_REFUSAL, False),
     ],
     ids=[

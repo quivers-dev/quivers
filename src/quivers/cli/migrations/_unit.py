@@ -27,8 +27,10 @@ imports among the unit's files and then beside itself.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
+from typing import Literal
 
 import didactic.api as dx
 
@@ -42,6 +44,7 @@ from quivers.dsl._axis_elaboration import (
     SelectionObservation,
 )
 from quivers.dsl.ast_nodes import QiecFamilyDecl
+from quivers.dsl.ast_nodes.module import ScopeSpelling
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
@@ -55,18 +58,20 @@ from quivers.dsl.modules import (
     load_source_graph,
 )
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
-from quivers.dsl.modules.errors import ModuleError
+from quivers.dsl.modules.errors import ModuleError, SourceLocation
 from quivers.dsl.modules.identity import HoleModule, parse_module_path
 from quivers.dsl.program_elaboration import (
     CODOMAIN_DRAW_OBSERVER,
+    ELEMENT_PARAMETER_OBSERVER,
     CODOMAIN_OBSERVER,
     DRAW_OBSERVER,
     CodomainDraw,
+    ElementParameter,
     CodomainElement,
     CodomainFactor,
     ReportedDraw,
 )
-from quivers.dsl.modules.interpret import FlatProgram, interpret
+from quivers.dsl.modules.interpret import FlatProgram, interpret, symbol_flat_name
 from quivers.dsl.modules.resolve import Resolution
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -164,6 +169,10 @@ def _same_file(label: str, path: str) -> bool:
         return True
     left, right = Path(label), Path(path)
     return left.exists() and right.exists() and left.resolve() == right.resolve()
+
+
+_FLAT_NAME = re.compile(r"([\w.#]+):(\w+)((?:\.\w+)*)")
+"""A name of the flat program: its module, its item and a member of that."""
 
 
 class FileMigrationError(MigrationError):
@@ -420,6 +429,12 @@ class LocatedCodomain(dx.Model):
         rather than an object of a declared type.
     fits : bool
         Whether the comparison accepts the return at the factor.
+    returned : str
+        The returned name the factor receives its value from; several, joined
+        by ``", "``, when their count is not the factors'.
+    counted : bool
+        Whether the factor is a finite set the value is compared with by the
+        number of its elements alone.
     """
 
     program_line: int
@@ -430,15 +445,40 @@ class LocatedCodomain(dx.Model):
     elements: tuple[CodomainElement, ...]
     coordinate: bool
     fits: bool
+    returned: str = ""
+    counted: bool = False
+
+
+class LocatedElementParameter(ValueModel):
+    """A program's domain parameter that is an element of a finite object.
+
+    Parameters
+    ----------
+    program : str
+        The program's name in the flat program.
+    name : str
+        The parameter.
+    type : TypeExpr
+        The type of the element.
+    line : int
+        The 1-based line of the program declaration in the file, or 0 for a
+        program of another file.
+    """
+
+    program: str
+    name: str
+    type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    line: int
 
 
 class LocatedCodomainDraw(ValueModel):
-    """A kernel draw the compiler reads at the kernel's codomain.
+    """A draw the compiler binds at another type than its family's samples.
 
-    A kernel whose family's samples are values of another type than its
-    codomain's binds the codomain's: an element of ``Fin K`` for a class
-    position at ``FinSet K`` or a truth value at a set of two elements, and
-    a ``Real`` or ``Complex`` number for a count at a coordinate space.
+    A step that draws, observes or marginalizes a class binds an element of
+    the finite type that names the classes. A kernel whose family's samples
+    are values of another type than its codomain's binds the codomain's: an
+    element of ``Fin 2`` for a truth value at a set of two elements, and a
+    ``Real`` or ``Complex`` number for a count at a coordinate space.
 
     Parameters
     ----------
@@ -456,8 +496,13 @@ class LocatedCodomainDraw(ValueModel):
     element : TypeExpr
         The family's own element type, which the binder's values had at
         v0.97.0.
+    read : TypeExpr
+        The element type the binder's values have now.
+    kind : str
+        Whether the step samples, observes or marginalizes.
     extent : int or None
-        ``K`` when the codomain is finite and it is static, else None.
+        The number of elements of ``read`` when it is finite and the number
+        static, else None.
     """
 
     program: str
@@ -465,6 +510,8 @@ class LocatedCodomainDraw(ValueModel):
     column: int
     binder: str
     element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    read: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    kind: Literal["sample", "observe", "marginalize"]
     extent: int | None
 
 
@@ -563,6 +610,22 @@ class FamilyItem(dx.Model):
     line: int = 0
 
 
+class MemberRead(dx.Model):
+    """A name that reads a member a declaration generates.
+
+    Parameters
+    ----------
+    start, end : int
+        The name's byte span.
+    name : str
+        The member's name in the flat program, as ``terms:FO.Term.fold``.
+    """
+
+    start: int
+    end: int
+    name: str
+
+
 class CheckedFile(ValueModel):
     """What the target compiler finds when it checks one file of a unit.
 
@@ -580,8 +643,11 @@ class CheckedFile(ValueModel):
         Every program codomain factor of the file the compiler compared
         with its program's return, accepted or not.
     codomain_draws : tuple[LocatedCodomainDraw, ...]
-        Every kernel draw of the file the compiler reads at its kernel's
-        codomain as values of another type than the family's own.
+        Every draw the compiler binds at another type than its family's
+        own, in the programs the check elaborated.
+    element_parameters : tuple[LocatedElementParameter, ...]
+        Every domain parameter those programs read as an element of a
+        finite object.
     draws : tuple[LocatedDraw, ...]
         Every draw of every program the check elaborated, each site at its
         final type.
@@ -616,6 +682,9 @@ class CheckedFile(ValueModel):
     )
     codomains: tuple[LocatedCodomain, ...] = ()
     codomain_draws: tuple[LocatedCodomainDraw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    element_parameters: tuple[LocatedElementParameter, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     draws: tuple[LocatedDraw, ...] = ()
@@ -1182,6 +1251,7 @@ class MigrationUnit(ValueModel):
         compared: list[CodomainFactor] = []
         drawn: list[CodomainDraw] = []
         reported: list[ReportedDraw] = []
+        entered: list[ElementParameter] = []
         ranged: set[str] = set()
         item_token = FAMILY_ITEM_AXIS_OBSERVER.set(
             lambda family: ranged.add(family.name)
@@ -1189,6 +1259,7 @@ class MigrationUnit(ValueModel):
         token = AXIS_OBSERVER.set(seen.append)
         codomain_token = CODOMAIN_OBSERVER.set(compared.append)
         draw_token = CODOMAIN_DRAW_OBSERVER.set(drawn.append)
+        entry_token = ELEMENT_PARAMETER_OBSERVER.set(entered.append)
         site_token = DRAW_OBSERVER.set(reported.append)
         tabulation_token = TABULATION_OBSERVER.set(
             lambda line, col, binders, dimensions: tabulated.append(
@@ -1228,6 +1299,7 @@ class MigrationUnit(ValueModel):
             )
         finally:
             DRAW_OBSERVER.reset(site_token)
+            ELEMENT_PARAMETER_OBSERVER.reset(entry_token)
             CODOMAIN_DRAW_OBSERVER.reset(draw_token)
             CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)
@@ -1256,6 +1328,8 @@ class MigrationUnit(ValueModel):
                     elements=factor.element_tree,
                     coordinate=factor.coordinate is not None,
                     fits=factor.fits,
+                    returned=factor.returned,
+                    counted=factor.counted,
                 )
             )
         codomain_draws: list[LocatedCodomainDraw] = []
@@ -1269,7 +1343,21 @@ class MigrationUnit(ValueModel):
                     column=draw.step_col,
                     binder=draw.binder,
                     element=draw.element,
+                    read=draw.read,
+                    kind=draw.kind,
                     extent=draw.extent,
+                )
+            )
+        element_parameters: list[LocatedElementParameter] = []
+        for parameter in entered:
+            place = flat.source_map.locate(parameter.line, parameter.col)
+            here = place is not None and _same_file(place.file, path)
+            element_parameters.append(
+                LocatedElementParameter(
+                    program=parameter.program,
+                    name=parameter.name,
+                    type=parameter.type,
+                    line=place.line if place is not None and here else 0,
                 )
             )
         tabulations: list[LocatedTabulation] = []
@@ -1295,6 +1383,7 @@ class MigrationUnit(ValueModel):
             tabulations=tuple(tabulations),
             codomains=tuple(codomains),
             codomain_draws=tuple(codomain_draws),
+            element_parameters=tuple(element_parameters),
             draws=_located_draws(flat, path, reported),
             family_items=_family_items(flat, ranged),
             failure=failure,
@@ -1346,6 +1435,204 @@ class MigrationUnit(ValueModel):
                 name=resolution.symbol.name,
             )
         return None
+
+    def deduction_members(
+        self, path: str, names: Collection[str]
+    ) -> tuple[tuple[int, str], ...]:
+        """The names of a file that read a member every deduction provides.
+
+        The module system follows each written path, through nested, aliased
+        and applied modules, to what it names. A member counts when that is
+        a declared deduction's own, or an item of a module known by a
+        ``Deduction`` bound. A declaration a module or a signature gives the
+        same name does not.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        names : Collection[str]
+            The members asked for, as ``closure``.
+
+        Returns
+        -------
+        tuple[tuple[int, str], ...]
+            For each such name, its byte offset and the member, in source
+            order.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph or a module body in it does not resolve, or
+            a path names nothing.
+        """
+        graph = self.graph(path)
+        system = ModuleSystem(graph, {})
+        found: set[tuple[int, str]] = set()
+        for item in self._file_resolutions(path, graph):
+            if item.symbol is None or item.role != "reference":
+                continue
+            if (item.path[-1] if item.path else item.symbol.name) not in names:
+                continue
+            location = SourceLocation(file=path, line=item.line, column=item.column)
+            try:
+                symbol, rest = system.dereference(item.symbol, item.path, location)
+                known = None if rest else system.known_signature(symbol.module)
+            except COMPILER_REFUSALS as error:
+                raise MigrationError(
+                    f"{path}: line {item.line}, column {item.column + 1}: the name "
+                    f"does not resolve: {error}"
+                ) from error
+            if len(rest) == 1 and "deduction" in symbol.kinds:
+                found.add((item.start, rest[0]))
+            elif known is not None and known.deduction is not None:
+                found.add((item.start, symbol.name))
+        return tuple(sorted(found))
+
+    def member_reads(self, path: str, member: str) -> tuple[MemberRead, ...]:
+        """The names of a file that read a member a declaration generates.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        member : str
+            The member, as ``fold``.
+
+        Returns
+        -------
+        tuple[MemberRead, ...]
+            Each such name, in source order.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph or a module body in it does not resolve, or
+            a path names nothing.
+        """
+        found = {
+            item.start: MemberRead(start=item.start, end=item.end, name=name)
+            for item, name in self._dereferenced(path)
+            if item.path and item.path[-1] == member
+        }
+        return tuple(found[start] for start in sorted(found))
+
+    def spelling(self, path: str, line: int) -> ScopeSpelling:
+        """How the scope at a line of a file writes the names it reaches.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        line : int
+            A 1-based line of it.
+
+        Returns
+        -------
+        ScopeSpelling
+            The flat program's names and modules, with what the innermost
+            module body at the line writes for each.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph does not resolve, or its program has no
+            such line.
+        """
+        location = SourceLocation(file=path, line=line, column=0)
+        try:
+            found = ModuleSystem(self.graph(path), {}).spelling_at(location)
+        except COMPILER_REFUSALS as error:
+            raise MigrationError(f"{path}: line {line}: {error}") from error
+        if found is None:
+            raise MigrationError(f"{path}: line {line} is in no module of the program")
+        return found
+
+    def spelled(self, path: str, line: int, text: str) -> str | None:
+        """Source text over the flat program's names, as a scope writes it.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+        line : int
+            A 1-based line of it, in the scope.
+        text : str
+            The text, each name as the flat program has it.
+
+        Returns
+        -------
+        str | None
+            The text, or ``None`` if the scope reaches neither a name's item
+            nor its module.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph does not resolve, or its program has no
+            such line.
+        """
+        scope = self.spelling(path, line)
+        items = {item.flat: item.written for item in scope.items}
+        modules = {item.flat: item.written for item in scope.modules}
+        unreached: list[str] = []
+
+        def written(match: re.Match[str]) -> str:
+            module, item, rest = match.groups()
+            found = items.get(f"{module}:{item}")
+            if found is None:
+                within = modules.get(module)
+                if within is None:
+                    unreached.append(match.group())
+                    return match.group()
+                found = f"{within}.{item}" if within else item
+            return found + rest
+
+        result = _FLAT_NAME.sub(written, text)
+        return None if unreached else result
+
+    def referents(self, path: str) -> dict[int, str]:
+        """The flat program's name for each name a file refers to.
+
+        Parameters
+        ----------
+        path : str
+            A file of the unit.
+
+        Returns
+        -------
+        dict[int, str]
+            The flat name by the byte at which the reference starts, a
+            member of the item included, as ``FO.Term.fold``.
+
+        Raises
+        ------
+        MigrationError
+            If the file's graph or a module body in it does not resolve, or
+            a path names nothing.
+        """
+        return {item.start: name for item, name in self._dereferenced(path)}
+
+    def _dereferenced(self, path: str) -> list[tuple[Resolution, str]]:
+        """Each reference of a file, with the flat program's name for it."""
+        graph = self.graph(path)
+        system = ModuleSystem(graph, {})
+        found: list[tuple[Resolution, str]] = []
+        for item in self._file_resolutions(path, graph):
+            if item.symbol is None or item.role != "reference":
+                continue
+            location = SourceLocation(file=path, line=item.line, column=item.column)
+            try:
+                symbol, rest = system.dereference(item.symbol, item.path, location)
+            except COMPILER_REFUSALS as error:
+                raise MigrationError(
+                    f"{path}: line {item.line}, column {item.column + 1}: the name "
+                    f"does not resolve: {error}"
+                ) from error
+            if symbol is not None:
+                named = symbol_flat_name(symbol, graph.root)
+                found.append((item, ".".join((named, *rest))))
+        return found
 
     def _file_resolutions(
         self, path: str, graph: ModuleGraph

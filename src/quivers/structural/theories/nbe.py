@@ -35,7 +35,6 @@ from collections.abc import Callable, Sequence
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
-from quivers.structural.binding import BOUND_VAR
 from quivers.structural.theories.judgments import (
     Atom,
     ContextValue,
@@ -53,7 +52,14 @@ from quivers.structural.patterns import (
     render_pattern,
 )
 from quivers.structural.rewriting import Equation
-from quivers.structural.signature import Signature, Term, TermArg, bound_var
+from quivers.structural.signature import (
+    BOUND_VAR,
+    Signature,
+    Term,
+    TermArg,
+    bound_var,
+    variable_of,
+)
 
 
 class NormalizationError(ValueError):
@@ -639,6 +645,9 @@ def attach_types(
 class Residual(ValueModel):
     """Syntax as a function of the depth it is placed at (de Bruijn levels).
 
+    The depth counts the variables of the sort the typing judgment scopes,
+    the only sort a value binds.
+
     Parameters
     ----------
     at : Callable[[int], Term]
@@ -801,6 +810,7 @@ class Normalizer:
         self.structure = structure
         self.system = system
         self.judgment = judgment
+        self.sort = form.arguments[1].sort
         roles: dict[str, str] = {}
         if structure.function is not None:
             roles[structure.function.lam] = "lam"
@@ -870,7 +880,7 @@ class Normalizer:
         derivation, problem = self.derive(term, context)
         type_ = self._type(derivation, problem)
         environment = tuple(
-            self.reflect(_variable_at_level(level), t)
+            self.reflect(_variable_at_level(self.sort, level), t)
             for level, t in enumerate(context)
         )
         value = self.evaluate(derivation, problem, environment)
@@ -906,7 +916,7 @@ class Normalizer:
         _require_data(common_type, self.signature)
         common = _ground(common_type)
         environment = tuple(
-            self.reflect(_variable_at_level(level), t)
+            self.reflect(_variable_at_level(self.sort, level), t)
             for level, t in enumerate(context)
         )
         depth = len(context)
@@ -963,8 +973,7 @@ class Normalizer:
         term = derivation.goal.arguments[1]
         assert isinstance(term, Term)
         if term.op == BOUND_VAR:
-            index = term.args[0]
-            assert isinstance(index, int)
+            _, index = variable_of(term)
             return environment[-1 - index]
         role = self.roles.get(term.op)
         premises = [p for p in derivation.premises if p.goal.judgment == self.judgment]
@@ -1120,7 +1129,7 @@ class Normalizer:
             domain, codomain = _two(type_)
             if not isinstance(value, SemanticFunction):
                 raise NormalizationError("a function type holds a non-function value")
-            argument = self.reflect(_variable_at_level(depth), domain)
+            argument = self.reflect(_variable_at_level(self.sort, depth), domain)
             body = self.reify(value.apply(argument), codomain, depth + 1)
             return Term(op=function.lam, args=(body,))
         if product is not None and type_.op == product.product:
@@ -1142,7 +1151,7 @@ class Normalizer:
                     op=monad.unit, args=(self.reify(value.value, inner, depth),)
                 )
             if isinstance(value, Pending):
-                bound = self.reflect(_variable_at_level(depth), value.result)
+                bound = self.reflect(_variable_at_level(self.sort, depth), value.result)
                 rest = value.then(bound)
                 return Term(
                     op=monad.bind,
@@ -1273,20 +1282,22 @@ def _two(type_: Term) -> tuple[Term, Term]:
     return left, right
 
 
-def _variable_at_level(level: int) -> Residual:
+def _variable_at_level(sort: str, level: int) -> Residual:
     """The variable bound at a level, as residual syntax.
 
     Parameters
     ----------
+    sort : str
+        The variable's sort.
     level : int
         The de Bruijn level.
 
     Returns
     -------
     Residual
-        ``BoundVar(depth - 1 - level)`` at each depth.
+        ``BoundVar(sort, depth - 1 - level)`` at each depth.
     """
-    return Residual(at=lambda depth: bound_var(depth - 1 - level))
+    return Residual(at=lambda depth: bound_var(sort, depth - 1 - level))
 
 
 OPAQUE_TYPE = "?type"

@@ -88,7 +88,7 @@ def _apart(left: str, right: str, positions: tuple[int, int] = (0, 1)) -> str:
 
 
 CONCRETE_APART = _apart("Attempts.Input", "UntilSuccess.Input")
-GENERIC_APART = _apart("main.Run#K:Input", "main.Run#T:Input")
+GENERIC_APART = _apart("K.Input", "T.Input")
 
 # ``early`` is declared first and reaches ``inverted``, declared after
 # ``late``; both joins are refused, and the earlier declaration is reported.

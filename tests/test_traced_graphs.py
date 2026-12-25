@@ -1414,6 +1414,105 @@ def test_exact_identities_read_their_operand() -> None:
     assert graph.calls == 2
 
 
+def _views_in(value: torch.Tensor) -> int:
+    """How many views a value's gradient goes back through."""
+    seen: set[torch.autograd.graph.Node] = set()
+    pending = [value.grad_fn]
+    count = 0
+    while pending:
+        node = pending.pop()
+        if node is None or node in seen:
+            continue
+        seen.add(node)
+        count += type(node).__name__ in {
+            "ViewBackward0",
+            "ReshapeAliasBackward0",
+            "UnsqueezeBackward0",
+        }
+        pending.extend(parent for parent, _ in node.next_functions)
+    return count
+
+
+def _summed_rows(
+    access: str, x: torch.Tensor, y: torch.Tensor
+) -> tuple[torch.Tensor, ...]:
+    """Three scalars, each viewed as a row, added."""
+    scalar = x.sum()
+    first, second = scalar.unsqueeze(0), (x * y).sum().reshape(1)
+    total = first + second
+    if access == "read by a term":
+        total = total + (first * y).sum().reshape(1)
+    if access == "write":
+        scalar.mul_(2.0)
+    total = total + y.exp().sum().reshape(1)
+    if access == "return":
+        return total, first
+    if access == "read again":
+        return (total * second,)
+    if access == "backward":
+        (inner,) = torch.autograd.grad(total, first, create_graph=True)
+        return (total * inner,)
+    return (total,)
+
+
+@pytest.mark.parametrize(
+    ("access", "views"),
+    [
+        ("none", 1),
+        ("return", 3),
+        ("read again", 3),
+        ("read by a term", 4),
+        ("write", None),
+        ("backward", 3),
+    ],
+)
+def test_scalars_viewed_as_rows_to_be_added_are_viewed_once(
+    access: str, views: int | None
+) -> None:
+    """The sum is viewed once, unless a view is read for something else."""
+    generator = torch.Generator().manual_seed(7)
+
+    def draw() -> tuple[torch.Tensor, torch.Tensor]:
+        x, y = torch.randn(2, 4, generator=generator, dtype=torch.float64)
+        return x.clone().requires_grad_(), y.clone().requires_grad_()
+
+    def run(x: torch.Tensor, y: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        return _summed_rows(access, x, y)
+
+    _, graph = trace(run, draw())
+    assert isinstance(graph, TracedGraph)
+    given = draw()
+    replayed = cast(tuple[torch.Tensor, ...], graph.call(given))
+    direct = run(*given)
+    for actual, expected in zip(replayed, direct, strict=True):
+        assert torch.equal(actual, expected)
+        assert actual.shape == expected.shape
+        assert actual.stride() == expected.stride()
+    actual_grads = torch.autograd.grad(replayed[0], given)
+    expected_grads = torch.autograd.grad(direct[0], given)
+    assert all(map(torch.equal, actual_grads, expected_grads))
+    if access == "return":
+        (through,) = torch.autograd.grad(graph.call(given)[0], given[0])
+        assert torch.equal(through, expected_grads[0])
+    if views is not None:
+        assert _views_in(replayed[0]) == views
+
+
+def test_a_sum_of_rows_without_a_gradient_is_not_a_view() -> None:
+    """A replay under ``no_grad`` returns memory its caller may update."""
+
+    def run(x: torch.Tensor) -> torch.Tensor:
+        return x.sum().unsqueeze(0) + x.exp().sum().reshape(1)
+
+    x = torch.randn(3)
+    with torch.no_grad():
+        _, graph = trace(run, (x,))
+        assert isinstance(graph, TracedGraph)
+        value = graph.call((x,))
+    assert isinstance(value, torch.Tensor)
+    assert not value._is_view()
+
+
 def _unbound(graph: TracedGraph) -> set[str]:
     """The names a graph's source reads without binding them."""
     (function,) = ast.parse(graph.source).body

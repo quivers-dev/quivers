@@ -953,7 +953,7 @@ class GroupedObservation(ValueModel):
                 }
             )
         if self.crosses:
-            distribution = self._builder._dist_builder(
+            distribution = self._builder.build(
                 self._class_parameters(parts, row_parts, rows)
             )
             # Singleton axes after the rows make the response, which does
@@ -1033,7 +1033,7 @@ class GroupedObservation(ValueModel):
             # Row-only arguments keep their rows even when an intermediate
             # let has no checked plate width: their resolved values reach
             # the builder, which never reads their rows as shared features.
-            distribution = self._builder._dist_builder(self._shared_parameters(parts))
+            distribution = self._builder.build(self._shared_parameters(parts))
             target = self._typed(response, parts)
             while target.dim() < len(distribution.batch_shape) + len(
                 distribution.event_shape
@@ -1067,7 +1067,7 @@ class GroupedObservation(ValueModel):
             A law with one batch axis, the rows; independent coordinates
             of a row are its event.
         """
-        law = self._builder._dist_builder(parameters)
+        law = self._builder.build(parameters)
         axes = len(law.batch_shape)
         if roles is not None:
             law = truncated_law(law, _aligned_roles(roles, rows, axes, axes))
@@ -2394,6 +2394,9 @@ class EnumeratedObservation(ValueModel):
         without a plate.
     array_shape : tuple[int, ...]
         The extents of the independent array each row holds.
+    entry_rows : bool
+        Whether the parameters are given one row per entry of every row's
+        array, rather than one row per observation row.
     index_map : str or None
         The index map from rows to units; ``None`` when each row is its
         own unit, or every row belongs to the one unit.
@@ -2422,6 +2425,7 @@ class EnumeratedObservation(ValueModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     array_shape: tuple[int, ...] = ()
+    entry_rows: bool = False
     index_map: str | None = None
     unit_names: frozenset[str] = frozenset()
     latent_names: frozenset[str] = frozenset()
@@ -2471,6 +2475,7 @@ class EnumeratedObservation(ValueModel):
             self.family,
             self.placeholder if response is None else response,
             array_shape=self.array_shape,
+            entry_rows=self.entry_rows,
         )
 
     def kept_rows(self, conditions: RunConditions) -> torch.Tensor | None:
@@ -2615,7 +2620,7 @@ class EnumeratedObservation(ValueModel):
         weights = self.weights if powers else None
         if kept is not None:
             return self._kept_scores(env, theta, response, weights, kept)
-        if weights is None and self.event is None:
+        if weights is None and self.event is None and not self.array_shape:
             score = self.family.log_prob(theta, response)
         else:
             declared = self.declared(response)
@@ -2691,10 +2696,10 @@ class EnumeratedObservation(ValueModel):
         response = response.index_select(0, active.to(response.device))
         arrays = tuple(torch.arange(extent) for extent in self.array_shape)
         roles = self.roles(env)
-        if theta.dim() and int(theta.shape[0]) not in (
-            1,
-            int(declared.response.shape[0]),
-        ):
+        given = int(declared.response.shape[0]) * (
+            math.prod(self.array_shape) if self.entry_rows else 1
+        )
+        if theta.dim() and int(theta.shape[0]) not in (1, given):
             # A shared parameter without a row axis.
             theta = theta.unsqueeze(0)
         score = (

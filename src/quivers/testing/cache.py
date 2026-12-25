@@ -32,7 +32,7 @@ from quivers.qiec.content_hash import (
 )
 from quivers.qiec.module import QiecModule
 
-_POSITIONS = frozenset({"line", "col"})
+_POSITIONS = frozenset({"line", "col", "flat_line"})
 """The keys that locate a node and are not part of its content."""
 
 RUNNER_PREFIX = "__test_binders_"

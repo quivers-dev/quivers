@@ -456,7 +456,7 @@ def test_empty_partial_independent_arrays_keep_batch_axes_and_zero_gradients(
         family,
         torch.empty(0, *array_shape, 3),
         array_shape=array_shape,
-        array_is_batch=True,
+        array_batch_ndims=len(array_shape),
     )
     actual = observation.log_prob_pointwise(torch.empty(0, 1))
     assert actual.shape == (0, *array_shape)

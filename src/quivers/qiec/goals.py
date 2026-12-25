@@ -12,6 +12,7 @@ filling against a goal by the same rules.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
@@ -27,7 +28,7 @@ from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.module import QiecModule, hole_observations
 from quivers.qiec.names import split_module
 from quivers.qiec.terms import Local, Value
-from quivers.qiec.types import TypeExpr, render_static
+from quivers.qiec.types import TypeExpr, as_stored, render_static
 from quivers.qiec.phrases import mention_static, phrase
 
 
@@ -60,8 +61,13 @@ class HoleGoal(ValueModel):
     origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     context: CheckContext = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
-    def render(self) -> str:
+    def render(self, spell: Callable[[str], str] = as_stored) -> str:
         """Render the goal as a check report shows it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name is written; as it is stored by default.
 
         Returns
         -------
@@ -69,10 +75,11 @@ class HoleGoal(ValueModel):
             ``?name : T`` and, when anything is in scope, the bindings as
             ``x : A, y : B``.
         """
-        text = f"{HOLE_SIGIL}{self.name} : {render_static(self.type)}"
+        text = f"{HOLE_SIGIL}{spell(self.name)} : {render_static(self.type, spell)}"
         if self.bindings:
             scope = ", ".join(
-                f"{local.name} : {render_static(local.type)}" for local in self.bindings
+                f"{local.name} : {render_static(local.type, spell)}"
+                for local in self.bindings
             )
             text += f"  [{scope}]"
         return text

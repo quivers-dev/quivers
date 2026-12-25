@@ -302,7 +302,7 @@ module Join(S : Sizes)
 """
         )
     message = str(refused.value)
-    assert message.startswith("<source>:10:11: [qiec-kind]"), message
+    assert message.startswith("<source>:10:11: [qiec-type]"), message
     assert "Real[(S.Words + S.Slots)], expected Real[Fin 3]" in message
 
 

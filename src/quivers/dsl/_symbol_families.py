@@ -301,7 +301,7 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
         elaborator._fail(
             statement,
             f"object {root!r} repeats the symbol {repeated!r}, so it is not a type",
-            code="qiec-kind",
+            code="qiec-duplicate",
         )
     family_id = FamilyId.owned(elaborator.source.module_name, root, "family", root)
     constructors = tuple(
@@ -321,7 +321,7 @@ def symbol_family(elaborator: _Elaborator, name: str) -> FamilyDecl | None:
                 statement,
                 f"the symbol constructor {constructor.name!r} of object {root!r} "
                 "conflicts with a declaration",
-                code="qiec-kind",
+                code="qiec-duplicate",
             )
     family = FamilyDecl(
         id=family_id,

@@ -227,7 +227,7 @@ torch.testing.assert_close(
 term = make_term(
     "Lam",
     make_term("Base", "base"),
-    make_term("App", f, bound_var(0)),
+    make_term("App", f, bound_var("Term", 0)),
 )
 initial = program.run("reconstruct", term).value
 torch.testing.assert_close(initial, program.losses.evaluate({"term": term}))

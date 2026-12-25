@@ -207,7 +207,9 @@ def validate_boolean_chart(
     lookup = dict(adapter.item_constructors)
     owner = item_type.constructor.name.removesuffix(f"{MEMBER_SEPARATOR}Item")
     if len(lookup) != len(adapter.item_constructors):
-        raise KernelError("indexed Boolean chart repeats an item constructor")
+        raise KernelError(
+            "indexed Boolean chart repeats an item constructor", "qiec-duplicate"
+        )
 
     def fields(name: str) -> tuple[TypeExpr, ...]:
         """Read the types of a presentation symbol's nominal fields.
@@ -228,7 +230,9 @@ def validate_boolean_chart(
             If the symbol does not map to an outer constructor.
         """
         if name not in lookup:
-            raise KernelError(f"indexed Boolean chart does not declare item {name!r}")
+            raise KernelError(
+                f"indexed Boolean chart does not declare item {name!r}", "qiec-unbound"
+            )
         return tuple(field.type for field in constructors[lookup[name]].fields)
 
     for name, identity in lookup.items():
@@ -248,12 +252,16 @@ def validate_boolean_chart(
             != TypeApplication(constructor=family.type_constructor, arguments=())
             or any(field.type not in (INT, item_type) for field in declaration.fields)
         ):
-            raise KernelError("indexed Boolean chart has an invalid item constructor")
+            raise KernelError(
+                "indexed Boolean chart has an invalid item constructor", "qiec-foreign"
+            )
     item_family = constructors[lookup[_SPAN]].family if _SPAN in lookup else None
     if item_family is None or set(registry.families[item_family].constructors) != set(
         lookup.values()
     ):
-        raise KernelError("indexed Boolean chart must preserve the whole item family")
+        raise KernelError(
+            "indexed Boolean chart must preserve the whole item family", "qiec-foreign"
+        )
 
     presentation = adapter.presentation
     assert isinstance(presentation, RulePresentation)
@@ -266,7 +274,9 @@ def validate_boolean_chart(
         or span_fields != (INT, INT, *((item_type,) * (len(span_fields) - 2)))
         or len(span.indices) != len(span_fields)
     ):
-        raise KernelError("indexed Boolean chart needs a lexical span judgment")
+        raise KernelError(
+            "indexed Boolean chart needs a lexical span judgment", "qiec-foreign"
+        )
     for name, form in forms.items():
         expected = tuple(
             scalar_sort_type(binder.sort) or item_type for binder in form.indices
@@ -275,7 +285,8 @@ def validate_boolean_chart(
             name == _TERM and expected != (item_type,)
         ):
             raise KernelError(
-                "indexed Boolean chart changes a judgment's argument types"
+                "indexed Boolean chart changes a judgment's argument types",
+                "qiec-foreign",
             )
     terms = [
         term
@@ -295,7 +306,8 @@ def validate_boolean_chart(
                 for argument in term.arguments
             ):
                 raise KernelError(
-                    f"indexed Boolean chart changes the slots of {term.name!r}"
+                    f"indexed Boolean chart changes the slots of {term.name!r}",
+                    "qiec-foreign",
                 )
             terms.extend(term.arguments)
         elif isinstance(term, IndexInstantiation):
@@ -307,7 +319,8 @@ def validate_boolean_chart(
         ):
             if fields(term.value):
                 raise KernelError(
-                    "indexed Boolean chart reads an applied item as an atom"
+                    "indexed Boolean chart reads an applied item as an atom",
+                    "qiec-foreign",
                 )
 
     output = definition.output_type
@@ -328,7 +341,9 @@ def validate_boolean_chart(
         or output != TypeApplication(constructor=family.type_constructor, arguments=())
         or tuple(field.type for field in cons.fields) != (item_type, BOOL, output)
     ):
-        raise KernelError("indexed Boolean chart has an invalid result family")
+        raise KernelError(
+            "indexed Boolean chart has an invalid result family", "qiec-foreign"
+        )
     interface = registry.effects[definition.effect.id]
     if (
         definition.telescope
@@ -338,13 +353,19 @@ def validate_boolean_chart(
         or len(definition.clauses) != 1
         or definition.clauses[0].grade != ResumptionGrade.LINEAR
     ):
-        raise KernelError("indexed Boolean chart must handle one linear query")
+        raise KernelError(
+            "indexed Boolean chart must handle one linear query", "qiec-foreign"
+        )
     (operation,) = interface.operations
     if len(operation.telescope) != 1:
-        raise KernelError("indexed Boolean chart needs the sentence extent")
+        raise KernelError(
+            "indexed Boolean chart needs the sentence extent", "qiec-foreign"
+        )
     (binder,) = operation.telescope
     if not isinstance(binder, IndexBinder) or binder.sort != NAT:
-        raise KernelError("indexed Boolean chart needs a Nat sentence extent")
+        raise KernelError(
+            "indexed Boolean chart needs a Nat sentence extent", "qiec-foreign"
+        )
     extent = IndexVariable(name=binder.name, sort=NAT)
     term_count = IndexLiteral(
         value=(len(span_fields) - 2) * len(adapter.words), sort=NAT
@@ -357,7 +378,9 @@ def validate_boolean_chart(
     if tuple(argument.type for argument in operation.arguments) != expected or (
         operation.result_type != output
     ):
-        raise KernelError("indexed Boolean chart has an invalid query signature")
+        raise KernelError(
+            "indexed Boolean chart has an invalid query signature", "qiec-foreign"
+        )
 
 
 def boolean_chart_handler(

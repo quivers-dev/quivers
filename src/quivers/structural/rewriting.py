@@ -64,9 +64,11 @@ from quivers.structural.patterns import (
     PatternVariable,
     Solution,
     UnificationProblem,
+    argument_index,
     check_miller_pattern,
     check_pattern_sorts,
     generic_name,
+    index_or_term,
     instantiate_pattern,
     match,
     metavariables,
@@ -122,6 +124,9 @@ class Equation(ValueModel):
         The type of every metavariable it uses.
     oriented : bool
         Whether it is a rule ``left ~> right`` rather than a law.
+    inherited : bool
+        Whether a syntax that the signature extends states it, or it is
+        the image of such an equation at an extending sort.
     line, col : int
         Its source position, zero when built in Python.
     """
@@ -132,6 +137,7 @@ class Equation(ValueModel):
     sort: str
     metas: dict = dx.field(default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE)
     oriented: bool = False
+    inherited: bool = False
     line: int = 0
     col: int = 0
 
@@ -816,7 +822,9 @@ def _realize(
     """
     pattern = problem.resolve(pattern)
     if isinstance(pattern, FreeVariable):
-        return bound_var(len(scope) - 1 - scope.index(pattern.name))
+        sorts = tuple(problem.free_sorts[name] for name in scope)
+        position = scope.index(pattern.name)
+        return bound_var(sorts[position], argument_index(sorts, position))
     if isinstance(pattern, PatternVariable):
         raise RewriteError("an unopened variable reached the critical pair builder")
     if isinstance(pattern, Metavariable):
@@ -852,15 +860,16 @@ def _realize(
                 inner_scope = scope + tuple(names)
             else:
                 inner_scope = scope
+            realized = _realize(
+                problem,
+                argument,
+                inner_scope,
+                path[1:] if on_path else (),
+                path_names[used:] if on_path else (),
+                signature,
+            )
             built.append(
-                _realize(
-                    problem,
-                    argument,
-                    inner_scope,
-                    path[1:] if on_path else (),
-                    path_names[used:] if on_path else (),
-                    signature,
-                )
+                index_or_term(realized, constructor.domain[position], signature)
             )
             used = 0
         return Term(op=pattern.op, args=tuple(built))

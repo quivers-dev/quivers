@@ -1,0 +1,48 @@
+{
+ "package": "quivers 0.97.0",
+ "cases": [
+  {
+   "name": "inside-a-product",
+   "files": {
+    "main.qvr": "family P : Type deriving (Fold)\n    constructor Leaf : Int -> P\n    constructor Two : (P * Int) -> P\n\ndefine bump(x : P) : P !{} =\n    P.fold[P](leaf, two, x)\nwhere\n    define leaf(n : Int) : P !{} =\n        return Leaf(n + 1)\n    define two(q : P * Int) : P !{} =\n        return Two(q)\n\ndefine total(x : P) : Int !{} =\n    case x\n        Leaf(n) =>\n            return n\n        Two(q) =>\n            let y = q[0]\n            let r <- total(y)\n            return r + q[1]\n\nexport define answer() : Int !{} =\n    let y <- bump(Two((Leaf(1), 10)))\n    total(y)\n"
+   },
+   "value": 11
+  },
+  {
+   "name": "inside-a-product-at-another-type",
+   "files": {
+    "main.qvr": "family P : Type deriving (Fold)\n    constructor Leaf : Int -> P\n    constructor Two : (P * Int) -> P\n\ndefine last(x : P) : Int !{} =\n    P.fold[Int](leaf, two, x)\nwhere\n    define leaf(n : Int) : Int !{} =\n        return n\n    define two(q : P * Int) : Int !{} =\n        return q[1]\n\nexport define answer() : Int !{} =\n    last(Two((Two((Leaf(1), 10)), 7)))\n"
+   },
+   "value": 7
+  },
+  {
+   "name": "inside-a-list",
+   "files": {
+    "main.qvr": "import std.data as D\n\nfamily Rose : Type deriving (Fold)\n    constructor Node : Int * D.List[Rose] -> Rose\n\ndefine children(x : Rose) : Int !{} =\n    Rose.fold[Int](node, x)\nwhere\n    define node(n : Int, xs : D.List[Rose]) : Int !{} =\n        let k <- D.length[Rose](xs)\n        return 10 * n + k\n\nexport define answer() : Int !{} =\n    children(Node(3, D.Cons(Node(1, D.Nil), D.Cons(Node(2, D.Nil), D.Nil))))\n"
+   },
+   "value": 32
+  },
+  {
+   "name": "syntax-group",
+   "files": {
+    "main.qvr": "syntax FO\n    sorts\n        Term : object\n        Args : object\n        Name : data\n    constructors\n        None : -> Args\n        More : Term, Args -> Args\n        Fun : Name, Args -> Term\n        Var : Name -> Term\n\nderiving (Fold) for FO.Term\nderiving (Fold) for FO.Args\n\ndefine size(t : FO.Term) : Int !{} =\n    FO.Term.fold[Int](function, variable, t)\nwhere\n    define function(name : String, xs : FO.Args) : Int !{} =\n        let n <- count(xs)\n        return n + 1\n    define variable(name : String) : Int !{} =\n        return 1\n\ndefine count(xs : FO.Args) : Int !{} =\n    FO.Args.fold[Int](none, more, xs)\nwhere\n    define none() : Int !{} =\n        return 0\n    define more(first : FO.Term, rest : Int) : Int !{} =\n        let n <- size(first)\n        return rest * 2 + n\n\nexport define answer() : Int !{} =\n    size(Fun(\"f\", More(Var(\"a\"), More(Fun(\"g\", More(Var(\"b\"), None)), None))))\n"
+   },
+   "value": 6
+  },
+  {
+   "name": "family-group",
+   "files": {
+    "main.qvr": "family E : Type deriving (Fold)\n    constructor Num : Int -> E\n    constructor Sub : B -> E\n\nfamily B : Type deriving (Fold)\n    constructor One : E -> B\n    constructor More : E * B -> B\n\ndefine value(x : E) : Int !{} =\n    E.fold[Int](num, sub, x)\nwhere\n    define num(n : Int) : Int !{} =\n        return n\n    define sub(b : B) : Int !{} =\n        block(b)\n\ndefine block(b : B) : Int !{} =\n    B.fold[Int](one, more, b)\nwhere\n    define one(e : E) : Int !{} =\n        value(e)\n    define more(e : E, rest : Int) : Int !{} =\n        let v <- value(e)\n        return v - rest\n\nexport define answer() : Int !{} =\n    value(Sub(More(Num(9), More(Num(4), One(Num(1))))))\n"
+   },
+   "value": 6
+  },
+  {
+   "name": "imported-group",
+   "files": {
+    "terms.qvr": "export syntax FO\n    sorts\n        Term : object\n        Args : object\n        Name : data\n    constructors\n        None : -> Args\n        More : Term, Args -> Args\n        Fun : Name, Args -> Term\n        Var : Name -> Term\n\nderiving (Fold) for FO.Term\nderiving (Fold) for FO.Args\n",
+    "main.qvr": "import terms as T\n\ndefine size(t : T.FO.Term) : Int !{} =\n    T.FO.Term.fold[Int](function, variable, t)\nwhere\n    define function(name : String, xs : T.FO.Args) : Int !{} =\n        let n <- count(xs)\n        return n + 1\n    define variable(name : String) : Int !{} =\n        return 1\n\ndefine count(xs : T.FO.Args) : Int !{} =\n    T.FO.Args.fold[Int](none, more, xs)\nwhere\n    define none() : Int !{} =\n        return 0\n    define more(first : T.FO.Term, rest : Int) : Int !{} =\n        let n <- size(first)\n        return rest * 2 + n\n\nexport define answer() : Int !{} =\n    size(T.Fun(\"f\", T.More(T.Var(\"a\"), T.More(T.Fun(\"g\", T.More(T.Var(\"b\"), T.None)), T.None))))\n"
+   },
+   "value": 6
+  }
+ ]
+}

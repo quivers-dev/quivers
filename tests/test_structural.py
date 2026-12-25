@@ -243,9 +243,11 @@ def test_undeclared_sort_in_constructor_domain_raises():
         constructors
             Const : Name -> Term
     """
-    with pytest.raises(QiecDiagnosticError, match="undeclared sort 'Name'") as caught:
+    with pytest.raises(
+        QiecDiagnosticError, match="a constructor takes 'Name', which is neither a sort"
+    ) as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-unbound"
     assert (caught.value.line, caught.value.column) == (6, 8)
 
 
@@ -260,10 +262,10 @@ def test_undeclared_binder_var_sort_raises():
             Lam : (x : Unknown).Term -> Term
     """
     with pytest.raises(
-        QiecDiagnosticError, match="undeclared sort 'Unknown'"
+        QiecDiagnosticError, match="binds 'x' of 'Unknown', which is no sort"
     ) as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-unbound"
     assert (caught.value.line, caught.value.column) == (6, 8)
 
 
@@ -348,7 +350,7 @@ def test_duplicate_vocab_entry_rejected():
     """
     with pytest.raises(QiecDiagnosticError, match="duplicate entry 'a'") as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-duplicate"
     assert (caught.value.line, caught.value.column) == (4, 8)
 
 
@@ -363,7 +365,7 @@ def test_reserved_op_name_rejected():
     """
     with pytest.raises(QiecDiagnosticError, match="'BoundVar' is reserved") as caught:
         loads(textwrap.dedent(src))
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-duplicate"
     assert (caught.value.line, caught.value.column) == (6, 8)
 
 
@@ -481,7 +483,7 @@ def test_binder_threads_de_bruijn_context():
     term = make_term(
         "Lam",
         make_term("Base", "A"),
-        make_term("App", bound_var(0), bound_var(0)),
+        make_term("App", bound_var("Term", 0), bound_var("Term", 0)),
     )
     v = C(term)
     assert v.shape == (16,)
@@ -626,7 +628,9 @@ def test_terms_with_different_data_leaves_are_distinct():
 
 def test_equal_terms_built_separately_are_equal_and_hash_alike():
     def build() -> Term:
-        return _lam("base", make_term("App", make_term("Const", "plus"), bound_var(0)))
+        return _lam(
+            "base", make_term("App", make_term("Const", "plus"), bound_var("Term", 0))
+        )
 
     left, right = build(), build()
     assert left is not right
@@ -639,26 +643,38 @@ def test_equal_terms_built_separately_are_equal_and_hash_alike():
     "other",
     [
         # differing leaf two levels down
-        _lam("base", make_term("App", make_term("Const", "f"), bound_var(0))),
+        _lam("base", make_term("App", make_term("Const", "f"), bound_var("Term", 0))),
         # differing nested subterm shape
-        _lam("base", make_term("App", bound_var(0), make_term("Const", "plus"))),
+        _lam(
+            "base", make_term("App", bound_var("Term", 0), make_term("Const", "plus"))
+        ),
         # differing binder annotation
-        _lam("other", make_term("App", make_term("Const", "plus"), bound_var(0))),
+        _lam(
+            "other", make_term("App", make_term("Const", "plus"), bound_var("Term", 0))
+        ),
         # differing de-Bruijn index
-        _lam("base", make_term("App", make_term("Const", "plus"), bound_var(1))),
+        _lam(
+            "base", make_term("App", make_term("Const", "plus"), bound_var("Term", 1))
+        ),
+        # differing variable sort
+        _lam(
+            "base", make_term("App", make_term("Const", "plus"), bound_var("Type", 0))
+        ),
         # differing binder operator over the same arguments
         make_term(
             "All",
             make_term("Base", "base"),
-            make_term("App", make_term("Const", "plus"), bound_var(0)),
+            make_term("App", make_term("Const", "plus"), bound_var("Term", 0)),
         ),
         # differing arity
         _lam("base", make_term("App", make_term("Const", "plus"))),
     ],
-    ids=["leaf", "nested", "annotation", "index", "binder", "arity"],
+    ids=["leaf", "nested", "annotation", "index", "sort", "binder", "arity"],
 )
 def test_terms_differing_below_the_root_are_distinct(other: Term):
-    base = _lam("base", make_term("App", make_term("Const", "plus"), bound_var(0)))
+    base = _lam(
+        "base", make_term("App", make_term("Const", "plus"), bound_var("Term", 0))
+    )
     assert base != other
     assert other != base
     assert hash(base) != hash(other)
@@ -679,20 +695,20 @@ def test_data_leaves_compare_by_type_and_value():
 
 
 def test_bound_variable_is_distinct_from_an_int_data_leaf():
-    assert bound_var(0) != make_term("Const", 0)
-    assert bound_var(0) == make_term("BoundVar", 0)
+    assert bound_var("Term", 0) != make_term("Const", 0)
+    assert bound_var("Term", 0) == make_term("BoundVar", "Term", 0)
 
 
 def test_hash_is_consistent_with_equality_across_a_term_population():
     leaves = ("f", "x", "plus")
     population = [
-        _lam(ann, make_term("App", make_term("Const", leaf), bound_var(idx)))
+        _lam(ann, make_term("App", make_term("Const", leaf), bound_var("Term", idx)))
         for ann in ("base", "other")
         for leaf in leaves
         for idx in (0, 1)
     ]
     rebuilt = [
-        _lam(ann, make_term("App", make_term("Const", leaf), bound_var(idx)))
+        _lam(ann, make_term("App", make_term("Const", leaf), bound_var("Term", idx)))
         for ann in ("base", "other")
         for leaf in leaves
         for idx in (0, 1)
@@ -733,7 +749,9 @@ def test_deep_terms_compare_and_hash_without_recursion():
 
 
 def test_copied_and_pickled_terms_keep_their_arguments():
-    term = _lam("base", make_term("App", make_term("Const", b"f"), bound_var(0)))
+    term = _lam(
+        "base", make_term("App", make_term("Const", b"f"), bound_var("Term", 0))
+    )
     for clone in (
         copy.copy(term),
         copy.deepcopy(term),

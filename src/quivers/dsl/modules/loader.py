@@ -19,7 +19,11 @@ from typing import Protocol
 import didactic.api as dx
 
 from quivers.dsl.literate.tangle import LITERATE_SUFFIX, module_stem, read_module_text
-from quivers.dsl.modules.identity import SourceModule, parse_module_path
+from quivers.dsl.modules.identity import (
+    SourceModule,
+    StatedSignature,
+    parse_module_path,
+)
 
 MODULE_SUFFIX = ".qvr"
 """The file suffix of a module."""
@@ -49,7 +53,7 @@ class ModuleSource(dx.Model):
 
     Attributes
     ----------
-    identity : SourceModule
+    identity : SourceModule | StatedSignature
         The module's identity.
     label : str
         The file path (or label) diagnostics name.
@@ -59,7 +63,7 @@ class ModuleSource(dx.Model):
         The absolute file path, when the source is a file.
     """
 
-    identity: SourceModule
+    identity: SourceModule | StatedSignature
     label: str
     text: str
     file: str | None = None

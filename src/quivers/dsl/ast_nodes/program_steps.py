@@ -193,6 +193,32 @@ class DrawArgList(DrawArg):
     kind: Literal["list"] = "list"
 
 
+class DrawArgValue(DrawArg):
+    """An argument written as a value expression, such as a record.
+
+    Its expression is the one a ``let`` would bind, so ``p={bias = b}``
+    reads the record ``{bias = b}``. A name, a number, an index, a list, and
+    a call keep their own variants, whose readings depend on the parameter
+    they fill.
+
+    Parameters
+    ----------
+    value : LetExprNode
+        The expression.
+    line : int
+        The one-based source line, or 0 for a synthesized argument.
+    col : int
+        The source column.
+    kind : str
+        The variant's discriminator; always ``"value"``.
+    """
+
+    value: LetExprNode
+    line: int = 0
+    col: int = 0
+    kind: Literal["value"] = "value"
+
+
 def atom_to_draw_arg(value: str | float | int | DrawArg) -> DrawArg:
     """Lift a plain Python value into the `DrawArg` it denotes.
 
@@ -691,6 +717,7 @@ __all__ = [
     "DrawArgName",
     "DrawArgNamed",
     "DrawArgScalar",
+    "DrawArgValue",
     "DrawStep",
     "GroupedBodyObserveStep",
     "GroupedLatentInitStep",

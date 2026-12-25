@@ -47,15 +47,16 @@ from quivers.dsl.parser._test_kinds import TEST_KINDS
 type Role = Literal["declaration", "binder", "reference", "label", "module"]
 """What an identifier token is, by its grammar position."""
 
-type Position = Literal["morphism", "value", "request", "module", "other"]
+type Position = Literal["morphism", "value", "request", "module", "pattern", "other"]
 """How trailing segments of a dotted reference are read.
 
 In a ``morphism`` position (a morphism expression) segments after a value
 are postfix forms; in a ``value`` position (a pure expression) they are
 method calls or projections; in a ``request`` position (``perform``) the
 last segment is the operation; in a ``module`` position (a module
-expression) the whole name may name a module; anywhere else a dotted name
-is a qualified reference.
+expression) the whole name may name a module; a ``pattern`` position is a
+label of a deduction's terms outside its patterns; anywhere else a dotted
+name is a qualified reference.
 """
 
 # ---------------------------------------------------------------------------
@@ -112,6 +113,7 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("computation_spec", "name"): "computation",
     ("deduction_spec", "name"): "deduction",
     ("program_spec", "name"): "program",
+    ("distribution_spec", "name"): "distribution",
     ("module_spec", "name"): "module",
     ("module_decl", "name"): "module",
     ("theory_decl", "name"): "theory",
@@ -315,6 +317,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("edge_kind_decl", "name"),
         ("edge_kind_decl", "src"),
         ("edge_kind_decl", "tgt"),
+        ("sort_decl", "extends"),
         ("constructor_decl", "codomain"),
         ("constructor_argument", "sort"),
         ("argument_variable", "sort"),
@@ -633,6 +636,7 @@ WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "notation_production": frozenset({"items"}),
     "computation_decl": frozenset({"binders", "parameters"}),
     "distribution_decl": frozenset({"binders", "parameters"}),
+    "distribution_spec": frozenset({"binders", "parameters"}),
     "bijector_decl": frozenset({"binders", "parameters"}),
     "typed_hole_decl": frozenset({"binders", "parameters"}),
     "handler_decl": frozenset({"binders", "parameters"}),
@@ -1395,23 +1399,36 @@ class _Walk:
         is_guard = (kind, field) == ("pragma_entry", "value") and self.is_rule_guard(
             vid
         )
+        argument = self.argument_reading(vid, kind, field)
         if not is_guard and (
             self.closed_depth
             or (
                 (kind, field) in LABEL_POSITIONS
                 and option not in {"reindex", "mapped"}
-                and not self.is_constant_argument(vid, kind, field)
+                and argument != "type"
             )
         ):
             # A call in a rule's guard is a label of the deduction's language
             # unless it names a computation of the module, which the
-            # resolver decides (`pattern_label`); the value position marks it.
+            # resolver decides (`pattern_label`); the value position marks it,
+            # as it marks an argument that may be a sort another module's
+            # syntax declares.
+            # A name in a constraint on a schema's instances is a label of the
+            # terms the schema's patterns are written in.
             guard_call = (kind, field) == ("let_call", "func") and self.in_rule_guard(
                 vid
             )
             self.occurrences.append(
                 Occurrence(
-                    role="label", position="value" if guard_call else "other", **common
+                    role="label",
+                    position=(
+                        "value"
+                        if guard_call or argument == "undecided"
+                        else "pattern"
+                        if self.in_schema_condition(vid)
+                        else "other"
+                    ),
+                    **common,
                 )
             )
             return
@@ -1463,14 +1480,16 @@ class _Walk:
             Occurrence(role="reference", local=head in env, position=position, **common)
         )
 
-    def is_constant_argument(self, vid: str, kind: str, field: str) -> bool:
-        """Whether a constructor argument of a syntax names a type, not a sort.
+    def argument_reading(
+        self, vid: str, kind: str, field: str
+    ) -> Literal["label", "type", "undecided"]:
+        """What a name in a syntax's constructor argument may be.
 
-        A constructor argument names a sort of its syntax's ``sorts`` block
-        or of a syntax of this file it extends, a member of the syntax read
-        bare; any other name is a type of the
-        module's scope, such as another syntax's sort, which the argument
-        holds as a constant of the signature.
+        A constructor argument names a sort of its syntax, declared in the
+        ``sorts`` block or inherited from a syntax it extends, read bare;
+        any other name is a type of the module's scope, such as another
+        syntax's sort, which the argument holds as a constant of the
+        signature.
 
         Parameters
         ----------
@@ -1481,19 +1500,24 @@ class _Walk:
 
         Returns
         -------
-        bool
-            True for an argument naming no sort of its syntax.
+        Literal["label", "type", "undecided"]
+            ``"type"`` for an argument naming no sort of its syntax,
+            ``"undecided"`` for one that may be a sort of a syntax this
+            file does not declare, and ``"label"`` for any other token.
         """
         if (kind, field) != ("constructor_argument", "sort"):
-            return False
+            return "label"
         current = vid
         while current in self.parents and self.tree.kind(current) != "syntax_decl":
             current = self.parents[current][0]
         if self.tree.kind(current) != "syntax_decl":
-            return False
-        return self.tree.text(vid) not in self.syntax_sorts(current)
+            return "label"
+        sorts, complete = self.syntax_sorts(current)
+        if self.tree.text(vid) in sorts:
+            return "label"
+        return "type" if complete else "undecided"
 
-    def syntax_sorts(self, declaration: str) -> set[str]:
+    def syntax_sorts(self, declaration: str) -> tuple[set[str], bool]:
         """The sorts of a syntax and of the syntaxes of its scope it extends.
 
         Parameters
@@ -1503,11 +1527,14 @@ class _Walk:
 
         Returns
         -------
-        set of str
-            The names its ``sorts`` blocks declare.
+        tuple of set of str and bool
+            The names its ``sorts`` blocks declare, and whether every
+            syntax it extends is one of its scope, so the names are all of
+            its sorts.
         """
         sorts: set[str] = set()
         reached: set[str] = set()
+        complete = True
         pending = [declaration]
         while pending:
             syntax = pending.pop()
@@ -1517,13 +1544,12 @@ class _Walk:
             extended = {
                 self.tree.text(base) for base in self.tree.fields(syntax, "extends")
             }
-            if extended:
-                pending.extend(
-                    found
-                    for found in self.sibling_syntaxes(syntax)
-                    if (name := self.tree.field(found, "name")) is not None
-                    and self.tree.text(name) in extended
-                )
+            for found in self.sibling_syntaxes(syntax) if extended else ():
+                name = self.tree.field(found, "name")
+                if name is not None and self.tree.text(name) in extended:
+                    extended.discard(self.tree.text(name))
+                    pending.append(found)
+            complete = complete and not extended
             stack = [syntax]
             while stack:
                 node = stack.pop()
@@ -1533,7 +1559,7 @@ class _Walk:
                         sorts.add(self.tree.text(name))
                     continue
                 stack.extend(child for _, child in self.children(node))
-        return sorts
+        return sorts, complete
 
     def sibling_syntaxes(self, declaration: str) -> list[str]:
         """The syntaxes a syntax's scope declares, the enclosing scopes included.
@@ -1587,9 +1613,51 @@ class _Walk:
         bool
             True when an enclosing node fills a rule's ``guard`` field.
         """
+        return self.fills(vid, frozenset({("deduction_rule", "guard")}))
+
+    def in_schema_condition(self, vid: str) -> bool:
+        """Whether a token lies in a condition on a rule schema's instances.
+
+        Parameters
+        ----------
+        vid : str
+            The token.
+
+        Returns
+        -------
+        bool
+            True when an enclosing node is the ``where`` condition of a
+            ``rules`` line or a condition in brackets after a schema or a
+            signature.
+        """
+        return self.fills(
+            vid,
+            frozenset(
+                {
+                    ("rule_instantiation", "condition"),
+                    ("schema_constraint", "condition"),
+                }
+            ),
+        )
+
+    def fills(self, vid: str, positions: frozenset[tuple[str, str]]) -> bool:
+        """Whether a node or one enclosing it is at one of some positions.
+
+        Parameters
+        ----------
+        vid : str
+            The node.
+        positions : frozenset[tuple[str, str]]
+            Each position, a parent's kind and the field it fills.
+
+        Returns
+        -------
+        bool
+            Whether some ancestor-or-self is at one.
+        """
         current = vid
         while current in self.parents:
-            if self.position_of(current) == ("deduction_rule", "guard"):
+            if self.position_of(current) in positions:
                 return True
             current = self.parents[current][0]
         return False
@@ -1662,6 +1730,7 @@ class _Walk:
                 return False
             if edge == "members" and above_kind in (
                 "distribution_decl",
+                "distribution_spec",
                 "bijector_decl",
             ):
                 return False
@@ -1836,7 +1905,8 @@ class _Walk:
             if declared is not None and not applied:
                 test_line, test_column = self.tree.line_col_at(self.span(child)[0])
                 raise ParseError(
-                    f"{declared} at line {test_line}, col {test_column}: a "
+                    f"{declared} at line {test_line}, col {test_column}: "
+                    f"{'an' if declared == 'example' else 'a'} "
                     f"{declared} is declared at the top level of a file, where "
                     "`qvr test` runs it, or in the body of a module with "
                     f"parameters, where it runs at each application; in the body of {kind} "
@@ -1892,6 +1962,14 @@ class _Walk:
                 meta=meta or kind == "meta_decl",
             )
             return
+        # A bare pragma has no declared name. A signature's reader
+        # considers only named items and would otherwise drop it.
+        if kind in {"pragma_inner", "pragma_outer"}:
+            line, column = self.tree.line_col(vid)
+            raise ParseError(
+                f"line {line}, col {column}: a {kind.replace('_', ' ')} is no "
+                "declaration of a file or a module body"
+            )
         if kind == "import_decl":
             if self.region:
                 line, column = self.tree.line_col(vid)
@@ -1901,6 +1979,13 @@ class _Walk:
                     "signature body"
                 )
             self.imports.append(self.import_record(vid, reexport=exported, meta=meta))
+        elif kind == "experiment_decl" and self.region:
+            line, column = self.tree.line_col(vid)
+            raise ParseError(
+                f"line {line}, col {column}: an experiment is declared at the top "
+                "level of a file, where `qvr experiment` runs it, not inside a module "
+                "or signature body"
+            )
         elif kind == "open_decl":
             if exported:
                 line, column = self.tree.line_col(vid)

@@ -49,7 +49,7 @@ from typing import Callable
 
 import panproto
 
-from quivers.cli.migrations._grammar import registry_for
+from quivers.cli.migrations._grammar import parse
 from quivers.cli.migrations._vcs import blame_kind
 
 
@@ -458,9 +458,7 @@ def parse_template(target_rev: str, template_source: str) -> Vertex:
     handles automatically since it walks every returned ``Vertex``
     with its own ``VidGen``.
     """
-    src_reg = registry_for(target_rev)
-    src_lens = src_reg.lens("qvr")
-    src_schema = src_lens.parse(template_source.encode("utf-8"))
+    src_schema = parse(target_rev, template_source.encode("utf-8"))
     view = SchemaView(src_schema, template_source.encode("utf-8"))
     top = view.top_level_decls()
     if not top:
@@ -562,9 +560,7 @@ def validate_decl(target_rev: str, text: str) -> None:
     grammar-binding gate: every per-hop converter must produce text
     that round-trips through the target lens as a single
     ``_statement`` without ERROR nodes."""
-    reg = registry_for(target_rev)
-    lens = reg.lens("qvr")
-    schema = lens.parse(text.encode("utf-8"))
+    schema = parse(target_rev, text.encode("utf-8"))
     validate_parsed_schema(
         schema,
         target_rev,
@@ -647,7 +643,7 @@ def parse_validated_source(
 ) -> panproto.Schema:
     """Parse bytes with a pinned revision and reject recovery vertices."""
     try:
-        schema = registry_for(revision).lens("qvr").parse(source)
+        schema = parse(revision, source)
     except Exception as error:
         raise MigrationError(
             f"{role} does not parse under {revision}: {error}"
@@ -740,8 +736,7 @@ def migrate_source(
     result = "".join(parts)
     # Whole-file grammar binding: parse the concatenated output as a
     # complete source file through the target lens.
-    tgt_lens = registry_for(target_rev).lens("qvr")
-    final = tgt_lens.parse(result.encode("utf-8"))
+    final = parse(target_rev, result.encode("utf-8"))
     validate_parsed_schema(
         final,
         target_rev,

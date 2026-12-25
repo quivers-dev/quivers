@@ -444,7 +444,7 @@ def test_a_rebound_name_is_refused_at_its_binding(
     """Rebinding a name in scope is a located diagnostic, not a kernel error."""
     with pytest.raises(QiecDiagnosticError) as caught:
         loads(body)
-    assert caught.value.code == "qiec-kind"
+    assert caught.value.code == "qiec-duplicate"
     assert (caught.value.line, caught.value.column) == (line, column)
     assert f"local already bound: {name!r}" in str(caught.value)
 

@@ -54,7 +54,6 @@ from quivers.core.exact import (
     InexactOperation,
     RationalTensor,
     entries_of,
-    exact_scalar,
 )
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_shape
@@ -293,8 +292,9 @@ class NumberDomain(QiecModel):
         if kind == "complex":
             if self.is_exact:
                 raise InexactOperation(
+                    "complex",
                     "the exact domain holds rational reals; complex numbers "
-                    "need a floating domain"
+                    "need a floating domain",
                 )
             return complex_dtype(self.real_dtype)
         if kind == "integer":
@@ -319,9 +319,16 @@ class NumberDomain(QiecModel):
             A zero-dimensional tensor of the kind's dtype; an exact
             domain's real is a rational tensor, a float read as its
             shortest decimal.
+
+        Raises
+        ------
+        InexactOperation
+            If the value has no representation as an exact real.
         """
         if kind == "real" and self.is_exact:
-            return RationalTensor(exact_scalar(value))
+            if isinstance(value, complex):
+                raise InexactOperation("real", "a complex value is not an exact real")
+            return RationalTensor(value)
         return torch.tensor(value, dtype=self.dtype(kind), device=self.torch_device)
 
     def zeros(self, shape: tuple[int, ...], kind: NumberKind) -> torch.Tensor:
@@ -788,13 +795,12 @@ def _decimal_entries(value: torch.Tensor) -> npt.NDArray[np.object_]:
     Returns
     -------
     numpy.ndarray
-        Its entries as fractions.
+        Host floats for conversion by the rational tensor constructor.
     """
     host = value.detach().cpu().to(torch.float64)
-    flat = [exact_scalar(float(item)) for item in host.reshape(-1).tolist()]
-    entries = np.empty(len(flat), dtype=object)
-    entries[:] = flat
-    return entries.reshape(tuple(host.shape))
+    return np.asarray(host.reshape(-1).tolist(), dtype=object).reshape(
+        tuple(host.shape)
+    )
 
 
 def _exact_number(type_: TypeExpr, value: object) -> object:
@@ -833,7 +839,7 @@ def _exact_number(type_: TypeExpr, value: object) -> object:
                 except InexactOperation, ValueError:
                     return value
         return value
-    tensor = RationalTensor(np.asarray(_host_rationals(value), dtype=object))
+    tensor = RationalTensor(np.asarray(value, dtype=object))
     shape = static_shape(type_)
     if shape is not None and tensor.numel() == 0 and len(shape) > tensor.dim():
         tensor = RationalTensor(np.zeros(shape, dtype=object))
@@ -862,26 +868,6 @@ def _exact_entries(value: object) -> bool:
         elif isinstance(item, bool) or not isinstance(item, Fraction | int | float):
             return False
     return True
-
-
-def _host_rationals(value: object) -> object:
-    """Nested host reals with every leaf a fraction.
-
-    Parameters
-    ----------
-    value : object
-        Nested tuples or lists of fractions, integers, and floats.
-
-    Returns
-    -------
-    object
-        The same nesting, as lists, with fraction leaves.
-    """
-    if isinstance(value, tuple | list):
-        return [_host_rationals(item) for item in value]
-    if isinstance(value, Fraction | int | float):
-        return exact_scalar(value)
-    return value
 
 
 def _stacked_entries(
@@ -1059,7 +1045,7 @@ def host_real(value: torch.Tensor, what: str) -> float:
     if depends_on_position(value):
         raise PositionDependentControl(what)
     if isinstance(value, RationalTensor):
-        return float(exact_scalar(value.entries.item()))
+        return float(value.entries.item())
     return float(value.detach())
 
 

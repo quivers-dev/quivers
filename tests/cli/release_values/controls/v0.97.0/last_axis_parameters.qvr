@@ -1,0 +1,11 @@
+# A parameter declared over the last axis of a draw's clause, where the rows
+# have that axis's size: one release's tensor program gives each row one entry
+# of it and the next gives each position of the last axis one.
+object Row : FinSet 2
+object Block : FinSet 3
+object Column : FinSet 2
+
+program drawn(mean : Real[Fin Column]) : Row -> Row
+    let x : Row <- sample Normal(loc=mean, scale=0.5) [over=[Block, Column]]
+    return x
+export drawn

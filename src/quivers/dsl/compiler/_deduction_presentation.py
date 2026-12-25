@@ -45,7 +45,8 @@ arguments.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal
 
@@ -99,6 +100,7 @@ from quivers.dsl.compiler._deduction_terms import (
 )
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
+from quivers.dsl.deduction_data import occurring_variable_sorts, variable_sorts
 from quivers.dsl.deduction_structure import merge_structures
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
@@ -128,6 +130,7 @@ from quivers.qiec.kinds import (
     IndexSort,
     IntSort,
     TextSort,
+    BinderDepths,
     UserIndexSort,
 )
 from quivers.qiec.module import NamedComputation
@@ -784,18 +787,20 @@ class _Reader:
         self.depths: dict[str, list[tuple[bool, int]]] = {}
         self.concluding = False
         # The variables the scopes of a syntax bind around the argument being
-        # read, each with the label of its variable constructor, innermost
-        # last.
+        # read, each with its sort, innermost last.
         self.scoped: list[tuple[str, str]] = []
-        self.variable_labels = frozenset(
-            data.label(constructor.name)
+        # The variable spaces of the ``Term`` sort: every sort a syntax the
+        # deduction holds binds a variable of, each numbered on its own.
+        self.variable_sorts = variable_sorts(decl.data)
+        self.variable_labels = {
+            data.label(constructor.name): self.variable_sorts.index(data.key)
             for data in decl.data
             for constructor in data.constructors
             if constructor.variable
-        )
+        }
         self.binding_labels = {
             data.label(constructor.name): tuple(
-                len(scope) for scope in constructor.binds
+                self.scope_of(scope) for scope in constructor.binds
             )
             for data in decl.data
             for constructor in data.constructors
@@ -804,11 +809,50 @@ class _Reader:
         # The fields of a syntax constructor that name a variable by its
         # index, which shifting and substitution renumber.
         self.reference_positions = {
-            data.label(constructor.name): constructor.references
+            (data.label(constructor.name), position): sort
             for data in decl.data
             for constructor in data.constructors
-            if constructor.references
+            for position, sort in enumerate(constructor.references)
+            if sort
         }
+
+    def scope_of(self, sorts: Iterable[str]) -> BinderDepths:
+        """The number of variables of each space among some variables.
+
+        Parameters
+        ----------
+        sorts : Iterable of str
+            The variables' sorts.
+
+        Returns
+        -------
+        BinderDepths
+            One count per space.
+        """
+        counts = Counter(sorts)
+        return tuple(counts[sort] for sort in self.variable_sorts)
+
+    def scoped_variable(self, name: str) -> tuple[str, int] | None:
+        """The variable a name stands for under the scopes being read.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        tuple of str and int, or None
+            The variable's sort and its de Bruijn index, the number of
+            variables of that sort bound inside its own binder, or ``None``
+            for a name no scope binds.
+        """
+        inner: Counter[str] = Counter()
+        for bound, sort in reversed(self.scoped):
+            if bound == name:
+                return sort, inner[sort]
+            inner[sort] += 1
+        return None
 
     def start_rule(self) -> None:
         """Forget the bound names and binder depths of the previous rule."""
@@ -1028,19 +1072,25 @@ class _Reader:
             finally:
                 del self.scoped[len(self.scoped) - len(expr.names) :]
         if isinstance(expr, TypeName):
-            for distance, (name, label) in enumerate(reversed(self.scoped)):
-                if name == expr.name:
-                    if position:
-                        self.fail(
-                            f"rule {node.name!r} uses the bound variable "
-                            f"{expr.name!r} as a chart position",
-                            node,
-                        )
-                    return _Read(
-                        kind="bound",
-                        name=label,
-                        arguments=(_Read(kind="numeral", name=str(distance)),),
+            found = self.scoped_variable(expr.name)
+            if found is not None:
+                if position:
+                    self.fail(
+                        f"rule {node.name!r} uses the bound variable "
+                        f"{expr.name!r} as a chart position",
+                        node,
                     )
+                sort, index = found
+                label = next(
+                    label
+                    for label, space in self.variable_labels.items()
+                    if self.variable_sorts[space] == sort
+                )
+                return _Read(
+                    kind="bound",
+                    name=label,
+                    arguments=(_Read(kind="numeral", name=str(index)),),
+                )
         if isinstance(expr, ObjectInstantiation):
             known = variables.setdefault(expr.variable, False)
             if known:
@@ -1052,7 +1102,7 @@ class _Reader:
             return _Read(
                 kind="instantiation",
                 name=expr.variable,
-                depth=len(self.scoped),
+                depth=self.scope_of(sort for _, sort in self.scoped),
                 arguments=tuple(
                     self.term(value, False, variables, node, scope)
                     for value in expr.values
@@ -1152,7 +1202,9 @@ class _Reader:
             )
         else:
             arguments = tuple(
-                self.term(
+                self.reference(argument, sort, variables, node)
+                if (sort := self.reference_positions.get((symbol, index))) is not None
+                else self.term(
                     argument,
                     (symbol, index) in self.term_positions,
                     variables,
@@ -1164,6 +1216,55 @@ class _Reader:
             )
         self._arity(symbol, len(arguments), node)
         return _Read(kind="application", name=symbol, arguments=arguments)
+
+    def reference(
+        self,
+        expr: ObjectExpr,
+        sort: str,
+        variables: dict[str, bool],
+        node: SequentRule | DeductionDecl,
+    ) -> _Read:
+        """An argument of an index sort, which names a variable, as read.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The argument as written: a name a scope binds, or a number.
+        sort : str
+            The index sort.
+        variables : dict of str to bool
+            Whether each of the rule's variables is a position, extended in
+            place.
+        node : SequentRule or DeductionDecl
+            The rule, or the declaration for a lexicon category.
+
+        Returns
+        -------
+        _Read
+            The variable's index.
+
+        Raises
+        ------
+        DeductionPresentationError
+            If a scope binds a variable of the sort around a pattern
+            variable or a sum: its value would be the index inside that
+            scope, which means another variable outside it.
+        """
+        found = self.scoped_variable(expr.name) if isinstance(expr, TypeName) else None
+        if found is not None:
+            return _Read(kind="numeral", name=str(found[1]), position=True)
+        around = next((name for name, bound in self.scoped if bound == sort), None)
+        if around is not None and (
+            isinstance(expr, ObjectOffset) or is_pattern_variable(expr, self.atoms)
+        ):
+            self.fail(
+                f"{self.owner(node)} writes {render_pattern(expr)!r} for a variable "
+                f"of {sort} inside the scope of {around!r}, where the number of a "
+                "variable differs from its number outside; name the variable, or "
+                "bind the whole body with an instantiation",
+                node,
+            )
+        return self.term(expr, True, variables, node)
 
     @staticmethod
     def owner(node: SequentRule | DeductionDecl) -> str:
@@ -1378,8 +1479,8 @@ class _Read(QiecModel):
     arguments : tuple of _Read
         An application's arguments, a bound variable's index as a numeral,
         or an instantiation's values.
-    depth : int
-        The number of variables bound around an instantiation.
+    depth : BinderDepths
+        The number of variables of each space bound around an instantiation.
     parameters : tuple of str
         The label of the variable constructor of each of an
         instantiation's values' types.
@@ -1401,7 +1502,7 @@ class _Read(QiecModel):
     arguments: tuple[_Read, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
-    depth: int = 0
+    depth: BinderDepths = ()
     parameters: tuple[str, ...] = ()
 
 
@@ -1782,6 +1883,7 @@ def deduction_presentation(
         raise DeductionPresentationError(
             misplaced.message(decl.name), misplaced.line, misplaced.col
         )
+    types = {data.key: data for data in decl.data}
     read: list[
         tuple[
             SequentRule,
@@ -1876,21 +1978,25 @@ def deduction_presentation(
                 for index in range(reader.term_arities[name])
                 if reader.scalar_slots.get((name, index)) == INT_FIELD
             ),
+            variable_sorts=reader.variable_sorts,
             binding_fields=tuple(
-                (constructor, index, count)
+                (constructor, index, space, count)
                 for constructor, name in enumerate(constructors)
-                for index, count in enumerate(reader.binding_labels.get(name, ()))
+                for index, scope in enumerate(reader.binding_labels.get(name, ()))
+                for space, count in enumerate(scope)
                 if count
             ),
             variable_constructors=tuple(
-                constructor
+                (constructor, reader.variable_labels[name])
                 for constructor, name in enumerate(constructors)
                 if name in reader.variable_labels
             ),
             reference_fields=tuple(
-                (constructor, index)
+                (constructor, index, reader.variable_sorts.index(sort))
                 for constructor, name in enumerate(constructors)
-                for index in reader.reference_positions.get(name, ())
+                for index in range(reader.term_arities[name])
+                if (sort := reader.reference_positions.get((name, index))) is not None
+                and sort in reader.variable_sorts
             ),
         )
         if constructors
@@ -2060,10 +2166,18 @@ def deduction_presentation(
                 conclusion=judgment(*items[-1]),
                 weight=weight,
                 scopes=tuple(
-                    RuleScope(variable=binder.name, bound=bound)
+                    RuleScope(
+                        variable=binder.name,
+                        bound=bound,
+                        space=reader.variable_sorts.index(sort),
+                    )
                     for binder in scoped_binders(rule)
                     if isinstance(binder.sort, QiecUserIndexSort)
-                    for bound in binder.sort.scopes
+                    for bound, sort in zip(
+                        binder.sort.scopes,
+                        occurring_variable_sorts(types, binder.sort.name),
+                        strict=True,
+                    )
                 ),
             )
             rules.append(

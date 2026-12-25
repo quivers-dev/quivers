@@ -92,7 +92,7 @@ if TYPE_CHECKING:
     )
     from quivers.dsl.parser.module_language import (
         MODULE_LANGUAGE_KINDS,
-        StatementWalker,
+        BodyWalker,
         walk_module_expr,
         walk_module_language_statement,
         walk_signature_expr,
@@ -216,7 +216,7 @@ __all__ += [
     "walk_tabulation",
     "walk_tensor_type",
     "MODULE_LANGUAGE_KINDS",
-    "StatementWalker",
+    "BodyWalker",
     "walk_module_expr",
     "walk_module_language_statement",
     "walk_signature_expr",

@@ -69,6 +69,7 @@ from quivers.qiec.types import (
     fin_extent,
     sum_summands,
 )
+from quivers.structural.families import VariableKey
 
 
 type Lowering = Literal[
@@ -109,9 +110,10 @@ class Alternative(ValueModel):
         The static binders the alternative brings into scope, which a
         pattern may name in brackets.
     binders
-        For each field, the keys of the alternatives that build the
-        variables the field binds, in binding order; empty for a field
-        that binds nothing.
+        For each field, what builds each variable the field binds, in
+        binding order: the key of an alternative, or the name of an index
+        sort, whose variables are plain indices; empty for a field that
+        binds nothing.
     """
 
     key: str
@@ -276,7 +278,7 @@ class FamilyStructure(ValueModel):
     constructors: tuple[ConstructorDecl, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
-    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]] = dx.field(
+    bindings: dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
     )
     assumptions: tuple[IndexEquation, ...] = dx.field(
@@ -1313,7 +1315,7 @@ type StructureProvider = Callable[
     [
         TypeExpr,
         KernelRegistry,
-        dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
+        dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]],
     ],
     MatchStructure | None,
 ]
@@ -1410,7 +1412,7 @@ def branch_equations(
 def structure_of(
     type_: TypeExpr,
     registry: KernelRegistry,
-    bindings: dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]],
+    bindings: dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]],
     assumptions: tuple[IndexEquation, ...] = (),
 ) -> MatchStructure:
     """Describe a type's matching structure.
@@ -1421,7 +1423,7 @@ def structure_of(
         The type a pattern is checked against.
     registry : KernelRegistry
         The registry declaring the module's families.
-    bindings : dict[ConstructorId, tuple[tuple[ConstructorId, ...], ...]]
+    bindings : dict[ConstructorId, tuple[tuple[VariableKey, ...], ...]]
         The binding arities of constructors whose fields bind variables.
     assumptions : tuple[IndexEquation, ...]
         Equations the enclosing matches established.

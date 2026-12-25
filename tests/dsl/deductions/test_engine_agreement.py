@@ -5,15 +5,18 @@ computations over the generated term operations of a syntax, and
 ``Certificate.search``, which matches ground items on the host. Both must
 substitute alike under binders, for every kind of field a syntax
 constructor has: a string or integer `data` field, which substitution
-leaves alone; an `index` field, a de Bruijn reference that shifting
-renumbers and that names a variable; and a binder-carrying field. Each case
+leaves alone; an `index` field, a de Bruijn reference that a binder of its
+own sort renumbers and a binder of another sort leaves alone; and a
+binder-carrying field. Each case
 below runs both engines on the same facts, under an eigenvariable premise
 ``P[FO.Term.var(N)]`` and under an instantiation ``P[T]`` at a term, with
 and without structural laws, and pins the verdict they share.
 
-A reference to the binder itself, ``Generalize(Hypothesis(0))``, names a
-term variable at an index field, so the body is ill-sorted there and the
-rule has no instance in either engine.
+Each sort of variables has its own indices. ``Generalize`` binds a term, so
+``Generalize(Hypothesis(0))`` still refers to the innermost hypothesis around
+it, while ``Discharge(Hypothesis(0))`` refers to the hypothesis it binds. The
+rule for ``Discharge`` takes a body that does not use its hypothesis, so it
+has no instance there in either engine.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ syntax FO
         TruthIntro : Derivation
         Generalize : (x : Term).Derivation -> Derivation
         Specialize : (x : Term).Derivation, Term -> Derivation
+        Discharge : (h : Index).Derivation -> Derivation
 """
 
 _LAWS = """
@@ -80,6 +84,8 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
     rule generalize : infer(N, Generalize(x. P[x])), has(N + 1, P[FO.Term.var(N)], M[FO.Term.var(N)]) |- has(N, Generalize(x. P[x]), Forall(x. M[x]))
     rule specialize_open : infer(N, Specialize(x. P[x], T)) |- infer(N, P[T])
     rule specialize : infer(N, Specialize(x. P[x], T)), has(N, P[T], A) |- has(N, Specialize(x. P[x], T), A)
+    rule discharge_open : infer(N, Discharge(h. P)) |- infer(N, P)
+    rule discharge : infer(N, Discharge(h. P)), has(N, P, A) |- has(N, Discharge(h. P), A)
 
 define searched(p : FO.Derivation, h : FO.Derivation, a : FO.Formula) : Bool !{{}} =
     let q = Pred("q", Con("c"))
@@ -120,39 +126,61 @@ define agree(p : FO.Derivation, h : FO.Derivation, a : FO.Formula) : Bool * Bool
 CASES = (
     ("string data", 'Generalize(Named("h"))', 'Named("h")', "Forall(q)", True),
     ("integer data", "Generalize(Numbered(2))", "Numbered(2)", "Forall(q)", True),
-    ("a reference", "Generalize(Hypothesis(6))", "Hypothesis(5)", "Forall(q)", True),
-    (
-        "an unshifted reference",
-        "Generalize(Hypothesis(5))",
-        "Hypothesis(5)",
-        "Forall(q)",
-        False,
-    ),
+    ("a reference", "Discharge(Hypothesis(6))", "Hypothesis(5)", "q", True),
+    ("an unshifted reference", "Discharge(Hypothesis(5))", "Hypothesis(5)", "q", False),
     (
         "a reference to the binder",
-        "Generalize(Hypothesis(0))",
+        "Discharge(Hypothesis(0))",
         "Hypothesis(0)",
-        "Forall(q)",
+        "q",
         False,
     ),
     (
         "a reference under two binders",
-        "Generalize(Generalize(Hypothesis(7)))",
-        "Hypothesis(5)",
-        "Forall(Forall(q))",
-        True,
-    ),
-    (
-        "a specialized reference",
-        'Specialize(Hypothesis(6), Con("c"))',
+        "Discharge(Discharge(Hypothesis(7)))",
         "Hypothesis(5)",
         "q",
         True,
     ),
     (
-        "a reference to the specialized binder",
-        'Specialize(Hypothesis(0), Con("c"))',
+        "a reference under a binder of terms",
+        "Generalize(Hypothesis(5))",
+        "Hypothesis(5)",
+        "Forall(q)",
+        True,
+    ),
+    (
+        "the innermost reference under a binder of terms",
+        "Generalize(Hypothesis(0))",
         "Hypothesis(0)",
+        "Forall(q)",
+        True,
+    ),
+    (
+        "a reference a binder of terms does not shift",
+        "Generalize(Hypothesis(6))",
+        "Hypothesis(5)",
+        "Forall(q)",
+        False,
+    ),
+    (
+        "a reference under a binder of each sort",
+        "Discharge(Generalize(Hypothesis(6)))",
+        "Hypothesis(5)",
+        "Forall(q)",
+        True,
+    ),
+    (
+        "a reference beside a specialized binder",
+        'Specialize(Hypothesis(5), Con("c"))',
+        "Hypothesis(5)",
+        "q",
+        True,
+    ),
+    (
+        "a reference a specialized binder does not shift",
+        'Specialize(Hypothesis(6), Con("c"))',
+        "Hypothesis(5)",
         "q",
         False,
     ),

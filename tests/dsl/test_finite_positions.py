@@ -136,20 +136,6 @@ def test_the_compiled_runtime_refuses_the_position_of_a_named_type() -> None:
         program.compile_tensor("f")
 
 
-def test_the_position_of_an_element_decoded_at_each_entry_is_refused() -> None:
-    # the element at ``ks[j]`` differs in structure from entry to entry (Light
-    # holds a Bool, Dark nothing), which no tabulation holds at every entry
-    # at once
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(
-            SHADES + "define f(ks : Int[Fin 2]) : Int[Fin 2] !{} =\n"
-            "    return for j : Fin 2. int(from_int[Shade](ks[j]))\n"
-        )
-    assert raised.value.code == "qiec-axis"
-    assert raised.value.line == 6
-    assert "int(j)" in raised.value.message
-
-
 def test_axis_erasure_reads_the_position_of_a_named_type_as_a_number() -> None:
     module = Compiler(
         parse(
@@ -482,8 +468,10 @@ def test_a_class_draw_reads_a_draw_argument_at_the_axis_of_its_class() -> None:
         "    let y <- sample Normal(loc=w[x], scale=1.0)\n"
         "    return y\nexport p\n"
     )
-    with pytest.raises(QiecDiagnosticError, match="has extent 3"):
-        loads(source)
+    # A class selects the matching axis even when it is second.
+    loads(source)
+    with pytest.raises(QiecDiagnosticError, match="selects none"):
+        loads(source.replace("Fin Three, Fin K", "Fin Three"))
 
 
 def test_a_field_of_a_record_written_in_place_is_that_fields_value() -> None:

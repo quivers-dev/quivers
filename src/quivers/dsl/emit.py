@@ -81,6 +81,7 @@ from quivers.dsl.ast_nodes.module_language import (
     ModulePath,
     ModuleSeal,
     ModuleSpec,
+    DistributionSpec,
     ProgramSpec,
     QiecComputationSpec,
     QiecFamilySpec,
@@ -261,6 +262,7 @@ from quivers.dsl.ast_nodes.program_steps import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     DrawStep,
     GroupedBodyObserveStep,
     GroupedLatentInitStep,
@@ -562,7 +564,7 @@ def _emit_experiment(experiment: ExperimentDecl) -> str:
     return "\n".join(lines)
 
 
-def _emit_test(test: TestDecl) -> str:
+def _emit_test(test: TestDecl, indent: int = 0) -> str:
     """Emit a ``test``, ``property``, or ``example`` declaration.
 
     A doc-comment example is not emitted here: it is part of the doc
@@ -572,6 +574,8 @@ def _emit_test(test: TestDecl) -> str:
     ----------
     test : TestDecl
         The declaration.
+    indent : int
+        The depth of the body that declares it, 0 for a file.
 
     Returns
     -------
@@ -592,17 +596,18 @@ def _emit_test(test: TestDecl) -> str:
             for binder in test.binders
         )
         header += f" forall ({binders})"
-    lines = [*_doc_lines(test.docs, 0), header + " ="]
+    lines = [*_doc_lines(test.docs, indent), f"{_pad(indent)}{header} ="]
+    step_pad = _pad(indent + 1)
     for step in test.steps:
         if isinstance(step, TestLet):
-            lines.append(f"{_INDENT}let {step.name} = {_emit_let_expr(step.value)}")
+            lines.append(f"{step_pad}let {step.name} = {_emit_let_expr(step.value)}")
         elif isinstance(step, TestExpect):
             suffix = ""
             if step.exact:
                 suffix = " exactly"
             elif step.tolerance is not None:
                 suffix = f" within {_emit_let_expr(step.tolerance)}"
-            lines.append(f"{_INDENT}expect {_emit_let_expr(step.subject)}{suffix}")
+            lines.append(f"{step_pad}expect {_emit_let_expr(step.subject)}{suffix}")
         else:
             raise EmitError(f"emit: unknown test step {type(step).__name__}")
     return "\n".join(lines)
@@ -1453,6 +1458,8 @@ def _emit_draw_arg(arg: DrawArg) -> str:
         rendered = f"{arg.name}[" + ", ".join(map(_emit_let_expr, arg.indices)) + "]"
     elif isinstance(arg, DrawArgScalar):
         rendered = _emit_number(arg.value)
+    elif isinstance(arg, DrawArgValue):
+        rendered = _emit_let_expr(arg.value)
     elif isinstance(arg, DrawArgDist):
         rendered = (
             f"{arg.family}(" + ", ".join(_emit_draw_arg(a) for a in arg.args) + ")"
@@ -2975,13 +2982,13 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
 
 
 def _emit_qiec_law_decl(
-    decl: QiecDistributionDecl | QiecBijectorDecl, indent: int
+    decl: QiecDistributionDecl | DistributionSpec | QiecBijectorDecl, indent: int
 ) -> str:
     """Emit a declared distribution or bijector and its computations.
 
     Parameters
     ----------
-    decl : QiecDistributionDecl or QiecBijectorDecl
+    decl : QiecDistributionDecl, DistributionSpec, or QiecBijectorDecl
         The declaration and its members.
     indent : int
         The indentation level of the declaration.
@@ -2991,7 +2998,7 @@ def _emit_qiec_law_decl(
     str
         The declaration in canonical QVR syntax.
     """
-    if isinstance(decl, QiecDistributionDecl):
+    if isinstance(decl, QiecDistributionDecl | DistributionSpec):
         keyword, result = "distribution", decl.result_type
     else:
         keyword = "bijector"
@@ -3005,7 +3012,12 @@ def _emit_qiec_law_decl(
     )
     return "\n".join(
         [_with_docs(decl.docs, indent, head)]
-        + [_emit_qiec_computation_decl(member, indent + 1) for member in decl.members]
+        + [
+            _emit_statement(member, indent + 1)
+            if isinstance(member, QiecComputationSpec)
+            else _emit_qiec_computation_decl(member, indent + 1)
+            for member in decl.members
+        ]
     )
 
 
@@ -3083,12 +3095,22 @@ def _emit_module_decl(decl: ModuleDecl, indent: int, prefix: str = "") -> str:
     if decl.definition is not None:
         lines.append(f"{_pad(indent)}{head} = {_emit_module_expr(decl.definition)}")
         return "\n".join(lines)
-    if not decl.body:
+    declared = [test for test in decl.tests if not test.subject]
+    if not decl.body and not declared:
         raise EmitError(
             f"emit: module {decl.name!r} has neither a body nor a definition"
         )
     lines.append(f"{_pad(indent)}{head}")
-    lines.extend(_emit_statement(item, indent + 1) for item in decl.body)
+    entries = [
+        (getattr(item, "line", 0) or _LAST, _emit_statement(item, indent + 1))
+        for item in decl.body
+    ]
+    entries.extend(
+        (test.line or _LAST, _emit_test(test, indent + 1)) for test in declared
+    )
+    if declared:
+        entries.sort(key=lambda entry: entry[0])
+    lines.extend(text for _, text in entries)
     return "\n".join(lines)
 
 
@@ -3169,6 +3191,8 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
             f"define {stmt.name}{_emit_qiec_telescope(stmt.binders)}({parameters}) : "
             f"{_emit_qiec_type(stmt.result_type)} {_emit_qiec_row(stmt.effects)}",
         )
+    if isinstance(stmt, DistributionSpec):
+        return _emit_qiec_law_decl(stmt, indent)
     if isinstance(stmt, ProgramSpec):
         head = _emit_program_header(stmt)
         return _with_docs(
@@ -4141,7 +4165,11 @@ def _emit_model(decl: ModelDecl, indent: int) -> str:
 
 
 def _emit_sort_decl(sort: SortDecl, indent: int) -> str:
-    return f"{_pad(indent)}{sort.name} : {sort.kind}{_emit_options(sort.options)}"
+    extended = "" if sort.extends is None else f" extends {sort.extends}"
+    return (
+        f"{_pad(indent)}{sort.name} : {sort.kind}{extended}"
+        f"{_emit_options(sort.options)}"
+    )
 
 
 def _emit_constructor_decl(ctor: ConstructorDecl, indent: int) -> str:

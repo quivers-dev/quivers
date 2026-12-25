@@ -41,7 +41,7 @@ from quivers.dsl import load, loads
 from quivers.dsl.pure_builtins import _BINARY_PRIMITIVES, BUILTIN_REGISTRY
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import HeldValue
-from quivers.qiec.types import INT
+from quivers.qiec.types import INT, NAT, IndexLiteral, fin_type
 
 HEAD = """object In : Real 2
 object Out : FinSet 4
@@ -53,7 +53,14 @@ program prog(v : Real[Fin Out], k0 : Int) : In -> Out
 """
 
 DRAW = LocatedCodomainDraw(
-    program="prog", line=7, column=4, binder="x", element=INT, extent=4
+    program="prog",
+    line=7,
+    column=4,
+    binder="x",
+    element=INT,
+    read=fin_type(IndexLiteral(value=4, sort=NAT)),
+    kind="sample",
+    extent=4,
 )
 """The compiler's report of the draw in ``HEAD``."""
 
@@ -180,16 +187,17 @@ def test_a_draw_of_a_program_drawn_in_place_is_read_by_its_own_name(
         assert "let k = x_position + 1" in _run(tmp_path, text, checked)
 
 
-def test_the_site_bound_counts_the_names_draws_bind() -> None:
+def test_the_site_bound_counts_the_names_and_arguments_of_the_draws() -> None:
+    """Two names, each converted and declared at most once, and two arguments."""
     text = _text("    let k = x + 1\n    let w <- sample Normal(loc=0.0, scale=1.0)\n")
     source = text.encode()
     view = SchemaView(parse_validated_source("HEAD", source), source)
-    assert site_bound(view) == 2
+    assert site_bound(view) == 6
 
 
 def test_the_row_declares_its_meaning_change_and_no_changed_draw() -> None:
     assert FEATURE.semantic
-    assert FEATURE.emits == ("int",)
+    assert FEATURE.emits == ("int", "from_int")
     assert FEATURE.redraws == ""
 
 

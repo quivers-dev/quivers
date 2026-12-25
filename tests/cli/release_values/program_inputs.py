@@ -4,22 +4,27 @@ A program is run at two releases on one set of inputs, so the inputs are read
 off its parameters' types alone. The module uses only
 names that every release it is run under defines.
 
-A type does not say which reals a program accepts: a scale is positive, a row
-of probabilities sums to one, and a covariance is positive definite. Each
-`InputStyle` fills the reals of a program one way, and a caller tries the
-styles in order until the program runs.
+A type does not say which values a program accepts: a scale is positive, a row
+of probabilities sums to one, a covariance is positive definite, and an open
+axis may have to match another one. `program_plans` lists ways to fill a
+program's inputs, the plain ones first, and a caller tries them in order until
+the program runs inside the domains of its laws.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from itertools import count
+import re
+from collections.abc import Iterator, Mapping
+from itertools import count, islice, product
 from math import prod
 from typing import Literal
 
 import didactic.api as dx
 
+from quivers.qiec.axes import named_dimensions
+from quivers.qiec.axis_data import ModuleDeclarations, axis_coordinates
 from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.kinds import TypeBinder
 from quivers.qiec.programs import ProgramEntry, ProgramParameter
 from quivers.qiec.types import (
     IndexBinder,
@@ -31,6 +36,7 @@ from quivers.qiec.types import (
     StaticArgument,
     TypeApplication,
     TypeExpr,
+    TypeVariable,
     render_static,
 )
 
@@ -39,11 +45,22 @@ type InputData = (
 )
 """One parameter's value: numbers, truth values and strings, nested by its type."""
 
-type RealFilling = Literal["interval", "signed", "simplex", "definite"]
-"""How the reals of a tensor are filled."""
+type RealFilling = Literal["interval", "simplex", "definite", "factor", "signed"]
+"""How the numbers of a real or complex tensor are filled: ``interval`` gives
+numbers strictly between zero and one, ``signed`` numbers of both signs,
+``simplex`` vectors that sum to one along the last axis, ``definite`` positive
+definite matrices over the last two axes and ``factor`` their lower triangular
+factors. The last two give ``interval`` numbers where the axes are not square,
+and the last three where there is no axis."""
 
-type IntegerFilling = Literal["positions", "counts"]
-"""How the integers of a program's inputs are filled."""
+type IntegerFilling = Literal["counts", "positions", "zeros", "steps"]
+"""How the integers of a program's inputs are filled: ``counts`` gives small
+counts, odd ones among them, ``positions`` zeros and ones, which index any axis
+of two or more elements, ``zeros`` zeros alone and ``steps`` zero, one, two and
+so on."""
+
+REALS: tuple[RealFilling, ...] = ("interval", "simplex", "definite", "factor", "signed")
+"""The fillings of a tensor of numbers, in the order they are tried."""
 
 
 class InputError(ValueError):
@@ -56,64 +73,142 @@ class InputStyle(dx.Model):
     Parameters
     ----------
     reals
-        ``interval`` gives numbers strictly between zero and one, ``signed``
-        numbers of both signs, ``simplex`` vectors that sum to one along the
-        last axis, and ``definite`` positive definite matrices over the last
-        two axes where they are square, with ``interval`` numbers elsewhere.
+        How the numbers of its real and complex tensors are filled.
     integers
-        ``positions`` gives zeros and ones, which index any axis of two or
-        more elements; ``counts`` gives small counts, odd ones among them.
+        How its integers are filled.
     extent
         The length given to every axis the program leaves open.
+    extents
+        Another length for some of those axes, by binder name.
+    fillings
+        Another filling for some of its parameters, by name.
     """
 
     reals: RealFilling
     integers: IntegerFilling
     extent: int
+    extents: dict[str, int] = dx.field(default_factory=dict)
+    fillings: dict[str, RealFilling] = dx.field(default_factory=dict)
+
+    def described(self) -> str:
+        """The style on one line, for a report.
+
+        Returns
+        -------
+        str
+            The line.
+        """
+        named = [
+            f"{name}={given}"
+            for name, given in {**self.extents, **self.fillings}.items()
+        ]
+        return ", ".join([self.reals, self.integers, str(self.extent), *named])
 
 
 STYLES: tuple[InputStyle, ...] = tuple(
     InputStyle(reals=reals, integers=integers, extent=extent)
     for extent in (3, 2, 4)
-    for reals in ("interval", "simplex", "definite", "signed")
+    for reals in REALS
     for integers in ("counts", "positions")
 )
-"""The styles, in the order a caller tries them."""
+"""The plain styles, in the order a caller tries them."""
+
+MIXED = 96
+"""The number of styles of each further kind that are tried."""
 
 _COUNTS = (3, 1, 2, 5)
 _SIGNED = (0.75, -1.25, 0.5, -0.375, 1.5)
 _INTERVAL = (0.375, 0.625, 0.25, 0.8125, 0.5)
 
 
-def program_extents(entry: ProgramEntry, extent: int) -> dict[str, int]:
-    """The length each open axis of a program is given.
+def program_statics(entry: ProgramEntry, style: InputStyle) -> dict[str, str]:
+    """The length each open axis of a program is given, and each open type.
 
     Parameters
     ----------
     entry : ProgramEntry
         The program.
-    extent : int
-        The length.
+    style : InputStyle
+        How its inputs are filled.
 
     Returns
     -------
-    dict[str, int]
-        The length by binder name.
+    dict[str, str]
+        The static argument by binder name, as it is written: a length, and
+        ``Real`` for a type.
 
     Raises
     ------
     InputError
-        If the program is generic in something other than a length.
+        If the program is generic in something other than a length or a type.
     """
-    lengths: dict[str, int] = {}
+    statics: dict[str, str] = {}
     for binder in entry.telescope:
-        if not isinstance(binder, IndexBinder):
+        if isinstance(binder, IndexBinder):
+            statics[binder.name] = str(style.extents.get(binder.name, style.extent))
+        elif isinstance(binder, TypeBinder):
+            statics[binder.name] = "Real"
+        else:
             raise InputError(f"it is generic in {binder.name!r}, which is no length")
-        lengths[binder.name] = extent
-    return lengths
+    return statics
 
 
-def program_inputs(entry: ProgramEntry, style: InputStyle) -> dict[str, InputData]:
+def program_plans(entry: ProgramEntry) -> Iterator[InputStyle]:
+    """The ways to fill a program's inputs, in the order to try them.
+
+    Parameters
+    ----------
+    entry : ProgramEntry
+        The program.
+
+    Yields
+    ------
+    InputStyle
+        The plain styles, which fill every parameter alike; then those with
+        other integers and lengths; then those that give the open axes the
+        lengths other axes have, each its own; then those that fill each
+        tensor its own way.
+    """
+    yield from STYLES
+    for extent in (1, 2, 3, 4, 5, 6):
+        for integers in ("zeros", "steps", "positions"):
+            yield InputStyle(reals="interval", integers=integers, extent=extent)
+    axes = [item.name for item in entry.telescope if isinstance(item, IndexBinder)]
+    types = " ".join(render_static(item.type) for item in entry.parameters)
+    fixed = {int(length) for length in re.findall(r"\bFin (\d+)", types)}
+    lengths = sorted(fixed | {2, 3})
+    if axes:
+        for given in islice(product(lengths, repeat=len(axes)), MIXED):
+            if len(set(given)) > 1 or given[0] > 6:
+                yield InputStyle(
+                    reals="interval",
+                    integers="positions",
+                    extent=3,
+                    extents=dict(zip(axes, given, strict=True)),
+                )
+    tensors = [
+        item.name
+        for item in entry.parameters
+        if (shaped := tensor_shape(item.type)) is not None
+        and shaped[1]
+        and _name(shaped[0]) in ("Real", "Complex")
+    ]
+    if len(tensors) > 1:
+        for given in islice(product(REALS, repeat=len(tensors)), MIXED):
+            if len(set(given)) > 1:
+                yield InputStyle(
+                    reals="interval",
+                    integers="positions",
+                    extent=3,
+                    fillings=dict(zip(tensors, given, strict=True)),
+                )
+
+
+def program_inputs(
+    entry: ProgramEntry,
+    style: InputStyle,
+    declarations: ModuleDeclarations | None = None,
+) -> dict[str, InputData]:
     """Synthesize a value for each parameter of a program.
 
     Parameters
@@ -122,6 +217,9 @@ def program_inputs(entry: ProgramEntry, style: InputStyle) -> dict[str, InputDat
         The program.
     style : InputStyle
         How its inputs are filled.
+    declarations : ModuleDeclarations or None
+        The declarations of its module, for a parameter whose axes are named
+        by types.
 
     Returns
     -------
@@ -133,15 +231,22 @@ def program_inputs(entry: ProgramEntry, style: InputStyle) -> dict[str, InputDat
     InputError
         If a parameter's type gives no value to synthesize.
     """
-    lengths = program_extents(entry, style.extent)
+    lengths: dict[str, int] = {
+        name: int(given)
+        for name, given in program_statics(entry, style).items()
+        if given.isdecimal()
+    }
     return {
-        parameter.name: _parameter_input(parameter, style, lengths)
+        parameter.name: _parameter_input(parameter, style, lengths, declarations)
         for parameter in entry.parameters
     }
 
 
 def _parameter_input(
-    parameter: ProgramParameter, style: InputStyle, lengths: Mapping[str, int]
+    parameter: ProgramParameter,
+    style: InputStyle,
+    lengths: Mapping[str, int],
+    declarations: ModuleDeclarations | None,
 ) -> InputData:
     """Synthesize one parameter's value.
 
@@ -153,11 +258,14 @@ def _parameter_input(
         How the program's inputs are filled.
     lengths : Mapping[str, int]
         The length of each open axis.
+    declarations : ModuleDeclarations or None
+        The declarations of the program's module.
 
     Returns
     -------
     InputData
-        The value.
+        The value, with the names and coordinates of its axes where a type
+        names one.
 
     Raises
     ------
@@ -167,7 +275,17 @@ def _parameter_input(
     try:
         if parameter.role == "index_map":
             style = style.with_(integers="positions")
-        return type_input(parameter.type, style, lengths)
+        style = style.with_(reals=style.fillings.get(parameter.name, style.reals))
+        shaped = tensor_shape(parameter.type)
+        if declarations is None or shaped is None or not named_dimensions(shaped[1]):
+            return type_input(parameter.type, style, lengths)
+        axes = axis_coordinates(parameter.type, declarations)
+        shape = tuple(len(axis.coordinates) for axis in axes)
+        return {
+            "dims": [axis.name for axis in axes],
+            "coords": {axis.name: [*axis.coordinates] for axis in axes},
+            "data": _tensor_input(shaped[0], shape, style, lengths),
+        }
     except InputError as error:
         raise InputError(f"parameter {parameter.name!r}: {error}") from error
 
@@ -215,12 +333,48 @@ def type_input(
         return _entries(type_, 1, style, lengths)[0]
     element, axes = shaped
     shape = tuple(_length(axis, lengths) for axis in axes)
-    if _name(element) == "Real" and style.reals == "simplex":
-        return _nested(_simplex(shape), shape)
-    if _name(element) == "Real" and style.reals == "definite":
-        if len(shape) > 1 and shape[-1] == shape[-2]:
-            return _nested(_definite(shape), shape)
-    return _nested(_entries(element, prod(shape), style, lengths), shape)
+    return _tensor_input(element, shape, style, lengths)
+
+
+def _tensor_input(
+    element: TypeExpr,
+    shape: tuple[int, ...],
+    style: InputStyle,
+    lengths: Mapping[str, int],
+) -> InputData:
+    """Synthesize a tensor.
+
+    Parameters
+    ----------
+    element : TypeExpr
+        The entries' type.
+    shape : tuple[int, ...]
+        The tensor's shape.
+    style : InputStyle
+        How it is filled.
+    lengths : Mapping[str, int]
+        The length of each open axis.
+
+    Returns
+    -------
+    InputData
+        The nested entries.
+
+    Raises
+    ------
+    InputError
+        If the entries' type gives no value to synthesize.
+    """
+    square = len(shape) > 1 and shape[-1] == shape[-2]
+    entries: list[InputData] | None = None
+    if _name(element) in ("Real", "Complex"):
+        if style.reals == "simplex":
+            entries = _simplex(shape)
+        elif style.reals in ("definite", "factor") and square:
+            entries = _definite(shape, factor=style.reals == "factor")
+    if entries is None:
+        entries = _entries(element, prod(shape), style, lengths)
+    return _nested(entries, shape)
 
 
 def _name(type_: TypeExpr) -> str:
@@ -296,7 +450,7 @@ def _entries(
     InputError
         If the type is no number, truth value, string or finite element.
     """
-    name = _name(element)
+    name = "Real" if isinstance(element, TypeVariable) else _name(element)
     if name == "Real":
         cycle = _SIGNED if style.reals == "signed" else _INTERVAL
         return [cycle[at % len(cycle)] for at in range(size)]
@@ -312,9 +466,7 @@ def _entries(
     if name == "String":
         return ["a"] * size
     if name in ("Int", "Nat"):
-        if style.integers == "positions":
-            return [(at + 1) % 2 for at in range(size)]
-        return [_COUNTS[at % len(_COUNTS)] for at in range(size)]
+        return [_integer(at, style.integers) for at in range(size)]
     if name == "Fin" and isinstance(element, TypeApplication):
         (bound,) = element.arguments
         limit = _length(bound, lengths)
@@ -322,6 +474,32 @@ def _entries(
             raise InputError(f"{render_static(element)} has no element")
         return [(at + 1) % limit for at in range(size)]
     raise InputError(f"no value of {render_static(element)} is synthesized")
+
+
+def _integer(place: int, filling: IntegerFilling) -> int:
+    """One integer of a filling.
+
+    Parameters
+    ----------
+    place : int
+        Its place among the entries.
+    filling : IntegerFilling
+        The filling.
+
+    Returns
+    -------
+    int
+        The integer.
+    """
+    match filling:
+        case "counts":
+            return _COUNTS[place % len(_COUNTS)]
+        case "positions":
+            return (place + 1) % 2
+        case "zeros":
+            return 0
+        case "steps":
+            return place
 
 
 def _simplex(shape: tuple[int, ...]) -> list[InputData]:
@@ -346,13 +524,15 @@ def _simplex(shape: tuple[int, ...]) -> list[InputData]:
     ]
 
 
-def _definite(shape: tuple[int, ...]) -> list[InputData]:
-    """Positive definite matrices over the last two axes.
+def _definite(shape: tuple[int, ...], *, factor: bool) -> list[InputData]:
+    """Positive definite matrices over the last two axes, or their factors.
 
     Parameters
     ----------
     shape : tuple[int, ...]
         The tensor's shape, square in its last two axes.
+    factor : bool
+        Whether the entries above the diagonal are left at zero.
 
     Returns
     -------
@@ -362,7 +542,11 @@ def _definite(shape: tuple[int, ...]) -> list[InputData]:
     """
     width = shape[-1]
     return [
-        1.0 + 0.25 * row if row == column else 0.25 / width
+        1.0 + 0.25 * row
+        if row == column
+        else 0.0
+        if factor and row < column
+        else 0.25 / width
         for _ in range(prod(shape[:-2]))
         for row in range(width)
         for column in range(width)

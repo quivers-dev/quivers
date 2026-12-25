@@ -67,8 +67,10 @@ class Edit(dx.Model):
     replacement : str
         The text written in place of the span, encoded as UTF-8.
     note : str
-        What a syntactic edit drops, printed at ``start`` with the
-        migration's other notes; empty when it drops nothing.
+        What the edit drops or changes, printed with the migration's other
+        notes; empty when there is nothing to say. A syntactic edit's note
+        stands at ``start`` in the source, and a unit collector's at the
+        place the edit has in the output.
     """
 
     start: int
@@ -1359,6 +1361,44 @@ def _located_edits(
     return located
 
 
+def _moved(offset: int, edits: Iterable[TaggedEdit]) -> int:
+    """Where a byte of a source stands once a round's edits are applied.
+
+    Parameters
+    ----------
+    offset : int
+        A byte offset of the source.
+    edits : Iterable[TaggedEdit]
+        The round's edits of it.
+
+    Returns
+    -------
+    int
+        The offset in the edited source; that of the replacement for a byte
+        inside a replaced span.
+    """
+    moved = offset
+    for edit in (tagged.edit for tagged in edits):
+        if edit.start < offset:
+            moved -= min(edit.end, offset) - edit.start
+            if edit.end <= offset:
+                moved += len(edit.replacement.encode("utf-8"))
+    return moved
+
+
+def _placed(
+    unit: MigrationUnit, written: Iterable[tuple[str, int, str]]
+) -> tuple[MigrationNote, ...]:
+    """The notes of the edits, at their places in the settled files."""
+    notes: list[MigrationNote] = []
+    for path, offset, message in written:
+        line, column = line_column(unit.source(path), offset)
+        notes.append(
+            MigrationNote(path=path, line=line, column=column, message=message)
+        )
+    return tuple(notes)
+
+
 def _settle(
     readers: tuple[Feature, ...], unit: MigrationUnit, target_revision: str
 ) -> tuple[MigrationUnit, tuple[MigrationNote, ...]]:
@@ -1375,6 +1415,9 @@ def _settle(
     refusal, in the unit's order, refuses the unit. For the same reason a
     feature that reads settled verdicts has its edits taken only in a round
     in which no other feature has an edit anywhere in the unit.
+
+    The notes are those of the last round, after those of the edits, each at
+    the place its edit has once the later rounds have moved it.
     """
     settled = frozenset(feature.name for feature in readers if feature.reads_settled)
     bound = 0
@@ -1389,6 +1432,7 @@ def _settle(
         except MigrationError as error:
             raise FileMigrationError.located(item.path, error) from error
     rounds = 0
+    written: list[tuple[str, int, str]] = []
     while True:
         pending: dict[str, tuple[TaggedEdit, ...]] = {}
         notes: list[MigrationNote] = []
@@ -1429,7 +1473,7 @@ def _settle(
                 raise FileMigrationError.joined(
                     [_joined_refusal(path, errors) for path, errors in refused]
                 )
-            return unit, tuple(notes)
+            return unit, (*_placed(unit, written), *notes)
         if rounds == bound:
             raise FileMigrationError(
                 next(iter(pending)),
@@ -1438,6 +1482,16 @@ def _settle(
                 "rewriting " + ", ".join(_located_edits(unit, pending)),
             )
         rounds += 1
+        written = [
+            (path, _moved(offset, pending.get(path, ())), message)
+            for path, offset, message in written
+        ]
+        written.extend(
+            (path, _moved(tagged.edit.start, edits), tagged.edit.note)
+            for path, edits in pending.items()
+            for tagged in edits
+            if tagged.edit.note
+        )
         rewritten = unit.with_sources(
             (
                 item.path,

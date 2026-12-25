@@ -17,9 +17,7 @@ from quivers.cli.migrations._unit import CheckedFile, FileContext, MigrationUnit
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.selection_order import FEATURE
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/axes/functor_axis_order"
-_RELEASED = (
-    (_FIXTURE / "column_sums.qvr").read_bytes().replace(b": FinSet", b": Type")
-)
+_RELEASED = (_FIXTURE / "column_sums.qvr").read_bytes().replace(b": FinSet", b": Type")
 """The fixture as v0.97.0 wrote it: a signature stated no type finite."""
 _CHANGE = (
     "a selection's indices now select the tensor's axes in written order, and "

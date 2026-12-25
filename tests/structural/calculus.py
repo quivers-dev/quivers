@@ -24,6 +24,7 @@ from quivers.structural.signature import (
     Constructor,
     Signature,
     Sort,
+    SortSubstitution,
     SortVocabEntry,
     Substitution,
     Term,
@@ -120,16 +121,16 @@ def random_term(
     Term
         The term.
     """
-    variables = [i for i, s in enumerate(reversed(context)) if s == sort]
+    variables = range(context.count(sort))
     constructors = [c for c in SYSTEM_F.constructors_t if c.codomain == sort]
     leaves = [c for c in constructors if all(d == "Name" for d in c.domain)]
     if size <= 0 or rng.random() < 0.2:
         if variables and rng.random() < 0.6:
-            return bound_var(rng.choice(variables))
+            return bound_var(sort, rng.choice(variables))
         chosen = rng.choice(leaves)
     else:
         if variables and rng.random() < 0.25:
-            return bound_var(rng.choice(variables))
+            return bound_var(sort, rng.choice(variables))
         chosen = rng.choice(constructors)
     arguments: list[TermArg] = []
     for position, argument_sort in enumerate(chosen.domain):
@@ -179,13 +180,19 @@ def random_substitution(
     Returns
     -------
     Substitution
-        Variable ``i`` of ``source`` goes to a term of its sort in
+        Each variable of ``source`` goes to a term of its sort in
         ``target``.
     """
-    replacements = tuple(
-        random_term(rng, target, sort, size) for sort in reversed(source)
+    return Substitution.of(
+        SortSubstitution(
+            sort=sort,
+            replacements=tuple(
+                random_term(rng, target, sort, size) for _ in range(source.count(sort))
+            ),
+            shift=target.count(sort),
+        )
+        for sort in ("Term", "Type")
     )
-    return Substitution(replacements=replacements, shift=len(target))
 
 
 # ---------------------------------------------------------------------------
@@ -195,19 +202,22 @@ def random_substitution(
 class HandDeBruijn:
     """Shift and single-variable substitution written per constructor.
 
-    ``shift(t, d, c)`` adds ``d`` to every variable at or above the cutoff
-    ``c``; ``subst(t, j, s)`` replaces variable ``j`` by ``s`` and lowers
-    the variables above it, as in Pierce's TAPL, chapter 6. The cases of
-    the calculus are spelled out one by one.
+    ``shift(t, S, d, c)`` adds ``d`` to every variable of sort ``S`` at or
+    above the cutoff ``c``; ``subst(t, S, j, s)`` replaces variable ``j`` of
+    sort ``S`` by ``s`` and lowers the variables of that sort above it, as
+    in Pierce's TAPL, chapter 6. A binder of one sort leaves the cutoff of
+    the other alone. The cases of the calculus are spelled out one by one.
     """
 
-    def shift(self, term: Term, amount: int, cutoff: int = 0) -> Term:
-        """Shift the free variables of a term.
+    def shift(self, term: Term, sort: str, amount: int, cutoff: int = 0) -> Term:
+        """Shift the free variables of one sort in a term.
 
         Parameters
         ----------
         term : Term
             The term.
+        sort : str
+            The sort.
         amount : int
             How far to shift.
         cutoff : int
@@ -220,9 +230,11 @@ class HandDeBruijn:
         """
         op, args = term.op, term.args
         if op == "BoundVar":
-            index = args[0]
-            assert isinstance(index, int)
-            return bound_var(index + amount if index >= cutoff else index)
+            own, index = args
+            assert isinstance(own, str) and isinstance(index, int)
+            if own != sort or index < cutoff:
+                return term
+            return bound_var(own, index + amount)
         if op in ("Base", "Const"):
             return term
         if op in ("Arr", "App", "TApp"):
@@ -231,22 +243,24 @@ class HandDeBruijn:
             return Term(
                 op=op,
                 args=(
-                    self.shift(left, amount, cutoff),
-                    self.shift(right, amount, cutoff),
+                    self.shift(left, sort, amount, cutoff),
+                    self.shift(right, sort, amount, cutoff),
                 ),
             )
         if op in ("Forall", "TLam"):
             (body,) = args
             assert isinstance(body, Term)
-            return Term(op=op, args=(self.shift(body, amount, cutoff + 1),))
+            return Term(
+                op=op, args=(self.shift(body, sort, amount, cutoff + (sort == "Type")),)
+            )
         if op in ("Lam", "Let", "Bind"):
             head, body = args
             assert isinstance(head, Term) and isinstance(body, Term)
             return Term(
                 op=op,
                 args=(
-                    self.shift(head, amount, cutoff),
-                    self.shift(body, amount, cutoff + 1),
+                    self.shift(head, sort, amount, cutoff),
+                    self.shift(body, sort, amount, cutoff + (sort == "Term")),
                 ),
             )
         if op == "Split":
@@ -255,21 +269,23 @@ class HandDeBruijn:
             return Term(
                 op=op,
                 args=(
-                    self.shift(head, amount, cutoff),
-                    self.shift(body, amount, cutoff + 2),
+                    self.shift(head, sort, amount, cutoff),
+                    self.shift(body, sort, amount, cutoff + 2 * (sort == "Term")),
                 ),
             )
         raise AssertionError(op)
 
-    def subst(self, term: Term, index: int, value: Term) -> Term:
+    def subst(self, term: Term, sort: str, index: int, value: Term) -> Term:
         """Replace one variable and close the gap it leaves.
 
         Parameters
         ----------
         term : Term
             The term.
+        sort : str
+            The variable's sort.
         index : int
-            The variable.
+            Its index among the variables of that sort.
         value : Term
             Its replacement, in the term's context minus the variable.
 
@@ -280,11 +296,11 @@ class HandDeBruijn:
         """
         op, args = term.op, term.args
         if op == "BoundVar":
-            found = args[0]
-            assert isinstance(found, int)
-            if found == index:
-                return self.shift(value, index)
-            return bound_var(found - 1 if found > index else found)
+            own, found = args
+            assert isinstance(own, str) and isinstance(found, int)
+            if own != sort or found < index:
+                return term
+            return value if found == index else bound_var(own, found - 1)
         if op in ("Base", "Const"):
             return term
         if op in ("Arr", "App", "TApp"):
@@ -293,22 +309,30 @@ class HandDeBruijn:
             return Term(
                 op=op,
                 args=(
-                    self.subst(left, index, value),
-                    self.subst(right, index, value),
+                    self.subst(left, sort, index, value),
+                    self.subst(right, sort, index, value),
                 ),
             )
         if op in ("Forall", "TLam"):
             (body,) = args
             assert isinstance(body, Term)
-            return Term(op=op, args=(self.subst(body, index + 1, value),))
+            under = self.shift(value, "Type", 1)
+            return Term(
+                op=op, args=(self.subst(body, sort, index + (sort == "Type"), under),)
+            )
         if op in ("Lam", "Let", "Bind"):
             head, body = args
             assert isinstance(head, Term) and isinstance(body, Term)
             return Term(
                 op=op,
                 args=(
-                    self.subst(head, index, value),
-                    self.subst(body, index + 1, value),
+                    self.subst(head, sort, index, value),
+                    self.subst(
+                        body,
+                        sort,
+                        index + (sort == "Term"),
+                        self.shift(value, "Term", 1),
+                    ),
                 ),
             )
         if op == "Split":
@@ -317,53 +341,63 @@ class HandDeBruijn:
             return Term(
                 op=op,
                 args=(
-                    self.subst(head, index, value),
-                    self.subst(body, index + 2, value),
+                    self.subst(head, sort, index, value),
+                    self.subst(
+                        body,
+                        sort,
+                        index + 2 * (sort == "Term"),
+                        self.shift(value, "Term", 2),
+                    ),
                 ),
             )
         raise AssertionError(op)
 
-    def free(self, term: Term, depth: int = 0) -> set[int]:
+    def free(self, term: Term, terms: int = 0, types: int = 0) -> set[tuple[str, int]]:
         """The free variables of a term.
 
         Parameters
         ----------
         term : Term
             The term.
-        depth : int
-            The binders passed so far.
+        terms, types : int
+            The binders of term and of type variables passed so far.
 
         Returns
         -------
-        set of int
-            Their indices.
+        set of tuple of str and int
+            The sort of each and its index among the variables of that sort.
         """
         op, args = term.op, term.args
         if op == "BoundVar":
-            index = args[0]
-            assert isinstance(index, int)
-            return {index - depth} if index >= depth else set()
+            sort, index = args
+            assert isinstance(sort, str) and isinstance(index, int)
+            passed = terms if sort == "Term" else types
+            return {(sort, index - passed)} if index >= passed else set()
         binds = {
-            "Forall": (1,),
-            "TLam": (1,),
-            "Lam": (0, 1),
-            "Let": (0, 1),
-            "Bind": (0, 1),
-            "Split": (0, 2),
-            "Arr": (0, 0),
-            "App": (0, 0),
-            "TApp": (0, 0),
+            "Forall": ((0, 1),),
+            "TLam": ((0, 1),),
+            "Lam": ((0, 0), (1, 0)),
+            "Let": ((0, 0), (1, 0)),
+            "Bind": ((0, 0), (1, 0)),
+            "Split": ((0, 0), (2, 0)),
+            "Arr": ((0, 0), (0, 0)),
+            "App": ((0, 0), (0, 0)),
+            "TApp": ((0, 0), (0, 0)),
         }
-        found: set[int] = set()
+        found: set[tuple[str, int]] = set()
         for position, argument in enumerate(args):
             if isinstance(argument, Term):
-                found |= self.free(argument, depth + binds[op][position])
+                more_terms, more_types = binds[op][position]
+                found |= self.free(argument, terms + more_terms, types + more_types)
         return found
 
 
 # ---------------------------------------------------------------------------
 # the named oracle
 
+
+type Binding = tuple[str, str]
+"""The name of a variable in scope and its sort."""
 
 type Named = tuple
 """A named term: ``("var", name)``, or ``(op, *arguments)`` where an
@@ -442,7 +476,7 @@ def named_substitute(term: Named, mapping: dict[str, Named]) -> Named:
 
 
 def to_named(
-    term: Term, names: tuple[str, ...], clashes: tuple[str, ...] = ()
+    term: Term, names: tuple[Binding, ...], clashes: tuple[str, ...] = ()
 ) -> Named:
     """A named term for a de Bruijn term whose binders provoke capture.
 
@@ -455,8 +489,8 @@ def to_named(
     ----------
     term : Term
         The term.
-    names : tuple of str
-        The names of its free variables, outermost first.
+    names : tuple of tuple of str and str
+        The name and the sort of each free variable, outermost first.
     clashes : tuple of str
         The names binders prefer.
 
@@ -466,24 +500,23 @@ def to_named(
         The named term.
     """
     if term.op == "BoundVar":
-        index = term.args[0]
+        sort, index = term.args
         assert isinstance(index, int)
-        return ("var", names[-1 - index])
+        return ("var", [name for name, own in names if own == sort][-1 - index])
     constructor = SYSTEM_F.constructor(term.op)
     arguments: list = []
     for position, argument in enumerate(term.args):
         bound = constructor.bound_at(position)
         if bound:
             assert isinstance(argument, Term)
-            chosen: list[str] = []
-            for _ in bound:
-                taken = set(names) | set(chosen)
+            scope = names
+            for variable in bound:
+                taken = {name for name, _ in scope}
                 free_clash = [c for c in clashes if c not in taken]
-                chosen.append(free_clash[0] if free_clash else f"_b{next(_FRESH)}")
-            scope = names + tuple(chosen)
-            arguments.append(
-                ("bind", tuple(chosen), to_named(argument, scope, clashes))
-            )
+                chosen = free_clash[0] if free_clash else f"_b{next(_FRESH)}"
+                scope = (*scope, (chosen, variable.sort))
+            chosen_names = tuple(name for name, _ in scope[len(names) :])
+            arguments.append(("bind", chosen_names, to_named(argument, scope, clashes)))
         elif isinstance(argument, Term):
             arguments.append(to_named(argument, names, clashes))
         else:
@@ -491,15 +524,15 @@ def to_named(
     return (term.op, *arguments)
 
 
-def from_named(term: Named, names: tuple[str, ...]) -> Term:
+def from_named(term: Named, names: tuple[Binding, ...]) -> Term:
     """The de Bruijn term of a named term.
 
     Parameters
     ----------
     term : Named
         The term.
-    names : tuple of str
-        The names of its free variables, outermost first.
+    names : tuple of tuple of str and str
+        The name and the sort of each free variable, outermost first.
 
     Returns
     -------
@@ -507,14 +540,18 @@ def from_named(term: Named, names: tuple[str, ...]) -> Term:
         The term.
     """
     if term[0] == "var":
-        for index, name in enumerate(reversed(names)):
+        passed: list[str] = []
+        for name, sort in reversed(names):
             if name == term[1]:
-                return bound_var(index)
+                return bound_var(sort, passed.count(sort))
+            passed.append(sort)
         raise KeyError(term[1])
     arguments: list[TermArg] = []
-    for argument in term[1:]:
+    for position, argument in enumerate(term[1:]):
         if isinstance(argument, tuple) and argument[0] == "bind":
-            arguments.append(from_named(argument[2], names + tuple(argument[1])))
+            sorts = [v.sort for v in SYSTEM_F.constructor(term[0]).bound_at(position)]
+            scope = names + tuple(zip(argument[1], sorts, strict=True))
+            arguments.append(from_named(argument[2], scope))
         elif isinstance(argument, tuple):
             arguments.append(from_named(argument, names))
         else:

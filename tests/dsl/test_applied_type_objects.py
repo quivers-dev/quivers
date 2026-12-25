@@ -56,10 +56,10 @@ def _program(codomain: str, value: str, header: str = "(x : Real)") -> str:
     )
 
 
-def _refusal(source: str) -> QiecDiagnosticError:
+def _refusal(source: str, code: str = "qiec-program") -> QiecDiagnosticError:
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(source)
-    assert raised.value.code == "qiec-program"
+    assert raised.value.code == code
     return raised.value
 
 
@@ -117,8 +117,6 @@ def test_a_value_of_the_applied_type_is_returned(
             "of type Opt[Int] at its codomain `Opt[Real]`, whose",
         ),
         ("Opt[T]", "x", "[T : Type](x : T)", "of type T at its codomain `Opt[T]`"),
-        ("Nope[2]", "x", "", "`Nope[2]` names no type: unknown indexed family 'Nope'"),
-        ("Weights[2]", "x", "", "`Weights[2]` names no type"),
     ],
 )
 def test_a_value_of_another_type_is_refused(
@@ -128,6 +126,24 @@ def test_a_value_of_another_type_is_refused(
     assert (
         message in _refusal(_program(codomain, value, header or "(x : Real)")).message
     )
+
+
+@pytest.mark.parametrize(
+    ("codomain", "message", "code"),
+    [
+        (
+            "Nope[2]",
+            "`Nope[2]` names no type: unknown indexed family 'Nope'",
+            "qiec-unbound",
+        ),
+        ("Weights[2]", "`Weights[2]` names no type", "qiec-kind"),
+    ],
+)
+def test_a_codomain_that_names_no_type_is_refused(
+    codomain: str, message: str, code: str
+) -> None:
+    """The refusal carries the code of what is wrong with the type."""
+    assert message in _refusal(_program(codomain, "x"), code).message
 
 
 @pytest.mark.parametrize("size", ["2", "Two"])

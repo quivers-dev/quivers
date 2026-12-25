@@ -12,6 +12,7 @@ signature's lexical declarations are read by the walker of a deduction's
 from __future__ import annotations
 
 from collections.abc import Callable
+
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (

@@ -46,6 +46,7 @@ from quivers.continuous._closed_densities import (
     half_cauchy_log_density,
     half_normal_log_density,
     laplace_log_density,
+    log_normal_log_density,
     normal_log_density,
     student_t_log_density,
     uniform_log_density,
@@ -66,6 +67,7 @@ from quivers.continuous._multinomial import (
 )
 from quivers.continuous._closed_probability import _ValidatedCategorical
 from quivers.continuous._discrete_weibull import DiscreteWeibull
+from quivers.continuous._low_rank_normal import LowRankMultivariateNormal
 from quivers.continuous._von_mises import VonMises
 from quivers.continuous._horseshoe import Horseshoe, horseshoe_log_prob
 from quivers.continuous._wiener import Wiener
@@ -456,6 +458,7 @@ def _make_family(
     inline_bounds: dict[str, tuple[float, float]] | None = None,
     log_density: LogDensity | None = None,
     nan_propagating: frozenset[str] = frozenset(),
+    finite_proves: frozenset[str] = frozenset(),
 ) -> type:
     """Generate a named conditional distribution class.
 
@@ -496,6 +499,9 @@ def _make_family(
         The parameters whose NaN entry makes `log_density` NaN at every
         point, see
         [`FamilySpec.nan_propagating`][quivers.continuous.family_spec.FamilySpec].
+    finite_proves : frozenset[str], optional
+        The parameters a finite `log_density` proves to be in their sets, see
+        [`FamilySpec.finite_proves`][quivers.continuous.family_spec.FamilySpec].
 
     Returns
     -------
@@ -572,6 +578,7 @@ def _make_family(
             conditional_class_override=_Cls,
             log_density=log_density,
             nan_propagating=nan_propagating,
+            finite_proves=finite_proves,
         )
     )
     return _Cls
@@ -1256,6 +1263,7 @@ ConditionalCauchy = _make_family(
     "Conditional Cauchy(loc(x), scale(x)). Heavy-tailed, no finite moments.",
     log_density=cauchy_log_density,
     nan_propagating=frozenset({"loc", "scale"}),
+    finite_proves=frozenset({"loc", "scale"}),
 )
 """Conditional Cauchy(loc(x), scale(x)). Heavy-tailed, no finite moments."""
 
@@ -1266,6 +1274,7 @@ ConditionalLaplace = _make_family(
     "Conditional Laplace(loc(x), scale(x)). Sharp peak, heavier tails than normal.",
     log_density=laplace_log_density,
     nan_propagating=frozenset({"loc", "scale"}),
+    finite_proves=frozenset({"loc", "scale"}),
 )
 """Conditional Laplace(loc(x), scale(x)). Sharp peak, heavier tails than normal."""
 
@@ -1446,8 +1455,9 @@ ConditionalLogNormal = _make_family(
     D.LogNormal,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional LogNormal(loc(x), scale(x)). Positive-valued, right-skewed.",
-    log_density=distribution_log_density(D.LogNormal, ("loc", "scale")),
+    log_density=log_normal_log_density,
     nan_propagating=frozenset({"loc", "scale"}),
+    finite_proves=frozenset({"loc", "scale"}),
 )
 """Conditional LogNormal(loc(x), scale(x)). Positive-valued, right-skewed."""
 
@@ -1470,6 +1480,7 @@ ConditionalExponential = _make_family(
     "Conditional Exponential(rate(x)). Memoryless, positive-valued.",
     log_density=exponential_log_density,
     nan_propagating=frozenset({"rate"}),
+    finite_proves=frozenset({"rate"}),
 )
 """Conditional Exponential(rate(x)). Memoryless, positive-valued."""
 
@@ -1499,6 +1510,7 @@ ConditionalHalfCauchy = _make_family(
     [("scale", "softplus")],
     "Conditional HalfCauchy(scale(x)). Heavy-tailed positive prior.",
     log_density=half_cauchy_log_density,
+    finite_proves=frozenset({"scale"}),
 )
 """Conditional HalfCauchy(scale(x)). Heavy-tailed positive prior."""
 
@@ -1508,6 +1520,7 @@ ConditionalHalfNormal = _make_family(
     [("scale", "softplus")],
     "Conditional HalfNormal(scale(x)). Folded normal, positive-valued.",
     log_density=half_normal_log_density,
+    finite_proves=frozenset({"scale"}),
 )
 """Conditional HalfNormal(scale(x)). Folded normal, positive-valued."""
 
@@ -2012,6 +2025,7 @@ ConditionalVonMises = _make_family(
     "Conditional VonMises(loc(x), concentration(x)). "
     "Circular analogue of the Normal distribution.",
     discrete=False,
+    inline_bounds={"concentration": (0.0, math.inf)},
     log_density=distribution_log_density(VonMises, ("loc", "concentration")),
     nan_propagating=frozenset({"loc", "concentration"}),
 )
@@ -2291,7 +2305,7 @@ class ConditionalLowRankMVN(ContinuousMorphism):
             param_source_option=param_source_option,
         )
 
-    def _get_dist(self, x: torch.Tensor) -> D.LowRankMultivariateNormal:
+    def _get_dist(self, x: torch.Tensor) -> LowRankMultivariateNormal:
         raw = self.param_source(x)
         d = self._d
         r = self._rank
@@ -2303,7 +2317,7 @@ class ConditionalLowRankMVN(ContinuousMorphism):
         cov_factor = factor_raw.reshape(*raw.shape[:-1], d, r)
         cov_diag = F.softplus(diag_raw) + EPS
 
-        return D.LowRankMultivariateNormal(loc, cov_factor, cov_diag)
+        return LowRankMultivariateNormal(loc, cov_factor, cov_diag)
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         dist = self._get_dist(x)
@@ -4514,6 +4528,7 @@ _register_family(
         conditional_class_override=ConditionalNormal,
         log_density=normal_log_density,
         nan_propagating=frozenset({"loc", "scale"}),
+        finite_proves=frozenset({"loc", "scale"}),
         kernel_heads=(
             KernelHead(parameter="loc"),
             KernelHead(parameter="scale", transform="exp_floor"),
@@ -4804,15 +4819,17 @@ _register_family(
 _register_family(
     FamilySpec(
         name="LowRankMVN",
-        dist_class=D.LowRankMultivariateNormal,
+        dist_class=LowRankMultivariateNormal,
         log_density=distribution_log_density(
-            D.LowRankMultivariateNormal, ("loc", "cov_factor", "cov_diag")
+            LowRankMultivariateNormal, ("loc", "cov_factor", "cov_diag")
         ),
         nan_propagating=frozenset({"loc"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="cov_factor", transform="id"),
-            ParamSpec(name="cov_diag", transform="softplus"),
+            ParamSpec(
+                name="cov_diag", transform="softplus", inline_bounds=(0.0, math.inf)
+            ),
         ),
         support=_constraints.real_vector,
         output_kind="mvn",

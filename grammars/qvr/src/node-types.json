@@ -2906,6 +2906,16 @@
             "named": true
           }
         ]
+      },
+      "sort": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -3159,6 +3169,10 @@
           "named": true
         },
         {
+          "type": "deduction_formers",
+          "named": true
+        },
+        {
           "type": "deduction_item_constructor",
           "named": true
         },
@@ -3200,6 +3214,10 @@
         },
         {
           "type": "static_assert_decl",
+          "named": true
+        },
+        {
+          "type": "syntax_sorts",
           "named": true
         }
       ]
@@ -3258,6 +3276,108 @@
     }
   },
   {
+    "type": "deduction_former_clause",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_features",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          },
+          {
+            "type": "object_spine",
+            "named": true
+          }
+        ]
+      },
+      "constructor": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": ",",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "deduction_formers",
+    "named": true,
+    "fields": {
+      "clauses": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "deduction_former_clause",
+            "named": true
+          }
+        ]
+      },
+      "sort": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "deduction_item_constructor",
     "named": true,
     "fields": {
@@ -3277,6 +3397,16 @@
         "types": [
           {
             "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -3798,6 +3928,10 @@
           "named": true
         },
         {
+          "type": "deduction_formers",
+          "named": true
+        },
+        {
           "type": "deduction_item_constructor",
           "named": true
         },
@@ -3839,6 +3973,10 @@
         },
         {
           "type": "static_assert_decl",
+          "named": true
+        },
+        {
+          "type": "syntax_sorts",
           "named": true
         }
       ]
@@ -4424,10 +4562,138 @@
       },
       "members": {
         "multiple": true,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "computation_decl",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_implicit_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_value_parameter",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_fin_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_sum_type",
+            "named": true
+          },
+          {
+            "type": "qiec_tensor_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_hole",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "distribution_spec",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_telescope",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "members": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "computation_spec",
             "named": true
           }
         ]
@@ -6906,6 +7172,10 @@
           },
           {
             "type": "distribution_decl",
+            "named": true
+          },
+          {
+            "type": "distribution_spec",
             "named": true
           },
           {
@@ -11867,6 +12137,11 @@
     }
   },
   {
+    "type": "let_unit",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "let_var",
     "named": true,
     "fields": {},
@@ -12477,27 +12752,115 @@
         "required": false,
         "types": [
           {
-            "type": "bracket_index_arg",
+            "type": "arrow_compose_expr",
             "named": true
           },
           {
-            "type": "family_call_arg",
+            "type": "let_binop",
             "named": true
           },
           {
-            "type": "identifier",
+            "type": "let_bool",
             "named": true
           },
           {
-            "type": "list_arg",
+            "type": "let_call",
             "named": true
           },
           {
-            "type": "named_draw_arg",
+            "type": "let_case_value",
             "named": true
           },
           {
-            "type": "signed_number",
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_named_argument",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -12989,6 +13352,10 @@
           },
           {
             "type": "distribution_decl",
+            "named": true
+          },
+          {
+            "type": "distribution_spec",
             "named": true
           },
           {
@@ -15543,27 +15910,115 @@
         "required": false,
         "types": [
           {
-            "type": "bracket_index_arg",
+            "type": "arrow_compose_expr",
             "named": true
           },
           {
-            "type": "family_call_arg",
+            "type": "let_binop",
             "named": true
           },
           {
-            "type": "identifier",
+            "type": "let_bool",
             "named": true
           },
           {
-            "type": "list_arg",
+            "type": "let_call",
             "named": true
           },
           {
-            "type": "named_draw_arg",
+            "type": "let_case_value",
             "named": true
           },
           {
-            "type": "signed_number",
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_named_argument",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -24866,27 +25321,115 @@
         "required": false,
         "types": [
           {
-            "type": "bracket_index_arg",
+            "type": "arrow_compose_expr",
             "named": true
           },
           {
-            "type": "family_call_arg",
+            "type": "let_binop",
             "named": true
           },
           {
-            "type": "identifier",
+            "type": "let_bool",
             "named": true
           },
           {
-            "type": "list_arg",
+            "type": "let_call",
             "named": true
           },
           {
-            "type": "named_draw_arg",
+            "type": "let_case_value",
             "named": true
           },
           {
-            "type": "signed_number",
+            "type": "let_factor",
+            "named": true
+          },
+          {
+            "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
+            "type": "let_index",
+            "named": true
+          },
+          {
+            "type": "let_injection",
+            "named": true
+          },
+          {
+            "type": "let_lambda",
+            "named": true
+          },
+          {
+            "type": "let_list",
+            "named": true
+          },
+          {
+            "type": "let_literal",
+            "named": true
+          },
+          {
+            "type": "let_named_argument",
+            "named": true
+          },
+          {
+            "type": "let_paren",
+            "named": true
+          },
+          {
+            "type": "let_postfix",
+            "named": true
+          },
+          {
+            "type": "let_record",
+            "named": true
+          },
+          {
+            "type": "let_reduction",
+            "named": true
+          },
+          {
+            "type": "let_string",
+            "named": true
+          },
+          {
+            "type": "let_symbol",
+            "named": true
+          },
+          {
+            "type": "let_tabulation",
+            "named": true
+          },
+          {
+            "type": "let_tuple",
+            "named": true
+          },
+          {
+            "type": "let_unary",
+            "named": true
+          },
+          {
+            "type": "let_unit",
+            "named": true
+          },
+          {
+            "type": "let_var",
+            "named": true
+          },
+          {
+            "type": "qiec_annotated_value",
+            "named": true
+          },
+          {
+            "type": "qiec_constructor_value",
+            "named": true
+          },
+          {
+            "type": "quotation",
             "named": true
           }
         ]
@@ -26048,6 +26591,10 @@
             "named": true
           },
           {
+            "type": "distribution_spec",
+            "named": true
+          },
+          {
             "type": "effect_decl",
             "named": true
           },
@@ -26404,6 +26951,16 @@
     "type": "sort_decl",
     "named": true,
     "fields": {
+      "extends": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "kind": {
         "multiple": false,
         "required": true,
@@ -26504,6 +27061,10 @@
         },
         {
           "type": "distribution_decl",
+          "named": true
+        },
+        {
+          "type": "distribution_spec",
           "named": true
         },
         {
@@ -29765,6 +30326,10 @@
     "named": false
   },
   {
+    "type": "formers",
+    "named": false
+  },
+  {
     "type": "forwards",
     "named": false
   },
@@ -29910,10 +30475,6 @@
   },
   {
     "type": "let_imaginary",
-    "named": true
-  },
-  {
-    "type": "let_unit",
     "named": true
   },
   {
@@ -30379,6 +30940,10 @@
   },
   {
     "type": "unique",
+    "named": false
+  },
+  {
+    "type": "unit",
     "named": false
   },
   {

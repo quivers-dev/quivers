@@ -19,7 +19,7 @@ following structured diagnostics:
 * ``code="family-arg-shape"`` -- ``severity="warning"``: a
   literal vector argument has the wrong length for the family's
   reported event size. A literal simplex argument off the simplex is
-  refused when the module is checked (`quivers.dsl.literal_simplex`).
+  refused when the module is checked (`quivers.dsl.static_parameters`).
 """
 
 from __future__ import annotations

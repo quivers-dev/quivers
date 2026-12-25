@@ -80,7 +80,9 @@ def test_a_learned_function_applies_its_network_and_output() -> None:
     assert torch.allclose(function.rsample(x), expected)
     assert torch.allclose(function.point_mass_value(x), expected)
     assert function.base_dimension(x) == 0
-    assert torch.equal(function.log_prob(x, expected), torch.zeros(4))
+    assert not function.has_conditional_density()
+    with pytest.raises(ValueError, match="has no density on"):
+        function.log_prob(x, expected)
     # One value per domain factor, as a let call passes them.
     a, h = torch.randn(2), torch.randn(3)
     joined = torch.cat([a, h])
@@ -142,7 +144,9 @@ def test_a_scan_over_a_learned_function_is_a_deterministic_recurrence() -> None:
     assert torch.allclose(scan.rsample(x), h, atol=1e-6)
     trajectory = scan.rsample_trajectory(x)
     assert torch.allclose(trajectory, torch.stack(states, dim=1), atol=1e-6)
-    assert torch.equal(scan.log_prob(x, trajectory), torch.zeros(2))
+    assert not scan.has_conditional_density()
+    with pytest.raises(ValueError, match="recurrence is a deterministic map"):
+        scan.log_prob(x, trajectory)
 
 
 # ---------------------------------------------------------------------------

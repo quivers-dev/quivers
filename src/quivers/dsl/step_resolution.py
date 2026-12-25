@@ -25,6 +25,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     DrawStep,
     Expr,
     ExprCap,
@@ -282,6 +283,11 @@ def _draw_arg_to_wire(arg: DrawArg) -> str | int | float:
             "qvr-transpile",
             [f"nested-distribution-arg:{arg.family}"],
         )
+    if isinstance(arg, DrawArgValue):
+        raise StepResolutionError(
+            "qvr-transpile",
+            [f"value-expression-arg:{type(arg.value).__name__}"],
+        )
     if isinstance(arg, DrawArgList):
         items = (_draw_arg_to_wire(item) for item in list_items(arg))
         return "[" + ", ".join(_atom_to_text(item) for item in items) + "]"
@@ -465,6 +471,8 @@ def _draw_arg_value_names(arg: DrawArg) -> frozenset[str]:
         )
     if isinstance(arg, DrawArgScalar):
         return frozenset()
+    if isinstance(arg, DrawArgValue):
+        return frozenset(free_let_names(arg.value))
     if isinstance(arg, DrawArgDist):
         return frozenset().union(
             *(_draw_arg_value_names(a) for a in arg.args),

@@ -91,6 +91,7 @@ from quivers.dsl.notation.scoping import (
     scope_module_notation,
 )
 from quivers.dsl.parser.core import walk_tree
+from quivers.dsl.syntax_extension import SyntaxExtensionError, compose_syntaxes
 from quivers.qiec.names import member_name, split_module
 
 
@@ -768,17 +769,63 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     if spellings is not None:
         statements.append(spellings)
     return FlatProgram(
-        module=Module(
-            statements=tuple(statements),
-            tests=tests,
-            experiments=experiments,
-            imported=_imported_code(graph, spans),
-            spellings=file_spellings(graph, offsets),
+        module=_extended(
+            Module(
+                statements=tuple(statements),
+                tests=tests,
+                experiments=experiments,
+                imported=_imported_code(graph, spans),
+                spellings=file_spellings(graph, offsets),
+            ),
+            spans,
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
     )
+
+
+def _extended(module: Module, spans: list[SourceSpan]) -> Module:
+    """Compose the syntaxes of a flat program with those they extend.
+
+    Parameters
+    ----------
+    module : Module
+        The flat program.
+    spans : list[SourceSpan]
+        The lines of its modules.
+
+    Returns
+    -------
+    Module
+        The program with its extensions composed
+        (`quivers.dsl.syntax_extension.compose_syntaxes`).
+
+    Raises
+    ------
+    ModuleError
+        With code ``syntax-extension``, at the offending declaration, if an
+        extension is no signature over the syntaxes it extends; a
+        declaration it conflicts with is named in the message and listed
+        as related.
+    """
+    try:
+        return compose_syntaxes(module)
+    except SyntaxExtensionError as error:
+        source_map = SourceMap(spans=tuple(spans))
+
+        def place(line: int, column: int) -> SourceLocation:
+            found = source_map.locate(line, column)
+            if found is None:
+                raise TypeError(f"flat line {line} is in no module")
+            return found
+
+        raise module_error(
+            "syntax-extension",
+            error.describe(lambda line, column: place(line, column).render()),
+            place(error.line, error.col),
+            related=tuple(place(*position) for position, _ in error.related),
+        ) from error
 
 
 def _meta_declaration(statement: Statement) -> MetaDecl | None:
@@ -985,25 +1032,31 @@ def _interpret_module_language(
     checking.extend(programs)
     spellings = system.spellings()
     return FlatProgram(
-        module=Module(
-            statements=tuple(runtime),
-            tests=system.tests,
-            experiments=system.experiments,
-            imported=_imported_code(graph, spans),
-            specialized=tuple(system.specialized),
-            spellings=spellings,
+        module=_extended(
+            Module(
+                statements=tuple(runtime),
+                tests=system.tests,
+                experiments=system.experiments,
+                imported=_imported_code(graph, spans),
+                specialized=tuple(system.specialized),
+                spellings=spellings,
+            ),
+            spans,
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
-        checking=Module(
-            statements=tuple(checking),
-            imported=_imported_code(graph, spans),
-            checking=True,
-            spellings=spellings,
-            abstract=(*system.abstract, *system.bound_folds),
-            deduction_families=tuple(system.deduction_families),
-            bounds=tuple(system.bounds.values()),
+        checking=_extended(
+            Module(
+                statements=tuple(checking),
+                imported=_imported_code(graph, spans),
+                checking=True,
+                spellings=spellings,
+                abstract=(*system.abstract, *system.bound_folds),
+                deduction_families=tuple(system.deduction_families),
+                bounds=tuple(system.bounds.values()),
+            ),
+            spans,
         ),
         checks=tuple(checks),
         laws=tuple(system.laws),

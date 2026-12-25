@@ -134,10 +134,13 @@ def _check_term(
             request = term.request
             if request.instance not in instances or request.static_arguments:
                 raise KernelError(
-                    "scope body requests must use the declared named instance"
+                    "scope body requests must use the declared named instance",
+                    "qiec-scoped-operation",
                 )
             if request.result_type not in _SCALAR_TYPES:
-                raise KernelError("scope body requests must return a scalar")
+                raise KernelError(
+                    "scope body requests must return a scalar", "qiec-scoped-operation"
+                )
             pending.extend(request.arguments)
         elif isinstance(term, LetValue):
             names.update(item.binder.name for item in term.bindings)
@@ -152,7 +155,8 @@ def _check_term(
             and term.type in _SCALAR_TYPES
         ):
             raise KernelError(
-                f"{type(term).__name__} is outside the portable static scope"
+                f"{type(term).__name__} is outside the portable static scope",
+                "qiec-scoped-operation",
             )
     return names
 
@@ -179,13 +183,15 @@ def _check_handler(handler: HandlerDef) -> None:
         or handler.introduced != EMPTY_ROW
     ):
         raise KernelError(
-            "static scope elaboration requires a total authored handler with an identity return"
+            "static scope elaboration requires a total authored handler with an identity return",
+            "qiec-scoped-operation",
         )
     for clause in handler.clauses:
         resume = clause.body
         if not isinstance(resume, Resume) or clause.grade is not ResumptionGrade.LINEAR:
             raise KernelError(
-                "static scope elaboration requires one direct tail resume per clause"
+                "static scope elaboration requires one direct tail resume per clause",
+                "qiec-scoped-operation",
             )
         for value in (resume.value, *resume.arguments):
             _check_term(value)
@@ -218,10 +224,13 @@ def _capture_context(
     restricted = CheckContext()
     for local in captures:
         if local not in ambient.locals:
-            raise KernelError(f"scope capture {local.name!r} is unavailable")
+            raise KernelError(
+                f"scope capture {local.name!r} is unavailable", "qiec-unbound"
+            )
         if local.type not in _SCALAR_TYPES:
             raise KernelError(
-                f"scope capture {local.name!r} must be an immutable scalar"
+                f"scope capture {local.name!r} must be an immutable scalar",
+                "qiec-scoped-operation",
             )
         restricted = restricted.extend(local)
     return restricted
@@ -308,11 +317,13 @@ def _validate_static_scope_signature(
     body_row = operation.body_type.effects
     if body_row.tail is not None:
         raise KernelError(
-            f"scoped operation {operation.name!r} needs a closed body row"
+            f"scoped operation {operation.name!r} needs a closed body row",
+            "qiec-scoped-operation",
         )
     if not body_row.contains(elaboration.instance):
         raise KernelError(
-            f"scoped operation {operation.name!r} needs its declared named instance"
+            f"scoped operation {operation.name!r} needs its declared named instance",
+            "qiec-scoped-operation",
         )
     if (
         operation.body_type.result not in _SCALAR_TYPES
@@ -321,7 +332,8 @@ def _validate_static_scope_signature(
         or any(item not in _SCALAR_TYPES for item in operation.arguments)
     ):
         raise KernelError(
-            f"scoped operation {operation.name!r} needs scalar types and its declared closed result row"
+            f"scoped operation {operation.name!r} needs scalar types and its declared closed result row",
+            "qiec-scoped-operation",
         )
     if handler.input_type != operation.body_type.result or (
         handler.output_type != operation.result_type.result
@@ -329,7 +341,8 @@ def _validate_static_scope_signature(
         != operation.arguments
     ):
         raise KernelError(
-            f"scoped operation {operation.name!r} has mismatched elaborator types"
+            f"scoped operation {operation.name!r} has mismatched elaborator types",
+            "qiec-scoped-operation",
         )
     _check_handler(handler)
 
@@ -380,13 +393,17 @@ def _elaborate_static_scope(
     capture_context = _capture_context(captures, context)
     _check_term(body, instances=frozenset(entry.instance for entry in body_row.entries))
     if infer_computation(body, registry, capture_context) != operation.body_type:
-        raise KernelError("the static scope body does not match its declared type")
+        raise KernelError(
+            "the static scope body does not match its declared type", "qiec-type"
+        )
     for argument in arguments:
         _check_term(argument)
     if tuple(infer_value(argument, registry, context) for argument in arguments) != (
         operation.arguments
     ):
-        raise KernelError("scope value arguments do not match their declared types")
+        raise KernelError(
+            "scope value arguments do not match their declared types", "qiec-type"
+        )
 
     lowered = Handle(
         instance=elaboration.instance,
@@ -395,7 +412,9 @@ def _elaborate_static_scope(
         computation=body,
     )
     if infer_computation(lowered, registry, context) != operation.result_type:
-        raise KernelError("static scope elaboration does not match its result type")
+        raise KernelError(
+            "static scope elaboration does not match its result type", "qiec-type"
+        )
     return lowered
 
 

@@ -354,7 +354,14 @@ def _walk_top_level(
             for item in declared
         ]
         return [*walked, *exports]
-    result = _walk_statement(tree, vid)
+
+    def walk_body(region: str) -> Module:
+        body = names.region_info(region).statements
+        return walk_statements(
+            tree, names.region(region), tuple(enumerate(body)), file_path
+        )
+
+    result = _walk_statement(tree, vid, walk_body)
     return list(result) if isinstance(result, list) else [result]
 
 

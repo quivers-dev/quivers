@@ -130,7 +130,10 @@ def _scope(
         None,
     )
     if entry is None:
-        raise KernelError("forward differentiation needs a declared named instance")
+        raise KernelError(
+            "forward differentiation needs a declared named instance",
+            "qiec-forward-shape",
+        )
     constructor = registry.constructor(declaration.constructor)
     family = registry.families[constructor.family]
     if (
@@ -142,7 +145,10 @@ def _scope(
         or len(constructor.fields) != 2
         or constructor.fields[0].type != constructor.fields[1].type
     ):
-        raise KernelError("a forward number needs a nominal two-coefficient data type")
+        raise KernelError(
+            "a forward number needs a nominal two-coefficient data type",
+            "qiec-forward-shape",
+        )
     number = TypeApplication(constructor=family.type_constructor, arguments=())
     coefficient = constructor.fields[0].type
     interface = registry.effects[entry.effect.id]
@@ -168,7 +174,8 @@ def _scope(
         or actual != expected
     ):
         raise KernelError(
-            "forward operations do not match their instance's coefficient types"
+            "forward operations do not match their instance's coefficient types",
+            "qiec-forward-shape",
         )
     handler = registry.handler(declaration.handler)
     if (
@@ -183,7 +190,8 @@ def _scope(
         or any(clause.grade is not ResumptionGrade.LINEAR for clause in handler.clauses)
     ):
         raise KernelError(
-            "forward differentiation needs its total linear handler signature"
+            "forward differentiation needs its total linear handler signature",
+            "qiec-forward-shape",
         )
     return _Scope(entry, handler, constructor.id, number, coefficient, operations)
 
@@ -212,7 +220,10 @@ def _check_source(
         or entry.type.result != REAL
         or any(parameter.type != REAL for parameter in entry.parameters)
     ):
-        raise KernelError("forward differentiation needs a closed scalar Real entry")
+        raise KernelError(
+            "forward differentiation needs a closed scalar Real entry",
+            "qiec-forward-shape",
+        )
     installed: set[EffectInstanceId] = set()
     pending: list[tuple[Computation, tuple[_Scope, ...], bool]] = [
         (entry.body, (), False)
@@ -268,7 +279,8 @@ def _check_source(
                 or term.static_arguments
             ):
                 raise KernelError(
-                    "a forward scope needs one matching lexical installation"
+                    "a forward scope needs one matching lexical installation",
+                    "qiec-forward-shape",
                 )
             parent = active[-1] if active else None
             coefficient = parent.number if parent is not None else REAL
@@ -280,14 +292,16 @@ def _check_source(
                 introduced,
             ):
                 raise KernelError(
-                    "a nested forward scope needs the named parent coefficient algebra"
+                    "a nested forward scope needs the named parent coefficient algebra",
+                    "qiec-forward-shape",
                 )
             if scope.handler.output_type not in (
                 REAL,
                 *(item.number for item in active),
             ):
                 raise KernelError(
-                    "a forward number must stop before leaving its instance"
+                    "a forward number must stop before leaving its instance",
+                    "qiec-forward-shape",
                 )
             installed.add(term.instance)
             pending.append((term.computation, (*active, scope), False))
@@ -306,7 +320,8 @@ def _check_source(
                 op.id for op in scope.operations.values()
             }:
                 raise KernelError(
-                    "a forward request must use its active named instance"
+                    "a forward request must use its active named instance",
+                    "qiec-forward-shape",
                 )
             less = scope.operations.get("less")
             is_comparison = less is not None and request.operation == less.id
@@ -325,7 +340,8 @@ def _check_source(
             )
         else:
             raise KernelError(
-                f"{type(term).__name__} is outside the finite forward scope"
+                f"{type(term).__name__} is outside the finite forward scope",
+                "qiec-forward-shape",
             )
         for value in values:
             if isinstance(value, Var):
@@ -339,11 +355,13 @@ def _check_source(
             ):
                 continue
             raise KernelError(
-                "forward numbers must be constructed and read by named operations"
+                "forward numbers must be constructed and read by named operations",
+                "qiec-forward-shape",
             )
     if installed != scopes.keys():
         raise KernelError(
-            "each declared forward instance must be installed once in the source"
+            "each declared forward instance must be installed once in the source",
+            "qiec-forward-shape",
         )
 
 
@@ -716,7 +734,8 @@ def elaborate_forward_diff(
     """
     if len(module.computations) != 1 or not instances:
         raise KernelError(
-            "forward differentiation needs one entry and at least one instance"
+            "forward differentiation needs one entry and at least one instance",
+            "qiec-forward-shape",
         )
     registry = validate_module(module)
     resolved = tuple(_scope(module, registry, item) for item in instances)
@@ -727,7 +746,8 @@ def elaborate_forward_diff(
         len(items) != len(resolved) for items in (by_instance, by_number, by_handler)
     ):
         raise KernelError(
-            "forward instances need distinct nominal carriers and handlers"
+            "forward instances need distinct nominal carriers and handlers",
+            "qiec-forward-shape",
         )
     _check_source(module.computations[0], by_instance)
     generated = {

@@ -105,7 +105,7 @@ def test_a_datum_binds_only_the_fitted_programs_parameters(tmp_path: Path) -> No
     assert data_object_extents(
         model.syntax, data, entry_name="fit_b", checked_source=source
     ) == {"Item": 3}
-    with pytest.raises(CompileError, match="lib.a:Row"):
+    with pytest.raises(CompileError, match="size of 'Row'"):
         data_object_extents(model.syntax, data, checked_source=source)
 
 

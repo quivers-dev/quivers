@@ -46,6 +46,7 @@ from quivers.qiec.names import split_module
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprBool,
+    LetExprCall,
     LetExprLiteral,
     LetExprNode,
     LetExprUnaryOp,
@@ -76,7 +77,6 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.emit import _emit_object_expr
-from quivers.dsl.qiec_diagnostics import unfinished_form
 
 type SchemaValue = int | bool | str
 """A value of a schema parameter: a numeral, a Boolean, or an index value."""
@@ -130,7 +130,8 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     """The binders of a rule's telescope that declare scoped variables.
 
     A binder ``T : S[N]`` ranges over the terms of the sort ``S`` whose
-    free variables lie below the number ``N``, an infinite set that a
+    free variables lie below the number ``N``, one number for each sort of
+    variables such a term can hold, an infinite set that a
     variable bound by a premise picks from as the rule fires; it is a
     variable of the rule, never a parameter a ``rules`` line enumerates.
 
@@ -143,11 +144,6 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     -------
     tuple[QiecIndexBinder, ...]
         The binders whose sort carries a scope, in telescope order.
-
-    Raises
-    ------
-    QiecDiagnosticError
-        If a sort carries more than one bound.
     """
     found: list[QiecIndexBinder] = []
     for binder in rule.parameters:
@@ -156,10 +152,6 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
         sort = binder.sort
         if not isinstance(sort, QiecUserIndexSort) or not sort.scopes:
             continue
-        if len(sort.scopes) > 1:
-            raise unfinished_form(
-                f"{sort.name}[{', '.join(sort.scopes)}]", sort.line, sort.col
-            )
         found.append(binder)
     return tuple(found)
 
@@ -375,8 +367,8 @@ def evaluate_condition(
         if node.name in values:
             return node.name
         raise fail(
-            f"{node.name!r} is neither a parameter of the schema nor a value of "
-            "one of its index sorts"
+            f"{node.name!r} is neither a parameter or variable of the schema nor a "
+            "value of one of its index sorts"
         )
     if isinstance(node, LetExprUnaryOp):
         operand = evaluate_condition(node.operand, environment, values, where)
@@ -430,7 +422,6 @@ def assignments(
     rule: SequentRule,
     instantiation: RuleInstantiation,
     sorts: Mapping[str, QiecIndexDecl],
-    restrictions: tuple[SchemaConstraint, ...] = (),
 ) -> Iterator[tuple[SchemaValue, ...]]:
     """Every assignment of a schema's parameters an instantiation admits.
 
@@ -442,9 +433,6 @@ def assignments(
         The ``rules`` entry.
     sorts : Mapping[str, QiecIndexDecl]
         The module's index sorts.
-    restrictions : tuple[SchemaConstraint, ...]
-        Further constraints from an ``extends S[...]`` restriction; each
-        applies only when the schema has every parameter it mentions.
 
     Yields
     ------
@@ -472,15 +460,11 @@ def assignments(
         if unknown:
             raise SchemaError(
                 f"rules {instantiation.schema}: schema {rule.name!r} has no "
-                f"parameter {unknown[0]!r}; its parameters are {', '.join(names)}",
+                f"parameter or variable {unknown[0]!r}; its parameters are "
+                f"{', '.join(names)}",
                 *constraint_location(constraint, instantiation.line, instantiation.col),
             )
-    applicable = tuple(
-        constraint
-        for constraint in restrictions
-        if (constraint_names(constraint) - index_values(sorts)) <= set(names)
-    )
-    constraints = (*instantiation.constraints, *applicable)
+    constraints = instantiation.constraints
     domains: list[tuple[SchemaValue, ...]] = []
     for binder in parameters:
         domain = _domain(
@@ -567,6 +551,35 @@ def index_values(sorts: Mapping[str, QiecIndexDecl]) -> frozenset[str]:
     )
 
 
+def condition_names(node: LetExprNode) -> frozenset[str]:
+    """The names a condition mentions, applied heads included.
+
+    Parameters
+    ----------
+    node : LetExprNode
+        The condition, or a part of one.
+
+    Returns
+    -------
+    frozenset[str]
+        Each name once.
+    """
+    found: set[str] = set()
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, LetExprVar):
+            found.add(item.name)
+        elif isinstance(item, LetExprBinOp):
+            pending.extend((item.left, item.right))
+        elif isinstance(item, LetExprUnaryOp):
+            pending.append(item.operand)
+        elif isinstance(item, LetExprCall):
+            found.add(item.func)
+            pending.extend(item.args)
+    return frozenset(found)
+
+
 def constraint_names(constraint: SchemaConstraint) -> set[str]:
     """The names a constraint mentions.
 
@@ -583,17 +596,7 @@ def constraint_names(constraint: SchemaConstraint) -> set[str]:
     if isinstance(constraint, SchemaMembership):
         return {constraint.parameter}
     if isinstance(constraint, SchemaCondition):
-        found: set[str] = set()
-        stack: list[LetExprNode] = [constraint.condition]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, LetExprVar):
-                found.add(node.name)
-            elif isinstance(node, LetExprBinOp):
-                stack.extend((node.left, node.right))
-            elif isinstance(node, LetExprUnaryOp):
-                stack.append(node.operand)
-        return found
+        return set(condition_names(constraint.condition))
     return set()
 
 
@@ -623,21 +626,21 @@ def _names(pattern: ObjectExpr) -> set[str]:
     return set()
 
 
-def _spines(pattern: ObjectExpr) -> Iterator[ObjectSpine | ObjectSequence]:
+def spines(pattern: ObjectExpr) -> Iterator[ObjectSpine | ObjectSequence]:
     """Every slash spine and name sequence of a pattern."""
     if isinstance(pattern, ObjectSpine):
         yield pattern
-        yield from _spines(pattern.head)
+        yield from spines(pattern.head)
     elif isinstance(pattern, ObjectSequence):
         yield pattern
     elif isinstance(pattern, ObjectEffectApply):
         for argument in pattern.args:
-            yield from _spines(argument)
+            yield from spines(argument)
     elif isinstance(pattern, ObjectScope):
-        yield from _spines(pattern.body)
+        yield from spines(pattern.body)
     elif isinstance(pattern, ObjectFeatures):
         for feature in pattern.features:
-            yield from _spines(feature)
+            yield from spines(feature)
 
 
 def instantiate(
@@ -678,7 +681,7 @@ def instantiate(
         used |= _names(pattern)
     lengths: dict[str, str] = {}
     for pattern in (*rule.premises, rule.conclusion):
-        for spine in _spines(pattern):
+        for spine in spines(pattern):
             known = lengths.setdefault(spine.argument, spine.length)
             if known != spine.length:
                 raise SchemaError(
@@ -1017,6 +1020,7 @@ __all__ = [
     "SchemaValue",
     "assignments",
     "canonical_rule",
+    "condition_names",
     "constraint_names",
     "evaluate_condition",
     "family_parameter_key",
@@ -1026,4 +1030,5 @@ __all__ = [
     "render_value",
     "schema_parameters",
     "shared_weight_key",
+    "spines",
 ]

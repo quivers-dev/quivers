@@ -513,8 +513,9 @@ native execution path.
 ## Binding
 
 Terms of a structural signature use de Bruijn indices.
-[`Substitution`][quivers.structural.Substitution] is a simultaneous substitution: the innermost
-variables go to replacements and the rest are shifted. [`substitute`][quivers.structural.substitute]
+[`Substitution`][quivers.structural.Substitution] is a simultaneous substitution, with a
+component for each sort of variables: the innermost variables of the sort go to replacements and
+the rest are shifted. [`substitute`][quivers.structural.substitute]
 applies it under binders by lifting it, so no replacement is captured, and
 [`then`][quivers.structural.signature.Substitution.then] composes two of them. The identity, composition and
 renaming laws are checked, and substitution agrees with textbook [capture-avoiding substitution](https://en.wikipedia.org/wiki/Lambda_calculus_definition#Substitution) on

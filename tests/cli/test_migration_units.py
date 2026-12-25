@@ -1063,7 +1063,7 @@ def test_a_dependency_that_does_not_migrate_is_named(
         "memory and never written, does not migrate: cumulative block at line 3: "
         "line 10, column 12: the hop reads the layout of each tabulation from the "
         "checked program, and the program does not check: "
-        f"{located}#block:10:34: [qiec-kind] unbound local 'missing'\n"
+        f"{located}#block:10:34: [qiec-unbound] unbound local 'missing'\n"
     )
     assert durations.read_text() == broken
     assert widths.read_text() == importer

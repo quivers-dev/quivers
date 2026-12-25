@@ -37,6 +37,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     LetExprCall,
     LetExprFactor,
     LetExprIndex,
@@ -1525,6 +1526,8 @@ def _draw_names(argument: DrawArg) -> tuple[str, ...]:
             argument.name,
             *(name for index in argument.indices for name in free_let_names(index)),
         )
+    if isinstance(argument, DrawArgValue):
+        return tuple(free_let_names(argument.value))
     if isinstance(argument, DrawArgDist):
         return tuple(name for item in argument.args for name in _draw_names(item))
     if isinstance(argument, DrawArgList):
@@ -2574,6 +2577,8 @@ class CallLowering:
                         map_let_expr(index, rewrite_index) for index in argument.indices
                     ),
                 )
+            if isinstance(argument, DrawArgValue):
+                return argument.with_(value=map_let_expr(argument.value, rewrite_index))
             if isinstance(argument, DrawArgDist):
                 return argument.with_(args=tuple(map(rewrite, argument.args)))
             if isinstance(argument, DrawArgList):

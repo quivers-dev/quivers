@@ -33,7 +33,7 @@ from quivers.qiec import QiecModule, dumps, loads as load_qiec
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.module import validate_module
 from quivers.structural.runtime import run_structural
-from quivers.structural import Term, bound_var, make_term
+from quivers.structural import BOUND_VAR, Term, bound_var, make_term
 from quivers.structural.decoder import Decoder
 from quivers.structural.encoder import Encoder
 from quivers.structural.losses import LossRegistry, TrainEnv
@@ -81,7 +81,7 @@ def _example_term() -> Term:
     return make_term(
         "Lam",
         make_term("Base", "base"),
-        make_term("App", make_term("Const", "plus"), bound_var(0)),
+        make_term("App", make_term("Const", "plus"), bound_var("Term", 0)),
     )
 
 
@@ -248,6 +248,8 @@ def test_decoder_samples_data_leaves_from_declared_vocab(
     def leaves(term: Term) -> list[str]:
         if term.op == "Data":
             return [str(term.args[0])]
+        if term.op == BOUND_VAR:
+            return []
         out: list[str] = []
         for arg in term.args:
             if isinstance(arg, Term):

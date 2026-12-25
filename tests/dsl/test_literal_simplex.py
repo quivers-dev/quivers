@@ -22,7 +22,7 @@ _HEAD = "object Row : FinSet 4\nobject Class : FinSet 3\nobject Codes : Int\n\n"
 def _draw(family: str, argument: str, extra: str = "") -> str:
     return (
         _HEAD
-        + "program p : Row -> Codes\n"
+        + f"program p : Row -> {'Class' if family == 'Categorical' else 'Codes'}\n"
         + f"    let z <- sample {family}(probs={argument}{extra})\n"
         + "    return z\n\nexport p\n"
     )
@@ -52,7 +52,7 @@ def test_a_literal_off_the_simplex_is_refused_at_the_argument() -> None:
         "entries sum to 0.5 (exactly 1/2), not one; pass unnormalized weights "
         "as logits, or divide them by their sum"
     )
-    assert (error.line, error.column) == (6, 32)
+    assert (error.line, error.column) == (6, 38)
 
 
 def test_a_sum_with_no_finite_decimal_is_named_as_a_fraction() -> None:
@@ -110,7 +110,7 @@ def test_every_simplex_parameter_is_checked(family: str) -> None:
 def test_a_literal_inside_a_nested_family_is_checked() -> None:
     source = (
         _HEAD
-        + "program p : Row -> Codes\n"
+        + "program p : Row -> Class\n"
         + "    let z <- sample Mixture(weights=[0.5, 0.5], components="
         + "[Categorical(probs={}), Categorical(probs=[0.5, 0.25, 0.25])])\n"
         + "    return z\n\nexport p\n"
@@ -143,7 +143,7 @@ def test_a_vector_the_program_reads_is_checked_when_it_runs() -> None:
     """Control: a named vector is not a literal, so checking accepts it."""
     loads(
         _HEAD
-        + "program p(w : Real[Fin Class]) : Row -> Codes\n"
+        + "program p(w : Real[Fin Class]) : Row -> Class\n"
         + "    let z <- sample Categorical(probs=w)\n"
         + "    return z\n\nexport p\n"
     )

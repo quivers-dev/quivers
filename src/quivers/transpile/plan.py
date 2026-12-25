@@ -37,6 +37,8 @@ from typing import cast
 
 from torch.distributions import Distribution
 
+from quivers.dsl.modules.elaborate import name_writer
+from quivers.dsl.ast_nodes.module import Spellings
 from quivers.dsl.ast_nodes import (
     Expr,
     LetStep,
@@ -4312,7 +4314,7 @@ def _checked_source(
             # report it before projecting the module.
             partial = lower_qvr_to_qiec(module, elaborate_programs=False)
             _check_theory_layer(module, partial)
-            _refuse_holes(partial, target)
+            _refuse_holes(partial, target, module.spellings)
             validate_module(partial)
             return partial.with_(gap=error.message)
         if error.code != "qiec-program" and error.program is None:
@@ -4321,7 +4323,7 @@ def _checked_source(
             f"qvr-{target}", [_elaboration_kind(error.code, error.message)]
         ) from error
     _check_theory_layer(module, qiec_module)
-    _refuse_holes(qiec_module, target)
+    _refuse_holes(qiec_module, target, module.spellings)
     validate_module(qiec_module)
     return qiec_module
 
@@ -4383,7 +4385,7 @@ def _check_theory_layer(source: Module, checked: QiecModule | None) -> None:
             ) from error
 
 
-def _refuse_holes(module: QiecModule, target: str) -> None:
+def _refuse_holes(module: QiecModule, target: str, spellings: Spellings | None) -> None:
     """Refuse a module with typed holes for every target.
 
     A hole is a stuck term with no compiled form, so no target can render
@@ -4395,6 +4397,8 @@ def _refuse_holes(module: QiecModule, target: str) -> None:
         The checked module.
     target : str
         The target, named in the refusal.
+    spellings : Spellings | None
+        How the source's scopes write the names a goal mentions.
 
     Raises
     ------
@@ -4402,7 +4406,7 @@ def _refuse_holes(module: QiecModule, target: str) -> None:
         With one ``hole:<name>`` kind per hole, explained by its goal and
         position.
     """
-    holes = hole_sites(module)
+    holes = hole_sites(module, name_writer(spellings))
     if holes:
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"hole:{hole.name}: {hole.render()}" for hole in holes]

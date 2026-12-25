@@ -33,7 +33,8 @@ import didactic.api as dx
 import torch
 
 from quivers._lazy import lazy_module
-from quivers._simplex import demand_simplex_arguments
+from quivers._domain_errors import ParameterDomainError
+from quivers._parameter_domains import demand_parameters
 from quivers.qiec.handler_instances import instantiate_handler
 from quivers._positions import (
     branch,
@@ -366,6 +367,25 @@ It returns the value the resumed computation receives in place of the reply.
 
 type EvaluationTraceHook = Callable[[str, Mapping[str, object]], None]
 """A callback receiving each evaluator event's name and detail mapping."""
+
+
+def _site_name(origin: SourceOrigin) -> str | None:
+    """The draw or observation a term of a program belongs to.
+
+    Parameters
+    ----------
+    origin : SourceOrigin
+        The term's origin.
+
+    Returns
+    -------
+    str | None
+        The site's name, or ``None`` for a term outside every site.
+    """
+    path = origin.structural_path
+    if "sites" not in path[:-1]:
+        return None
+    return str(path[path.index("sites") + 1]) or None
 
 
 class EvaluationError(RuntimeError):
@@ -4584,12 +4604,14 @@ class Evaluator:
                 for name, argument in value.arguments
             }
             try:
-                demand_simplex_arguments(
+                demand_parameters(
                     value.name,
                     ((item.name, item.constraint) for item in record.parameters),
+                    record.conditions,
                     arguments,
                 )
-            except ValueError as error:
+            except ParameterDomainError as error:
+                error.site = _site_name(value.origin)
                 raise EvaluationError(str(error)) from error
             batch = tuple(
                 _extent(axis)

@@ -157,15 +157,17 @@ def test_a_default_is_given_no_equation_of_an_index(module) -> None:
 
 def test_a_default_of_another_type_is_refused(module) -> None:
     wrong = Return(value=LiteralValue(value=True, type=BOOL))
-    with pytest.raises(KernelError, match="the default of a case returns"):
+    with pytest.raises(KernelError, match="the default of a case returns") as refused:
         validate_module(_with(module, "closed", ("Num",), wrong))
+    assert refused.value.code == "qiec-type"
 
 
 def test_a_default_that_covers_no_constructor_is_refused(module) -> None:
-    with pytest.raises(KernelError, match="covers no constructor"):
+    with pytest.raises(KernelError, match="covers no constructor") as refused:
         validate_module(
             _with(module, "keep", ("Num", "Flag", "Same", "Hole"), _seven())
         )
+    assert refused.value.code == "qiec-coverage"
 
 
 def test_a_default_may_cover_only_constructors_impossible_here(module) -> None:

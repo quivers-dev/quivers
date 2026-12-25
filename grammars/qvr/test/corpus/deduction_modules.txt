@@ -670,3 +670,138 @@ deduction G : D -> D
         (identifier)
         (let_var
           (identifier))))))
+
+================================================================================
+Typed deduction sorts and formers
+================================================================================
+
+deduction signature Moded
+    sorts
+        Mode : object
+    atoms S
+    atoms Star, Plain : Mode
+    constructor Under : Mode -> Mode
+    constructor Fwd : Mode, Item, Item -> Item
+    formers Dir
+        Fwd(X, Y) => Cat.Forward(Cat.Plain, X, Y)
+        Bwd(X, Y) => Cat.Backward(Cat.Plain, X, Y)
+        Plain => Cat.Plain
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind)))
+    (deduction_atoms
+      (identifier))
+    (deduction_atoms
+      (identifier)
+      (identifier)
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (deduction_item_slot)
+      (deduction_item_slot))
+    (deduction_formers
+      (identifier)
+      (deduction_former_clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))))
+      (deduction_former_clause
+        (identifier)
+        (identifier)
+        (identifier)
+        (object_effect_apply
+          (identifier)
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))
+          (object_atom
+            (identifier))))
+      (deduction_former_clause
+        (identifier)
+        (object_atom
+          (identifier))))))
+
+================================================================================
+Typed deduction atoms need a sort
+:error
+================================================================================
+
+deduction signature Moded
+    atoms Star :
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Typed deduction atoms need names
+:error
+================================================================================
+
+deduction signature Moded
+    atoms : Mode
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Typed deduction formers need clauses
+:error
+================================================================================
+
+deduction signature Moded
+    formers Dir
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Typed deduction formers need an arrow
+:error
+================================================================================
+
+deduction signature Moded
+    formers Dir
+        Fwd X
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Typed deduction formers use bare constants
+:error
+================================================================================
+
+deduction signature Moded
+    formers Dir
+        Fwd() => Plain
+
+--------------------------------------------------------------------------------

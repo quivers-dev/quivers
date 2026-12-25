@@ -7,6 +7,14 @@ synthesized inputs, keeps the values it draws, migrates the directory, runs
 the migrated programs at the working release on the same inputs and draws, and
 compares the returned values and the log joint densities.
 
+A program has a density on the reference machine and one in the runtime that
+inference uses, a tensor program where the compiler makes one. The second is
+compared between the releases as the first is, and at each release with the
+first. The two are one density by definition, so a program whose runtimes
+disagree at the working release fails, and no entry accepts it. Where they
+disagree at the previous release the report says so. A program without the
+second density is counted in the class of the reason.
+
     PYTHONPATH=. python -m tests.cli.release_values.compare_releases \
         --previous OTHER_ENVIRONMENT/bin/python --from v0.97.0 DIRECTORY
 
@@ -22,13 +30,18 @@ is stopped goes on from its last file when it is started again.
 
 The exit status is one when a program differs, when its time or its process
 ends before its runs do, or when a control goes unseen. A program with no
-comparison is listed with the reason, and never counted as one that agrees.
+comparison is counted in the class of its cause, and never as one that agrees.
+Two classes pass: the previous release refuses the text, and a row of the
+migration refuses it. Any other program with no comparison fails unless the
+release's file in `CHANGES` lists it. With `--require-pins`, a part must
+compare at least as many programs as the release's file records for it.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import json
 import os
 import re
 import shlex
@@ -39,19 +52,26 @@ import tarfile
 import tempfile
 import textwrap
 import tomllib
+import warnings
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 import didactic.api as dx
 
+from tests.cli.release_values.compiled_densities import REFUSED
 from tests.cli.release_values.migrate_programs import (
     MigratedUnit,
     MigrationJob,
     unfinished,
 )
 from tests.cli.release_values.read_programs import Job
-from tests.cli.release_values.records import FileRecord, ProgramRecord, difference
+from tests.cli.release_values.records import (
+    FileRecord,
+    ProgramRecord,
+    RunRecord,
+    difference,
+)
 
 REPOSITORY = Path(__file__).parents[3]
 """The repository this package is in."""
@@ -60,8 +80,34 @@ CONTROLS = Path(__file__).parent / "controls"
 """One directory for each release: programs that change meaning when they are
 read by the next release as they stand."""
 
+CHANGES = Path(__file__).parent / "changes"
+"""One file for each release: what a reviewer accepted of the comparison with
+it, which `Accepted` describes."""
+
+REFUSED_BEFORE = "the previous release refuses the text"
+REFUSED_BY_ROW = "a migration row refuses the text"
+REFUSED_UNNAMED = "the migration refuses the text, and no row says why"
+NOT_RUN = "no synthesized input runs it"
+NO_COUNTERPART = "it has no migrated counterpart"
+"""The classes of a program with no comparison."""
+
+COMPARED = ("agrees", "changed", "differs")
+"""The outcomes of a program with a comparison."""
+
+OUTSIDE = "previous release accepted an input outside the law's domain"
+"""The class of a program that the previous release ran on an input which the
+working release refuses or answers otherwise."""
+
+DISAGREES = "the runtimes disagree at the working release"
+DISAGREED = "the runtimes disagreed at the previous release"
+"""The classes of a program with two different log joint densities."""
+
 TOLERANCE = 1e-12
-"""The relative distance allowed between two reals of the reference machine."""
+"""The relative distance allowed between two reals, at two releases or in the
+two runtimes of one."""
+
+CHANGELOG = REPOSITORY / "CHANGELOG.md"
+"""The file whose sentences an entry of `CHANGES` can name."""
 
 SOURCES = (".qvr", ".qvr.md")
 """The endings of the files read."""
@@ -69,9 +115,10 @@ SOURCES = (".qvr", ".qvr.md")
 CARRIED = (*SOURCES, ".toml", ".lock", ".json", ".csv", ".tsv")
 """The endings of the files copied, a package's manifest and data included."""
 
-EXPORTED = ("src", "grammars", "tests/cli")
-"""What a commit is exported with: the library, the grammar and its history,
-and this package."""
+EXPORTED = ("pyproject.toml", "src", "grammars", "tests/cli")
+"""What a commit is exported with: the library with the project file, which marks
+a checkout whose native code is built when it is needed, the grammar and its
+history, and this package."""
 
 BUILD = ".qvr"
 """The directory that holds a package's build, its fetched dependencies
@@ -167,16 +214,45 @@ class Finding(dx.Model):
     program
         The program's name, or empty where the finding is of the file.
     outcome
-        ``agrees``, ``differs``, ``not compared``, or ``unfinished`` where
-        the time or a process ended before the comparison did.
+        ``agrees``, ``differs``, ``not compared``, ``changed`` where the
+        difference is recorded as one made on purpose, ``unfinished`` where
+        the time or a process ended before the comparison did, or ``no
+        program`` for a file that both releases read and that has none.
     detail
         The difference, or why there is no comparison.
+    cause
+        The class of a program with no comparison, or empty.
+    row
+        The migration's row that refuses the file, or empty.
+    outside
+        What the working release says of an input outside the domain of a law
+        that the previous release accepted, by the constraint.
+    listed
+        Whether a reviewer accepted that there is no comparison.
+    disagrees
+        How the runtime inference uses disagrees with the reference machine at
+        the working release, or empty.
+    disagreed
+        How the two disagreed at the previous release, or empty.
+    runtime
+        The runtime inference uses for the program at the working release, or
+        empty where it gives no density.
+    uncompiled
+        Why it gives none, or empty.
     """
 
     path: str
     program: str
     outcome: str
     detail: str = ""
+    cause: str = ""
+    row: str = ""
+    outside: dict[str, str] = dx.field(default_factory=dict)
+    listed: bool = False
+    disagrees: str = ""
+    disagreed: str = ""
+    runtime: str = ""
+    uncompiled: str = ""
 
 
 def source_files(root: Path) -> tuple[str, ...]:
@@ -309,7 +385,9 @@ def extract_test_programs(revision: str, target: Path, repository: Path) -> None
         extract_paths(revision, ["tests"], Path(name), repository)
         for path in sorted(Path(name).rglob("*.py")):
             texts: dict[str, int] = {}
-            for node in ast.walk(ast.parse(path.read_text())):
+            with warnings.catch_warnings(action="ignore", category=SyntaxWarning):
+                tree = ast.parse(path.read_text())
+            for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str):
                     text = textwrap.dedent(node.value)
                     if _PROGRAM.search(text):
@@ -369,8 +447,16 @@ def extract_paths(
         raise subprocess.CalledProcessError(archive.returncode, command)
 
 
+class Unfetched(Exception):
+    """A package that could not be fetched, so that nothing was compared."""
+
+
 def fetch_packages(root: Path, release: Release) -> None:
-    """Fetch the packages that the packages of a directory depend on.
+    """Fetch the published packages that a directory's manifests name.
+
+    Each manifest is locked and fetched as `tools/fetch_gallery_packages.py`
+    does it, at the versions the manifest gives. A dependency given by its
+    path is in the directory already.
 
     Parameters
     ----------
@@ -381,20 +467,27 @@ def fetch_packages(root: Path, release: Release) -> None:
 
     Raises
     ------
-    subprocess.CalledProcessError
-        If one is not found.
+    Unfetched
+        If one could not be fetched, with the command's last words.
     """
     for manifest in sorted(root.rglob("qvr.toml")):
         if BUILD in manifest.relative_to(root).parts:
             continue
-        if tomllib.loads(manifest.read_text()).get("dependencies"):
-            for verb in ("lock", "fetch"):
-                subprocess.run(
-                    [release.python, "-W", "ignore", "-m", "quivers.cli", verb],
-                    cwd=manifest.parent,
-                    env=environment(release),
-                    check=True,
-                    stdout=subprocess.DEVNULL,
+        if not tomllib.loads(manifest.read_text()).get("dependencies"):
+            continue
+        for verb in ("lock", "fetch"):
+            done = subprocess.run(
+                [release.python, "-W", "ignore", "-m", "quivers.cli", verb],
+                cwd=manifest.parent,
+                env=environment(release),
+                capture_output=True,
+                text=True,
+            )
+            if done.returncode:
+                raise Unfetched(
+                    "unfinished: nothing was compared, since the packages of "
+                    f"{manifest.relative_to(root)} could not be fetched: "
+                    f"{ending(done)}"
                 )
 
 
@@ -691,6 +784,7 @@ def read_programs(
     repeat: bool,
     log: Path,
     batches: Batches,
+    laws: dict[str, dict[str, str]],
 ) -> dict[str, FileRecord]:
     """Run the programs of files under one release.
 
@@ -709,6 +803,8 @@ def read_programs(
         read again.
     batches : Batches
         How the files are divided.
+    laws : dict[str, dict[str, str]]
+        The constraint on each parameter, by family and parameter.
 
     Returns
     -------
@@ -734,6 +830,7 @@ def read_programs(
                 repeat=repeat,
                 output=str(log.resolve()),
                 seconds=batches.seconds,
+                laws=laws,
             ).model_dump_json()
         )
         done = run_module("read_programs", job, release, batches)
@@ -769,29 +866,51 @@ def compare_file(
         The finding of the file, or of each program.
     """
 
-    def of_file(outcome: str, record: FileRecord, what: str) -> Finding:
+    def of_file(outcome: str, record: FileRecord, what: str, cause: str) -> Finding:
         return Finding(
             path=before.path,
             program="",
             outcome="unfinished" if record.unfinished else outcome,
             detail=f"{what}: {record.reason}",
+            cause="" if record.unfinished else cause,
+            row=record.row,
         )
 
     if before.reason:
-        yield of_file("not compared", before, "the previous release refuses the file")
+        what = "the previous release refuses the file"
+        yield of_file("not compared", before, what, REFUSED_BEFORE)
         return
     if after is None:
-        missing = refused or FileRecord(path=before.path, reason="it has none")
-        yield of_file("not compared", missing, "the file has no migrated counterpart")
+        what = "the file has no migrated counterpart"
+        if refused is None:
+            missing = FileRecord(path=before.path, reason="it has none")
+            yield of_file("not compared", missing, what, NO_COUNTERPART)
+        else:
+            cause = REFUSED_BY_ROW if refused.row else REFUSED_UNNAMED
+            yield of_file("not compared", refused, what, cause)
         return
     if after.reason:
-        yield of_file("differs", after, "the working release refuses the migrated file")
+        what = "the working release refuses the migrated file"
+        yield of_file("differs", after, what, "")
         return
+    if not before.programs:
+        yield Finding(path=before.path, program="", outcome="no program")
     repeated = {program.name: program for program in after.programs}
     for program in before.programs:
-        outcome, detail = compare_program(program, repeated.get(program.name))
+        other = repeated.get(program.name)
+        outcome, detail = compare_program(program, other)
+        runs = other.runs if other is not None else ()
         yield Finding(
-            path=before.path, program=program.name, outcome=outcome, detail=detail
+            path=before.path,
+            program=program.name,
+            outcome=outcome,
+            detail=detail,
+            cause=NOT_RUN if outcome == "not compared" else "",
+            outside=accepted_outside(program, other) if other is not None else {},
+            disagrees=runtimes_disagree(runs),
+            disagreed=runtimes_disagree(program.runs),
+            runtime=next((run.runtime for run in runs if run.runtime), ""),
+            uncompiled=next((run.uncompiled for run in runs if run.uncompiled), ""),
         )
 
 
@@ -824,16 +943,109 @@ def compare_program(
     if after.reason:
         return "differs", after.reason
     for one, other in zip(before.runs, after.runs, strict=True):
-        found = (
-            other.failure
-            or difference(one.value, other.value, tolerance=TOLERANCE)
-            or difference(one.log_joint, other.log_joint, tolerance=TOLERANCE).replace(
-                "the value", "the log joint density"
-            )
-        )
+        found = run_difference(one, other)
         if found:
             return "differs", f"{found} (inputs {one.style}; seed {one.seed})"
     return "agrees", f"{len(before.runs)} runs"
+
+
+def run_difference(before: RunRecord, after: RunRecord) -> str:
+    """How one run differs at two releases.
+
+    Parameters
+    ----------
+    before : RunRecord
+        The run at the previous release.
+    after : RunRecord
+        The same run at the working release.
+
+    Returns
+    -------
+    str
+        The working release's refusal, or the first difference of the values
+        or the log joint densities, on the reference machine and then in the
+        runtime inference uses, or empty. A density in that runtime that only
+        the previous release gives is a difference.
+    """
+    return (
+        after.failure
+        or difference(before.value, after.value, tolerance=TOLERANCE)
+        or difference(before.log_joint, after.log_joint, tolerance=TOLERANCE).replace(
+            "the value", "the log joint density"
+        )
+        or compiled_difference(before, after)
+    )
+
+
+def compiled_difference(before: RunRecord, after: RunRecord) -> str:
+    """How the density of the runtime inference uses differs at two releases.
+
+    Parameters
+    ----------
+    before : RunRecord
+        The run at the previous release.
+    after : RunRecord
+        The same run at the working release.
+
+    Returns
+    -------
+    str
+        The difference, or empty. A run without the density at the previous
+        release has none.
+    """
+    if not before.runtime:
+        return ""
+    if not after.runtime:
+        return f"it has no {before.runtime} log joint density: {after.uncompiled}"
+    found = difference(before.compiled, after.compiled, tolerance=TOLERANCE)
+    return found.replace("the value", f"the {after.runtime} log joint density")
+
+
+def runtimes_disagree(runs: Iterable[RunRecord]) -> str:
+    """How the runtime inference uses disagrees with the reference machine.
+
+    Parameters
+    ----------
+    runs : Iterable[RunRecord]
+        The runs of one program at one release.
+
+    Returns
+    -------
+    str
+        The first disagreement of the two log joint densities, or empty. A
+        run without either density has none.
+    """
+    for run in runs:
+        if run.failure or not run.runtime:
+            continue
+        found = difference(run.log_joint, run.compiled, tolerance=TOLERANCE)
+        if found:
+            found = found.replace("the value", f"the {run.runtime} log joint density")
+            return f"{found} on the machine (inputs {run.style}; seed {run.seed})"
+    return ""
+
+
+def accepted_outside(before: ProgramRecord, after: ProgramRecord) -> dict[str, str]:
+    """The inputs outside a law's domain that only the previous release took.
+
+    Parameters
+    ----------
+    before : ProgramRecord
+        The program at the previous release.
+    after : ProgramRecord
+        The program at the working release.
+
+    Returns
+    -------
+    dict[str, str]
+        What the working release says of such an input, by the constraint. An
+        input that both releases answer alike is left out.
+    """
+    return {
+        one.constraint: f"{one.outside}: {found} (inputs {one.style})"
+        for one, other in zip(before.aside, after.aside)
+        if (found := run_difference(one, other))
+    }
 
 
 def compare(
@@ -877,6 +1089,16 @@ def compare(
     if paths is None:
         paths = source_files(before_root)
     files = [FileRecord(path=path) for path in paths]
+    stated = work / "laws.json"
+    if not stated.exists():
+        done = run_module("law_domains", stated, working, batches)
+        if done.returncode:
+            reason = f"the working release states no laws, {ending(done)}"
+            return [
+                Finding(path=path, program="", outcome="unfinished", detail=reason)
+                for path in paths
+            ]
+    laws: dict[str, dict[str, str]] = json.loads(stated.read_text())
     before = read_programs(
         previous,
         before_root,
@@ -884,6 +1106,7 @@ def compare(
         repeat=False,
         log=work / "before.jsonl",
         batches=batches,
+        laws=laws,
     )
     repeats = [
         FileRecord(
@@ -900,6 +1123,7 @@ def compare(
         repeat=True,
         log=work / "after.jsonl",
         batches=batches,
+        laws=laws,
     )
     reasons = refused or {}
     return [
@@ -920,18 +1144,384 @@ def report(findings: Sequence[Finding]) -> str:
     Returns
     -------
     str
-        One line for each program that differs or is not compared, and the
-        number of each outcome.
+        One line for each program that does not agree, each input outside a
+        law's domain, each program whose runtimes disagree, and each program
+        its runtime refuses to score, then the number of each outcome and of
+        each class.
     """
-    counts = Counter(finding.outcome for finding in findings)
     lines = [
         f"{item.outcome}: {item.path} {item.program}: {item.detail}"
         for item in findings
-        if item.outcome != "agrees"
+        if item.outcome not in ("agrees", "no program")
     ]
-    return "\n".join(
-        [*lines, ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))]
+    lines += [
+        f"{OUTSIDE}: {item.path} {item.program}: {detail}"
+        for item in findings
+        for detail in item.outside.values()
+    ]
+    lines += [
+        f"{said}: {item.path} {item.program}: {detail}"
+        for said, name in ((DISAGREES, "disagrees"), (DISAGREED, "disagreed"))
+        for item in findings
+        if (detail := getattr(item, name))
+    ]
+    lines += [
+        f"no density: {item.path} {item.program}: {item.uncompiled}"
+        for item in findings
+        if item.uncompiled.startswith(REFUSED)
+    ]
+    outcomes = Counter(finding.outcome for finding in findings)
+    classes = Counter(
+        f"{finding.cause}{', as listed' if finding.listed else ''}"
+        for finding in findings
+        if finding.cause
     )
+    classes[OUTSIDE] += sum(bool(finding.outside) for finding in findings)
+    classes[DISAGREES] += sum(bool(finding.disagrees) for finding in findings)
+    classes[DISAGREED] += sum(bool(finding.disagreed) for finding in findings)
+    for item in findings:
+        if item.runtime:
+            classes[f"scored by the {item.runtime} runtime"] += 1
+        elif item.uncompiled:
+            classes[f"no density, since {item.uncompiled.split(':')[0]}"] += 1
+    counts = [", ".join(f"{k}: {v}" for k, v in sorted(outcomes.items()))]
+    counts += [f"  {k}: {v}" for k, v in sorted(classes.items()) if v]
+    return "\n".join([*lines, *counts])
+
+
+class Change(dx.Model):
+    """A value that was changed on purpose since a release.
+
+    Parameters
+    ----------
+    file
+        The program's file.
+    program
+        The program's name.
+    difference
+        A part of the difference the comparison reports, so that the entry
+        covers no other one.
+    reason
+        Why the value the release gave was wrong.
+    row
+        The module of the migration from the release that tells a reader of
+        the program about the change, or empty where ``changelog`` tells it.
+    changelog
+        The sentence of the CHANGELOG that states the change, for one that no
+        source shows and the migration has no row for; empty where there is a
+        row.
+    """
+
+    file: str
+    program: str
+    difference: str
+    reason: str
+    row: str = ""
+    changelog: str = ""
+
+    def told(self) -> str:
+        """Where the change is told, for a report.
+
+        Returns
+        -------
+        str
+            The row, or the sentence of the CHANGELOG.
+        """
+        return f"row {self.row}" if self.row else f"CHANGELOG: {self.changelog}"
+
+
+class Domain(dx.Model):
+    """A constraint that the working release holds arguments to.
+
+    Parameters
+    ----------
+    constraint
+        The constraint, as a family names it.
+    reason
+        What the previous release did with an argument outside it.
+    row
+        The migration row that tells a reader about it.
+    """
+
+    constraint: str
+    reason: str
+    row: str
+
+
+class Uncompared(dx.Model):
+    """A program that the comparison does not reach.
+
+    Parameters
+    ----------
+    file
+        The program's file.
+    program
+        The program's name, or empty for a whole file.
+    cause
+        A part of the reason the comparison reports.
+    reason
+        Why no input can be synthesized for it, and what covers it.
+    """
+
+    file: str
+    program: str
+    cause: str
+    reason: str
+
+
+class Accepted(dx.Model):
+    """What a reviewer accepted of the comparison with a release.
+
+    Parameters
+    ----------
+    compared
+        The least number of programs compared in each part, by the part, such
+        as ``2/8``.
+    change
+        The values changed on purpose.
+    domain
+        The constraints that the previous release did not hold arguments to.
+    uncompared
+        The programs with no comparison.
+    """
+
+    compared: dict[str, int] = dx.field(default_factory=dict)
+    change: tuple[Change, ...] = ()
+    domain: tuple[Domain, ...] = ()
+    uncompared: tuple[Uncompared, ...] = ()
+
+
+def later_notes(revision: str, changelog: str) -> str:
+    """The part of a CHANGELOG about what came after a release.
+
+    Parameters
+    ----------
+    revision : str
+        The release, such as ``v0.97.0``.
+    changelog : str
+        The CHANGELOG's text.
+
+    Returns
+    -------
+    str
+        What stands above the release's heading, with each run of white space
+        as one space, so that the breaking of a line does not matter.
+
+    Raises
+    ------
+    ValueError
+        If the CHANGELOG has no heading for the release.
+    """
+    heading = re.compile(rf"^## \[?{re.escape(revision.removeprefix('v'))}\b", re.M)
+    found = heading.search(changelog)
+    if found is None:
+        raise ValueError(f"the CHANGELOG has no heading for {revision}")
+    return " ".join(changelog[: found.start()].split())
+
+
+def accepted(
+    revision: str, directory: Path = CHANGES, changelog: str | None = None
+) -> Accepted:
+    """What was accepted of the comparison with a release.
+
+    Parameters
+    ----------
+    revision : str
+        The release.
+    directory : Path
+        The directory with a file for each release.
+    changelog : str or None
+        The CHANGELOG's text; the repository's when ``None``.
+
+    Returns
+    -------
+    Accepted
+        The entries; none where the release has no file.
+
+    Raises
+    ------
+    ValueError
+        If an entry gives no reason, names a row that the migration lacks or a
+        sentence that the CHANGELOG lacks above the release's heading, or is
+        there twice.
+    """
+    file = directory / f"{revision}.toml"
+    if not file.is_file():
+        return Accepted()
+    given = Accepted.model_validate(tomllib.loads(file.read_text()))
+    hop = f"{revision.replace('.', '_')}_to_*"
+    for entry in (*given.change, *given.domain):
+        found = REPOSITORY.glob(f"src/quivers/cli/migrations/{hop}/{entry.row}.py")
+        if entry.row and not any(found):
+            raise ValueError(f"{file.name}: no migration row is named {entry.row!r}")
+    for change in given.change:
+        if bool(change.row.strip()) == bool(change.changelog.strip()):
+            raise ValueError(
+                f"{file.name}: a change names a row or a CHANGELOG sentence: {change}"
+            )
+        if change.changelog.strip():
+            notes = CHANGELOG.read_text() if changelog is None else changelog
+            if " ".join(change.changelog.split()) not in later_notes(revision, notes):
+                raise ValueError(
+                    f"{file.name}: the CHANGELOG has no such sentence after "
+                    f"{revision}: {change}"
+                )
+    for entry in (*given.change, *given.domain, *given.uncompared):
+        optional = {"program"}
+        if isinstance(entry, Change):
+            optional |= {"row", "changelog"}
+        fields = entry.model_dump().items()
+        if any(name not in optional and not str(text).strip() for name, text in fields):
+            raise ValueError(f"{file.name}: an entry has an empty field: {entry}")
+    named = [(item.file, item.program) for item in (*given.change, *given.uncompared)]
+    twice = [name for name, times in Counter(named).items() if times > 1]
+    if twice:
+        raise ValueError(f"{file.name}: {twice[0]} is there twice")
+    return given
+
+
+def with_accepted(findings: Sequence[Finding], given: Accepted) -> list[Finding]:
+    """Mark the findings that a reviewer accepted.
+
+    Parameters
+    ----------
+    findings : Sequence[Finding]
+        The findings.
+    given : Accepted
+        The entries. Those of files without a finding are left aside.
+
+    Returns
+    -------
+    list[Finding]
+        The findings, with ``changed`` for each recorded difference, the row
+        for each input outside a law's domain, and the programs whose lack of
+        a comparison is listed marked so. A program with an entry that does
+        not hold of it differs, and so does one with an input outside a
+        domain that has no entry.
+    """
+    changes = {(item.file, item.program): item for item in given.change}
+    listed = {(item.file, item.program): item for item in given.uncompared}
+    domains = {item.constraint: item for item in given.domain}
+    marked: list[Finding] = []
+    for item in findings:
+        change = changes.pop((item.path, item.program), None)
+        missing = listed.pop((item.path, item.program), None)
+        unnamed = sorted(item.outside.keys() - domains.keys())
+        item = item.with_(
+            outside={
+                name: f"{detail}; {domains[name].reason} (row {domains[name].row})"
+                if name in domains
+                else detail
+                for name, detail in item.outside.items()
+            }
+        )
+        if item.outcome == "unfinished":
+            marked.append(item)
+        elif unnamed:
+            detail = f"no entry names a row for the constraint {unnamed[0]!r}"
+            detail = f"{detail}: {item.outside[unnamed[0]]}; {item.detail}"
+            marked.append(item.with_(outcome="differs", detail=detail))
+        elif change is not None:
+            if item.outcome == "differs" and change.difference in item.detail:
+                detail = f"{item.detail}; {change.reason} ({change.told()})"
+                marked.append(item.with_(outcome="changed", detail=detail))
+            else:
+                detail = (
+                    f"the recorded change {change.difference!r} is not seen: "
+                    f"{item.outcome}, {item.detail}"
+                )
+                marked.append(item.with_(outcome="differs", detail=detail))
+        elif missing is not None:
+            if item.outcome == "not compared" and missing.cause in item.detail:
+                detail = f"{item.detail}; {missing.reason}"
+                marked.append(item.with_(listed=True, detail=detail))
+            else:
+                detail = (
+                    f"it is listed as not compared for {missing.cause!r}: "
+                    f"{item.outcome}, {item.detail}"
+                )
+                marked.append(item.with_(outcome="differs", detail=detail))
+        else:
+            marked.append(item)
+    paths = {item.path for item in findings}
+    marked += [
+        Finding(
+            path=file,
+            program=program,
+            outcome="differs",
+            detail="an entry is recorded for it, and the file has no such program",
+        )
+        for file, program in (*changes, *listed)
+        if file in paths
+    ]
+    return marked
+
+
+def too_few(findings: Iterable[Finding], given: Accepted, part: str) -> str:
+    """Whether fewer programs of a part were compared than were before.
+
+    Every part has a pinned number, so the number of programs compared in all
+    of them together cannot fall unless a pin is edited.
+
+    Parameters
+    ----------
+    findings : Iterable[Finding]
+        The findings of the part.
+    given : Accepted
+        The entries, with the pinned numbers.
+    part : str
+        The part, such as ``2/8``.
+
+    Returns
+    -------
+    str
+        What is wrong, or empty.
+    """
+    compared = sum(item.outcome in COMPARED for item in findings)
+    if part not in given.compared:
+        return f"part {part} compares {compared} programs, and no number is pinned"
+    if compared < given.compared[part]:
+        pinned = given.compared[part]
+        return f"part {part} compares {compared} programs, and {pinned} are pinned"
+    return ""
+
+
+def entries_to_write(findings: Sequence[Finding], given: Accepted, part: str) -> str:
+    """The entries that a part lacks, as they are written in the release's file.
+
+    Parameters
+    ----------
+    findings : Sequence[Finding]
+        The findings of the part.
+    given : Accepted
+        The entries there are.
+    part : str
+        The part, such as ``2/8``.
+
+    Returns
+    -------
+    str
+        The part's number for the table of pins, where it has none, and an
+        entry for each program whose lack of a comparison is not listed. The
+        reason is left empty, which no release's file may hold, so that a
+        reviewer writes it. Empty where nothing is lacking.
+    """
+    lines: list[str] = []
+    if part not in given.compared:
+        compared = sum(item.outcome in COMPARED for item in findings)
+        lines += [f"compared.{json.dumps(part)} = {compared}", ""]
+    for item in failed(findings):
+        if item.outcome == "not compared":
+            fields = {
+                "file": item.path,
+                "program": item.program,
+                "cause": item.detail,
+                "reason": "",
+            }
+            lines.append("[[uncompared]]")
+            lines += [f"{name} = {json.dumps(text)}" for name, text in fields.items()]
+            lines.append("")
+    return "\n".join(lines)
 
 
 def reading_times(work: Path) -> str:
@@ -963,10 +1553,81 @@ def reading_times(work: Path) -> str:
     return "\n".join(lines)
 
 
+def locked_packages(root: Path) -> dict[str, tuple[tuple[str, str], ...]]:
+    """The published packages that the lockfiles of a directory resolve to.
+
+    Parameters
+    ----------
+    root : Path
+        The directory.
+
+    Returns
+    -------
+    dict[str, tuple[tuple[str, str], ...]]
+        The name and version of each, by the lockfile's path. A package given
+        by its path is left out, since it is in the directory.
+    """
+    return {
+        str(lock.relative_to(root)): tuple(
+            sorted(
+                (package["name"], package["version"])
+                for package in tomllib.loads(lock.read_text()).get("package", ())
+                if package.get("source") != "path"
+            )
+        )
+        for lock in sorted(root.rglob("qvr.lock"))
+        if BUILD not in lock.relative_to(root).parts
+    }
+
+
+def with_packages(
+    before: Path, target: Path, release: Release, *, under: str = ""
+) -> Path:
+    """Copy a directory for a release that reads its packages its own way.
+
+    A lockfile pins the modules of a package as one release reads them, so
+    each release locks and fetches for itself.
+
+    Parameters
+    ----------
+    before : Path
+        The directory, whose packages are fetched for the other release.
+    target : Path
+        Where to copy it, which must not exist.
+    release : Release
+        The release.
+    under : str
+        The part of the directory whose manifests are read, or all of it.
+
+    Returns
+    -------
+    Path
+        The copy.
+
+    Raises
+    ------
+    Unfetched
+        If a package could not be fetched, or the release resolves a manifest
+        to other versions than the directory's lockfile holds.
+    """
+    shutil.copytree(before, target, ignore=shutil.ignore_patterns(BUILD, "qvr.lock"))
+    fetch_packages(target / under, release)
+    held, resolved = (locked_packages(root / under) for root in (before, target))
+    for lock in sorted(held.keys() & resolved.keys()):
+        if held[lock] != resolved[lock]:
+            apart = sorted({*held[lock]} ^ {*resolved[lock]})
+            raise Unfetched(
+                "unfinished: nothing was compared, since the releases resolve "
+                f"{lock} to other packages: {apart}"
+            )
+    return target
+
+
 def compare_migrated(
     before: Path,
     revision: str,
     *,
+    written: Path | None = None,
     previous: Release,
     working: Release,
     work: Path,
@@ -981,6 +1642,10 @@ def compare_migrated(
         The directory, written for the previous release.
     revision : str
         The previous release.
+    written : Path or None
+        The same files with the packages as the working release reads them
+        (`with_packages`), which are migrated; the directory itself when
+        ``None``.
     previous : Release
         Where it runs.
     working : Release
@@ -1000,7 +1665,7 @@ def compare_migrated(
     batches = batches or Batches()
     units = shard(import_units(before), part)
     refused = migrate(
-        before,
+        written or before,
         work / "after",
         revision,
         working=working,
@@ -1069,9 +1734,22 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
     Returns
     -------
     list[Finding]
-        Those of programs that differ, and of what was not finished.
+        Those of programs that differ or whose runtimes disagree at the
+        working release, of what was not finished, and of the
+        programs with no comparison that neither the previous release nor a
+        row of the migration refuses and that are not listed.
     """
-    return [item for item in findings if item.outcome in ("differs", "unfinished")]
+    return [
+        item
+        for item in findings
+        if item.outcome in ("differs", "unfinished")
+        or item.disagrees
+        or (
+            item.outcome == "not compared"
+            and item.cause not in (REFUSED_BEFORE, REFUSED_BY_ROW)
+            and not item.listed
+        )
+    ]
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -1097,6 +1775,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     source.add_argument("--ref", metavar="REVISION")
     parser.add_argument("--migrated", type=Path, metavar="DIRECTORY")
     parser.add_argument("--shard", default="1/1", metavar="PART/PARTS")
+    parser.add_argument("--require-pins", action="store_true")
     parser.add_argument("--fetch", action="store_true")
     parser.add_argument("--work", type=Path, metavar="DIRECTORY")
     parser.add_argument("--batch", type=int, default=20, metavar="FILES")
@@ -1137,7 +1816,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
             else:
                 copy_sources(given.directory, before)
             if given.fetch:
-                fetch_packages(before, previous)
+                try:
+                    fetch_packages(before, previous)
+                    with_packages(before, work / "written", working)
+                except Unfetched as error:
+                    print(error)
+                    return 1
             kept.write_text(run)
         if given.migrated is not None:
             units = shard(import_units(before), given.shard)
@@ -1154,14 +1838,25 @@ def main(arguments: Sequence[str] | None = None) -> int:
             findings = compare_migrated(
                 before,
                 given.revision,
+                written=work / "written" if given.fetch else None,
                 previous=previous,
                 working=working,
                 work=work,
                 batches=batches,
                 part=given.shard,
             )
+        reviewed = accepted(given.revision)
+        findings = with_accepted(findings, reviewed)
         print(report(findings))
         print(reading_times(work))
+        if given.require_pins:
+            missing = entries_to_write(findings, reviewed, given.shard)
+            if missing:
+                print(missing)
+            shortage = too_few(findings, reviewed, given.shard)
+            if shortage:
+                print(shortage)
+                return 1
     return int(bool(failed(findings)))
 
 

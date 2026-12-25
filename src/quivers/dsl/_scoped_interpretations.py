@@ -223,12 +223,12 @@ def _scoped_carriers(
         name = presentation.judgments_by_id[family].name
         try:
             _validate_named_static_scope(action.result, ())
-        except KernelError:
+        except KernelError as error:
             elaborator._fail(
                 action.clause,
                 f"scoped carrier for judgment {name!r} must be closed independently "
                 "of the ambient Type binder",
-                code="qiec-interpretation",
+                code=error.code,
             )
         expected = carriers.setdefault(family, action.result)
         if action.result != expected:

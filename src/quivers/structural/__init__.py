@@ -11,6 +11,12 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.structural.conservativity import (
+        REFLECTION,
+        Reflection,
+        added_constructors,
+        reflects_equality,
+    )
     from quivers.structural.signature import (
         DataLeaf,
         TermArg,
@@ -28,7 +34,10 @@ if TYPE_CHECKING:
         ContextEntry,
         Context,
         EMPTY_CONTEXT,
+        SortSubstitution,
         Substitution,
+        Variable,
+        variable_of,
         SubstitutionError,
         free_indices,
         substitute,
@@ -38,12 +47,12 @@ if TYPE_CHECKING:
     )
     from quivers.structural.binding import (
         BOUND_VAR,
+        Binding,
         Built,
         FoldArgument,
         NamedArgument,
         TermAlgebra,
         argument_context,
-        environment_of,
         level_name,
         rebuild,
         render,
@@ -67,6 +76,7 @@ if TYPE_CHECKING:
         rename,
         show,
         sort_key,
+        sort_of,
         to_named,
         weaken,
     )
@@ -174,6 +184,10 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "REFLECTION",
+    "Reflection",
+    "added_constructors",
+    "reflects_equality",
     "FiniteDecoderSupport",
     "StructuralRuntimeProvider",
     "run_structural",
@@ -202,11 +216,15 @@ __all__ = [
     "ContextEntry",
     "Context",
     "EMPTY_CONTEXT",
+    "SortSubstitution",
     "Substitution",
+    "Variable",
+    "variable_of",
     "SubstitutionError",
     "free_indices",
     "substitute",
     # binding
+    "Binding",
     "Abstraction",
     "BindingError",
     "Name",
@@ -225,6 +243,7 @@ __all__ = [
     "rename",
     "show",
     "sort_key",
+    "sort_of",
     "to_named",
     "weaken",
     # encoder
@@ -249,7 +268,6 @@ __all__ = [
     "NamedArgument",
     "TermAlgebra",
     "argument_context",
-    "environment_of",
     "level_name",
     "rebuild",
     "render",

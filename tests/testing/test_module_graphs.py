@@ -215,7 +215,7 @@ def test_a_function_argument_must_have_the_parameter_type(tmp_path: Path) -> Non
         "    expect transform(A=Int, B=Int, f=below, m=Nothing) == Nothing\n",
     )
     assert result.status == "error"
-    assert "computation 'lib.seqs:below' is not a function of type" in result.message
+    assert "computation 'below' is not a function of type" in result.message
 
 
 def test_a_constructor_argument_must_build_the_result_type(tmp_path: Path) -> None:
@@ -225,7 +225,7 @@ def test_a_constructor_argument_must_build_the_result_type(tmp_path: Path) -> No
         "    expect transform(A=Int, B=Seq[Int], f=More, m=Nothing) == Nothing\n",
     )
     assert result.status == "error"
-    assert "constructor 'lib.seqs:More' is not a function of type" in result.message
+    assert "constructor 'More' is not a function of type" in result.message
 
 
 def test_a_polymorphic_function_needs_the_type_to_fix_its_statics(
@@ -259,7 +259,7 @@ def test_a_returned_function_must_have_the_parameter_type(tmp_path: Path) -> Non
     )
     assert result.status == "error"
     assert (
-        "'lib.seqs:constant_fn' returns a function of type Int -> Bool, where one "
+        "'constant_fn' returns a function of type Int -> Bool, where one "
         "of type Int -> Int" in result.message
     )
 

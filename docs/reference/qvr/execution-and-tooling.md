@@ -503,8 +503,9 @@ programs and refuse calls they cannot express (`call:graph:*`). The generated
 by example, what each target accepts.
 
 QVR counts indices from zero, and so does every value a program holds that a subscript reads: a
-`factor` binder, a marginalized latent, an index covariate such as `group_idx`, and a class code (a
-`Categorical`, `OrderedLogistic`, or `OrderedProbit` outcome, or a drawn class). A caller passes
+`factor` binder, a marginalized latent, an index covariate such as `group_idx`, and a class (a
+`Categorical`, `OrderedLogistic`, or `OrderedProbit` outcome, or a drawn class), which is held as its
+position. A caller passes
 every target the same zero-based data, and a drawn class is returned zero-based.
 
 | Target | Origin of its arrays | What the generated program does |

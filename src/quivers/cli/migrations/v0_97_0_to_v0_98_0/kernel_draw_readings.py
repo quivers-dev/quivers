@@ -1,12 +1,12 @@
-"""A kernel's draw is a value of its codomain, read as v0.97.0 read it where it is bound.
+"""A draw is a value of the type its step names, read as v0.97.0 read it.
 
-A kernel ``k : A -> B ~ F`` now binds a value of ``B``. At v0.97.0 the
-binder held the sample of ``F`` itself, whose type three pairs of a family
-and a codomain change:
+A step that draws, observes or marginalizes a class binds an element of the
+finite type that names the classes, and a kernel ``k : A -> B ~ F`` binds a
+value of ``B``. A program's domain parameter at a finite object is an element
+of that object. At v0.97.0 each of these names held the family's own value:
 
-* a class position at ``FinSet K`` (``Categorical``'s ``probs`` or
-  ``logits``) was an ``Int`` and is an element of ``Fin K``, which
-  ``int(x)`` reads as the same position;
+* a class (``Categorical``, or a kernel of it at ``FinSet K``) and a finite
+  domain parameter were an ``Int``, and ``int(x)`` is the same position;
 * a count at a coordinate space (``Poisson`` at ``Real 1``) was an ``Int``
   and is a ``Real``, which ``int(x)`` reads as the same count;
 * a truth value at a set of two elements (``Bernoulli`` at ``FinSet 2``)
@@ -15,17 +15,28 @@ and a codomain change:
 
 Some reads of the new value are refused, as ``x % 2`` is, and some are
 accepted with another meaning: ``x / 2`` divided two integers and rounded
-down, and divides reals at the target. So the row decides no read by what
-it does. After the step that binds such a draw it writes a ``let`` holding
-the released value, ``let x_count = int(x)``, and every read of ``x`` in the
-step's scope reads that name. Each then has the value and the type it had
-at v0.97.0, whatever operator, computation, draw or lambda it stands in.
+down, and divides reals at the target; ``t[x]`` took the first axis free at
+the index, and takes the axis over the type of ``x``. So the row decides no
+read by what it does. It writes a ``let`` holding the released value,
+``let x_position = int(x)``, and every read of ``x`` in scope reads that
+name, whatever operator, index, computation, draw or lambda it stands in.
 
-The step keeps its binder, so the draw keeps its site, its law and its
-axes. A returned name keeps its spelling, ``return x``: the program's result
-is the draw itself, and a program that draws this one in place names the
-draw's site by it. The name such a program binds holds the draw as well, so
-the row writes the same ``let`` after that step, in whichever file it is.
+Where the ``let`` stands follows what binds the name. It follows a sampled
+step, opens the block of a marginalized one, and is the first step of a
+program for a domain parameter or an observed datum the header declares. An
+observed name the header does not declare is a datum at each read, so its
+``let`` follows its step unless a read precedes that step.
+
+A header that declares an observed class ``v : Int`` declares it at the
+class's type, ``v : Fin 3``, and ``v : Int[Fin n]`` a table of them.
+
+The step keeps its binder, so a draw keeps its site, its law and its axes. A
+returned draw keeps its spelling, ``return x``: the program's result is the
+draw itself, and a program that draws this one in place names the draw's site
+by it. The name such a program binds holds the draw as well, so the row
+writes the same ``let`` after that step, in whichever file it is. A returned
+datum or domain parameter reads the ``let``, unless the codomain takes the
+element itself.
 
 A returned count or truth value is therefore a value of the program's
 codomain at the target, ``2.0`` or ``1``, where v0.97.0 gave the integer
@@ -33,13 +44,23 @@ codomain at the target, ``2.0`` or ``1``, where v0.97.0 gave the integer
 the value to return instead. A returned class is the same integer at both
 releases and needs no note.
 
-Which draws change type is the compiler's report, read from the target
+A step that runs a program at an integer it observes as a class runs it at
+the element there: the argument is bound before the step,
+``let k_element = from_int[Fin 3](k)``. An observed argument must name a runtime
+value, so a literal argument is bound too.
+
+Which names change type is the compiler's report, read from the target
 check of the migrated file
 (`quivers.cli.migrations._unit.MigrationUnit.checked`).
 """
 
 from __future__ import annotations
 
+from typing import Literal
+
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
     Edit,
@@ -49,13 +70,36 @@ from quivers.cli.migrations._features import (
     line_column,
     replace_span,
 )
-from quivers.cli.migrations._unit import FileContext, LocatedCodomainDraw
-from quivers.qiec.types import BOOL, INT
+from quivers.cli.migrations._unit import (
+    CheckedFile,
+    FileContext,
+    LocatedCodomainDraw,
+    LocatedElementParameter,
+)
+from quivers.cli.migrations.v0_97_0_to_v0_98_0._refusals import NewRefusal, refused_at
+from quivers.dsl.ast_nodes import ProgramDecl
+from quivers.qiec.types import (
+    BOOL,
+    COMPLEX,
+    INT,
+    REAL,
+    TypeExpr,
+    fin_extent,
+    render_static,
+)
 
 __all__: list[str] = []
 
-_DRAWS = frozenset({"sample_step", "observe_step"})
-"""The steps that draw from a kernel and bind the draw."""
+type _Role = Literal["draw", "block", "datum"]
+"""How a name is bound: by a step that samples it, by one that marginalizes it
+over its block, or as a value the program is given."""
+
+_ROLES: dict[str, _Role] = {
+    "sample_step": "draw",
+    "marginalize_step": "block",
+    "observe_step": "datum",
+}
+"""The steps that name a draw, and how each binds the name."""
 
 _RETURNED = frozenset(
     {"let_var", "let_tuple", "return_labeled_tuple", "return_label_entry"}
@@ -133,46 +177,84 @@ def site_bound(view: SchemaView) -> int:
     Returns
     -------
     int
-        The steps that bind a draw; each name is converted once.
+        The names the drawing steps bind, each converted once and declared
+        at most once in a header, the arguments of those steps, each bound
+        at an element once, and the parameters of the programs.
     """
     return sum(
-        len(_bound_names(view, step))
+        2 * len(_bound_names(view, step)) + len(view.fields(step, "args"))
         for step in _steps(view)
-        if view.kind(step) in _DRAWS
+        if view.kind(step) in _ROLES
+    ) + sum(
+        len(view.fields(vertex.id, "params"))
+        for vertex in view.schema.vertices
+        if view.kind(vertex.id) == "program_decl"
     )
 
 
-def _released_value(draw: LocatedCodomainDraw) -> tuple[str, str]:
-    """How a draw's value at v0.97.0 is written, and the suffix of its name.
+class _Binding(ValueModel):
+    """A name whose value has another type at the target.
 
     Parameters
     ----------
-    draw : LocatedCodomainDraw
-        A draw the compiler reads at its kernel's codomain.
+    program : str
+        The program declaration's vertex.
+    name : str
+        The name, as the source writes it.
+    step : str or None
+        The step that binds it, or ``None`` for a domain parameter.
+    role : _Role
+        How it is bound; a domain parameter is a datum.
+    element : TypeExpr
+        The type its values had at v0.97.0.
+    read : TypeExpr
+        The element type they have at the target.
+    """
+
+    program: str
+    name: str
+    step: str | None
+    role: _Role
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    read: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+
+def _is_class(element: TypeExpr, read: TypeExpr) -> bool:
+    """Whether a value was the position of the element it now is."""
+    return element == INT and read not in (REAL, COMPLEX)
+
+
+def _released_value(binding: _Binding) -> tuple[str, str]:
+    """How a name's value at v0.97.0 is written, and the suffix of its name.
+
+    Parameters
+    ----------
+    binding : _Binding
+        The name.
 
     Returns
     -------
     tuple[str, str]
-        The expression, with ``{}`` for the binder, and what the value is.
+        The expression, and what the value is.
 
     Raises
     ------
     MigrationError
         If the family's samples are neither integers nor truth values, which
-        no conversion the compiler reports reads at a codomain.
+        no conversion the compiler reports reads at another type.
     """
-    if draw.element == INT:
-        return "int({})", "position" if draw.extent is not None else "count"
-    if draw.element == BOOL:
-        return "{} == 1", "truth"
+    if binding.element == INT:
+        counted = not _is_class(binding.element, binding.read)
+        return f"int({binding.name})", "count" if counted else "position"
+    if binding.element == BOOL:
+        return f"{binding.name} == 1", "truth"
     raise MigrationError(
-        f"line {draw.line}, column {draw.column + 1}: the compiler reads the draw "
-        f"`{draw.binder}` at its kernel's codomain from values of a type with no "
-        "released reading here"
+        f"the compiler reads `{binding.name}` at `{render_static(binding.read)}` from "
+        "values of a type with no released reading here"
     )
 
 
-def _returned_note(binder: str, conversion: str, draw: LocatedCodomainDraw) -> str:
+def _returned_note(binder: str, conversion: str, element: TypeExpr) -> str:
     """What a program that returns a count or truth value now returns.
 
     Parameters
@@ -181,15 +263,15 @@ def _returned_note(binder: str, conversion: str, draw: LocatedCodomainDraw) -> s
         The returned name.
     conversion : str
         The expression whose value is the one v0.97.0 returned.
-    draw : LocatedCodomainDraw
-        The draw the name holds.
+    element : TypeExpr
+        The type the name's values had at v0.97.0.
 
     Returns
     -------
     str
         The note's message.
     """
-    if draw.element == BOOL:
+    if element == BOOL:
         released, target, kind = "the truth value", "0 or 1", "Bool"
     else:
         released, target, kind = "an integer", "the same number as a real", "Int"
@@ -234,7 +316,7 @@ def _is_returned(view: SchemaView, parents: dict[str, str], use: str) -> bool:
 
 
 def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
-    """Bind the released value of each draw whose type changed, and read that.
+    """Bind the released value of each name whose type changed, and read that.
 
     Parameters
     ----------
@@ -247,42 +329,48 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
     Returns
     -------
     list[Edit]
-        For each name bound to such a draw and read other than by a
-        ``return``: a ``let`` after its step, and the new name at each read.
+        For each such name and read of it: a ``let`` where the name's scope
+        begins, and the new name at each read; the element type in a header
+        that declares an observed class an ``Int``; and a ``let`` before each
+        step that runs a program at an integer.
 
     Raises
     ------
     MigrationError
-        If the compiler's report does not match the source.
+        If the compiler's report does not match the source, or one datum is
+        observed at two types.
     """
-    draws = context.unit.checked(context.path).codomain_draws
-    if not draws:
-        return []
+    checked = context.unit.checked(context.path)
     parents = {edge.tgt: edge.src for edge in view.schema.edges}
-    bindings: dict[tuple[str, str], LocatedCodomainDraw] = {}
-    for draw in draws:
-        if draw.line:
-            bindings.setdefault(_drawn_at(view, draw), draw)
-        held = _held_by(view, draw, parents)
-        if held is not None:
-            bindings.setdefault(held, draw)
+    bindings = _bindings(view, checked, parents)
+    entered = _entered(view, context, checked)
+    if not bindings and not entered:
+        return []
     taken = {
         view.text(vertex.id)
         for vertex in view.schema.vertices
         if view.kind(vertex.id) == "identifier"
     }
-    written: dict[int, str] = {}
+    written: dict[int, list[str]] = {}
     edits: list[Edit] = []
-    for (step, binder), draw in sorted(
-        bindings.items(), key=lambda item: (view.span(item[0][0]), item[0][1])
-    ):
-        spelling, meaning = _released_value(draw)
-        conversion = spelling.format(binder)
-        uses = _uses(view, parents, step, binder)
+    renamed: set[str] = set()
+    for binding in bindings:
+        conversion, meaning = _released_value(binding)
+        edits.extend(_declared(view, context, binding))
+        uses = _uses(view, parents, binding)
         returned = [use for use in uses if _is_returned(view, parents, use)]
-        for use in returned if draw.extent is None or draw.element == BOOL else ():
-            line, column = line_column(view.source, view.span(use)[0])
-            context.note(line, column, _returned_note(binder, conversion, draw))
+        if (
+            binding.role == "datum" or _is_class(binding.element, binding.read)
+        ) and not _fits(view, checked, binding):
+            returned = []
+        elif not _is_class(binding.element, binding.read):
+            for use in returned:
+                line, column = line_column(view.source, view.span(use)[0])
+                context.note(
+                    line,
+                    column,
+                    _returned_note(binding.name, conversion, binding.element),
+                )
         reads = [
             use
             for use in uses
@@ -291,17 +379,410 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
         ]
         if not reads:
             continue
-        name = _fresh(f"{binder}_{meaning}", taken)
+        renamed.update(reads)
+        place, before = _placed(view, parents, binding, reads)
+        name = _holding(view, uses, parents, conversion)
+        if name is None:
+            name = _fresh(f"{binding.name}_{meaning}", taken)
+            _write(view, written, place, before, f"let {name} = {conversion}")
         edits.extend(replace_span(view, use, name) for use in reads)
-        start, end = view.span(step)
-        margin = view.source.rfind(b"\n", 0, start) + 1
-        indent = view.source[margin:start].decode("utf-8")
-        last = start + len(view.source[start:end].rstrip())
-        line_end = view.source.find(b"\n", last)
-        place = len(view.source) if line_end < 0 else line_end
-        written[place] = written.get(place, "") + f"\n{indent}let {name} = {conversion}"
-    edits.extend(insert_at(place, text) for place, text in written.items())
+    for argument, step, type_ in entered:
+        within = set(_subtree(view, argument))
+        if within & renamed or _is_element(view, parents, argument, step):
+            continue
+        line, _ = line_column(view.source, view.span(step)[0])
+        element = context.unit.spelled(context.path, line, render_static(type_))
+        if element is None:
+            raise MigrationError(
+                f"line {line}: this step runs a program at an element of "
+                f"`{render_static(type_)}`, for which the file has no name"
+            )
+        text = view.text(argument)
+        stem = (
+            "observed"
+            if view.kind(argument) == "let_literal"
+            else text.partition("[")[0]
+        )
+        name = _fresh(f"{stem}_element", taken)
+        _write(view, written, step, True, f"let {name} = from_int[{element}]({text})")
+        edits.append(replace_span(view, argument, name))
+    edits.extend(
+        insert_at(place, "".join(lines)) for place, lines in sorted(written.items())
+    )
     return edits
+
+
+def _bindings(
+    view: SchemaView, checked: CheckedFile, parents: dict[str, str]
+) -> list[_Binding]:
+    """The names of a file whose values have another type at the target.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    checked : CheckedFile
+        The target compiler's report.
+    parents : dict[str, str]
+        Each vertex's parent.
+
+    Returns
+    -------
+    list[_Binding]
+        The names, in the order of what binds them.
+
+    Raises
+    ------
+    MigrationError
+        If the report does not match the source, or one datum is observed at
+        two types.
+    """
+    found: dict[tuple[str, str], _Binding] = {}
+
+    def add(key: str, binding: _Binding) -> None:
+        first = found.setdefault((key, binding.name), binding)
+        if first.read != binding.read:
+            line, column = line_column(view.source, view.span(binding.step or key)[0])
+            raise MigrationError(
+                f"line {line}, column {column}: `{binding.name}` is observed here as an "
+                f"element of `{render_static(binding.read)}` and in an earlier step as "
+                f"one of `{render_static(first.read)}`; a datum has one type, so give "
+                "one of the steps a datum of its own"
+            )
+
+    for item in checked.element_parameters:
+        if not item.line:
+            continue
+        program = _declared_at(view, item)
+        add(
+            program,
+            _Binding(
+                program=program,
+                name=item.name,
+                step=None,
+                role="datum",
+                element=INT,
+                read=item.type,
+            ),
+        )
+    for draw in checked.codomain_draws:
+        places = [_drawn_at(view, draw)] if draw.line else []
+        held = _held_by(view, draw, parents)
+        if held is not None and held not in places:
+            places.append(held)
+        for step, name in places:
+            program = _program(view, parents, step)
+            role = _ROLES[view.kind(step)]
+            add(
+                program if role == "datum" else step,
+                _Binding(
+                    program=program,
+                    name=name,
+                    step=step,
+                    role=role,
+                    element=draw.element,
+                    read=draw.read,
+                ),
+            )
+    return sorted(
+        found.values(),
+        key=lambda item: (view.span(item.step or item.program), item.name),
+    )
+
+
+def _declared_at(view: SchemaView, item: LocatedElementParameter) -> str:
+    """The program declaration that has a reported domain parameter.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    item : LocatedElementParameter
+        The parameter the compiler reports.
+
+    Returns
+    -------
+    str
+        The declaration.
+
+    Raises
+    ------
+    MigrationError
+        If no declaration at that line has the parameter.
+    """
+    for vertex in view.schema.vertices:
+        if view.kind(vertex.id) != "program_decl":
+            continue
+        names = [view.text(name) for name in view.fields(vertex.id, "params")]
+        header = view.field(vertex.id, "name")
+        if (
+            item.name in names
+            and header is not None
+            and line_column(view.source, view.span(header)[0])[0] == item.line
+        ):
+            return vertex.id
+    raise MigrationError(
+        f"line {item.line}: the compiler reports the domain parameter `{item.name}` "
+        "here, and the source has no program with it"
+    )
+
+
+def _declared(view: SchemaView, context: FileContext, binding: _Binding) -> list[Edit]:
+    """Declare an observed class at its type where a header says ``Int``.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    context : FileContext
+        The file's place in the unit.
+    binding : _Binding
+        The name.
+
+    Returns
+    -------
+    list[Edit]
+        The element type in place of ``Int``, or nothing for a name no
+        header declares, or one it declares at another type.
+
+    Raises
+    ------
+    MigrationError
+        If the file has no name for the type.
+    """
+    parameter = _parameter(view, binding)
+    if parameter is None or not _is_class(binding.element, binding.read):
+        return []
+    type_ = view.field(parameter, "type")
+    assert type_ is not None
+    text = view.text(type_)
+    if text != "Int" and not text.startswith("Int["):
+        return []
+    start = view.span(type_)[0]
+    line, column = line_column(view.source, start)
+    element = context.unit.spelled(context.path, line, render_static(binding.read))
+    if element is None:
+        raise MigrationError(
+            f"line {line}, column {column}: `{binding.name}` is observed as an element "
+            f"of `{render_static(binding.read)}`, for which the file has no name"
+        )
+    if text != "Int" and " " in element:
+        element = f"({element})"
+    return [Edit(start=start, end=start + len("Int"), replacement=element)]
+
+
+def _parameter(view: SchemaView, binding: _Binding) -> str | None:
+    """The header's declaration of a datum, or ``None``."""
+    if binding.role != "datum":
+        return None
+    for parameter in view.fields(binding.program, "parameters"):
+        name = view.field(parameter, "name")
+        if name is not None and view.text(name) == binding.name:
+            return parameter
+    return None
+
+
+def _fits(view: SchemaView, checked: CheckedFile, binding: _Binding) -> bool:
+    """Whether the program's codomain takes a returned datum as it stands.
+
+    An element of ``Fin K`` is the integer v0.97.0 returned, so it stays
+    unless the codomain has another number of elements. An element of a
+    declared type is no integer, so it stays only at that type.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    checked : CheckedFile
+        The target compiler's report.
+    binding : _Binding
+        The datum.
+
+    Returns
+    -------
+    bool
+        Whether the name is returned as it is; a program the check did not
+        reach the return of keeps it until a later round does.
+    """
+    start, end = view.span(binding.program)
+    first, last = (line_column(view.source, place)[0] for place in (start, end))
+    compared = [
+        factor.fits
+        for factor in checked.codomains
+        if first <= factor.program_line <= last
+        and binding.name in factor.returned.split(", ")
+    ]
+    if compared:
+        return all(compared)
+    return fin_extent(binding.read) is not None or checked.failure is not None
+
+
+def _first_step(view: SchemaView, program: str) -> str:
+    """The step a program begins with, its ``return`` if it has no other."""
+    steps = [vid for vid in _steps(view) if _is_within(view, vid, program)]
+    return steps[0]
+
+
+def _is_within(view: SchemaView, vid: str, holder: str) -> bool:
+    """Whether a vertex lies in the bytes of another."""
+    start, end = view.span(holder)
+    return start <= view.span(vid)[0] < end
+
+
+def _placed(
+    view: SchemaView, parents: dict[str, str], binding: _Binding, reads: list[str]
+) -> tuple[str, bool]:
+    """The step beside which a name's released value is bound.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    parents : dict[str, str]
+        Each vertex's parent.
+    binding : _Binding
+        The name.
+    reads : list[str]
+        Its reads, in document order.
+
+    Returns
+    -------
+    tuple[str, bool]
+        The step, and whether the ``let`` stands before it.
+    """
+    step = binding.step
+    if step is not None and binding.role == "block":
+        return view.fields(step, "scope")[0], True
+    if step is not None and binding.role == "draw":
+        return step, False
+    first = _first_step(view, binding.program), True
+    if step is None or _parameter(view, binding) is not None:
+        return first
+    # A datum observed in a block and read after it is bound after the block.
+    while True:
+        start, end = view.span(step)
+        holder = parents[step]
+        limit = view.span(holder)[1]
+        if all(end <= view.span(read)[0] < limit for read in reads):
+            return step, False
+        if view.kind(holder) != "marginalize_step":
+            return first
+        step = holder
+
+
+def _write(
+    view: SchemaView, written: dict[int, list[str]], step: str, before: bool, text: str
+) -> None:
+    """Add a step beside another, at its indentation.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    written : dict[int, list[str]]
+        The text to insert at each byte, extended here.
+    step : str
+        The step.
+    before : bool
+        Whether the new one stands before it.
+    text : str
+        The new step.
+    """
+    start, end = view.span(step)
+    margin = view.source.rfind(b"\n", 0, start) + 1
+    indent = view.source[margin:start].decode("utf-8")
+    if before:
+        written.setdefault(margin, []).append(f"{indent}{text}\n")
+        return
+    last = start + len(view.source[start:end].rstrip())
+    line_end = view.source.find(b"\n", last)
+    place = len(view.source) if line_end < 0 else line_end
+    written.setdefault(place, []).append(f"\n{indent}{text}")
+
+
+def _holding(
+    view: SchemaView, uses: list[str], parents: dict[str, str], conversion: str
+) -> str | None:
+    """The name a ``let`` in scope already gives the released value, if one does."""
+    for use in uses:
+        if _is_conversion(view, parents, use, conversion):
+            current = use
+            while view.kind(current) != "let_step":
+                current = parents[current]
+            name = view.field(current, "name")
+            return None if name is None else view.text(name)
+    return None
+
+
+def _entered(
+    view: SchemaView, context: FileContext, checked: CheckedFile
+) -> list[tuple[str, str, TypeExpr]]:
+    """The arguments at which a file's steps run programs that observe a class.
+
+    A program's header declares the datum it observes, and a step that runs
+    the program passes it as an argument.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    context : FileContext
+        The file's place in the unit.
+    checked : CheckedFile
+        The target compiler's report.
+
+    Returns
+    -------
+    list[tuple[str, str, TypeExpr]]
+        Each observed argument, its step, and the element type of
+        the parameter that takes it.
+    """
+    observed = {
+        (draw.program, draw.binder): draw.read
+        for draw in checked.codomain_draws
+        if draw.kind == "observe" and _is_class(draw.element, draw.read)
+    }
+    if not observed:
+        return []
+    declared = {
+        item.name: tuple(parameter.name for parameter in item.value_parameters)
+        for item in context.unit.flat_program(context.path).module.statements
+        if isinstance(item, ProgramDecl)
+    }
+    referents = context.unit.referents(context.path)
+    found: list[tuple[str, str, TypeExpr]] = []
+    for step in _steps(view):
+        run = view.field(step, "morphism") if view.kind(step) in _ROLES else None
+        if run is None:
+            continue
+        program = referents.get(view.span(run)[0], "")
+        for name, argument in zip(
+            declared.get(program, ()), view.fields(step, "args"), strict=False
+        ):
+            type_ = observed.get((program, name))
+            if type_ is not None and view.kind(argument) in (
+                "identifier",
+                "bracket_index_arg",
+                "let_index",
+                "let_var",
+                "let_literal",
+            ):
+                found.append((argument, step, type_))
+    return found
+
+
+def _is_element(
+    view: SchemaView, parents: dict[str, str], argument: str, step: str
+) -> bool:
+    """Whether an argument names a ``let`` that is an element by position."""
+    program = _program(view, parents, step)
+    return any(
+        view.kind(vid) == "let_step"
+        and view.span(program)[0] <= view.span(vid)[0] < view.span(step)[0]
+        and view.text(argument) in _bound_names(view, vid)
+        and view.text(vid).partition("=")[2].strip().startswith("from_int[")
+        for vid in _steps(view)
+    )
 
 
 def _drawn_at(view: SchemaView, draw: LocatedCodomainDraw) -> tuple[str, str]:
@@ -333,7 +814,7 @@ def _drawn_at(view: SchemaView, draw: LocatedCodomainDraw) -> tuple[str, str]:
     place = (draw.line, draw.column + 1)
     for vid in _steps(view):
         if (
-            view.kind(vid) not in _DRAWS
+            view.kind(vid) not in _ROLES
             or line_column(view.source, view.span(vid)[0]) != place
         ):
             continue
@@ -375,7 +856,7 @@ def _held_by(
         name, and the name; ``None`` when this file declares no such step.
     """
     for step in _steps(view):
-        if view.kind(step) not in _DRAWS or draw.binder not in _bound_names(view, step):
+        if view.kind(step) not in _ROLES or draw.binder not in _bound_names(view, step):
             continue
         declared = view.field(_program(view, parents, step), "name")
         if declared is not None and view.text(declared) == draw.program:
@@ -391,16 +872,16 @@ def _program(view: SchemaView, parents: dict[str, str], vid: str) -> str:
     return current
 
 
-def _uses(
-    view: SchemaView, parents: dict[str, str], step: str, binder: str
-) -> list[str]:
-    """The reads of a draw's binder: identifiers after its step, in its scope.
+def _uses(view: SchemaView, parents: dict[str, str], binding: _Binding) -> list[str]:
+    """The reads of a name in its scope.
 
     A read is a ``let_var``'s identifier, a bare identifier among a draw's
-    arguments, or a returned name. The scope ends at the next step of the
-    program that binds the name again, and a binding expression of the
-    same name (a lambda parameter, a case binder, a factor variable, a
-    tabulation or reduction binder) shadows it in its body.
+    arguments, or a returned name. The scope of a draw starts after its
+    step, that of a marginalized name is its block, and that of a datum is
+    the program. It ends at the next step that binds the name again, which
+    an observation of a datum does not, and a binding expression of the same
+    name (a lambda parameter, a case binder, a factor variable, a tabulation
+    or reduction binder) shadows it in its body.
 
     Parameters
     ----------
@@ -408,26 +889,31 @@ def _uses(
         The parse of the file.
     parents : dict[str, str]
         Each vertex's parent.
-    step : str
-        The drawing step.
-    binder : str
-        The name it binds.
+    binding : _Binding
+        The name.
 
     Returns
     -------
     list[str]
-        The identifiers that read the draw, in document order.
+        The identifiers that read it, in document order.
     """
-    program = _program(view, parents, step)
-    end = view.span(step)[1]
-    later = [
-        vid
-        for vid in _steps(view)
-        if view.span(vid)[0] >= end and _program(view, parents, vid) == program
-    ]
+    program, binder = binding.program, binding.name
     limit = view.span(program)[1]
-    for vid in later:
-        if binder in _bound_names(view, vid):
+    if binding.role == "datum":
+        end = view.span(_first_step(view, program))[0]
+    elif binding.role == "block":
+        assert binding.step is not None
+        end = view.span(view.fields(binding.step, "scope")[0])[0]
+        limit = view.span(binding.step)[1]
+    else:
+        assert binding.step is not None
+        end = view.span(binding.step)[1]
+    for vid in _steps(view):
+        if (
+            end <= view.span(vid)[0] < limit
+            and binder in _bound_names(view, vid)
+            and (binding.role != "datum" or view.kind(vid) != "observe_step")
+        ):
             limit = view.span(vid)[0]
             break
     shadowed: list[tuple[int, int]] = []
@@ -463,7 +949,7 @@ def _draw_read(view: SchemaView, parents: dict[str, str], vid: str) -> bool:
     kind = view.kind(parent)
     if kind == "return_step" or kind in ("return_tuple", "return_labeled_tuple"):
         return True
-    if kind in _DRAWS or kind == "marginalize_step" or kind == "family_call_arg":
+    if kind in _ROLES or kind == "family_call_arg":
         return vid in view.fields(parent, "args")
     if kind == "named_draw_arg":
         return vid == view.field(parent, "value")
@@ -478,8 +964,19 @@ def _draw_read(view: SchemaView, parents: dict[str, str], vid: str) -> bool:
 
 FEATURE = Feature(
     name="kernel_draw_readings",
-    emits=("int",),
-    unit_collectors=(released_values,),
+    emits=("int", "from_int"),
+    unit_collectors=(
+        released_values,
+        refused_at(
+            NewRefusal(
+                kinds=("sample_step",),
+                codes=("qiec-chain-entry",),
+                exact=True,
+                change="a chain runs its cell at the elements of the program's domain",
+                remedy="give the program the domain its cell reads",
+            )
+        ),
+    ),
     site_bound=site_bound,
     semantic=(
         "a kernel's draw is a value of its codomain at the target, and the "

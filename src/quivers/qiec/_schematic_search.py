@@ -43,14 +43,13 @@ from quivers.qiec._boolean_chart import BooleanInference
 from quivers.qiec._ground_values import ground_text, text_ground
 from quivers.qiec._deduction_terms import TERM_FORM, DeductionTerms
 from quivers.qiec.identifiers import FamilyId
-from quivers.qiec.kinds import IndexBinder, UserIndexSort
+from quivers.qiec.kinds import IndexBinder, BinderDepths, UserIndexSort
 from quivers.qiec.rules import (
     Binding,
     Ground,
     Item,
     Rule,
     RulePresentation,
-    UndefinedInstance,
     _variables,
     evaluate_index,
     ground_literal,
@@ -58,6 +57,8 @@ from quivers.qiec.rules import (
     match_image,
     match_index,
     miller_parameters,
+    names_bound_variables,
+    parameter_scope,
     schematic_variables,
 )
 from quivers.qiec.structural_laws import (
@@ -146,42 +147,6 @@ def metavariables(term: Ground) -> Iterator[int]:
             pending.extend(reversed(current[1:]))
 
 
-def _bound_pattern(term: IndexInstantiation) -> bool:
-    """Whether an instantiation abstracts only variables bound around it.
-
-    Parameters
-    ----------
-    term : IndexInstantiation
-        A premise instantiation.
-
-    Returns
-    -------
-    bool
-        Whether it is an abstraction at distinct numerals below its
-        depth, a pattern in the sense of Miller.
-    """
-    parameters = miller_parameters(term)
-    return parameters is not None and all(
-        parameter < term.depth for parameter in parameters
-    )
-
-
-def _distinct_naturals(numbers: Sequence[int]) -> bool:
-    """Whether numbers are distinct and none is negative.
-
-    Parameters
-    ----------
-    numbers : Sequence of int
-        The numbers.
-
-    Returns
-    -------
-    bool
-        Whether they name distinct variables.
-    """
-    return len(set(numbers)) == len(numbers) and all(number >= 0 for number in numbers)
-
-
 def is_ground(term: Ground) -> bool:
     """Whether a term has no metavariable.
 
@@ -240,18 +205,40 @@ class Binders:
 
     def __init__(self, sort: UserIndexSort | None) -> None:
         self.sort = sort
-        self.counts: dict[str, tuple[int, ...]] = {}
-        self.variables: frozenset[str] = frozenset()
+        self.root: BinderDepths = () if sort is None else sort.empty_scope
+        self.scopes: dict[str, tuple[BinderDepths, ...]] = {}
+        self.variables: dict[str, int] = {}
         if sort is not None:
-            for constructor, _, _ in sort.binding_fields:
+            for constructor, *_ in sort.binding_fields:
                 label = sort.constructors[constructor]
-                self.counts[label] = sort.binds(label)
-            self.variables = frozenset(
-                sort.constructors[index] for index in sort.variable_constructors
-            )
+                self.scopes[label] = sort.binds(label)
+            self.variables = {
+                sort.constructors[constructor]: space
+                for constructor, space in sort.variable_constructors
+            }
 
-    def under(self, term: Ground) -> tuple[int, ...] | None:
-        """How many variables each argument of a term's head binds.
+    def inside(self, label: str, position: int, depth: BinderDepths) -> BinderDepths:
+        """The scope of an argument of a constructor.
+
+        Parameters
+        ----------
+        label : str
+            The constructor.
+        position : int
+            The argument.
+        depth : BinderDepths
+            The scope around the constructor.
+
+        Returns
+        -------
+        BinderDepths
+            The scope extended by what the argument binds.
+        """
+        scopes = self.scopes.get(label)
+        return _ground_binding.extend(depth, scopes[position]) if scopes else depth
+
+    def under(self, term: Ground) -> tuple[BinderDepths, ...] | None:
+        """The variables each argument of a term's head binds.
 
         Parameters
         ----------
@@ -260,34 +247,39 @@ class Binders:
 
         Returns
         -------
-        tuple of int or None
-            One count per argument, or ``None`` when the head binds none.
+        tuple of BinderDepths or None
+            One scope per argument, or ``None`` when the head binds none.
         """
         if not isinstance(term, tuple) or not term or not isinstance(term[0], str):
             return None
-        return self.counts.get(term[0])
+        return self.scopes.get(term[0])
 
-    def shift(self, term: Ground, amount: int) -> Ground:
-        """Move a term under ``amount`` binders, or out from under them.
+    def shift(self, term: Ground, inner: BinderDepths, outer: BinderDepths) -> Ground:
+        """Move a term from one scope to another.
 
         Parameters
         ----------
         term : Ground
-            The term; when ``amount`` is negative, every free variable is
-            at least ``-amount``.
-        amount : int
-            The change of depth.
+            The term, in ``outer``; it mentions no variable that ``inner``
+            lacks.
+        inner : BinderDepths
+            The scope it moves to.
+        outer : BinderDepths
+            The scope it is in.
 
         Returns
         -------
         Ground
-            The term with each free variable's index changed by ``amount``.
+            The term with each free variable's index changed by the
+            difference of the scopes in its space.
         """
-        if self.sort is None or not amount:
+        if self.sort is None or inner == outer:
             return term
-        return _ground_binding.shift(term, amount, self.sort)
+        return _ground_binding.shift(
+            term, tuple(map(int.__sub__, inner, outer)), self.sort
+        )
 
-    def free(self, term: Ground) -> frozenset[int]:
+    def free(self, term: Ground) -> frozenset[tuple[int, int]]:
         """The free variables of a term, its metavariables aside.
 
         Parameters
@@ -297,12 +289,16 @@ class Binders:
 
         Returns
         -------
-        frozenset of int
-            Their indices counted outside the term.
+        frozenset of tuple of int and int
+            The space of each and its index counted outside the term.
         """
         if self.sort is None:
             return frozenset()
         return _ground_binding.free_variables(term, self.sort)
+
+
+type MetaScopes = tuple[tuple[int, int], ...]
+"""The scopes of a metavariable: each space with a bound, and the bound."""
 
 
 class Unifier:
@@ -310,15 +306,18 @@ class Unifier:
 
     Bindings are kept triangular: a bound metavariable's value may mention
     other metavariables, which `resolve` follows. Each metavariable has a
-    level, the number of variables its value may refer to as bound: zero
-    for a term of the item, ``k`` for the body of a scope with ``k``
-    variables or for the subterm at a position under ``k`` binders. Its
-    value is held at its level, and an occurrence under ``d`` binders
-    stands for the value moved under the ``d - level`` binders between, so
-    a binding at depth ``d`` moves the term out from under them and fails
-    when the term mentions one of them, the variables a metavariable of
-    a lower level cannot see. A metavariable may also have a scope ``n``:
-    every free variable of its value is below ``n``
+    level, the scope of the variables its value may refer to as bound:
+    empty for a term of the item, and the variables a scope binds for its
+    body or for the subterm at a position under them. Its value is held at
+    its level, and an occurrence at a depth stands for the value moved
+    under the binders between, so a binding at a depth moves the term out
+    from under them and fails when the term mentions a variable the
+    metavariable cannot see. A metavariable inside the term that may see
+    such a variable is *pruned*: bound to a fresh one whose level is the
+    part of its own that the binding's level holds (Miller 1991).
+
+    A metavariable may also have a scope ``n`` in a space: every free
+    variable of its value in that space is below ``n``
     (`quivers.qiec.rules.RuleScope`); binding it checks that bound and
     lowers the scopes of the metavariables inside the term to it.
 
@@ -326,40 +325,42 @@ class Unifier:
     ----------
     binders : Binders
         Where terms bind variables.
-    levels : dict[int, int]
-        The level of each metavariable whose level is not zero, shared and
+    levels : dict[int, BinderDepths]
+        The level of each metavariable whose level is not empty, shared and
         never copied, since a metavariable's level is fixed when it is made;
         pruning adds the levels of the metavariables it makes.
     allocate : Callable[[int], int]
         Reserves fresh metavariable numbers and gives the first.
-    give_up : Callable[[], None]
-        Called when a unifier may exist that no level describes, so that a
-        search records that its closure is incomplete.
+    restricted : Callable[[], None]
+        Called when a unifier may exist that these levels cannot hold, so
+        that a search records that its closure is incomplete.
     bindings : Mapping[int, Ground] or None
         Initial bindings, copied.
-    scopes : Mapping[int, int] or None
-        Initial scopes, copied.
+    scopes : Mapping[int, Mapping[int, int]] or None
+        Initial scopes, by metavariable and space, copied.
     pruned : Mapping[int, int] or None
-        For each metavariable that pruning has made, the one it stands in
-        for, copied.
+        For each metavariable pruning has made, the one it stands in for,
+        copied.
     """
 
     def __init__(
         self,
         binders: Binders,
-        levels: dict[int, int],
+        levels: dict[int, BinderDepths],
         allocate: Callable[[int], int],
-        give_up: Callable[[], None],
+        restricted: Callable[[], None],
         bindings: Mapping[int, Ground] | None = None,
-        scopes: Mapping[int, int] | None = None,
+        scopes: Mapping[int, Mapping[int, int]] | None = None,
         pruned: Mapping[int, int] | None = None,
     ) -> None:
         self.binders = binders
         self.levels = levels
         self.allocate = allocate
-        self.give_up = give_up
+        self.restricted = restricted
         self.bindings: dict[int, Ground] = dict(bindings or {})
-        self.scopes: dict[int, int] = dict(scopes or {})
+        self.scopes: dict[int, dict[int, int]] = {
+            number: dict(bounds) for number, bounds in (scopes or {}).items()
+        }
         self.pruned: dict[int, int] = dict(pruned or {})
 
     def copy(self) -> Unifier:
@@ -374,13 +375,13 @@ class Unifier:
             self.binders,
             self.levels,
             self.allocate,
-            self.give_up,
+            self.restricted,
             self.bindings,
             self.scopes,
             self.pruned,
         )
 
-    def level(self, number: int) -> int:
+    def level(self, number: int) -> BinderDepths:
         """The level of a metavariable.
 
         Parameters
@@ -390,20 +391,20 @@ class Unifier:
 
         Returns
         -------
-        int
-            The number of variables its value may refer to as bound.
+        BinderDepths
+            The variables its value may refer to as bound.
         """
-        return self.levels.get(number, 0)
+        return self.levels.get(number, self.binders.root)
 
-    def walk(self, term: Ground, depth: int) -> Ground:
+    def walk(self, term: Ground, depth: BinderDepths) -> Ground:
         """Follow bindings at the root of a term.
 
         Parameters
         ----------
         term : Ground
             A term.
-        depth : int
-            The binders around its position.
+        depth : BinderDepths
+            The variables bound around its position.
 
         Returns
         -------
@@ -416,40 +417,43 @@ class Unifier:
         if number is None or number not in self.bindings:
             return term
         level = self.level(number)
-        return self.binders.shift(
-            self.walk(self.bindings[number], level), depth - level
-        )
+        return self.binders.shift(self.walk(self.bindings[number], level), depth, level)
 
-    def resolve(self, term: Ground, depth: int = 0) -> Ground:
+    def resolve(self, term: Ground, depth: BinderDepths | None = None) -> Ground:
         """Apply the substitution throughout a term.
 
         Parameters
         ----------
         term : Ground
             A term.
-        depth : int
-            The binders around its position.
+        depth : BinderDepths or None
+            The variables bound around its position, none when omitted.
 
         Returns
         -------
         Ground
             The term with every bound metavariable replaced.
         """
+        if depth is None:
+            depth = self.binders.root
         number = meta_number(term)
         if number is not None:
             if number not in self.bindings:
                 return term
             level = self.level(number)
             return self.binders.shift(
-                self.resolve(self.bindings[number], level), depth - level
+                self.resolve(self.bindings[number], level), depth, level
             )
         if not isinstance(term, tuple):
             return term
-        counts = self.binders.under(term)
+        scopes = self.binders.under(term)
         return (
             term[0],
             *(
-                self.resolve(part, depth + (counts[index] if counts else 0))
+                self.resolve(
+                    part,
+                    _ground_binding.extend(depth, scopes[index]) if scopes else depth,
+                )
                 for index, part in enumerate(term[1:])
             ),
         )
@@ -472,23 +476,24 @@ class Unifier:
         """
         return number in set(metavariables(term))
 
-    def restrict(self, term: Ground, bound: int, level: int = 0) -> bool:
-        """Require every free variable of a term to lie below a bound.
+    def restrict(self, term: Ground, space: int, bound: int, level: int) -> bool:
+        """Require a term's free variables of one space to lie below a bound.
 
         A scope is held in its metavariable's own counting, which sees the
-        ``level`` variables a value of that level may refer to as bound:
-        the scope ``n`` of a term of the item is ``n + level`` for a value
-        of level ``level``, since the variables of every sort share one
-        index space.
+        variables a value of its level may refer to as bound: the scope
+        ``n`` of a term of the item is ``n + level`` for a value whose
+        level holds ``level`` variables of the space.
 
         Parameters
         ----------
         term : Ground
-            A resolved term at level ``level``.
+            A resolved term.
+        space : int
+            The space.
         bound : int
-            The bound, counted at that level.
+            The bound, counted at the term's level.
         level : int
-            The term's level.
+            The variables of the space the term's level holds.
 
         Returns
         -------
@@ -497,24 +502,41 @@ class Unifier:
             of every metavariable in it is lowered to the same bound
             counted at that metavariable's level.
         """
-        if any(index >= bound for index in self.binders.free(term)):
+        if any(
+            own == space and index >= bound for own, index in self.binders.free(term)
+        ):
             return False
         for inner in set(metavariables(term)):
-            inner_bound = bound - level + self.level(inner)
-            current = self.scopes.get(inner)
-            if current is None or inner_bound < current:
-                self.scopes[inner] = inner_bound
+            self.lower(inner, space, bound - level + self.level(inner)[space])
         return True
 
-    def scope(self, number: int, bound: int) -> bool:
-        """Bound the free variables of a metavariable's value.
+    def lower(self, number: int, space: int, bound: int) -> None:
+        """Lower an unbound metavariable's scope to a bound, if it is higher.
 
         Parameters
         ----------
         number : int
-            A metavariable; one of level ``k`` is the body of a scope with
-            ``k`` variables, so the bound applies to the abstraction and
-            its value's free variables lie below ``bound + k``.
+            The metavariable.
+        space : int
+            The space.
+        bound : int
+            The bound, counted at its level.
+        """
+        bounds = self.scopes.setdefault(number, {})
+        bounds[space] = min(bound, bounds.get(space, bound))
+
+    def scope(self, number: int, space: int, bound: int) -> bool:
+        """Bound the free variables of a metavariable's value in one space.
+
+        Parameters
+        ----------
+        number : int
+            A metavariable; one whose level holds ``k`` variables of the
+            space is the body of a scope that binds them, so the bound
+            applies to the abstraction and its value's free variables lie
+            below ``bound + k``.
+        space : int
+            The space.
         bound : int
             The bound, counted outside the item.
 
@@ -525,36 +547,41 @@ class Unifier:
             unbound, its scope is lowered to the bound.
         """
         level = self.level(number)
-        own = bound + level
+        own = bound + level[space]
         if number in self.bindings:
-            return self.restrict(self.resolve(metavariable(number), level), own, level)
-        current = self.scopes.get(number)
-        if current is None or own < current:
-            self.scopes[number] = own
+            value = self.resolve(metavariable(number), level)
+            return self.restrict(value, space, own, level[space])
+        self.lower(number, space, own)
         return True
 
-    def prune(self, term: Ground, depth: int, seen: int, around: int) -> bool:
+    def prune(
+        self,
+        term: Ground,
+        depth: BinderDepths,
+        seen: BinderDepths,
+        around: BinderDepths,
+    ) -> bool:
         """Keep a term's metavariables from the variables a binding cannot see.
 
-        The term is at a position under ``around`` binders, and the
-        metavariable it is bound to sees only the variables of the outer
-        ``seen``. A metavariable of level ``k`` sees those of the outermost
-        ``k`` binders around its own position. One that sees a hidden
-        variable and none bound inside the term is bound to a fresh
-        metavariable of level ``seen`` (Miller 1991). One that sees a
-        variable bound inside the term sees every hidden one as well, and
+        The term is at a position under ``around``, and the metavariable it
+        is bound to sees only the outer ``seen`` of those variables. A
+        metavariable in the term sees the outermost variables of its own
+        position, as many as its level holds. One that sees some of the
+        hidden variables but none bound inside the term is bound to a fresh
+        metavariable that sees the outer ``seen`` alone. One that sees
+        variables bound inside the term sees every hidden one as well, and
         no level describes the rest, so the binding is given up.
 
         Parameters
         ----------
         term : Ground
             A resolved term.
-        depth : int
-            The binders around it.
-        seen : int
+        depth : BinderDepths
+            The variables bound around it.
+        seen : BinderDepths
             The level of the metavariable being bound.
-        around : int
-            The binders around the whole term.
+        around : BinderDepths
+            The variables bound around the whole term.
 
         Returns
         -------
@@ -565,64 +592,78 @@ class Unifier:
         if number is None:
             if not isinstance(term, tuple):
                 return True
-            counts = self.binders.under(term)
+            scopes = self.binders.under(term)
             return all(
-                self.prune(part, depth + (counts[index] if counts else 0), seen, around)
+                self.prune(
+                    part,
+                    _ground_binding.extend(depth, scopes[index]) if scopes else depth,
+                    seen,
+                    around,
+                )
                 for index, part in enumerate(term[1:])
             )
-        level = self.level(number)
-        if number in self.bindings or level <= seen:
+        if number in self.bindings:
             return True
-        if level > around:
-            return False
-        fresh = self.allocate(1)
-        self.levels[fresh] = seen
-        self.pruned[fresh] = self.pruned.get(number, number)
-        if number in self.scopes:
-            self.scopes[fresh] = self.scopes[number] - level + seen
-        self.bindings[number] = metavariable(fresh)
+        level = self.level(number)
+        kept: list[int] = []
+        for own, outer, whole in zip(level, seen, around, strict=True):
+            if own <= outer or outer == whole:
+                kept.append(own)
+            elif own <= whole:
+                kept.append(outer)
+            else:
+                return False
+        if tuple(kept) != level:
+            fresh = self.allocate(1)
+            self.levels[fresh] = tuple(kept)
+            self.pruned[fresh] = self.pruned.get(number, number)
+            for space, bound in self.scopes.get(number, {}).items():
+                self.lower(fresh, space, bound - level[space] + kept[space])
+            self.bindings[number] = metavariable(fresh)
         return True
 
-    def bind(self, number: int, term: Ground, depth: int) -> bool:
-        """Bind an unbound metavariable at a position under ``depth`` binders.
+    def bind(self, number: int, term: Ground, depth: BinderDepths) -> bool:
+        """Bind an unbound metavariable at a position.
 
         Parameters
         ----------
         number : int
-            The metavariable, whose level is at most ``depth``.
+            The metavariable, whose level the depth holds.
         term : Ground
             The term at the position.
-        depth : int
-            The binders around the position.
+        depth : BinderDepths
+            The variables bound around the position.
 
         Returns
         -------
         bool
             Whether the binding exists: the term does not contain the
-            metavariable, mentions none of the variables bound between the
-            metavariable's level and the position, and keeps its scope. A
-            binding that `prune` gives up is reported and does not exist.
+            metavariable, mentions none of the variables the metavariable
+            cannot see, and keeps its scope. A binding that `prune` gives
+            up is reported to ``restricted`` and does not exist.
         """
         level = self.level(number)
-        assert depth >= level
         term = self.resolve(term, depth)
         if self.occurs(number, term):
             return False
-        lift = depth - level
-        if lift:
-            if any(index < lift for index in self.binders.free(term)):
+        if level != depth:
+            hidden = tuple(map(int.__sub__, depth, level))
+            assert min(hidden) >= 0
+            if any(index < hidden[space] for space, index in self.binders.free(term)):
                 return False
             if not self.prune(term, depth, level, depth):
-                self.give_up()
+                self.restricted()
                 return False
-            term = self.binders.shift(self.resolve(term, depth), -lift)
-        bound = self.scopes.get(number)
-        if bound is not None and not self.restrict(term, bound, level):
-            return False
+            term = self.binders.shift(self.resolve(term, depth), level, depth)
+        for space, bound in self.scopes.get(number, {}).items():
+            if not self.restrict(term, space, bound, level[space]):
+                return False
         self.bindings[number] = term
         return True
 
-    def unify(self, left: Ground, right: Ground, depth: int = 0) -> bool:
+    def unify(
+        self, left: Ground, right: Ground, depth: BinderDepths | None = None
+    ) -> bool:
         """Extend the substitution so that two terms are equal.
 
         Parameters
@@ -631,8 +672,8 @@ class Unifier:
             A term.
         right : Ground
             A term at the same position.
-        depth : int
-            The binders around the position.
+        depth : BinderDepths or None
+            The variables bound around the position, none when omitted.
 
         Returns
         -------
@@ -640,7 +681,7 @@ class Unifier:
             Whether a unifier exists; on failure the substitution may hold
             bindings this call made, so callers unify on a copy.
         """
-        pending = [(left, right, depth)]
+        pending = [(left, right, self.binders.root if depth is None else depth)]
         while pending:
             a, b, here = pending.pop()
             a, b = self.walk(a, here), self.walk(b, here)
@@ -648,7 +689,7 @@ class Unifier:
                 continue
             first, second = meta_number(a), meta_number(b)
             if first is not None and (
-                second is None or self.level(first) >= self.level(second)
+                second is None or sum(self.level(first)) >= sum(self.level(second))
             ):
                 if not self.bind(first, b, here):
                     return False
@@ -664,9 +705,13 @@ class Unifier:
                 or a[0] != b[0]
             ):
                 return False
-            counts = self.binders.under(a)
+            scopes = self.binders.under(a)
             pending.extend(
-                (x, y, here + (counts[index] if counts else 0))
+                (
+                    x,
+                    y,
+                    _ground_binding.extend(here, scopes[index]) if scopes else here,
+                )
                 for index, (x, y) in enumerate(zip(a[1:], b[1:], strict=True))
             )
         return True
@@ -813,8 +858,9 @@ def _least_terms(
     A metavariable is left at the least closed term of its sort when a
     proof is rebuilt: a closed term has no free variable, so it satisfies
     every scope, and it is the same term under any number of binders.
-    The least term in a scope with a variable bound (``k = 1``) is found
-    alongside, since a binder's body may be a bound variable.
+    The least term in each scope that a term's binders reach is found
+    alongside, since a binder's body may be a bound variable; a scope
+    matters by which spaces have a variable bound.
 
     Parameters
     ----------
@@ -829,40 +875,72 @@ def _least_terms(
         Each type's least closed term and its number of constructors.
         ``Int`` has ``0`` and ``String`` the empty string.
     """
-    least: dict[tuple[TypeExpr, int], tuple[int, Ground]] = {}
-    for bound in (0, 1):
-        least[(INT, bound)] = (0, 0)
-        least[(STRING, bound)] = (0, text_ground(""))
-    labels = tuple(terms.types)
+    spaces = range(len(binders.root))
+    everything = frozenset(spaces)
+    least: dict[tuple[TypeExpr, frozenset[int]], tuple[int, Ground]] = {}
+
+    def in_scope(type_: TypeExpr, seen: frozenset[int]) -> tuple[int, Ground] | None:
+        """The least known term of a type in a scope.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+        seen : frozenset of int
+            The spaces with a variable bound.
+
+        Returns
+        -------
+        tuple of int and Ground, or None
+            Its size and the term, if one is known.
+        """
+        if type_ == INT:
+            return 0, 0
+        if type_ == STRING:
+            return 0, text_ground("")
+        return least.get((type_, seen))
+
+    contexts = [frozenset()]
+    for seen in contexts:
+        for scopes in binders.scopes.values():
+            for scope in scopes:
+                wider = seen | {space for space in everything if scope[space]}
+                if wider not in contexts:
+                    contexts.append(wider)
     changed = True
     while changed:
         changed = False
-        for label in labels:
+        for label, type_ in terms.types.items():
             fields = terms.fields(label)
-            counts = binders.counts.get(label, (0,) * len(fields))
-            type_ = terms.types[label]
-            for bound in (0, 1):
-                term: Ground
-                if label in binders.variables:
-                    if not bound:
-                        continue
-                    size, term = 2, (label, 0)
+            scopes = binders.scopes.get(label, (binders.root,) * len(fields))
+            space = binders.variables.get(label)
+            for seen in contexts:
+                if space is not None:
+                    found = (2, (label, 0)) if space in seen else None
                 else:
-                    keys = [
-                        (field, min(1, bound + count))
-                        for field, count in zip(fields, counts, strict=True)
+                    parts = [
+                        in_scope(field, seen | {s for s in everything if scope[s]})
+                        for field, scope in zip(fields, scopes, strict=True)
                     ]
-                    if not all(key in least for key in keys):
-                        continue
-                    size = 1 + sum(least[key][0] for key in keys)
-                    term = (
-                        (label, *(least[key][1] for key in keys)) if fields else label
+                    known = [part for part in parts if part is not None]
+                    found = (
+                        (
+                            1 + sum(size for size, _ in known),
+                            (label, *(term for _, term in known)) if fields else label,
+                        )
+                        if len(known) == len(parts)
+                        else None
                     )
-                current = least.get((type_, bound))
-                if current is None or size < current[0]:
-                    least[(type_, bound)] = (size, term)
+                current = least.get((type_, seen))
+                if found is not None and (current is None or found[0] < current[0]):
+                    least[(type_, seen)] = found
                     changed = True
-    return {type_: found for (type_, bound), found in least.items() if not bound}
+    closed = frozenset[int]()
+    return {
+        INT: (0, 0),
+        STRING: (0, text_ground("")),
+        **{type_: found for (type_, seen), found in least.items() if seen == closed},
+    }
 
 
 def _structural_types(
@@ -990,7 +1068,7 @@ class Entry:
         order (and, under laws, its arguments canonical).
     sorts : tuple of TypeExpr
         The sort of each of its metavariables.
-    scopes : tuple of int or None
+    scopes : tuple of MetaScopes
         The scope of each of its metavariables, ``None`` for none.
     source : Inference or Ground
         The rule instance that concluded it, or the caller's evidence for
@@ -1004,7 +1082,7 @@ class Entry:
         index: int,
         item: Item,
         sorts: tuple[TypeExpr, ...],
-        scopes: tuple[int | None, ...],
+        scopes: tuple[MetaScopes, ...],
         source: Inference | InputSource,
     ) -> None:
         self.index = index
@@ -1111,11 +1189,11 @@ class SchematicSearch:
         self.charge = charge
         self.admitted: list[Entry] = []
         self.by_family: dict[FamilyId, list[Entry]] = {}
-        self.keys: set[tuple[Item, tuple[int | None, ...]]] = set()
+        self.keys: set[tuple[Item, tuple[MetaScopes, ...]]] = set()
         self.agenda: deque[Entry] = deque()
         self.fresh = 0
         self.binders = sorts.binders
-        self.levels: dict[int, int] = {}
+        self.levels: dict[int, BinderDepths] = {}
         self.restricted: str | None = None
 
     def unifier(self) -> Unifier:
@@ -1129,10 +1207,10 @@ class SchematicSearch:
         return Unifier(self.binders, self.levels, self.allocate, self.give_up_binding)
 
     def give_up_binding(self) -> None:
-        """Record that the search may have missed a unifier (`Unifier.prune`)."""
+        """Record that a unifier may have been missed (`Unifier.prune`)."""
         self.restricted = (
-            "two terms may be equal through a variable bound around one of them "
-            "and a variable bound inside it, which the search does not derive"
+            "two terms may be equal through a variable bound around one of "
+            "them and one bound inside it, which the search does not derive"
         )
 
     # -- the closure -------------------------------------------------------
@@ -1176,7 +1254,7 @@ class SchematicSearch:
         self,
         item: Item,
         sorts: tuple[TypeExpr, ...],
-        scopes: tuple[int | None, ...],
+        scopes: tuple[MetaScopes, ...],
         source: Inference | InputSource,
     ) -> bool:
         """Queue an item unless a variant of it was seen.
@@ -1190,7 +1268,7 @@ class SchematicSearch:
             The item in its stored form.
         sorts : tuple of TypeExpr
             Its metavariables' sorts.
-        scopes : tuple of int or None
+        scopes : tuple of MetaScopes
             Its metavariables' scopes.
         source : Inference or InputSource
             How it was found.
@@ -1221,7 +1299,10 @@ class SchematicSearch:
         stored, order = self.stored(conclusion)
         local = {number: position for position, number in enumerate(order)}
         sorts = tuple(inference.sorts[number] for number in order)
-        scopes = tuple(inference.unifier.scopes.get(number) for number in order)
+        scopes = tuple(
+            tuple(sorted(inference.unifier.scopes.get(number, {}).items()))
+            for number in order
+        )
         self.offer(
             stored,
             sorts,
@@ -1379,9 +1460,9 @@ class SchematicSearch:
                 for entry, offset in zip(chosen, offsets, strict=True):
                     for number, sort in enumerate(entry.sorts):
                         inference_sorts[offset + number] = sort
-                for fresh, original in completed[0].pruned.items():
-                    if original in inference_sorts:
-                        inference_sorts[fresh] = inference_sorts[original]
+                for number, pruned in completed[0].pruned.items():
+                    if pruned in inference_sorts:
+                        inference_sorts[number] = inference_sorts[pruned]
                 yield (
                     Inference(
                         rule,
@@ -1408,11 +1489,11 @@ class SchematicSearch:
                     self.open(term, variables, placed) for term in pattern.arguments
                 )
                 start = unifier
-                if any(scope is not None for scope in entry.scopes):
+                if any(entry.scopes):
                     start = unifier.copy()
                     for number, scope in enumerate(entry.scopes):
-                        if scope is not None:
-                            start.scopes[offset + number] = scope
+                        if scope:
+                            start.scopes[offset + number] = dict(scope)
                 for extended in self.unify_arguments(
                     pattern.family, left, renamed, start
                 ):
@@ -1451,46 +1532,6 @@ class SchematicSearch:
         -------
         tuple of Unifier and Item, or None
             The unifier and the conclusion, or ``None`` when a pattern, an
-            arithmetic constraint, a scope or the guard fails, or an
-            instantiation's body names a parameter other than as a variable
-            of its sort (`quivers.qiec.rules.UndefinedInstance`).
-
-        Raises
-        ------
-        ValueError
-            If the guard reads a variable that is not ground, or a scope's
-            bound is not a number, which the static analysis excludes.
-        """
-        try:
-            return self._complete(rule, variables, unifier, arithmetic)
-        except UndefinedInstance:
-            return None
-
-    def _complete(
-        self,
-        rule: Rule,
-        variables: Mapping[str, int],
-        unifier: Unifier,
-        arithmetic: Sequence[tuple[int, IndexTerm]],
-    ) -> tuple[Unifier, Item] | None:
-        """Solve a rule's arithmetic, check its guard and build its conclusion.
-
-        Parameters
-        ----------
-        rule : Rule
-            The rule.
-        variables : Mapping of str to int
-            The metavariable of each rule variable.
-        unifier : Unifier
-            The unifier of its premises.
-        arithmetic : Sequence of tuple of int and IndexTerm
-            Each sum, product or instantiation of the premises with the
-            metavariable that stood for it.
-
-        Returns
-        -------
-        tuple of Unifier and Item, or None
-            The unifier and the conclusion, or ``None`` when a pattern, an
             arithmetic constraint, a view, a scope or the guard fails.
 
         Raises
@@ -1503,13 +1544,13 @@ class SchematicSearch:
         patterns = [
             (number, term)
             for number, term in arithmetic
-            if isinstance(term, IndexInstantiation) and _bound_pattern(term)
+            if isinstance(term, IndexInstantiation) and names_bound_variables(term)
         ]
         abstractions = [
             (number, term)
             for number, term in arithmetic
             if isinstance(term, IndexInstantiation)
-            and not _bound_pattern(term)
+            and not names_bound_variables(term)
             and abstraction_indices(term) is not None
         ]
         computed = [
@@ -1542,7 +1583,7 @@ class SchematicSearch:
                     f"the scope of {scope.variable!r} in {rule.name!r} is bounded "
                     "by a term a schematic rule left open"
                 )
-            if not unifier.scope(variables[scope.variable], bound):
+            if not unifier.scope(variables[scope.variable], scope.space, bound):
                 return None
         if rule.side_condition is not None:
             binding = self.ground_binding(
@@ -1600,7 +1641,7 @@ class SchematicSearch:
             if not match_image(view.pattern, image, matched):
                 return False
             if not all(
-                unifier.unify(metavariable(variables[name]), value, 0)
+                unifier.unify(metavariable(variables[name]), value)
                 for name, value in matched.items()
             ):
                 return False
@@ -1722,7 +1763,7 @@ class SchematicSearch:
         if body is None:
             return False
         return unifier.unify(
-            metavariable(variables[term.body.name]), body, len(parameters)
+            metavariable(variables[term.body.name]), body, parameter_scope(term)
         )
 
     def generalize(
@@ -1785,16 +1826,22 @@ class SchematicSearch:
                     "an abstraction's index met a term a schematic rule left open"
                 )
             numbers.append(value)
-        if not _distinct_naturals(numbers):
+        spaces = _ground_binding.variable_spaces(term.sort, term.parameters)
+        named = tuple(zip(spaces, numbers, strict=True))
+        if any(number < 0 for number in numbers) or len(set(named)) != len(named):
             return False
-        count = len(numbers)
-        free = [index - term.depth for index in numbers if index >= term.depth]
+        inner = parameter_scope(term)
+        free = {
+            (space, index - term.depth[space])
+            for space, index in named
+            if index >= term.depth[space]
+        }
         body_meta = metavariable(variables[term.body.name])
-        body = unifier.resolve(body_meta, count)
+        body = unifier.resolve(body_meta, inner)
         bound = bool(free) and meta_number(body) is None
         checked = body if bound else unifier.resolve(metavariable(number), term.depth)
         if free:
-            confined = self.confine(checked, min(free), unifier)
+            confined = self.confine(checked, free, unifier)
             if confined is not True:
                 self.restricted = (
                     f"rule {rule.name!r} abstracts {render_static(term)} out of a "
@@ -1804,7 +1851,9 @@ class SchematicSearch:
                 if confined is None:
                     return False
         if bound:
-            if any(count + index in self.binders.free(body) for index in free):
+            if {(space, inner[space] + index) for space, index in free} & (
+                self.binders.free(body)
+            ):
                 return False
             value = self.instantiate(term, variables, unifier, term.depth)
             return unifier.unify(metavariable(number), value, term.depth)
@@ -1815,17 +1864,20 @@ class SchematicSearch:
         )
         if abstracted is None:
             return False
-        return unifier.unify(body_meta, abstracted, count)
+        return unifier.unify(body_meta, abstracted, inner)
 
-    def confine(self, term: Ground, least: int, unifier: Unifier) -> bool | None:
+    def confine(
+        self, term: Ground, avoided: set[tuple[int, int]], unifier: Unifier
+    ) -> bool | None:
         """Keep the metavariables of a resolved term off the abstracted variables.
 
         Parameters
         ----------
         term : Ground
             A resolved term.
-        least : int
-            The least abstracted variable, counted outside the item.
+        avoided : set of tuple of int and int
+            The space and index of each abstracted variable, counted
+            outside the item.
         unifier : Unifier
             The unifier, whose scopes are lowered in place.
 
@@ -1833,21 +1885,26 @@ class SchematicSearch:
         -------
         bool or None
             ``True`` when every metavariable of the term is a term of the
-            item whose scope is already at or below ``least``, so it stands
-            for no abstracted variable; ``False`` when some scope was
-            lowered to ``least``, which drops the instances in which the
-            metavariable is one of them or a later variable; ``None`` when
+            item whose scope in each space is already at or below the least
+            of them there, so it stands for no abstracted variable;
+            ``False`` when some scope was lowered to it, which drops the
+            instances in which the metavariable is one of them or a later
+            variable; ``None`` when
             a metavariable is the body of a scope, whose free variables no
             scope bounds.
         """
+        least: dict[int, int] = {}
+        for space, index in avoided:
+            least[space] = min(index, least.get(space, index))
         exact = True
         for inner in set(metavariables(term)):
-            if unifier.level(inner):
+            if any(unifier.level(inner)):
                 return None
-            scope = unifier.scopes.get(inner)
-            if scope is None or scope > least:
-                exact = False
-                unifier.scope(inner, least)
+            for space, index in least.items():
+                scope = unifier.scopes.get(inner, {}).get(space)
+                if scope is None or scope > index:
+                    exact = False
+                    unifier.scope(inner, space, index)
         return exact
 
     def instantiate(
@@ -1855,7 +1912,7 @@ class SchematicSearch:
         term: IndexTerm,
         variables: Mapping[str, int],
         unifier: Unifier,
-        depth: int = 0,
+        depth: BinderDepths | None = None,
     ) -> Ground:
         """A conclusion term under the unifier.
 
@@ -1867,9 +1924,10 @@ class SchematicSearch:
             The metavariable of each rule variable.
         unifier : Unifier
             The unifier.
-        depth : int
-            The binders around the term's position, under which a bare
-            variable's value is moved from its level.
+        depth : BinderDepths or None
+            The variables bound around the term's position, under which a
+            bare variable's value is moved from its level; none when
+            omitted.
 
         Returns
         -------
@@ -1879,10 +1937,11 @@ class SchematicSearch:
 
         Raises
         ------
-        UndefinedInstance
-            If an instantiation's body names a parameter other than as a
-            variable of its sort.
+        ValueError
+            If the body of an instantiation is not a rule variable.
         """
+        if depth is None:
+            depth = self.binders.root
         if isinstance(term, IndexVariable):
             return unifier.resolve(metavariable(variables[term.name]), depth)
         if isinstance(term, IndexLiteral):
@@ -1891,23 +1950,16 @@ class SchematicSearch:
             if not isinstance(term.body, IndexVariable):
                 raise ValueError("an instantiation's body is a rule variable")
             body = unifier.resolve(
-                metavariable(variables[term.body.name]), len(term.values)
+                metavariable(variables[term.body.name]), parameter_scope(term)
             )
             values = tuple(
                 self.instantiate(value, variables, unifier, depth)
                 for value in term.values
             )
-            instance = _ground_binding.instantiate(
+            return _ground_binding.instantiate(
                 body, values, term.parameters, term.depth, term.sort
             )
-            if instance is None:
-                raise UndefinedInstance(
-                    f"{render_static(term)} instantiates a body that names a "
-                    "parameter other than as a variable of its sort"
-                )
-            return instance
         if isinstance(term, IndexConstructor):
-            counts = self.binders.counts.get(term.name)
             return (
                 term.name,
                 *(
@@ -1915,7 +1967,7 @@ class SchematicSearch:
                         part,
                         variables,
                         unifier,
-                        depth + (counts[index] if counts else 0),
+                        self.binders.inside(term.name, index, depth),
                     )
                     for index, part in enumerate(term.arguments)
                 ),
@@ -2038,11 +2090,11 @@ class SchematicSearch:
         assert quotient is not None
         resolved = unifier.resolve(left)
         assert isinstance(resolved, tuple)
-        constraints: list[tuple[str, Ground, int]] = []
+        constraints: list[tuple[str, Ground, BinderDepths]] = []
         skeleton: TermPattern = (
             ITEM_ROOT,
             *(
-                self.skeleton(part, type_, constraints, 0)
+                self.skeleton(part, type_, constraints, self.binders.root)
                 for part, type_ in zip(resolved[1:], types, strict=True)
             ),
         )
@@ -2061,8 +2113,8 @@ class SchematicSearch:
         self,
         term: Ground,
         type_: TypeExpr,
-        constraints: list[tuple[str, Ground, int]],
-        depth: int,
+        constraints: list[tuple[str, Ground, BinderDepths]],
+        depth: BinderDepths,
     ) -> TermPattern:
         """The part of a term the laws may rewrite, with holes elsewhere.
 
@@ -2072,11 +2124,11 @@ class SchematicSearch:
             A resolved term.
         type_ : TypeExpr
             Its position's type.
-        constraints : list of tuple of str, Ground and int
+        constraints : list of tuple of str, Ground and BinderDepths
             Extended with each hole, the subterm it replaced and the
-            binders around it.
-        depth : int
-            The binders around the term.
+            variables bound around it.
+        depth : BinderDepths
+            The variables bound around the term.
 
         Returns
         -------
@@ -2092,12 +2144,11 @@ class SchematicSearch:
             return term
         label = term[0]
         assert isinstance(label, str)
-        counts = self.binders.under(term)
         return (
             label,
             *(
                 self.skeleton(
-                    part, field, constraints, depth + (counts[index] if counts else 0)
+                    part, field, constraints, self.binders.inside(label, index, depth)
                 )
                 for index, (part, field) in enumerate(
                     zip(term[1:], self.sorts.fields(label), strict=True)
@@ -2127,8 +2178,8 @@ class SchematicSearch:
             return None
         start = self.unifier()
         for number, scope in enumerate(entry.scopes):
-            if scope is not None:
-                start.scopes[number] = scope
+            if scope:
+                start.scopes[number] = dict(scope)
         for unifier in self.unify_arguments(
             goal.family, entry.item.arguments, goal.arguments, start
         ):
@@ -2224,7 +2275,7 @@ class SchematicSearch:
         return root, evidence
 
     def substitute(
-        self, term: Ground, value_of: Callable[[int], Ground], depth: int
+        self, term: Ground, value_of: Callable[[int], Ground], depth: BinderDepths
     ) -> Ground:
         """Replace each metavariable of a term by a ground value.
 
@@ -2235,8 +2286,8 @@ class SchematicSearch:
         value_of : Callable[[int], Ground]
             The value of each metavariable, a term with no variable bound
             inside the item.
-        depth : int
-            The binders around the term's position.
+        depth : BinderDepths
+            The variables bound around the term's position.
 
         Returns
         -------
@@ -2246,7 +2297,7 @@ class SchematicSearch:
         """
         number = meta_number(term)
         if number is not None:
-            return self.binders.shift(value_of(number), depth)
+            return self.binders.shift(value_of(number), depth, self.binders.root)
         if not isinstance(term, tuple):
             return term
         counts = self.binders.under(term)
@@ -2254,7 +2305,9 @@ class SchematicSearch:
             term[0],
             *(
                 self.substitute(
-                    part, value_of, depth + (counts[index] if counts else 0)
+                    part,
+                    value_of,
+                    _ground_binding.extend(depth, counts[index]) if counts else depth,
                 )
                 for index, part in enumerate(term[1:])
             ),
@@ -2276,7 +2329,7 @@ class SchematicSearch:
             The instance, canonical under the laws.
         """
         arguments = tuple(
-            self.substitute(argument, values.__getitem__, 0)
+            self.substitute(argument, values.__getitem__, self.binders.root)
             for argument in entry.item.arguments
         )
         if self.quotient is not None:
@@ -2339,15 +2392,15 @@ class SchematicSearch:
                 return fixed[number]
             return self.sorts.least_term(source.sorts[number])
 
-        def ground(term: Ground, depth: int) -> Ground:
+        def ground(term: Ground, depth: BinderDepths) -> Ground:
             """A term of the inference with every metavariable given a value.
 
             Parameters
             ----------
             term : Ground
                 A term in the inference's numbering.
-            depth : int
-                The binders around its position.
+            depth : BinderDepths
+                The variables bound around its position.
 
             Returns
             -------
@@ -2368,7 +2421,7 @@ class SchematicSearch:
         premises: list[Item] = []
         for premise, offset in zip(source.premises, source.offsets, strict=True):
             premise_values = tuple(
-                ground(metavariable(offset + number), 0)
+                ground(metavariable(offset + number), self.binders.root)
                 for number in range(len(premise.sorts))
             )
             premise_item = self.instance_item(premise, premise_values)
@@ -2401,7 +2454,7 @@ class SchematicSearch:
         )
 
 
-def _body_levels(rule: Rule, binders: Binders) -> dict[str, int]:
+def _body_levels(rule: Rule, binders: Binders) -> dict[str, BinderDepths]:
     """The level of each rule variable that holds a term with bound variables.
 
     A variable instantiated as ``A[t_1, ..., t_k]`` holds the body of a
@@ -2419,8 +2472,8 @@ def _body_levels(rule: Rule, binders: Binders) -> dict[str, int]:
 
     Returns
     -------
-    dict of str to int
-        Each variable whose level is not zero, with its level.
+    dict of str to BinderDepths
+        Each variable whose level is not empty, with its level.
 
     Raises
     ------
@@ -2428,16 +2481,16 @@ def _body_levels(rule: Rule, binders: Binders) -> dict[str, int]:
         If a variable is given two levels, which the typing of a rule's
         instantiations excludes.
     """
-    levels: dict[str, int] = {}
+    levels: dict[str, BinderDepths] = {}
 
-    def demand(name: str, level: int) -> None:
+    def demand(name: str, level: BinderDepths) -> None:
         """Record one occurrence's level.
 
         Parameters
         ----------
         name : str
             The variable.
-        level : int
+        level : BinderDepths
             The level the occurrence gives it.
 
         Raises
@@ -2448,19 +2501,19 @@ def _body_levels(rule: Rule, binders: Binders) -> dict[str, int]:
         known = levels.setdefault(name, level)
         if known != level:
             raise ValueError(
-                f"rule {rule.name!r} holds {name!r} as a body of {known} and of "
-                f"{level} variables"
+                f"rule {rule.name!r} holds {name!r} as a body of {sum(known)} and of "
+                f"{sum(level)} variables"
             )
 
-    pending: list[tuple[IndexTerm, int]] = [
-        (argument, 0)
+    pending: list[tuple[IndexTerm, BinderDepths]] = [
+        (argument, binders.root)
         for judgment in (
             rule.conclusion,
             *(premise.judgment for premise in rule.premises),
         )
         for argument in judgment.arguments
     ]
-    pending.extend((view.pattern, 0) for view in rule.views)
+    pending.extend((view.pattern, binders.root) for view in rule.views)
     while pending:
         term, depth = pending.pop()
         if isinstance(term, IndexVariable):
@@ -2468,17 +2521,16 @@ def _body_levels(rule: Rule, binders: Binders) -> dict[str, int]:
                 demand(term.name, depth)
         elif isinstance(term, IndexInstantiation):
             if isinstance(term.body, IndexVariable):
-                demand(term.body.name, len(term.values))
+                demand(term.body.name, parameter_scope(term))
             pending.extend((value, depth) for value in term.values)
         elif isinstance(term, IndexConstructor):
-            counts = binders.counts.get(term.name)
             pending.extend(
-                (part, depth + (counts[index] if counts else 0))
+                (part, binders.inside(term.name, index, depth))
                 for index, part in enumerate(term.arguments)
             )
         elif isinstance(term, IndexSum):
             pending.extend((part, depth) for part in term.terms)
-    return {name: level for name, level in levels.items() if level}
+    return {name: level for name, level in levels.items() if any(level)}
 
 
 def _sum_variables(term: IndexTerm) -> tuple[str, ...]:

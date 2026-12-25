@@ -59,7 +59,7 @@ def _refusal(value: int, extent: IndexTerm) -> str:
     Returns
     -------
     str
-        The kernel's refusal, raised with code ``qiec-kind``.
+        The kernel's refusal, raised with code ``qiec-value``.
 
     Raises
     ------
@@ -68,7 +68,7 @@ def _refusal(value: int, extent: IndexTerm) -> str:
     """
     with pytest.raises(KernelError) as refused:
         infer_value(LiteralValue(value=value, type=fin_type(extent)), KernelRegistry())
-    assert refused.value.code == "qiec-kind"
+    assert refused.value.code == "qiec-value"
     return str(refused.value)
 
 

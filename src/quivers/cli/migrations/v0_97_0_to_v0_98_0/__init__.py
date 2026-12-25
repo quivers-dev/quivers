@@ -37,7 +37,7 @@ from quivers.cli.migrations._features import (
 from quivers.cli.migrations._unit import MigrationUnit, UnitMigration
 
 SOURCE_REVISION = "v0.97.0"
-TARGET_REVISION = "HEAD"
+TARGET_REVISION = "v0.98.0"
 FEATURES = discover_features(__name__, __path__)
 SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
     *(feature.source_rule_coverage for feature in FEATURES)

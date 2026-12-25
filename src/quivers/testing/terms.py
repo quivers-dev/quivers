@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 import hashlib
+import math
 import operator
 
 
@@ -66,7 +67,7 @@ from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
 from quivers.qiec.effects import EffectRow
 from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor, RuntimeRecord
-from quivers.core.exact import decimal_fraction
+from quivers.core.exact import InexactOperation, RationalTensor, decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
     parse_static_argument,
@@ -1201,6 +1202,24 @@ class TermEvaluator:
         second = _number(right, term)
         if term.op in _ORDER:
             return _ORDER[term.op](first, second)
+        if self.settings.numbers.is_exact and any(
+            isinstance(x, float) and math.isinf(x) for x in (first, second)
+        ):
+            # The machine returns its endpoints as host floats. Send them
+            # back through the same arithmetic for an expectation's terms.
+            operation = {**_ARITHMETIC, "/": operator.truediv, "%": operator.mod}.get(
+                term.op
+            )
+            if operation is not None:
+                try:
+                    result = operation(RationalTensor(first), RationalTensor(second))
+                except InexactOperation as error:
+                    raise TermError(str(error), term.line, term.col) from error
+                if isinstance(result, RationalTensor):
+                    scalar = result.exact()
+                    if isinstance(scalar, Fraction | float):
+                        return scalar
+                raise TermError("expected an exact scalar", term.line, term.col)
         if term.op in _ARITHMETIC:
             return _ARITHMETIC[term.op](first, second)
         if term.op == "/":

@@ -81,8 +81,9 @@ class RunRecord(dx.Model):
         How the inputs were filled, for a report.
     seed
         The seed the draws were made with.
-    lengths
-        The length given to each open axis.
+    statics
+        The length given to each open axis and the type to each open type, as
+        they are written.
     inputs
         The value of each parameter, as JSON text.
     draws
@@ -93,16 +94,34 @@ class RunRecord(dx.Model):
         The log joint density, as JSON text.
     failure
         Why the run gave no value, or empty.
+    outside
+        The family and parameter whose value is outside the family's domain,
+        or empty.
+    constraint
+        The constraint that value does not satisfy, or empty.
+    compiled
+        The log joint density of the runtime inference uses, at the same
+        inputs and draws, as JSON text.
+    runtime
+        That runtime: ``compiled`` for a tensor program, ``checked`` for the
+        checked computation, or empty where there is no density.
+    uncompiled
+        Why that runtime gives no density, or empty.
     """
 
     style: str
     seed: int
-    lengths: dict[str, int] = dx.field(default_factory=dict)
+    statics: dict[str, str] = dx.field(default_factory=dict)
     inputs: dict[str, str] = dx.field(default_factory=dict)
     draws: tuple[DrawRecord, ...] = ()
     value: str = "null"
     log_joint: str = "null"
     failure: str = ""
+    outside: str = ""
+    constraint: str = ""
+    compiled: str = "null"
+    runtime: str = ""
+    uncompiled: str = ""
 
 
 class ProgramRecord(dx.Model):
@@ -114,8 +133,12 @@ class ProgramRecord(dx.Model):
         The program's name.
     runs
         Its runs.
+    aside
+        A run outside the domain of a law for each constraint that one was
+        outside of, where the program also has runs inside. A release says
+        with it whether it accepts such inputs.
     reason
-        Why it has none, or empty.
+        Why it has no runs, or empty.
     unfinished
         Whether its time or its process ended before its runs did, so that
         nothing can be said of it.
@@ -123,6 +146,7 @@ class ProgramRecord(dx.Model):
 
     name: str
     runs: tuple[RunRecord, ...] = ()
+    aside: tuple[RunRecord, ...] = ()
     reason: str = ""
     unfinished: bool = False
 
@@ -143,6 +167,8 @@ class FileRecord(dx.Model):
         that nothing can be said of it.
     seconds
         The time the file took.
+    row
+        The migration's row that refuses the file, or empty.
     """
 
     path: str
@@ -150,6 +176,7 @@ class FileRecord(dx.Model):
     reason: str = ""
     unfinished: bool = False
     seconds: float = 0.0
+    row: str = ""
 
 
 def encode[T](value: T, constructors: Mapping[str, str]) -> str:

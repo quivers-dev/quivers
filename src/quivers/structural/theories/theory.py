@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from quivers.structural.conservativity import Reflection, reflects_equality
 from quivers.structural.egraph import CostModel, Saturation
 from quivers.structural.theories.judgments import JudgmentSystem
 from quivers.structural.theories.nbe import (
@@ -116,6 +117,18 @@ class SignatureTheory:
                 )
             self.saturation = Saturation(signature, self.saturated_laws, cost)
         self._normalizer: Normalizer | None = None
+        self.reflection: Reflection | None = None
+        if any(
+            sort.extends is not None and signature.owner(sort.name) == signature.name
+            for sort in signature.sorts_t
+        ):
+            self.reflection = reflects_equality(
+                signature, equations, self.report, typed=not self.structure.empty
+            )
+            if self.reflection.claim is not None:
+                self.report = self.report.with_(
+                    claims=(*self.report.claims, self.reflection.claim)
+                )
 
     def attach_judgments(self, judgments: Mapping[str, JudgmentSystem]) -> None:
         """Bind the typing judgment of the type-directed structures.

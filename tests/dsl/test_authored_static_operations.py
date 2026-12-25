@@ -157,44 +157,69 @@ define twice(inner : Real, kept : Real, captured : Real) : Real !{} =
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "message"),
+    ("before", "after", "message", "code"),
     [
         (
             "scoped_operation local",
             "scoped_operation fixed",
             "already names a scope or handler",
+            "qiec-scoped-operation",
         ),
-        ("elaborator=fixed", "elaborator=missing", "unknown scoped elaborator"),
+        (
+            "elaborator=fixed",
+            "elaborator=missing",
+            "unknown scoped elaborator",
+            "qiec-scoped-operation",
+        ),
         (
             "body_effects=[reader, other]",
             "body_effects=[other]",
             "omits its selected instance",
+            "qiec-scoped-operation",
         ),
         (
             "body_effects=[reader, other]",
             "body_effects=[reader]",
             "declared named instance",
+            "qiec-scoped-operation",
         ),
         (
             "handle reader with local",
             "handle other with local",
             "different named instance",
+            "qiec-scoped-operation",
         ),
-        ("local[captured]", "local[Real[2]]", "captures must be local names"),
-        ("local[captured]", "local[missing]", "capture 'missing' is unavailable"),
-        ("local[captured]", "local[captured, captured]", "local already bound"),
-        ("local[captured]", "local", "unbound or mistyped local 'captured'"),
+        (
+            "local[captured]",
+            "local[Real[2]]",
+            "captures must be local names",
+            "qiec-scoped-operation",
+        ),
+        (
+            "local[captured]",
+            "local[missing]",
+            "capture 'missing' is unavailable",
+            "qiec-scoped-operation",
+        ),
+        (
+            "local[captured]",
+            "local[captured, captured]",
+            "local already bound",
+            "qiec-duplicate",
+        ),
+        ("local[captured]", "local", "unbound local 'captured'", "qiec-unbound"),
         (
             _BODY,
             "        region(captured)",
             "Call is outside the portable static scope",
+            "qiec-scoped-operation",
         ),
     ],
 )
-def test_invalid_scope_refuses_before_execution(before, after, message):
+def test_invalid_scope_refuses_before_execution(before, after, message, code):
     with pytest.raises(QiecDiagnosticError, match=message) as error:
         _compile(_AUTHORED.replace(before, after)).qiec_module
-    assert error.value.code == "qiec-scoped-operation"
+    assert error.value.code == code
 
 
 def test_scope_declaration_requires_distinct_named_options():

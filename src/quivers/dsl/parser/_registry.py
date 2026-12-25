@@ -224,6 +224,24 @@ class ParseTree:
             return self.source[int(sb) : int(eb)].decode("utf-8")
         return ""
 
+    def written(self, vid: str) -> str:
+        """The source text of a vertex, its names as the file spells them.
+
+        Parameters
+        ----------
+        vid : str
+            The vertex.
+
+        Returns
+        -------
+        str
+            The text at its span.
+        """
+        span = self.consts(vid)
+        return self.source[int(span["start-byte"]) : int(span["end-byte"])].decode(
+            "utf-8"
+        )
+
     def _resolved_text(self, start: int, end: int) -> str:
         """The source text of a span with every resolved name substituted."""
         first = bisect.bisect_left(self._use_starts, start)

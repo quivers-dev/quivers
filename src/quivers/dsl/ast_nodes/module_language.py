@@ -2,7 +2,8 @@
 
 A `SignatureDecl` declares a module type: its items are declarations, and
 the specification forms `QiecFamilySpec`, `QiecComputationSpec`,
-`DeductionSpec`, `ProgramSpec`, and `ModuleSpec` state an item by its kind,
+`DeductionSpec`, `ProgramSpec`, `DistributionSpec`, and `ModuleSpec` state an
+item by its kind,
 type, or header alone, and `SignatureInclude` makes another signature's
 items its own. A `ModuleDecl`
 declares a structure (a body), a functor (parameters and a body), or a
@@ -27,6 +28,7 @@ from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
+from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecEffectRow,
@@ -301,6 +303,10 @@ class ModuleDecl(Statement):
         The bound module expression, for the ``=`` form.
     body : tuple[Statement, ...]
         The body's statements, for a structure or a functor.
+    tests : tuple[TestDecl, ...]
+        The tests the body declares, which run at each application of the
+        module, and the examples in its doc comments, each with the
+        declaration it documents as its `TestDecl.subject`.
     docs : tuple[str, ...]
         Doc-comment lines.
     line, col : int
@@ -313,6 +319,7 @@ class ModuleDecl(Statement):
     sealed: bool = False
     definition: ModuleExpr | None = None
     body: tuple[Statement, ...] = ()
+    tests: tuple[TestDecl, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -447,6 +454,50 @@ class QiecComputationSpec(Statement):
     kind: Literal["computation_spec"] = "computation_spec"
 
 
+class DistributionSpec(Statement):
+    """``distribution NAME[binders](params) [options] : TYPE`` and its members.
+
+    A signature specifies a distribution by its header: its static binders,
+    its parameters with their constraints, the type of one value, and its
+    support. The members are headers, each stating a computation the
+    distribution must have besides its ``log_density``.
+
+    Attributes
+    ----------
+    name : str
+        The distribution's name.
+    binders : tuple[QiecBinder, ...]
+        The static telescope, which sizes tensor parameters and the event.
+    parameters : tuple[QiecValueParameter, ...]
+        The parameters, in positional order.
+    result_type : QiecTypeExpr
+        The type of one value the distribution samples.
+    options : tuple[OptionEntry, ...]
+        The support and each parameter's constraint, by name.
+    members : tuple[QiecComputationSpec, ...]
+        The headers of the required members.
+    realization : str | None
+        In a match's witness, the declared distribution compared with this
+        header; ``None`` for a specification the source states.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    binders: tuple[QiecBinder, ...] = ()
+    parameters: tuple[QiecValueParameter, ...] = ()
+    result_type: QiecTypeExpr
+    options: tuple[OptionEntry, ...] = ()
+    members: tuple[QiecComputationSpec, ...] = ()
+    realization: str | None = None
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["distribution_spec"] = "distribution_spec"
+
+
 class DeductionSpec(Statement):
     """``deduction G : A -> B`` without a body.
 
@@ -565,6 +616,7 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
     RelationSpec,
     QiecComputationSpec,
     DeductionSpec,
+    DistributionSpec,
     ProgramSpec,
     ModuleSpec,
     SignatureInclude,
@@ -576,6 +628,7 @@ __all__ = [
     "AlphabetSpec",
     "RelationSpec",
     "DeductionSpec",
+    "DistributionSpec",
     "ImplicitDecl",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
     "ModuleApplication",

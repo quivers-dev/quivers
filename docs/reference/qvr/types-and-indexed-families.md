@@ -95,7 +95,7 @@ variables, so the checker identifies sizes that differ only by commuting,
 associating, or distributing: `Fin nat_mul(n, m)` and `Fin nat_mul(m, n)` are one
 axis, and `nat_mul(nat_add(n, 1), m)` is `nat_add(m, nat_mul(m, n))`, the form
 types and messages print. A product that is not the size a position requires
-is refused as a type mismatch (`qiec-kind`):
+is refused as a type mismatch (`qiec-type`):
 
 <!-- compile: qiec -->
 ```qvr

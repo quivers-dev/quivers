@@ -449,7 +449,9 @@ def test_a_run_draws_the_inner_latent_at_the_outer_value_it_drew() -> None:
     """A drawn response falls near the location of one pair, at its mass."""
     program = _nested(
         _two_blocks(
-            "let row = rows[a]", "probs=row", "10.0 * real(a) + 100.0 * real(z)"
+            "let row = rows[a]",
+            "probs=row",
+            "10.0 * real(int(a)) + 100.0 * real(int(z))",
         ).replace("scale=1.0", "scale=0.001")
     )
     torch.manual_seed(20)

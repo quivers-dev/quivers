@@ -233,6 +233,23 @@ class Spellings(dx.Model):
             if ":" in entry.flat
         )
 
+    def parameters(self) -> frozenset[str]:
+        """The displays of the module parameters the scopes name, ``F#K``.
+
+        Returns
+        -------
+        frozenset[str]
+            The displays. The items of a parameter are its signature's, so
+            no region declares them and no record lists them; a name is one
+            of them when a parameter's display qualifies it.
+        """
+        return frozenset(
+            entry.flat
+            for scope in self.scopes
+            for entry in scope.modules
+            if "#" in entry.flat
+        )
+
 
 class DeductionBound(dx.Model):
     """What generic code knows of the deduction of a module parameter.

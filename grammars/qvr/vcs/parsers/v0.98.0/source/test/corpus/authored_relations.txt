@@ -1,0 +1,58 @@
+==========================
+Authored sparse relations
+==========================
+
+relation lex [algebra=markov, states=2]
+    input Letters
+    output Letters
+    initial 0 [weight=one]
+    arc 0 -> 1 [labels=(0, eps), weight=emit]
+    arc 0 -> 1 [labels=(0, eps), weight=emit]
+    final 1 [weight=one]
+
+define ambiguity : Real = path_entropy(lex)
+define risk : Real = expected_path_cost(lex)
+
+---
+
+(source_file
+  (relation_decl
+    (identifier)
+    (relation_algebra)
+    (integer)
+    (relation_tape_decl
+      (relation_tape_direction)
+      (identifier))
+    (relation_tape_decl
+      (relation_tape_direction)
+      (identifier))
+    (relation_boundary_decl
+      (relation_boundary_kind)
+      (integer)
+      (identifier))
+    (relation_arc_decl
+      (integer)
+      (integer)
+      (relation_label (integer))
+      (relation_label)
+      (identifier))
+    (relation_arc_decl
+      (integer)
+      (integer)
+      (relation_label (integer))
+      (relation_label)
+      (identifier))
+    (relation_boundary_decl
+      (relation_boundary_kind)
+      (integer)
+      (identifier)))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name (identifier))
+    (relation_score_operation)
+    (identifier))
+  (score_binding_decl
+    (identifier)
+    (qiec_type_name (identifier))
+    (relation_score_operation)
+    (identifier)))

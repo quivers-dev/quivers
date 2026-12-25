@@ -557,12 +557,7 @@ class ComplexWishart(D.Distribution):
         size = self.covariance_matrix.shape[-1]
         degrees = torch.as_tensor(df, device=self.covariance_matrix.device)
         if degrees.is_complex():
-            # Parameters packed beside complex ones arrive complex; the
-            # degrees of freedom are real, so a nonzero imaginary part is
-            # refused rather than discarded.
-            if bool((degrees.imag != 0).any()):
-                raise ValueError("ComplexWishart df must be real")
-            degrees = degrees.real
+            raise ValueError("ComplexWishart df must be real")
         self.df = degrees.to(dtype.to_real())
         if bool((self.df <= size - 1).any()):
             raise ValueError(f"ComplexWishart df must exceed p - 1 = {size - 1}")

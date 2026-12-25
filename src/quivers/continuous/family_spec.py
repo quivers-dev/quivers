@@ -412,6 +412,16 @@ class FamilySpec(ValueModel):
     density means none in the parameter. A parameter the density can mask,
     as a ``where`` on the point does, is not listed."""
 
+    finite_proves: frozenset[str] = frozenset()
+    """The parameters `log_density` proves to be in their sets by being finite.
+
+    A sum with an infinite or NaN term is never a finite number. A parameter
+    is listed when every value outside the set its family's record names makes
+    some term of `log_density`, as it is computed, infinite or NaN at every
+    point; the formula states the argument, term by term. A finite density
+    then answers the parameter's check, and one that is not finite answers
+    nothing: the check runs before the density is used."""
+
     @dx.model_validator()
     def _validate_runtime_fields(self) -> None:
         """Require distribution classes, parameter records, and runtime builders.

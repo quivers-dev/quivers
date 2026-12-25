@@ -266,10 +266,13 @@ _MUTATIONS: dict[str, Callable[[IRProgram], IRProgram]] = {
     "flip_plate_dims": _mutate_flip_plate_dims,
 }
 
-_UNDECLARED: dict[tuple[str, str], list[str]] = {
+_REFUSED: dict[tuple[str, str], list[str]] = {
     ("drop_sample", "beta_bernoulli"): ["program:undeclared-name:beta_bernoulli:theta"],
     ("drop_sample", "bayes_linear_regression"): [
         "program:undeclared-name:bayes_linear_regression:b"
+    ],
+    ("flip_plate_dims", "bayes_linear_regression"): [
+        "program:argument-axes:bayes_linear_regression:y_mutated:loc"
     ],
 }
 """The kinds every target refuses a mutated plan under, by mutation and fixture."""
@@ -388,7 +391,7 @@ def test_a_mutated_plan_is_refused_or_changes_the_program(
     expected = {
         **{
             (*key, target): kinds
-            for key, kinds in _UNDECLARED.items()
+            for key, kinds in _REFUSED.items()
             for target in _BACKENDS
         },
         **_TARGET_REFUSALS,

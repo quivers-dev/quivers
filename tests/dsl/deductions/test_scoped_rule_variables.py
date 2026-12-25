@@ -214,16 +214,16 @@ def test_a_scope_is_lowered_onto_the_metavariables_a_binding_holds():
     its value below one too, including one under a binder, whose own free
     variables are counted outside it."""
     binders = _binders()
-    assert binders.counts[ALL] == (1,)
+    assert binders.scopes[ALL] == ((1,),)
     unifier = Unifier(binders, {}, _unallocated, _unreported)
-    unifier.scopes[0] = 1
+    assert unifier.scope(0, 0, 1)
     assert unifier.unify(metavariable(0), _pred(metavariable(1), metavariable(2)))
-    assert unifier.scopes == {0: 1, 1: 1, 2: 1}
+    assert unifier.scopes == {0: {0: 1}, 1: {0: 1}, 2: {0: 1}}
     assert unifier.copy().unify(metavariable(1), (VAR, 0))
     assert not unifier.copy().unify(metavariable(1), (VAR, 1))
     nested = unifier.copy()
     assert nested.unify(metavariable(2), (ALL, _pred(metavariable(3), (VAR, 0))))
-    assert nested.scopes[3] == 1
+    assert nested.scopes[3] == {0: 1}
     assert nested.copy().unify(metavariable(3), (VAR, 0))
     assert not nested.copy().unify(metavariable(3), (VAR, 1))
     assert nested.resolve(metavariable(0)) == _pred(
@@ -237,15 +237,15 @@ def test_a_metavariable_below_its_occurrence_sees_no_variable_bound_between():
     lowered; a metavariable of level one may mention it, and met under a
     second binder its variable is one further out."""
     binders = _binders()
-    unifier = Unifier(binders, {5: 1}, _unallocated, _unreported)
-    assert not unifier.copy().unify(metavariable(4), (VAR, 0), 1)
+    unifier = Unifier(binders, {5: (1,)}, _unallocated, _unreported)
+    assert not unifier.copy().unify(metavariable(4), (VAR, 0), (1,))
     lowered = unifier.copy()
-    assert lowered.unify(metavariable(4), (VAR, 1), 1)
+    assert lowered.unify(metavariable(4), (VAR, 1), (1,))
     assert lowered.resolve(metavariable(4)) == (VAR, 0)
-    assert lowered.resolve(metavariable(4), 1) == (VAR, 1)
-    assert unifier.unify(metavariable(5), (VAR, 0), 1)
-    assert unifier.resolve(metavariable(5), 1) == (VAR, 0)
-    assert unifier.resolve(metavariable(5), 2) == (VAR, 1)
+    assert lowered.resolve(metavariable(4), (1,)) == (VAR, 1)
+    assert unifier.unify(metavariable(5), (VAR, 0), (1,))
+    assert unifier.resolve(metavariable(5), (1,)) == (VAR, 0)
+    assert unifier.resolve(metavariable(5), (2,)) == (VAR, 1)
 
 
 #: A scoped variable a premise binds: ``term`` facts supply the candidates,

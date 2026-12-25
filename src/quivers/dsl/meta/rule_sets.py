@@ -19,7 +19,7 @@ from collections.abc import Iterable, Mapping
 
 from quivers.dsl.ast_nodes._shared import OptionName
 from quivers.dsl.ast_nodes.declarations import DeductionDecl
-from quivers.dsl.ast_nodes.deduction_parts import LABEL_SEPARATOR
+from quivers.dsl.ast_nodes.deduction_parts import LABEL_SEPARATOR, NAT_FIELD
 from quivers.dsl.ast_nodes.qiec import QiecComputationDecl
 from quivers.dsl.compiler._deduction_presentation import (
     TERM_ITEM,
@@ -28,6 +28,7 @@ from quivers.dsl.compiler._deduction_presentation import (
     deduction_presentation,
 )
 from quivers.dsl.compiler._options import find_option
+from quivers.dsl.deduction_data import variable_sorts
 from quivers.dsl.meta.reflect import ReflectionError
 from quivers.dsl.meta.universe import MetaUniverse
 from quivers.qiec.evaluator import RuntimeConstructor
@@ -80,6 +81,29 @@ def reflect_rules(
     return _Quoter(universe, deduction, presented, computations).rule_set(), presented
 
 
+def _distance(scope: tuple[int, ...], space: int, index: int) -> int | None:
+    """How many scoped variables lie between an occurrence and its own.
+
+    Parameters
+    ----------
+    scope : tuple[int, ...]
+        The space of each variable bound around the occurrence, outermost
+        first.
+    space : int
+        The variable's space.
+    index : int
+        Its de Bruijn index in that space.
+
+    Returns
+    -------
+    int or None
+        The number of variables of every space bound inside its own, or
+        ``None`` for a variable no scope binds.
+    """
+    own = [distance for distance, bound in enumerate(reversed(scope)) if bound == space]
+    return own[index] if index < len(own) else None
+
+
 class _Quoter:
     """Quote one deduction's presentation.
 
@@ -107,6 +131,7 @@ class _Quoter:
         self.presented = presented
         self.computations = computations
         self.types = {data.key: data for data in deduction.data}
+        self.variable_sorts = variable_sorts(deduction.data)
         self.slots = {
             (slot.symbol, slot.slot): slot.key for slot in deduction.data_slots
         }
@@ -250,8 +275,7 @@ class _Quoter:
         self,
         symbol: str,
         arguments: tuple[IndexTerm, ...],
-        depth: int = 0,
-        binds: tuple[int, ...] = (),
+        scope: tuple[int, ...] = (),
     ) -> RuntimeConstructor:
         """A symbol of the deduction, or a data constructor, at arguments.
 
@@ -261,11 +285,9 @@ class _Quoter:
             The symbol, or the constructor's label.
         arguments : tuple[IndexTerm, ...]
             Its arguments.
-        depth : int
-            The number of variables bound around it in the item.
-        binds : tuple[int, ...]
-            The number of variables each argument binds; empty for a symbol
-            that binds none.
+        scope : tuple[int, ...]
+            The space of each variable bound around it in the item,
+            outermost first.
 
         Returns
         -------
@@ -282,7 +304,7 @@ class _Quoter:
                             self._term(
                                 argument,
                                 self.slots.get((symbol, slot), ITEM_KIND),
-                                depth,
+                                scope,
                             )
                             for slot, argument in enumerate(arguments)
                         ),
@@ -301,11 +323,18 @@ class _Quoter:
                 split_module(name)[1],
                 self._seq(
                     (
-                        self._term(argument, kind, depth + bound)
-                        for argument, kind, bound in zip(
+                        self._reference(argument, referred, scope)
+                        if referred
+                        else self._term(
+                            argument,
+                            kind,
+                            (*scope, *map(self.variable_sorts.index, bound)),
+                        )
+                        for argument, kind, bound, referred in zip(
                             arguments,
                             constructor.fields,
-                            binds or (0,) * len(arguments),
+                            constructor.binds or ((),) * len(arguments),
+                            constructor.references or ("",) * len(arguments),
                             strict=True,
                         )
                     ),
@@ -314,7 +343,39 @@ class _Quoter:
             ),
         )
 
-    def _term(self, term: IndexTerm, kind: str, depth: int = 0) -> RuntimeConstructor:
+    def _reference(
+        self, term: IndexTerm, sort: str, scope: tuple[int, ...]
+    ) -> RuntimeConstructor:
+        """An argument of an index sort, which names a variable.
+
+        Parameters
+        ----------
+        term : IndexTerm
+            The argument.
+        sort : str
+            The index sort.
+        scope : tuple[int, ...]
+            The space of each variable bound around it, outermost first.
+
+        Returns
+        -------
+        RuntimeConstructor
+            A ``RuleBound`` for a variable a scope binds, and the argument
+            as a position otherwise.
+        """
+        if (
+            isinstance(term, IndexLiteral)
+            and isinstance(term.value, int)
+            and sort in self.variable_sorts
+        ):
+            distance = _distance(scope, self.variable_sorts.index(sort), term.value)
+            if distance is not None:
+                return self.universe.make("RuleBound", (distance,))
+        return self._term(term, NAT_FIELD, scope)
+
+    def _term(
+        self, term: IndexTerm, kind: str, scope: tuple[int, ...] = ()
+    ) -> RuntimeConstructor:
         """A term filling a slot of a known kind.
 
         Parameters
@@ -323,9 +384,9 @@ class _Quoter:
             The term.
         kind : str
             The key of the data type the slot holds, or `ITEM_KIND`.
-        depth : int
-            The number of variables bound around the term in the item. A
-            variable written ``A[x]`` at all of them, in order, is
+        scope : tuple[int, ...]
+            The space of each variable bound around the term in the item,
+            outermost first. A variable written ``A[x]`` at all of them, in order, is
             presented as ``A``, and is quoted at them.
 
         Returns
@@ -341,7 +402,9 @@ class _Quoter:
         make = self.universe.make
         if isinstance(term, IndexVariable):
             bound = (
-                range(depth - 1, -1, -1) if isinstance(term.sort, UserIndexSort) else ()
+                range(len(scope) - 1, -1, -1)
+                if isinstance(term.sort, UserIndexSort)
+                else ()
             )
             return self._variable(
                 term,
@@ -356,25 +419,25 @@ class _Quoter:
                 return make("RuleText", (term.value,))
             return make("RuleNumber", (int(term.value),))
         if isinstance(term, IndexConstructor):
-            if isinstance(term.sort, UserIndexSort) and term.sort.is_variable(
-                term.name
-            ):
+            space = (
+                term.sort.variable_space(term.name)
+                if isinstance(term.sort, UserIndexSort)
+                else None
+            )
+            if space is not None:
                 (index,) = term.arguments
                 if isinstance(index, IndexLiteral):
-                    return make("RuleBound", (int(index.value),))
-            binds = (
-                term.sort.binds(term.name)
-                if isinstance(term.sort, UserIndexSort)
-                else ()
-            )
-            return self._applied(term.name, term.arguments, depth, binds)
+                    distance = _distance(scope, space, int(index.value))
+                    if distance is not None:
+                        return make("RuleBound", (distance,))
+            return self._applied(term.name, term.arguments, scope)
         if isinstance(term, IndexInstantiation) and isinstance(
             term.body, IndexVariable
         ):
             return self._variable(
                 term.body,
                 (
-                    self._term(value, parameter.rpartition(LABEL_SEPARATOR)[0], depth)
+                    self._term(value, parameter.rpartition(LABEL_SEPARATOR)[0], scope)
                     for value, parameter in zip(
                         term.values, term.parameters, strict=True
                     )
@@ -480,7 +543,10 @@ class _Quoter:
             for written, view in zip(item.source.views, item.rule.views, strict=True)
         ]
         conditions.extend(
-            make("RuleScoped", (scope.variable, scope.bound))
+            make(
+                "RuleScoped",
+                (scope.variable, scope.bound, self.variable_sorts[scope.space]),
+            )
             for scope in item.rule.scopes
         )
         guard = find_option(item.source.options, "guard")

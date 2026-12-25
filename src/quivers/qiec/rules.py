@@ -76,6 +76,7 @@ from quivers.qiec.kinds import (
     IndexBinder,
     IndexSort,
     NatSort,
+    BinderDepths,
     Telescope,
     TextSort,
     UserIndexSort,
@@ -93,7 +94,7 @@ from quivers.qiec.structural_laws import (
 )
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Local, Value, Var
 from quivers.structural.families import data_value_type
-from quivers.structural.signature import Signature, Term
+from quivers.structural.signature import BOUND_VAR, Signature, Term, variable_of
 from quivers.qiec.types import (
     BOOL,
     IndexConstructor,
@@ -119,7 +120,21 @@ VIEW_IMAGES = 65_536
 
 
 class RuleError(ValueError):
-    """A rule presentation is ill-formed."""
+    """A rule presentation is ill-formed.
+
+    Parameters
+    ----------
+    message : str
+        What is ill-formed.
+    code : str | None
+        The published diagnostic code of the kernel's rejection this error
+        reports; None where the presentation itself is at fault, which its
+        elaborator classifies.
+    """
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 # ---------------------------------------------------------------------------
@@ -245,8 +260,10 @@ class RuleScope(QiecModel):
     """A bound on the free variables of a rule variable's value.
 
     ``rule r[T : S[N]]`` declares ``T`` a variable of the rule whose
-    value, a term of a sort with binders, has every free variable below
-    the number ``N``, a variable a premise binds. In a sequent calculus
+    value, a term of a sort with binders, has every free variable of one
+    variable sort below the number ``N``, a variable a premise binds; a
+    term in which several sorts of variables can occur has a scope for
+    each. In a sequent calculus
     whose items carry the number of parameters introduced so far, this is
     the eigenvariable condition: a witness of the left rule for a
     universal, or of the right rule for an existential, may mention only
@@ -257,11 +274,16 @@ class RuleScope(QiecModel):
     variable : str
         The scoped variable, of a sort with variable constructors.
     bound : str
-        The natural-number variable its free variables lie below.
+        The natural-number variable its free variables of that sort lie
+        below.
+    space : int
+        The variable sort, as its position in the variable's
+        `quivers.qiec.kinds.UserIndexSort.variable_sorts`.
     """
 
     variable: str
     bound: str
+    space: int = 0
 
 
 class RuleView(QiecModel):
@@ -675,19 +697,6 @@ class MatchError(RuleError):
     """A pattern cannot be matched or evaluated with the variables bound."""
 
 
-class UndefinedInstance(MatchError):
-    """An instantiation's body names a parameter other than as its variable.
-
-    A parameter of an instantiation is a variable of the sort its variable
-    constructor builds. A body that names it as a variable of another sort,
-    or at a reference field
-    (`quivers.qiec.kinds.UserIndexSort.reference_fields`), is ill-sorted
-    there: no term of the parameter's sort can stand at that occurrence.
-    The rule then has no instance at that binding: matching fails, and
-    `instances_defined` refuses the binding before a conclusion is built.
-    """
-
-
 def ground_literal(term: IndexLiteral) -> Ground:
     """The ground value of a literal.
 
@@ -708,14 +717,30 @@ def ground_literal(term: IndexLiteral) -> Ground:
     return term.value
 
 
+def parameter_scope(term: IndexInstantiation) -> BinderDepths:
+    """The variables a body abstracts: the parameters of an instantiation.
+
+    Parameters
+    ----------
+    term : IndexInstantiation
+        The instantiation.
+
+    Returns
+    -------
+    BinderDepths
+        How many of its parameters are of each variable sort.
+    """
+    spaces = _ground_binding.variable_spaces(term.sort, term.parameters)
+    return tuple(spaces.count(space) for space in range(len(term.depth)))
+
+
 def scope_width(rule: Rule, scope: RuleScope) -> int:
     """The number of variables a scoped variable abstracts.
 
     A scoped variable written as a term is scoped as that term; one
     written as the body of a scope, ``x. M[x]`` or ``M[T]``, is scoped as
-    the abstraction, so its value's free variables lie below the bound
-    plus the variables the body abstracts, the variables of every sort
-    sharing one index space.
+    the abstraction, so its value's free variables of the scope's sort lie
+    below the bound plus the variables of that sort the body abstracts.
 
     Parameters
     ----------
@@ -727,8 +752,8 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
     Returns
     -------
     int
-        The number of values every instantiation of the variable takes,
-        zero when the rule writes it only as a term.
+        The number of values of the scope's sort every instantiation of
+        the variable takes, zero when the rule writes it only as a term.
 
     Raises
     ------
@@ -736,18 +761,19 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
         If the rule writes the variable both as a term and as a body, or
         instantiates it at different numbers of values.
     """
-    widths: set[int] = set()
+    sort = scope_sort(rule, scope)
+    widths: set[BinderDepths] = set()
 
-    def visit(node: IndexTerm, depth: int) -> None:
-        """Record the number of values at each occurrence of the variable.
+    def visit(node: IndexTerm, depth: BinderDepths) -> None:
+        """Record the values at each occurrence of the variable.
 
         Parameters
         ----------
         node : IndexTerm
             A term of the rule.
-        depth : int
-            The binders of the item around it; a variable written bare
-            under them is the body of their scope at their variables.
+        depth : BinderDepths
+            The variables of the item bound around it; a variable written
+            bare under them is the body of their scope at their variables.
         """
         if isinstance(node, IndexVariable) and node.name == scope.variable:
             widths.add(depth)
@@ -756,19 +782,19 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
                 isinstance(node.body, IndexVariable)
                 and node.body.name == scope.variable
             ):
-                widths.add(len(node.values))
+                widths.add(parameter_scope(node))
             else:
-                visit(node.body, 0)
+                visit(node.body, sort.empty_scope)
             for value in node.values:
                 visit(value, depth)
         elif isinstance(node, IndexConstructor):
-            counts = (
+            scopes = (
                 node.sort.binds(node.name)
-                if isinstance(node.sort, UserIndexSort)
-                else (0,) * len(node.arguments)
+                if node.sort == sort
+                else (sort.empty_scope,) * len(node.arguments)
             )
-            for part, count in zip(node.arguments, counts, strict=True):
-                visit(part, depth + count)
+            for part, bound in zip(node.arguments, scopes, strict=True):
+                visit(part, _ground_binding.extend(depth, bound))
         elif isinstance(node, IndexSum):
             for part in node.terms:
                 visit(part, depth)
@@ -781,17 +807,17 @@ def scope_width(rule: Rule, scope: RuleScope) -> int:
         *(premise.judgment for premise in rule.premises),
     ):
         for argument in judgment.arguments:
-            visit(argument, 0)
+            visit(argument, sort.empty_scope)
     for view in rule.views:
-        visit(view.pattern, 0)
+        visit(view.pattern, sort.empty_scope)
     if len(widths) > 1:
         raise RuleError(
             f"{rule.name!r} scopes {scope.variable!r}, which it writes with "
-            f"{' and '.join(str(width) for width in sorted(widths))} values; a "
+            f"{' and '.join(str(sum(width)) for width in sorted(widths))} values; a "
             "scope bounds a term or the abstraction of a body, so every "
             "occurrence takes the same number of values"
         )
-    return next(iter(widths), 0)
+    return next(iter(widths), sort.empty_scope)[scope.space]
 
 
 def scope_sort(rule: Rule, scope: RuleScope) -> UserIndexSort:
@@ -820,7 +846,7 @@ def scope_sort(rule: Rule, scope: RuleScope) -> UserIndexSort:
     if not (
         isinstance(variable, IndexBinder)
         and isinstance(variable.sort, UserIndexSort)
-        and variable.sort.variable_constructors
+        and scope.space in range(len(variable.sort.variable_sorts))
     ):
         raise RuleError(
             f"{rule.name!r} scopes {scope.variable!r}, which its telescope does "
@@ -849,8 +875,8 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
     Returns
     -------
     bool
-        True when each scoped variable's value has every free variable
-        below its bound.
+        True when each scoped variable's value has every free variable of
+        the scope's sort below its bound.
 
     Raises
     ------
@@ -868,64 +894,9 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
         free = _ground_binding.free_variables(
             binding[scope.variable], scope_sort(rule, scope)
         )
-        if any(index >= bound + scope_width(rule, scope) for index in free):
+        limit = bound + scope_width(rule, scope)
+        if any(space == scope.space and index >= limit for space, index in free):
             return False
-    return True
-
-
-def _instantiations(term: IndexTerm) -> Iterator[IndexInstantiation]:
-    """The instantiations in an index term, outermost first.
-
-    Parameters
-    ----------
-    term : IndexTerm
-        The term.
-
-    Yields
-    ------
-    IndexInstantiation
-        Each instantiation, then those in its body and values.
-    """
-    pending = [term]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, IndexInstantiation):
-            yield node
-            pending.extend((node.body, *node.values))
-        elif isinstance(node, IndexConstructor):
-            pending.extend(node.arguments)
-        elif isinstance(node, IndexSum):
-            pending.extend(node.terms)
-
-
-def instances_defined(rule: Rule, binding: Mapping[str, Ground]) -> bool:
-    """Whether every instantiation a rule's conclusion computes is defined.
-
-    Parameters
-    ----------
-    rule : Rule
-        The rule.
-    binding : Mapping of str to Ground
-        Ground values of its variables; an engine that checks a guard on
-        the variables the guard reads alone leaves the instantiations over
-        others to the engine's own computation of the conclusion.
-
-    Returns
-    -------
-    bool
-        False when an instantiation of the conclusion over bound variables
-        has a body that names a parameter other than as a variable of its
-        sort (`UndefinedInstance`), so the rule has no instance at the
-        binding.
-    """
-    for argument in rule.conclusion.arguments:
-        for term in _instantiations(argument):
-            if any(variable.name not in binding for variable in _variables(term)):
-                continue
-            try:
-                evaluate_index(term, binding)
-            except UndefinedInstance:
-                return False
     return True
 
 
@@ -946,9 +917,6 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
 
     Raises
     ------
-    UndefinedInstance
-        If an instantiation's body names a parameter other than as a
-        variable of its sort.
     MatchError
         If a variable is unbound, a sum has a summand that is not a
         number, or the term is a shape.
@@ -962,19 +930,13 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
     if isinstance(term, IndexConstructor):
         return (term.name, *(evaluate_index(item, binding) for item in term.arguments))
     if isinstance(term, IndexInstantiation):
-        instance = _ground_binding.instantiate(
+        return _ground_binding.instantiate(
             evaluate_index(term.body, binding),
             tuple(evaluate_index(value, binding) for value in term.values),
             term.parameters,
             term.depth,
             term.sort,
         )
-        if instance is None:
-            raise UndefinedInstance(
-                f"{render_static(term)} instantiates a body that names a parameter "
-                "other than as a variable of its sort"
-            )
-        return instance
     if isinstance(term, IndexSum | IndexProduct):
         parts = term.terms if isinstance(term, IndexSum) else term.factors
         values = []
@@ -1102,10 +1064,7 @@ def _abstraction_at(term: IndexInstantiation, premise: bool) -> bool:
     """
     if premise:
         return abstraction_indices(term) is not None
-    parameters = miller_parameters(term)
-    return parameters is not None and all(
-        parameter < term.depth for parameter in parameters
-    )
+    return names_bound_variables(term)
 
 
 def _deferrable(term: IndexTerm, binding: Binding, premise: bool) -> bool:
@@ -1413,10 +1372,7 @@ def match_index(
                 "an instantiation at terms nothing bound before it is not a "
                 "pattern, so it is matched once its variables are bound"
             )
-        try:
-            return evaluate_index(term, binding) == value
-        except UndefinedInstance:
-            return False
+        return evaluate_index(term, binding) == value
     if isinstance(term, IndexProduct):
         if any(item.name not in binding for item in term.factors):
             raise MatchError("a product with an unbound factor is not a pattern")
@@ -1517,11 +1473,37 @@ def _constructors(term: IndexTerm) -> Iterator[IndexConstructor]:
             yield node
 
 
+def names_bound_variables(term: IndexInstantiation) -> bool:
+    """Whether an instantiation abstracts only variables bound around it.
+
+    Parameters
+    ----------
+    term : IndexInstantiation
+        The instantiation.
+
+    Returns
+    -------
+    bool
+        Whether it is an abstraction at distinct numerals, each below the
+        count of its sort in the occurrence's depth: a pattern in the
+        sense of Miller.
+    """
+    parameters = miller_parameters(term)
+    return parameters is not None and all(
+        parameter < term.depth[space]
+        for parameter, space in zip(
+            parameters,
+            _ground_binding.variable_spaces(term.sort, term.parameters),
+            strict=True,
+        )
+    )
+
+
 def abstraction_indices(term: IndexInstantiation) -> tuple[IndexTerm, ...] | None:
     """The indices of the variables an abstraction pattern names, if it is one.
 
     An instantiation ``A[v(t_1), ..., v(t_n)]`` of a variable at variable
-    terms of its sort with pairwise distinct written indices is an
+    terms of its sort, pairwise distinct as written, is an
     *abstraction*: matching a value binds ``A`` to the value with every
     free occurrence of those variables made its parameters, so ``A`` has
     no free occurrence of them, as the eigenvariable condition of the
@@ -1544,6 +1526,8 @@ def abstraction_indices(term: IndexInstantiation) -> tuple[IndexTerm, ...] | Non
     if not isinstance(term.body, IndexVariable):
         return None
     found: list[IndexTerm] = []
+    if len(set(term.values)) != len(term.values):
+        return None
     for value in term.values:
         if not (
             isinstance(value, IndexConstructor)
@@ -1551,10 +1535,7 @@ def abstraction_indices(term: IndexInstantiation) -> tuple[IndexTerm, ...] | Non
             and len(value.arguments) == 1
         ):
             return None
-        index = value.arguments[0]
-        if index in found:
-            return None
-        found.append(index)
+        found.append(value.arguments[0])
     return tuple(found)
 
 
@@ -1570,9 +1551,9 @@ def miller_parameters(term: IndexInstantiation) -> tuple[int, ...] | None:
     -------
     tuple of int or None
         When the instantiation is an abstraction (`abstraction_indices`)
-        whose indices are distinct numerals, those numbers, outermost
+        whose indices are numerals, those numbers, outermost
         parameter first: matching then binds the body on its own. An index
-        below the occurrence's depth names a variable bound around it
+        below its sort's count in the depth names a variable bound around it
         (a pattern in the sense of Miller); any other names a free
         variable of the item. ``None`` otherwise.
     """
@@ -1583,7 +1564,7 @@ def miller_parameters(term: IndexInstantiation) -> tuple[int, ...] | None:
     for index in indices:
         if not isinstance(index, IndexLiteral) or not isinstance(index.value, int):
             return None
-        if index.value < 0 or index.value in found:
+        if index.value < 0:
             return None
         found.append(index.value)
     return tuple(found)
@@ -1626,8 +1607,9 @@ def abstraction_body(
     The body is the value with every free occurrence of the named
     variables made its parameters, so it has no free occurrence of them:
     the unique body whose instance at those variables is the value and
-    which meets the eigenvariable condition. Variables named by indices
-    that are not distinct natural numbers determine no unique body.
+    which meets the eigenvariable condition. Variables that are not
+    distinct, or whose indices are no natural numbers, determine no
+    unique body.
 
     Parameters
     ----------
@@ -1641,21 +1623,18 @@ def abstraction_body(
     Returns
     -------
     Ground or None
-        The body, or ``None`` when an index is no natural number, two are
-        one number, the value mentions a variable bound around the
-        occurrence that is not named, or it names one of the variables
-        other than as a variable of its parameter's sort.
+        The body, or ``None`` when an index is no natural number, two name
+        one variable, the value mentions a variable bound around the
+        occurrence that is not named.
     """
     numbers: list[int] = []
     for number in parameters:
-        if (
-            not isinstance(number, int)
-            or isinstance(number, bool)
-            or number < 0
-            or number in numbers
-        ):
+        if not isinstance(number, int) or isinstance(number, bool) or number < 0:
             return None
         numbers.append(number)
+    spaces = _ground_binding.variable_spaces(term.sort, term.parameters)
+    if len(set(zip(spaces, numbers, strict=True))) != len(numbers):
+        return None
     return _ground_binding.abstract(
         value, numbers, term.parameters, term.depth, term.sort
     )
@@ -2806,11 +2785,11 @@ def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
         it by a number no premise binds, which no forward search knows
         when the rule fires.
     """
-    seen: set[str] = set()
+    seen: set[tuple[str, int]] = set()
     for scope in rule.scopes:
-        if scope.variable in seen:
+        if (scope.variable, scope.space) in seen:
             raise RuleError(f"{rule.name!r} scopes {scope.variable!r} twice")
-        seen.add(scope.variable)
+        seen.add((scope.variable, scope.space))
         if scope.variable not in used:
             raise RuleError(
                 f"{rule.name!r} scopes {scope.variable!r}, which none of its "
@@ -4588,7 +4567,9 @@ def _check_lowered_proof(
     try:
         found = infer_value(value, presentation.registry, context)
     except KernelError as error:
-        raise RuleError(f"the QIEC checker refuses the derivation: {error}") from error
+        raise RuleError(
+            f"the QIEC checker refuses the derivation: {error}", error.code
+        ) from error
     if found != _item_type(presentation, item):
         raise RuleError("a derivation does not have its item's type")
 
@@ -4835,12 +4816,18 @@ def term_derivation(
         RuleError
             If a variable is out of scope or of another sort.
         """
-        if node.op == "BoundVar":
-            index = node.args[0]
-            assert isinstance(index, int)
-            if index >= len(scope) or scope[len(scope) - 1 - index] != sort:
-                raise RuleError(f"variable {index} is out of scope or of another sort")
-            deliver(Hole(index=index, item=item(sort)))
+        if node.op == BOUND_VAR:
+            own, index = variable_of(node)
+            # A hole counts every premise of the context, of any item.
+            holes = [
+                hole for hole, known in enumerate(reversed(scope)) if known == sort
+            ]
+            if own != sort or index >= len(holes):
+                raise RuleError(
+                    f"variable {index} of sort {own!r} is out of scope or stands "
+                    f"where sort {sort!r} is required"
+                )
+            deliver(Hole(index=holes[index], item=item(sort)))
             return
         if signature.codomain_of(node.op) != sort:
             raise RuleError(f"{node.op!r} does not produce sort {sort!r}")
@@ -4902,12 +4889,11 @@ def _sort_of_root(signature: Signature, term: Term, context: tuple[str, ...]) ->
     RuleError
         If a root variable is out of scope.
     """
-    if term.op == "BoundVar":
-        index = term.args[0]
-        assert isinstance(index, int)
-        if index >= len(context):
-            raise RuleError(f"variable {index} is out of scope")
-        return context[len(context) - 1 - index]
+    if term.op == BOUND_VAR:
+        sort, index = variable_of(term)
+        if index >= context.count(sort):
+            raise RuleError(f"variable {index} of sort {sort!r} is out of scope")
+        return sort
     return signature.codomain_of(term.op)
 
 
@@ -5735,8 +5721,6 @@ __all__ = [
     "JudgmentDecl",
     "LINEAR",
     "MatchError",
-    "UndefinedInstance",
-    "instances_defined",
     "ORDERED",
     "OpenDerivation",
     "Operation",
@@ -5768,6 +5752,8 @@ __all__ = [
     "identity_derivation",
     "match_index",
     "miller_parameters",
+    "names_bound_variables",
+    "parameter_scope",
     "abstraction_indices",
     "abstraction_parameters",
     "abstraction_body",

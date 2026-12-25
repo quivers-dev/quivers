@@ -37,7 +37,7 @@ Each argument of a constructor is one of:
 
 The binding arity is per argument, so `Let` binds `x` in its second argument only. Bound variable
 names are display names: terms are stored with [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so alpha-equivalent terms are
-equal. A constructor with no arguments is written `C : -> S`. The `sorts` block gives each sort the
+equal. A constructor with no arguments is written `C : S`. The `sorts` block gives each sort the
 kind `object`, `data`, or `index`. A `data` sort may state the type of its values with
 `[type=Int]`, `[type=String]` or `[type=Real]`, and may close them with a vocabulary,
 `[vocab=["a", "b"]]`, or with both, `[type=Int, vocab=[0, 1, 2]]`. Without a stated type the
@@ -50,10 +50,9 @@ term.
 
 An argument of an `index` sort is a variable reference: its value is the de Bruijn index of a
 variable in scope whose sort is that index sort, bound by an argument such as `(h : Index).S`.
-Shifting renumbers it like any variable, and substitution renames it: replacing the variable it
-names by another variable gives it that variable's index. A term that is no variable cannot stand
-there, so a term whose index argument names a variable of an object sort is ill-sorted at it. A
-deduction gives an instantiation `P[t]` of such a body no instance. A plain number that no binder
+Shifting the variables of that sort renumbers it, and substitution for a variable of an object sort
+leaves it as written, since the two are numbered apart
+([Variables of several sorts](#variables-of-several-sorts)). A plain number that no binder
 renames, such as a position in a list, is an argument of a `data [type=Int]` sort: unlike an
 `index` argument it names no variable, so shifting, substitution and instantiation leave it as
 written.
@@ -149,10 +148,173 @@ define size(t : Lambda.Term) : Int !{} =
             return inner + 1
 ```
 
-A bound argument holds its body, whose variable `0` is the innermost bound variable. On the host,
+A bound argument holds its body, in which `Σ.S.var(0)` is the innermost bound variable of sort `S`.
+On the host,
 `Program.run` accepts and returns [`Term`][quivers.structural.signature.Term] values for these
 families, and `Program.syntaxes` maps each syntax to its
 [`Signature`][quivers.structural.signature.Signature].
+
+## Variables of several sorts
+
+The variables of each sort have indices of their own: `Σ.S.var(i)` is the `i`-th enclosing binder of
+sort `S`, counted from the innermost, and a binder of another sort does not count. A syntax whose
+binders all have one sort reads as if there were one numbering. In a syntax of proofs, where one
+constructor binds a term and another a hypothesis, the two are numbered apart, and `Hyp : index` is a
+sort of variables that only an argument names.
+
+<!-- compile: standalone -->
+```qvr
+syntax Proofs
+    sorts
+        Term : object
+        Proof : object
+        Hyp : index
+        Name : data
+    constructors
+        Con : Name -> Term
+        Use : Hyp -> Proof
+        At : Proof, Term -> Proof
+        ForAll : (x : Term).Proof -> Proof
+        Assume : (h : Hyp).Proof -> Proof
+
+test "each sort of variables has its own indices" =
+    let used = At(Use(0), Proofs.Term.var(0))
+    let either = ForAll(Assume(used))
+    let order = Assume(ForAll(used))
+    expect Proofs.Proof.show(either) == "ForAll(x0. Assume(h1. At(Use(h1), x0)))"
+    expect Proofs.Proof.show(order) == "Assume(h0. ForAll(x1. At(Use(h0), x1)))"
+
+test "an operation moves the variables of the sort it names" =
+    let open = At(Use(0), Proofs.Term.var(0))
+    expect Proofs.Proof.eq(Proofs.Proof.shift.Term(open, 0, 1), At(Use(0), Proofs.Term.var(1)))
+    expect Proofs.Proof.eq(Proofs.Proof.shift.Hyp(open, 0, 1), At(Use(1), Proofs.Term.var(0)))
+```
+
+In both proofs, `Use(0)` names the hypothesis and `Proofs.Term.var(0)` the term, whichever binder is
+inside the other. [Stark, Schäfer and Kaiser (2019)](https://doi.org/10.1145/3293880.3294101) number
+the variables of each sort apart in the same way.
+
+The host terms of [`quivers.structural.signature`][quivers.structural.signature] number variables the
+same way: `bound_var("Term", 0)` is `Proofs.Term.var(0)`, and a hypothesis is written by its number.
+
+## Extending a syntax
+
+`syntax S extends A, B` gives `S` every sort, constructor and equation of `A` and `B`, and of the
+syntaxes they extend, beside its own. A syntax of proofs can thus use the formulas of a syntax that
+another module declares:
+
+<!-- compile: standalone -->
+```qvr
+module Logic
+    export syntax FirstOrder
+        sorts
+            Term : object
+            Formula : object
+            Name : data
+        constructors
+            Pred : Name, Term -> Formula
+            Forall : (x : Term).Formula -> Formula
+
+    export define reflexive() : FirstOrder.Formula !{} =
+        return Forall(Pred("p", FirstOrder.Term.var(0)))
+
+syntax Proofs extends Logic.FirstOrder
+    sorts
+        Derivation : object
+        Hyp : index
+    constructors
+        Assume : Hyp -> Derivation
+        Discharge : Formula, (h : Hyp).Derivation -> Derivation
+        Generalize : (x : Term).Derivation -> Derivation
+
+define identity() : Proofs.Derivation !{} =
+    let formula <- Logic.reflexive()
+    return Generalize(Discharge(formula, Assume(0)))
+```
+
+An inherited sort keeps its family. `Proofs.Formula` and `Logic.FirstOrder.Formula` are two names of
+one type, so a formula built by a function over `FirstOrder` is an argument of `Discharge` as it
+stands. In the body of `Proofs` the inherited names are written bare. The generated operations of
+`Proofs` act on inherited terms too: `Proofs.Derivation.subst.Term` replaces a term variable in the
+formulas of a derivation. A notation for `FirstOrder` writes the formulas inside a quotation of a
+derivation, and equations of `FirstOrder` normalize them there.
+
+A syntax that several extended syntaxes extend is included once. An extension declares sorts,
+constructors into those sorts, and equations between their terms:
+
+| Refused, with code `syntax-extension` | Reason and remedy |
+| --- | --- |
+| a sort or constructor that the syntax already has from one it extends, or two extended syntaxes that each declare it | one name would denote two things; rename one of them, both of which the message locates |
+| a constructor that builds a term of an inherited sort | a function over the extended syntax covers its constructors, and would meet one it has no case for; declare the constructor in the extended syntax, or a sort of the extension that holds the inherited one |
+| a binder of an inherited object sort that no constructor of the extended syntaxes binds | terms of that sort have no variables; bind the sort where it is declared |
+| an equation between terms of an inherited sort | a type has one equality wherever its values are used; state the equation in the extended syntax |
+| a name after `extends` that is no syntax, or a syntax that extends itself | |
+
+An `equations` block of the extension states its own `typing` option. A bare argument type that is
+both an inherited sort and a type in scope is the sort.
+
+### Extending a sort
+
+A sort line with `extends` declares a new sort that has the constructors of an inherited sort and
+those the syntax adds:
+
+<!-- compile: standalone -->
+```qvr
+syntax Propositional
+    sorts
+        Term : object
+        Formula : object
+        Name : data
+    constructors
+        Con : Name -> Term
+        Atom : Name -> Formula
+        Neg : Formula -> Formula
+        Conj : Formula, Formula -> Formula
+    equations
+        twice : Neg(Neg(M)) ~> M
+
+syntax FirstOrder extends Propositional
+    sorts
+        Quantified : object extends Formula
+        Subject : object extends Term
+    constructors
+        Pred : Name, Subject -> Quantified
+        Forall : (x : Subject).Quantified -> Quantified
+    equations [extension=conservative]
+        vacuous : Forall(x. Forall(y. M)) ~> Forall(x. M)
+
+define closure(p : Propositional.Formula) : FirstOrder.Quantified !{} =
+    let formula <- FirstOrder.Quantified.embed(p)
+    return Forall(Conj(formula, Pred("walks", FirstOrder.Subject.var(0))))
+```
+
+The `extends` lines of a syntax are one map of sorts, applied to the arguments, the binders and the
+result of every constructor of an extended sort. `Quantified` thus has `Neg : Quantified ->
+Quantified` and `Conj : Quantified, Quantified -> Quantified`. A copied constructor keeps its name,
+which is read at the sort its place expects. At the head of an equation or of a notation's template
+no sort is expected, and a name that several sorts have is written with its sort, `Quantified.Conj`.
+
+`FirstOrder.Quantified.embed` maps a formula to the same formula of the new sort. It commutes with
+the constructors, `shift` and `subst`, and distinct formulas have distinct images. It commutes with
+`normalize` when every added rule has an added constructor in its left side; an added rule over copied
+constructors alone rewrites embedded formulas too. The
+inherited equations hold of every term of the new sort, so `Neg(Neg(M)) ~> M` rewrites below a
+quantifier as well. `assume terminating` is not inherited. A derived `Fold` for `Quantified` takes
+the functions of a fold for `Formula`, in their order, and then those of the added constructors, and
+agrees with the fold for `Formula` on embedded formulas.
+
+An added equation may equate two embedded formulas that are not equal as formulas of the extended
+sort, as double negation over an intuitionistic syntax does. `equations [extension=conservative]`
+refuses the syntax unless it is shown that this does not happen
+([Equations and normalization §9](../../semantics/equations.md#extensions)); without the option,
+equality may be coarser on embedded terms.
+
+| Refused, with code `syntax-extension` | Reason |
+| --- | --- |
+| two sorts that extend one sort | a copied argument of that sort would have two readings |
+| a sort that extends one of a mutually recursive group without the others | the terms of the group contain each other and have one fold; the message names the sorts to extend |
+| a sort that extends a data or index sort, or a sort that is not inherited | there are no constructors to copy |
+| an added constructor with the name of an inherited one | one name would denote two constructors of the sort |
 
 ## Generated term operations
 
@@ -161,17 +323,17 @@ from the declaration:
 
 | Computation | Meaning |
 | --- | --- |
-| `Σ.S.shift(t, cutoff, amount)` | add `amount` to every free index of `t` at or above `cutoff` |
-| `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V`, a term of the context without the variable `index`, for that variable, weakening `value` past each binder it crosses and lowering the indices above `index` |
-| `Σ.S.instantiate.V(t, value)` | substitute for the innermost variable of a scope body |
-| `Σ.S.occurs(t, index)` | whether the variable `index` is free in `t` |
-| `Σ.S.clashes.V(t, index)` | whether the variable `index` is free in `t` other than as a variable of sort `V`, as a variable of another sort or at an index argument, so that substituting a term of `V` for it leaves an ill-sorted term; generated when a term of `S` can hold such an occurrence |
+| `Σ.S.shift.V(t, cutoff, amount)` | add `amount` to the index of every free variable of sort `V` in `t` at or above `cutoff` |
+| `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V`, a term of the context without that variable, for the variable `index` of sort `V`, weakening `value` past each binder it crosses and lowering the indices of sort `V` above `index` |
+| `Σ.S.instantiate.V(t, value)` | substitute for the innermost variable of sort `V` of a scope body |
+| `Σ.S.occurs.V(t, index)` | whether the variable `index` of sort `V` is free in `t` |
 | `Σ.S.eq(a, b)` | alpha-equality, which is structural equality on de Bruijn terms |
 | `Σ.S.ord(a, b)` | a total order agreeing with `eq`, as `-1`, `0`, or `1` |
 | `Σ.S.hash(t)` | a hash agreeing with `eq` |
 | `Σ.S.show(t)` | the term printed with fresh variable names |
 
-`eq`, `ord`, and `hash` are generated when every data sort of the syntax holds one type of value, and
+`shift.V` and `occurs.V` are generated for every sort `V` some constructor binds a variable of, and
+`subst.V` and `instantiate.V` for the object sorts among them. `eq`, `ord`, and `hash` are generated when every data sort of the syntax holds one type of value, and
 `show` when every data sort holds strings or integers. A constant meets each condition through its
 type: `eq` always, and `ord`, `hash` and `show` when the type has that instance. `Σ.Names` then holds the display names of the
 bound variables, so a sort of such a syntax is not named `Names`. Each operation agrees with its host counterpart in
@@ -211,6 +373,7 @@ The block's options are:
 | --- | --- | --- |
 | `strategy` | `innermost` (default), `outermost`, `nodewise` | where rewriting contracts first |
 | `cost` | `size`, `depth` | the extraction cost for laws decided by equality saturation |
+| `extension` | `conservative` | require that no equation of the block equates inherited terms that are not equal already ([Extending a sort](#extending-a-sort)) |
 | `typing` | a judgment name | the typing judgment that eta, surjective pairing, and [monad](https://ncatlab.org/nlab/show/monad) laws are normalized over |
 
 At compile time the rules are checked: their termination is proved by a recursive path order or

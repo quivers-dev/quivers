@@ -16,21 +16,44 @@ from pathlib import Path
 import pytest
 import torch
 
+from quivers._values import HeldValue
 from quivers.dsl import loads
+from quivers.qiec.families import FAMILIES
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.types import TypeVariable
+from quivers.qiec.axis_data import ModuleDeclarations
+from quivers.qiec.types import UNIT
+from tests.cli.release_values import compare_releases, read_programs
 from tests.cli.release_values.compare_releases import (
+    EXPORTED,
+    NO_COUNTERPART,
+    NOT_RUN,
+    OUTSIDE,
+    REFUSED_BEFORE,
+    REFUSED_BY_ROW,
+    REFUSED_UNNAMED,
+    REPOSITORY,
+    Accepted,
     Batches,
+    Change,
+    Domain,
     Finding,
     Release,
+    Uncompared,
+    Unfetched,
+    accepted,
     compare,
+    compare_file,
     compare_migrated,
     compare_program,
     copy_sources,
+    entries_to_write,
+    extract_paths,
     extract_revision,
     extract_test_programs,
     failed,
+    fetch_packages,
     import_units,
+    locked_packages,
     main,
     migrate,
     previous_release,
@@ -38,20 +61,32 @@ from tests.cli.release_values.compare_releases import (
     report,
     shard,
     source_files,
+    too_few,
     unseen_controls,
+    with_accepted,
+    with_packages,
     working_release,
 )
+from tests.cli.release_values.law_domains import (
+    PREDICATES,
+    UNASKED,
+    family_laws,
+    outside_domain,
+    satisfies,
+)
 from tests.cli.release_values.migrate_programs import migrate_unit
+from tests.cli.release_values.previous_release import latest_release, release_tags
 from tests.cli.release_values.program_inputs import (
     STYLES,
     InputError,
     InputStyle,
     program_inputs,
+    program_plans,
     type_input,
 )
-from tests.cli.release_values import read_programs
 from tests.cli.release_values.read_programs import ProgramReader
 from tests.cli.release_values.records import (
+    FileRecord,
     ProgramRecord,
     RunRecord,
     decode,
@@ -174,7 +209,13 @@ def test_each_difference_is_reported(findings: dict[str, Finding], name: str) ->
 def test_a_program_without_a_comparison_is_listed(findings: dict[str, Finding]) -> None:
     text = report(list(findings.values()))
     assert "not compared: template.qvr applied: " in text
-    assert text.endswith("agrees: 1, differs: 8, not compared: 3")
+    for line in (
+        "agrees: 1, differs: 8, not compared: 3",
+        f"  {NO_COUNTERPART}: 1",
+        f"  {NOT_RUN}: 1",
+        f"  {REFUSED_BEFORE}: 1",
+    ):
+        assert line in text.splitlines()
 
 
 def test_a_control_that_does_not_differ_is_unseen() -> None:
@@ -290,9 +331,228 @@ def test_time_that_ends_is_no_refusal_of_the_program(
     monkeypatch.setattr(read_programs, "invoke_entry", endless)
     module = loads(_HALVED).qiec
     assert module is not None
-    record = ProgramReader(module).fresh(module.entries[0], 1)
+    record = ProgramReader(module, {}, Path("unused"), ()).fresh(module.entries[0], 1)
     assert record.unfinished and record.reason == "it exceeded 1 seconds"
     assert not record.runs
+
+
+def test_an_exported_commit_migrates_and_runs_programs(tmp_path: Path) -> None:
+    """The export holds all that the working release needs to run."""
+    exported, before = tmp_path / "exported", tmp_path / "before"
+    extract_paths("HEAD", EXPORTED, exported, REPOSITORY)
+    before.mkdir()
+    (before / "good.qvr").write_text(_HALVED)
+    (found,) = compare_migrated(
+        before,
+        "v0.97.0",
+        previous=PREVIOUS,
+        working=working_release(exported),
+        work=tmp_path,
+    )
+    assert (found.outcome, found.detail) == ("agrees", "6 runs")
+
+
+_LAWS = family_laws(FAMILIES)
+
+
+@pytest.mark.parametrize(
+    ("family", "arguments", "found"),
+    [
+        ("Categorical", {"probs": torch.tensor([0.5, 0.5])}, None),
+        ("Categorical", {"probs": torch.tensor([0.1] * 10)}, None),
+        ("Categorical", {"probs": torch.tensor([1.0, 1.0])}, ("probs", "simplex")),
+        ("Categorical", {"probs": (0.5, 0.75)}, ("probs", "simplex")),
+        (
+            "Categorical",
+            {"probs": torch.tensor([[0.5, 0.5], [0.9, 0.2]])},
+            ("probs", "simplex"),
+        ),
+        ("Categorical", {"logits": torch.tensor([1.0, 1.0])}, None),
+        ("Normal", {"loc": -1.0, "scale": 0.0}, ("scale", "positive")),
+        ("Normal", {"loc": -1.0, "scale": 0.5}, None),
+        ("Elsewhere", {"scale": 0.0}, None),
+    ],
+)
+def test_an_argument_outside_its_law_is_named(
+    family: str, arguments: dict[str, HeldValue], found: tuple[str, str] | None
+) -> None:
+    assert outside_domain(family, arguments, _LAWS) == found
+
+
+_INSIDE_AND_OUTSIDE: dict[str, tuple[HeldValue, HeldValue]] = {
+    "boolean": (1.0, 0.5),
+    "integer": (-2, 0.5),
+    "nonnegative": (0.0, -1.0),
+    "nonnegative_integer": (0, 1.5),
+    "positive": (0.5, 0.0),
+    "real": (-1.0, float("nan")),
+    "simplex": (torch.tensor([0.25, 0.75]), torch.tensor([1.25, -0.25])),
+    "unit_interval": (1.0, 1.5),
+    "unit_interval_half_open": (0.0, 1.0),
+    "unit_interval_open": (0.5, 0.0),
+    "unit_interval_open_left": (1.0, 0.0),
+    "lower_cholesky": (
+        torch.tensor([[1.0, 0.0], [0.5, 1.0]]),
+        torch.tensor([[1.0, 0.5], [0.0, 1.0]]),
+    ),
+    "positive_definite": (
+        torch.tensor([[1.0, 0.5], [0.5, 1.0]]),
+        torch.tensor([[1.0, 2.0], [2.0, 1.0]]),
+    ),
+    "complex_lower_cholesky": (
+        torch.tensor([[1.0, 0.0], [1j, 1.0]]),
+        torch.tensor([[1j, 0.0], [1j, 1.0]]),
+    ),
+    "complex_symmetric": (
+        torch.tensor([[1j, 2j], [2j, 1.0]]),
+        torch.tensor([[1.0, 1j], [-1j, 1.0]]),
+    ),
+    "hermitian_positive_definite": (
+        torch.tensor([[1.0, 0.5j], [-0.5j, 1.0]]),
+        torch.tensor([[1.0, 0.5j], [0.5j, 1.0]]),
+    ),
+}
+"""A value inside each constraint and one outside it."""
+
+
+def test_every_constraint_a_family_states_is_asked() -> None:
+    """A constraint that is new is no longer satisfied by anything."""
+    stated = {name for laws in _LAWS.values() for name in laws.values()}
+    assert stated <= PREDICATES.keys() | UNASKED
+    assert _INSIDE_AND_OUTSIDE.keys() == PREDICATES.keys()
+    for name, values in _INSIDE_AND_OUTSIDE.items():
+        laws = {"Law": {"x": name}}
+        inside, outside = (outside_domain("Law", {"x": x}, laws) for x in values)
+        assert inside is None and outside == ("x", name)
+    for name in ("simplex", "positive_definite"):
+        assert not satisfies(name, torch.tensor(1.0))
+    with pytest.raises(ValueError, match="'triangular' has no predicate"):
+        satisfies("triangular", torch.tensor(1.0))
+
+
+def test_every_constraint_has_inputs_inside_it() -> None:
+    """Some style gives a square matrix and a row that each constraint admits."""
+    found: set[str] = set()
+    for element in ("Real", "Complex", "Int"):
+        entry = _entry(
+            f"object Start : FinSet 1\nobject Out : Real 1\n\n"
+            f"program p(m : {element}[Fin 3, Fin 3]) : Start -> Out\n"
+            "    let x <- sample Normal(loc=0.0, scale=1.0)\n    return x\n"
+        )
+        for style in program_plans(entry):
+            value = torch.tensor(program_inputs(entry, style)["m"])
+            if element == "Real":
+                value = value.double()
+            matrix = {"complex_lower_cholesky", "complex_symmetric"}
+            matrix.add("hermitian_positive_definite")
+            for name in PREDICATES:
+                if (name in matrix) == (element == "Complex"):
+                    found |= {name} if satisfies(name, value) else set()
+    assert found == PREDICATES.keys()
+
+
+_MIXTURE = """object Start : FinSet 1
+object Out : Real 1
+
+program chosen(p : Real[Fin 3], s : Real[Fin 2, Fin 2]) : Start -> Out
+    let x : Start <- sample Categorical(probs=p)
+    let y <- sample MultivariateNormal(loc=[0.0, 0.0], covariance_matrix=s)
+    return y[0]
+"""
+
+
+def test_inputs_inside_every_law_are_found_together() -> None:
+    """Each tensor is filled as its own law asks, where no one filling does."""
+    entry = _entry(_MIXTURE)
+    module = loads(_MIXTURE).qiec
+    assert module is not None
+    record = ProgramReader(module, _LAWS, Path("unused"), ()).fresh(entry, 60)
+    assert record.runs and not any(run.outside for run in record.runs), record.reason
+    assert {run.constraint for run in record.aside} <= {"simplex", "positive_definite"}
+
+
+_CHOICE = """object Start : FinSet 1
+object Out : Real 1
+
+program chosen(p : Real[Fin 3]) : Start -> Out
+    let x <- sample Normal(loc=p[0], scale=1.0)
+    return x
+"""
+
+
+@pytest.mark.parametrize("always", [False, True])
+def test_inputs_inside_the_law_are_preferred(
+    always: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A program that writes another argument is still run and compared."""
+
+    def run(
+        self: ProgramReader, entry: ProgramEntry, given: RunRecord, *, repeat: bool
+    ) -> RunRecord:
+        if always or "simplex" not in given.style:
+            return given.with_(outside="Categorical probs", constraint="simplex")
+        return given
+
+    monkeypatch.setattr(ProgramReader, "run", run)
+    module = loads(_CHOICE).qiec
+    assert module is not None
+    record = ProgramReader(module, {}, Path("unused"), ()).fresh(module.entries[0], 60)
+    assert record.runs and all(bool(run.outside) == always for run in record.runs)
+    assert [run.constraint for run in record.aside] == ([] if always else ["simplex"])
+
+
+_LABELED = """object Out : Real 1
+object Start : FinSet 1
+
+family Subject : Type
+    constructor Ann : Subject
+    constructor Bo : Subject
+
+program labeled(y : Real[Subject]) : Start -> Out
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    score fit = sum over s : Subject. y[s]
+    return x
+"""
+
+
+def test_data_is_labeled_by_the_coordinates_of_its_axes() -> None:
+    module = loads(_LABELED).qiec
+    assert module is not None
+    (entry,) = module.entries
+    inputs = program_inputs(entry, STYLES[0], ModuleDeclarations(module))
+    assert inputs["y"] == {
+        "dims": ["Subject"],
+        "coords": {"Subject": ["Ann", "Bo"]},
+        "data": [0.375, 0.625],
+    }
+    assert ProgramReader(module, _LAWS, Path("unused"), ()).fresh(entry, 60).runs
+
+
+_OPEN = """object Out : Real 1
+object Start : FinSet 1
+
+program open[n : Nat, k : Nat](w : Real[Fin 7], m : Real[Fin n, Fin k]) : Start -> Out
+    let x <- sample Normal(loc=w[0], scale=1.0)
+    return x
+"""
+
+
+def test_open_axes_are_given_lengths_of_their_own() -> None:
+    entry = _entry(_OPEN)
+    given = {tuple(style.extents.values()) for style in program_plans(entry)}
+    assert (2, 7) in given and (7, 2) in given
+
+
+def test_a_release_reads_its_own_locks(tmp_path: Path) -> None:
+    """The copy leaves out the locks and the build of the release before."""
+    before = tmp_path / "before"
+    for name in ("app/qvr.lock", "app/.qvr/packages/a.qvr", "app/app.qvr"):
+        (before / name).parent.mkdir(parents=True, exist_ok=True)
+        (before / name).write_text("")
+    (before / "app" / "qvr.toml").write_text('[package]\nname = "app"\n')
+    copy = with_packages(before, tmp_path / "copy", WORKING)
+    copied = {str(p.relative_to(copy)) for p in copy.rglob("*") if p.is_file()}
+    assert copied == {"app/app.qvr", "app/qvr.toml"}
 
 
 def test_another_release_than_the_named_one_is_refused(
@@ -301,6 +561,240 @@ def test_another_release_than_the_named_one_is_refused(
     with pytest.raises(SystemExit):
         main(["--previous", sys.executable, "--from", "v0.1.0", str(tmp_path)])
     assert "and not v0.1.0" in capsys.readouterr().err
+
+
+def test_the_previous_release_is_tagged_on_another_commit(tmp_path: Path) -> None:
+    """A release the chain names early, and the one checked out, are passed over."""
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.org"]
+    git += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+    subprocess.run([*git, "init", "-q", str(origin)], check=True)
+    for name in ("v0.9.0", "v0.10.0"):
+        commit = ["commit", "-q", "--allow-empty", "-m", name]
+        subprocess.run([*git, "-C", str(origin), *commit], check=True)
+        subprocess.run([*git, "-C", str(origin), "tag", "-am", name, name], check=True)
+    subprocess.run([*git, "-C", str(origin), "tag", "notes"], check=True)
+    subprocess.run([*git, "clone", "-q", str(origin), str(clone)], check=True)
+    tags = release_tags(clone)
+    assert set(tags) == {"v0.9.0", "v0.10.0"}
+    chain = ("v0.9.0", "v0.10.0", "v0.11.0", "HEAD")
+    assert latest_release(chain, tags, "another") == "v0.10.0"
+    assert latest_release(chain, tags, tags["v0.10.0"]) == "v0.9.0"
+    with pytest.raises(ValueError, match="no release is tagged"):
+        latest_release(("v0.11.0", "HEAD"), tags, "another")
+
+
+def test_a_package_that_is_not_fetched_leaves_nothing_compared(tmp_path: Path) -> None:
+    """Its cause is told, and it is no difference between values."""
+    (tmp_path / "loose").mkdir()
+    (tmp_path / "loose" / "qvr.toml").write_text('[package]\nname = "loose"\n')
+    fetch_packages(tmp_path, Release(python="no-such-python", path=()))
+    (tmp_path / "loose" / "qvr.toml").write_text('[dependencies]\ngrammar = "1"\n')
+    with pytest.raises(Unfetched, match="nothing was compared.*loose/qvr.toml"):
+        fetch_packages(tmp_path, WORKING)
+
+
+def test_releases_that_resolve_other_packages_leave_nothing_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = tmp_path / "before"
+    before.mkdir()
+    (before / "qvr.toml").write_text('[dependencies]\ngrammar = "0.3"\n')
+    lock = """[[package]]
+name = "grammar"
+version = "{version}"
+source = "registry"
+
+[[package]]
+name = "near"
+version = "{version}"
+source = "path"
+"""
+    (before / "qvr.lock").write_text(lock.format(version="0.3.0"))
+    assert locked_packages(before) == {"qvr.lock": (("grammar", "0.3.0"),)}
+
+    def fetched(version: str) -> None:
+        def fetch(root: Path, release: Release) -> None:
+            (root / "qvr.lock").write_text(lock.format(version=version))
+
+        monkeypatch.setattr(compare_releases, "fetch_packages", fetch)
+
+    fetched("0.3.0")
+    with_packages(before, tmp_path / "same", WORKING)
+    fetched("0.3.1")
+    with pytest.raises(Unfetched, match="qvr.lock to other packages.*0.3.1"):
+        with_packages(before, tmp_path / "other", WORKING)
+
+
+_CHANGE = Change(
+    file="a.qvr",
+    program="p",
+    difference="the value is 1 and 2",
+    reason="the axes were read in the wrong order",
+    row="selection_order",
+)
+_MISSING = Uncompared(
+    file="a.qvr", program="p", cause="no parse", reason="it needs a sentence"
+)
+_DOMAIN = Domain(
+    constraint="simplex", reason="it divided by the sum", row="simplex_literals"
+)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "detail", "expected"),
+    [
+        ("differs", "the value is 1 and 2 (seed 0)", "changed"),
+        ("differs", "the value is 1 and 3 (seed 0)", "differs"),
+        ("agrees", "6 runs", "differs"),
+        ("not compared", "it has no runs", "differs"),
+        ("unfinished", "it exceeded 900 seconds", "unfinished"),
+    ],
+)
+def test_a_recorded_change_covers_its_own_difference(
+    outcome: str, detail: str, expected: str
+) -> None:
+    """An entry passes nothing else, and fails once the value is back."""
+    given = Accepted(change=(_CHANGE,))
+    other = Finding(path="b.qvr", program="p", outcome="differs")
+    found = Finding(path="a.qvr", program="p", outcome=outcome, detail=detail)
+    marked, untouched = with_accepted([found, other], given)
+    assert marked.outcome == expected and detail in marked.detail
+    assert untouched == other
+    assert with_accepted([other], given) == [other]
+    renamed = Finding(path="a.qvr", program="q", outcome="agrees")
+    assert [item.program for item in failed(with_accepted([renamed], given))] == ["p"]
+
+
+@pytest.mark.parametrize(
+    ("cause", "passes"),
+    [(REFUSED_BEFORE, True), (REFUSED_BY_ROW, True)]
+    + [(name, False) for name in (REFUSED_UNNAMED, NOT_RUN, NO_COUNTERPART, "")],
+)
+def test_a_program_with_no_comparison_fails_unless_it_is_listed(
+    cause: str, passes: bool
+) -> None:
+    found = Finding(
+        path="a.qvr",
+        program="p",
+        outcome="not compared",
+        detail="no parse",
+        cause=cause,
+    )
+    assert (failed([found]) == []) == passes
+    (listed,) = with_accepted([found], Accepted(uncompared=(_MISSING,)))
+    assert failed([listed]) == [] and "it needs a sentence" in listed.detail
+    if cause:
+        assert report([listed]).endswith(f"  {cause}, as listed: 1")
+    for other in (found.with_(detail="another"), found.with_(outcome="agrees")):
+        marked = with_accepted([other], Accepted(uncompared=(_MISSING,)))
+        assert failed(marked) == marked and marked[0].outcome == "differs"
+
+
+def test_an_input_only_the_previous_release_accepts_is_counted() -> None:
+    """It is no failure where a row is named, and it is never silent."""
+    run = RunRecord(style="counts", seed=0, value="1")
+    apart = run.with_(outside="Categorical probs", constraint="simplex")
+    before = FileRecord(
+        path="a.qvr", programs=(ProgramRecord(name="p", runs=(run,), aside=(apart,)),)
+    )
+
+    def finding(aside: RunRecord) -> Finding:
+        program = ProgramRecord(name="p", runs=(run,), aside=(aside,))
+        (found,) = compare_file(before, before.with_(programs=(program,)), None)
+        assert found.outcome == "agrees"
+        return found
+
+    assert finding(apart).outside == {}
+    assert finding(apart.with_(value="2")).outside.keys() == {"simplex"}
+    found = finding(apart.with_(failure="off the simplex"))
+    (named,) = with_accepted([found], Accepted(domain=(_DOMAIN,)))
+    assert named.outcome == "agrees" and failed([named]) == []
+    text = report([named])
+    assert f"{OUTSIDE}: a.qvr p: Categorical probs: off the simplex" in text
+    assert "(row simplex_literals)" in text and text.endswith(f"  {OUTSIDE}: 1")
+    (unnamed,) = with_accepted([found], Accepted())
+    assert failed([unnamed]) == [unnamed] and "names a row" in unnamed.detail
+
+
+def test_the_number_compared_does_not_fall_below_its_pin() -> None:
+    found = [
+        Finding(path="a.qvr", program=str(place), outcome=outcome)
+        for place, outcome in enumerate(("agrees", "changed", "differs", "no program"))
+    ]
+    given = Accepted(compared={"1/2": 9, "2/2": 3})
+    assert too_few(found, given, "2/2") == ""
+    assert "compares 2 programs, and 3 are" in too_few(found[1:], given, "2/2")
+    assert "compares 3 programs, and 9 are" in too_few(found, given, "1/2")
+    assert "compares 3 programs, and no" in too_few(found, given, "1/3")
+
+
+def test_what_a_part_lacks_is_written_as_entries(tmp_path: Path) -> None:
+    """They are pasted into the release's file, which wants a reason for each."""
+    found = [
+        Finding(path="a.qvr", program="p", outcome="agrees"),
+        Finding(
+            path="b.qvr",
+            program="q",
+            outcome="not compared",
+            detail='no "x" parses',
+            cause=NOT_RUN,
+        ),
+        Finding(path="c.qvr", program="", outcome="not compared", cause=REFUSED_BEFORE),
+    ]
+    text = entries_to_write(found, Accepted(), "2/8")
+    file = tmp_path / "v0.97.0.toml"
+    file.write_text(text)
+    with pytest.raises(ValueError, match="an entry has an empty field"):
+        accepted("v0.97.0", tmp_path)
+    file.write_text(text.replace('reason = ""', 'reason = "it needs a sentence"'))
+    given = accepted("v0.97.0", tmp_path)
+    assert given.compared == {"2/8": 1}
+    assert not failed(with_accepted(found, given))
+    assert not too_few(found, given, "2/8")
+    assert entries_to_write(with_accepted(found, given), given, "2/8") == ""
+
+
+def test_an_accepted_entry_names_a_row_and_a_reason(tmp_path: Path) -> None:
+    assert accepted("v0.97.0", tmp_path) == Accepted()
+
+    def written(
+        kind: str, entry: Change | Domain | Uncompared, **given: str
+    ) -> Accepted:
+        fields = {name: str(getattr(entry, name)) for name in entry.model_dump()}
+        lines = [f"{name} = {text!r}\n" for name, text in {**fields, **given}.items()]
+        (tmp_path / "v0.97.0.toml").write_text(f"[[{kind}]]\n" + "".join(lines))
+        return accepted(
+            "v0.97.0",
+            tmp_path,
+            changelog="## 0.98.0\nThe compiled runtime reads the axis\nit is given.\n## 0.97.0\n",
+        )
+
+    assert written("change", _CHANGE).change == (_CHANGE,)
+    assert written("domain", _DOMAIN).domain == (_DOMAIN,)
+    assert written("uncompared", _MISSING).uncompared == (_MISSING,)
+    assert written("uncompared", _MISSING, program="").uncompared[0].program == ""
+    for kind, entry in (("change", _CHANGE), ("domain", _DOMAIN)):
+        with pytest.raises(ValueError, match="no migration row is named 'none'"):
+            written(kind, entry, row="none")
+    for kind, entry in (("change", _CHANGE), ("uncompared", _MISSING)):
+        with pytest.raises(ValueError, match="an entry has an empty field"):
+            written(kind, entry, reason=" ")
+    sentence = "The compiled runtime reads the axis it is given."
+    (told,) = written("change", _CHANGE, row="", changelog=sentence).change
+    assert told.told() == f"CHANGELOG: {sentence}"
+    with pytest.raises(ValueError, match="no such sentence"):
+        written("change", _CHANGE, row="", changelog="Unmentioned")
+    for given in ({"row": ""}, {"changelog": sentence}):
+        with pytest.raises(ValueError, match="names a row or a CHANGELOG sentence"):
+            written("change", _CHANGE, **given)
+    with pytest.raises(ValueError, match="an entry has an empty field"):
+        written("domain", _DOMAIN, row="")
+    written("change", _CHANGE)
+    file = tmp_path / "v0.97.0.toml"
+    file.write_text(file.read_text() * 2)
+    with pytest.raises(ValueError, match="is there twice"):
+        accepted("v0.97.0", tmp_path)
 
 
 def test_a_package_is_copied_with_its_build(tmp_path: Path) -> None:
@@ -393,8 +887,20 @@ def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
     names = ("good.qvr", "lost.qvr")
     (refused,) = migrate_unit(tmp_path, names, "v0.97.0", 60)
     assert refused.path == "lost.qvr" and not refused.unfinished
+    assert refused.row == ""
     assert "does not resolve" in refused.reason
     assert not refused.reason.startswith(str(tmp_path))
+
+
+def test_a_refusal_carries_the_row_that_gives_it(tmp_path: Path) -> None:
+    (tmp_path / "off.qvr").write_text(
+        "object Trial : FinSet 1\n\n"
+        "program p : Trial -> Trial\n"
+        "    let c <- sample Categorical(probs=[1, 1, 1])\n"
+        "    return c\n"
+    )
+    (refused,) = migrate_unit(tmp_path, ("off.qvr",), "v0.97.0", 60)
+    assert refused.row == "simplex_literals", refused.reason
 
 
 def test_files_that_import_each_other_stay_in_one_shard(tmp_path: Path) -> None:
@@ -480,5 +986,39 @@ program p(n : Nat, b : Bool, i : Fin 4, r : {a : Real, k : Int}, m : Real[Fin 2,
 
 
 def test_a_type_without_a_synthesized_value_is_named() -> None:
-    with pytest.raises(InputError, match="no value of T is synthesized"):
-        type_input(TypeVariable(name="T"), STYLES[0], {})
+    with pytest.raises(InputError, match="no value of Unit is synthesized"):
+        type_input(UNIT, STYLES[0], {})
+
+
+def test_a_tensor_runtime_scores_the_draws_over_the_last_axis() -> None:
+    path = compare_releases.CONTROLS / "v0.97.0" / "last_axis_parameters.qvr"
+    module = loads(path.read_text()).qiec
+    assert module is not None
+    (entry,) = module.entries
+    record = ProgramReader(module, _LAWS, path, [entry.name]).fresh(entry, 60)
+    assert record.runs, record.reason
+    for run in record.runs:
+        assert run.runtime == "compiled", run.uncompiled
+        assert not difference(run.log_joint, run.compiled, tolerance=1e-12)
+
+
+def test_a_change_cannot_excuse_a_current_runtime_disagreement() -> None:
+    good = RunRecord(
+        style="one", seed=1, log_joint="-1.0", compiled="-1.0", runtime="compiled"
+    )
+    bad = good.with_(compiled="-2.0")
+    assert not compare_releases.compiled_difference(good, good)
+    assert "compiled log joint density" in compare_releases.compiled_difference(
+        good, bad
+    )
+    assert "no compiled log joint density" in compare_releases.compiled_difference(
+        good, good.with_(runtime="", uncompiled="a refusal")
+    )
+    assert not compare_releases.runtimes_disagree([good])
+    problem = compare_releases.runtimes_disagree([bad])
+    assert "compiled log joint density" in problem
+    finding = Finding(path="a.qvr", program="p", outcome="agrees", disagrees=problem)
+    assert failed([finding]) == [finding]
+    old = finding.with_(disagrees="", disagreed=problem)
+    assert not failed([old])
+    assert problem in report([old])

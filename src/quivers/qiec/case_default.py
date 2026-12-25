@@ -10,7 +10,7 @@ of the constructor.
 
 from __future__ import annotations
 
-from quivers.qiec.checking import KernelError, KernelRegistry
+from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.coverage import constructor_skolems
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.elimination import (
@@ -20,6 +20,7 @@ from quivers.qiec.elimination import (
     rewrite,
 )
 from quivers.qiec.identifiers import StaticScopeId
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.module import QiecModule, declaration_registry
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -117,8 +118,9 @@ def expanded_cases(
 
     Raises
     ------
-    KernelError
-        If the scrutinee of a case with a default states no family type.
+    InternalInvariantError
+        If the scrutinee of a case with a default has no family type,
+        which no checked case has.
     """
     taken = {node.name for node in nodes(body) if isinstance(node, Local)}
     count = 0
@@ -198,12 +200,14 @@ def expanded_cases(
 
         Raises
         ------
-        KernelError
+        InternalInvariantError
             If the scrutinee states no family type.
         """
         type_ = annotated_type(case.scrutinee)
         if not isinstance(type_, TypeApplication):
-            raise KernelError("the scrutinee of a case states no family type")
+            raise InternalInvariantError(
+                f"the scrutinee of a checked case has type {type_!r}, of no family"
+            )
         return registry.family_for_type(type_), type_
 
     def rule(_original: object, node: object) -> object:
@@ -260,8 +264,9 @@ def expanded_module(module: QiecModule) -> QiecModule:
 
     Raises
     ------
-    KernelError
-        If the scrutinee of a case with a default states no family type.
+    InternalInvariantError
+        If the scrutinee of a case with a default has no family type,
+        which no checked case has.
     """
     parts = (module.computations, module.handlers)
     if not any(

@@ -272,15 +272,15 @@ HANDLED = """import std.weights as Weights
 object Trial : FinSet 1
 object Side : FinSet 2
 
-program coin(bias : Real, y : Int) : Trial -> Trial
+program coin(bias : Real, y : Fin Side) : Trial -> Side
     let prior = [0.5, 0.5]
     marginalize z : Side <- Categorical(probs=prior)
         let law = [1.0 - bias, bias]
         observe y <- Categorical(probs=law)
     return y
 
-define weighed(bias : Real) : Int * LogWeight !{} =
-    handle score with Weights.weigh[Int] in
+define weighed(bias : Real) : Fin 2 * LogWeight !{} =
+    handle score with Weights.weigh[Fin 2] in
         coin(bias, 1)
 
 define mass(bias : Real) : Real !{} =

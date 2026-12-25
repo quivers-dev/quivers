@@ -53,7 +53,8 @@ impose a proof-height limit.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 import math
 from typing import TYPE_CHECKING, Literal
 
@@ -83,6 +84,7 @@ from quivers.dsl._deduction_chart import (
     elaborate_chart,
     fact_listings,
 )
+from quivers.dsl.deduction_data import variable_sorts
 from quivers.dsl.deduction_interface import (
     FACT_QUERIES,
     WEIGHT_OPERATIONS,
@@ -264,7 +266,7 @@ from quivers.qiec.identifiers import (
     OperationId,
     StaticScopeId,
 )
-from quivers.qiec.kinds import NAT, TEXT
+from quivers.qiec.kinds import NAT, TEXT, BinderDepths
 from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
@@ -523,7 +525,7 @@ class _Inst(ValueModel):
     parameters
         The label of the variable constructor of each value's type.
     depth
-        The number of variables bound around the occurrence.
+        The number of variables of each space bound around the occurrence.
     key
         The instantiation with its depth, ``A[t]^1`` say, which names its
         computed value among a rule's bindings and no variable spells.
@@ -532,7 +534,7 @@ class _Inst(ValueModel):
     variable: str
     values: tuple[Pattern, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     parameters: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    depth: int
+    depth: BinderDepths
     key: str
 
 
@@ -599,7 +601,7 @@ def ground_pattern(pattern: Pattern) -> LexicalField:
         return (pattern.symbol, *map(ground_pattern, pattern.args))
     if isinstance(pattern, _Bound):
         return (BOUND, pattern.index)
-    raise KernelError("a lexical entry of a deduction must be closed")
+    raise KernelError("a lexical entry of a deduction must be closed", "qiec-lexicon")
 
 
 class _Rule(QiecModel):
@@ -1532,14 +1534,16 @@ def _abstraction_indices(pattern: _Inst) -> tuple[Pattern, ...] | None:
         ``None``.
     """
     indices: list[Pattern] = []
+    seen: list[Pattern] = []
     for value, label in zip(pattern.values, pattern.parameters, strict=True):
         if not (
             isinstance(value, _App)
             and value.symbol == label
             and len(value.args) == 1
-            and value.args[0] not in indices
+            and value not in seen
         ):
             return None
+        seen.append(value)
         indices.append(value.args[0])
     return tuple(indices)
 
@@ -6888,7 +6892,8 @@ class _Context:
                 f"deduction {self.system.decl.name!r} instantiates a term of ",
                 mention_static(type_),
                 ", which no syntax with binders declares",
-            )
+            ),
+            "qiec-type",
         )
 
     def operation(self, name: str, *arguments: Value) -> Call:
@@ -6935,58 +6940,63 @@ class _Context:
         type_ = self.system.data[self.system.data_labels[label]].type
         return type_, self.syntax_sort(type_)[1]
 
-    def instance_defined(
-        self,
-        pattern: _Inst,
-        body: Local,
-        failure: Callable[[], Computation],
-        then: Computation,
-    ) -> Computation:
-        """Continue when an instantiation's body has an instance.
-
-        A body that names a parameter other than as a variable of its sort
-        (`Sig.S.clashes.V`), as a variable of another sort or at an
-        argument of an index sort, is ill-sorted there and has no instance,
-        as the engines over ground items find
-        (`quivers.qiec.rules.UndefinedInstance`). The values hold no
-        parameter, so each parameter is checked in the body as given.
+    def spaces(self, operations: SignatureOperations) -> dict[str, int]:
+        """The variable space of each variable sort of a syntax.
 
         Parameters
         ----------
-        pattern : _Inst
-            The instantiation.
-        body : Local
-            The body's value.
-        failure : Callable[[], Computation]
-            What to run when the body has no instance.
-        then : Computation
-            What to run when it has one.
+        operations : SignatureOperations
+            The syntax's operations.
+
+        Returns
+        -------
+        dict[str, int]
+            The position of each of its variable sorts among those of the
+            deduction's data (`quivers.dsl.deduction_data.variable_sorts`).
+        """
+        order = variable_sorts(self.system.decl.data)
+        signature = operations.signature
+        return {
+            sort: order.index(member_name(signature.owner(sort), sort))
+            for sort in signature.variable_sorts
+        }
+
+    def shifted(
+        self, term: Value, type_: TypeExpr, steps: Sequence[tuple[str, Value, Value]]
+    ) -> Computation:
+        """Shift the variables of several sorts in a term, one sort after another.
+
+        Parameters
+        ----------
+        term : Value
+            The term.
+        type_ : TypeExpr
+            Its type.
+        steps : Sequence[tuple[str, Value, Value]]
+            The variable sort, cutoff and amount of each shift. Shifts of
+            different sorts act on different indices, so their order does
+            not matter.
 
         Returns
         -------
         Computation
-            The checks, innermost the continuation.
+            The shifted term.
         """
-        operations, sort = self.syntax_sort(body.type)
-        count = len(pattern.values)
-        checked = then
-        for position in reversed(range(count)):
-            _type, value_sort = self.parameter_sort(pattern.parameters[position])
-            if not operations.clashing(sort, value_sort):
-                continue
-            checked = self.bind(
-                "clash",
-                BOOL,
-                self.operation(
-                    operations.op(sort, "clashes", value_sort),
-                    Var(local=body),
-                    _int(count - 1 - position),
-                ),
-                lambda clash, rest=checked: If(
-                    condition=Var(local=clash), then=failure(), otherwise=rest
-                ),
-            )
-        return checked
+        if not steps:
+            return Return(value=term)
+        operations, sort = self.syntax_sort(type_)
+        (variable, cutoff, amount), *rest = steps
+        shift = self.operation(
+            operations.op(sort, "shift", variable), term, cutoff, amount
+        )
+        if not rest:
+            return shift
+        return self.bind(
+            "shifted",
+            type_,
+            shift,
+            lambda moved: self.shifted(Var(local=moved), type_, rest),
+        )
 
     def instantiation(
         self, pattern: _Inst, body: Local, bindings: dict[str, Local]
@@ -6996,8 +7006,8 @@ class _Context:
         The body's variables outside its parameters are weakened past the
         ``depth`` variables around the occurrence, and each parameter,
         innermost first, is replaced by its value, weakened past the
-        parameters still inside it. The body has an instance
-        (`instance_defined`).
+        parameters still inside it. Each variable sort is counted on its
+        own.
 
         Parameters
         ----------
@@ -7015,16 +7025,15 @@ class _Context:
         """
         operations, sort = self.syntax_sort(body.type)
         count = len(pattern.values)
+        sorts = [self.parameter_sort(label)[1] for label in pattern.parameters]
+        outer = [
+            (variable, _int(sorts.count(variable)), _int(pattern.depth[space]))
+            for variable, space in self.spaces(operations).items()
+            if pattern.depth[space]
+        ]
         steps: list[Callable[[Value], Computation]] = []
-        if pattern.depth:
-            steps.append(
-                lambda term: self.operation(
-                    operations.op(sort, "shift"),
-                    term,
-                    _int(count),
-                    _int(pattern.depth),
-                )
-            )
+        if outer:
+            steps.append(lambda term: self.shifted(term, body.type, outer))
         for position in reversed(range(count)):
             value = self.instantiate(pattern.values[position], bindings)
             value_type, value_sort = self.parameter_sort(pattern.parameters[position])
@@ -7034,7 +7043,7 @@ class _Context:
                 value: Value = value,
                 value_type: TypeExpr = value_type,
                 value_sort: str = value_sort,
-                inside: int = position,
+                inside: Counter[str] = Counter(sorts[:position]),
             ) -> Computation:
                 """Replace the innermost parameter by its weakened value.
 
@@ -7048,8 +7057,9 @@ class _Context:
                     The value's type.
                 value_sort : str
                     The value's sort.
-                inside : int
-                    The parameters still inside the value's context.
+                inside : Counter[str]
+                    The number of parameters of each sort still inside the
+                    value's context.
 
                 Returns
                 -------
@@ -7059,11 +7069,13 @@ class _Context:
                 return self.bind(
                     "weakened",
                     value_type,
-                    self.operation(
-                        operations.op(value_sort, "shift"),
+                    self.shifted(
                         value,
-                        _int(0),
-                        _int(inside),
+                        value_type,
+                        [
+                            (variable, _int(0), _int(amount))
+                            for variable, amount in inside.items()
+                        ],
                     ),
                     lambda weakened: self.operation(
                         operations.op(sort, "instantiate", value_sort),
@@ -7104,7 +7116,6 @@ class _Context:
         self,
         pattern: Pattern,
         bindings: dict[str, Local],
-        failure: Callable[[], Computation],
         then: Callable[[dict[str, Local]], Computation],
     ) -> Computation:
         """Bind the value of every instantiation in a pattern, then continue.
@@ -7115,8 +7126,6 @@ class _Context:
             A pattern whose variables the bindings fix.
         bindings : dict[str, Local]
             The bindings.
-        failure : Callable[[], Computation]
-            What to run when an instantiation has no instance.
         then : Callable[[dict[str, Local]], Computation]
             What to run with the instantiations bound.
 
@@ -7167,16 +7176,11 @@ class _Context:
             if node.key in current:
                 return step(position + 1, current)
             body = current[node.variable]
-            return self.instance_defined(
-                node,
-                body,
-                failure,
-                self.bind(
-                    "instantiated",
-                    body.type,
-                    self.instantiation(node, body, current),
-                    lambda local: step(position + 1, {**current, node.key: local}),
-                ),
+            return self.bind(
+                "instantiated",
+                body.type,
+                self.instantiation(node, body, current),
+                lambda local: step(position + 1, {**current, node.key: local}),
             )
 
         return step(0, bindings)
@@ -7271,7 +7275,6 @@ class _Context:
         return self.computed(
             pattern,
             bindings,
-            failure,
             lambda current: self.bind(
                 "same",
                 BOOL,
@@ -7299,11 +7302,9 @@ class _Context:
         The value is lifted past the body's parameters; each named
         variable is replaced by its parameter, keeping every other index;
         each variable bound around the occurrence must then be absent,
-        and the indices above them are lowered past them. A negative index
-        or two equal indices name no unique body, and fail the match, as
-        does a value that names a variable other than as one of its
-        parameter's sort (`Sig.S.clashes.V`), since no body's instance is
-        then the value.
+        and the indices above them are lowered past them. Each variable
+        sort is counted on its own. A negative index or two equal indices
+        of one sort name no unique body, and fail the match.
 
         Parameters
         ----------
@@ -7327,8 +7328,13 @@ class _Context:
             The abstraction.
         """
         operations, sort = self.syntax_sort(value.type)
-        count, depth = len(indices), pattern.depth
-        shift = operations.op(sort, "shift")
+        sorts = [self.parameter_sort(label)[1] for label in pattern.parameters]
+        spaces = self.spaces(operations)
+        around = [
+            (variable, sorts.count(variable) + index)
+            for variable, space in spaces.items()
+            for index in range(pattern.depth[space])
+        ]
 
         def strengthen(bound: int, term: Local) -> Computation:
             """Check the variables bound around the occurrence are gone, then lower.
@@ -7345,22 +7351,35 @@ class _Context:
             Computation
                 The remaining checks, innermost the continuation.
             """
-            if bound == depth:
-                if not depth:
+            if bound == len(around):
+                if not around:
                     return then(term)
                 return self.bind(
                     "strengthened",
                     value.type,
-                    self.operation(
-                        shift, Var(local=term), _int(count + depth), _int(-depth)
+                    self.shifted(
+                        Var(local=term),
+                        value.type,
+                        [
+                            (
+                                variable,
+                                _int(sorts.count(variable) + pattern.depth[space]),
+                                _int(-pattern.depth[space]),
+                            )
+                            for variable, space in spaces.items()
+                            if pattern.depth[space]
+                        ],
                     ),
                     then,
                 )
+            variable, index = around[bound]
             return self.bind(
                 "occurs",
                 BOOL,
                 self.operation(
-                    operations.op(sort, "occurs"), Var(local=term), _int(count + bound)
+                    operations.op(sort, "occurs", variable),
+                    Var(local=term),
+                    _int(index),
                 ),
                 lambda occurs: If(
                     condition=Var(local=occurs),
@@ -7384,17 +7403,21 @@ class _Context:
             Computation
                 The remaining replacements, innermost the continuation.
             """
-            if position == count:
+            if position == len(indices):
                 return strengthen(0, term)
-            label = pattern.parameters[position]
-            _type, variable_sort = self.parameter_sort(label)
-            index = self.primitive("add_int", indices[position], _int(count))
-            parameter = self.constructor(label, (_int(count - 1 - position),))
-            abstracting = self.bind(
+            variable = sorts[position]
+            index = self.primitive(
+                "add_int", indices[position], _int(sorts.count(variable))
+            )
+            parameter = self.constructor(
+                pattern.parameters[position],
+                (_int(sorts[position + 1 :].count(variable)),),
+            )
+            return self.bind(
                 "abstracting",
                 value.type,
                 self.operation(
-                    operations.op(sort, "subst", variable_sort),
+                    operations.op(sort, "subst", variable),
                     Var(local=term),
                     index,
                     parameter,
@@ -7402,24 +7425,13 @@ class _Context:
                 lambda substituted: self.bind(
                     "abstracted",
                     value.type,
-                    self.operation(shift, Var(local=substituted), index, _int(1)),
+                    self.operation(
+                        operations.op(sort, "shift", variable),
+                        Var(local=substituted),
+                        index,
+                        _int(1),
+                    ),
                     lambda next_: replace(position + 1, next_),
-                ),
-            )
-            if not operations.clashing(sort, variable_sort):
-                return abstracting
-            return self.bind(
-                "clash",
-                BOOL,
-                self.operation(
-                    operations.op(sort, "clashes", variable_sort),
-                    Var(local=term),
-                    index,
-                ),
-                lambda clash: If(
-                    condition=Var(local=clash),
-                    then=failure(),
-                    otherwise=abstracting,
                 ),
             )
 
@@ -7436,13 +7448,20 @@ class _Context:
             Computation
                 The remaining checks, innermost the abstraction.
             """
-            if position == count:
-                if not count:
+            if position == len(indices):
+                if not indices:
                     return strengthen(0, value)
                 return self.bind(
                     "lifted",
                     value.type,
-                    self.operation(shift, Var(local=value), _int(0), _int(count)),
+                    self.shifted(
+                        Var(local=value),
+                        value.type,
+                        [
+                            (variable, _int(0), _int(count))
+                            for variable, count in Counter(sorts).items()
+                        ],
+                    ),
                     lambda lifted: replace(0, lifted),
                 )
             checks = [
@@ -7450,6 +7469,7 @@ class _Context:
                 *(
                     self.primitive("eq_int", indices[earlier], indices[position])
                     for earlier in range(position)
+                    if sorts[earlier] == sorts[position]
                 ),
             ]
             rest = guarded(position + 1)
@@ -7986,9 +8006,6 @@ class _Context:
             lambda matched: self.computed(
                 rule.conclusion,
                 matched,
-                lambda: self.fail(
-                    self.system.item, "derive", "rule", index, "instance"
-                ),
                 lambda computed: self.concluded(index, rule, computed, then),
             ),
             "derive",
@@ -8187,9 +8204,9 @@ class _Context:
     ) -> Computation:
         """Decide the rule's scopes and guard on the complete matching bindings.
 
-        A scope ``T : S[N]`` holds when every free variable of ``T`` lies
-        below ``N``, that is when shifting the variables of ``T`` from ``N``
-        up leaves it unchanged.
+        A scope ``T : S[N]`` holds when every free variable of ``T`` of the
+        scope's sort lies below ``N``, that is when shifting those
+        variables from ``N`` up leaves ``T`` unchanged.
 
         Parameters
         ----------
@@ -8248,11 +8265,11 @@ class _Context:
         admitted: Computation,
         rejected: Callable[[], Computation],
     ) -> Computation:
-        """Require a term's free variables to lie below its scope's bound.
+        """Require a term's free variables of one sort to lie below a bound.
 
         A variable the rule writes as the body of a scope with ``k``
-        variables is scoped as the abstraction, so its body's free
-        variables lie below the bound plus ``k`` (`scope_width`).
+        variables of the sort is scoped as the abstraction, so its body's
+        free variables lie below the bound plus ``k`` (`scope_width`).
 
         Parameters
         ----------
@@ -8276,6 +8293,11 @@ class _Context:
         term = bindings[scope.variable]
         operations, sort = self.syntax_sort(term.type)
         width = scope_width(rule, scope)
+        variable = next(
+            name
+            for name, space in self.spaces(operations).items()
+            if space == scope.space
+        )
         bound: Value = Var(local=bindings[scope.bound])
         if width:
             bound = self.primitive("add_int", bound, _int(width))
@@ -8283,7 +8305,7 @@ class _Context:
             "raised",
             term.type,
             self.operation(
-                operations.op(sort, "shift"),
+                operations.op(sort, "shift", variable),
                 Var(local=term),
                 bound,
                 _int(1),

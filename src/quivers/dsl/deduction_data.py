@@ -36,6 +36,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     INT_FIELD,
+    LABEL_SEPARATOR,
     NAT_FIELD,
     SCALAR_FIELDS,
     TEXT_FIELD,
@@ -91,7 +92,7 @@ from quivers.dsl.compiler._deduction_positions import (
 from quivers.dsl.deduction_schemata import scoped_binders
 from quivers.dsl.emit import _emit_object_expr, _emit_qiec_type
 from quivers.dsl.step_resolution import located
-from quivers.qiec.names import member_name, split_module
+from quivers.qiec.names import MODULE_SEPARATOR, member_name, split_module
 from quivers.qiec.types import INT, REAL, STRING
 from quivers.structural.families import (
     VARIABLE_MEMBER,
@@ -235,8 +236,8 @@ class ConstructorScope(dx.Model):
     constructor : str
         The constructor's name.
     binds : tuple[tuple[str, ...], ...]
-        Per argument, the families of the variables it binds, outermost
-        first; empty for an argument that binds none.
+        Per argument, the sorts of the variables it binds, ``Sig.S``,
+        outermost first; empty for an argument that binds none.
     """
 
     constructor: str
@@ -246,20 +247,21 @@ class ConstructorScope(dx.Model):
 class ConstructorReferences(dx.Model):
     """The arguments of a syntax constructor that name a variable.
 
-    An argument of an index sort holds a de Bruijn index naming a variable
-    in scope (`quivers.structural.binding`), so shifting renumbers it and
-    substitution renames it, as for a variable term.
+    An argument of an index sort holds the de Bruijn index of a variable of
+    that sort in scope, so shifting renumbers it as it does a variable
+    term.
 
     Attributes
     ----------
     constructor : str
         The constructor's name.
-    positions : tuple[int, ...]
-        The zero-based positions of its index-sort arguments, ascending.
+    sorts : tuple[str, ...]
+        Per argument, its sort, ``Sig.S``, when that is an index sort, and
+        empty otherwise.
     """
 
     constructor: str
-    positions: tuple[int, ...]
+    sorts: tuple[str, ...]
 
 
 class ConstructorVocabularies(dx.Model):
@@ -300,6 +302,9 @@ class SyntaxSort(dx.Model):
     vocabularies : tuple[ConstructorVocabularies, ...]
         The constructors into the sort with an argument of a data sort that
         declares a vocabulary.
+    variable_sorts : tuple[str, ...]
+        Every sort of the syntax some argument binds a variable of, in the
+        order the syntax declares them, each ``Sig.S``.
     """
 
     family: str
@@ -307,6 +312,7 @@ class SyntaxSort(dx.Model):
     scopes: tuple[ConstructorScope, ...] = ()
     references: tuple[ConstructorReferences, ...] = ()
     vocabularies: tuple[ConstructorVocabularies, ...] = ()
+    variable_sorts: tuple[str, ...] = ()
 
 
 class DataFamilies(dx.Model):
@@ -354,10 +360,8 @@ def data_families(statements: Iterable[Statement]) -> DataFamilies:
     for statement in statements:
         if isinstance(statement, QiecFamilyDecl):
             families.append(statement)
-        elif (
-            isinstance(statement, SyntaxDecl)
-            and not statement.vertex_kinds
-            and not statement.edge_kinds
+        elif isinstance(statement, SyntaxDecl) and not any(
+            part.vertex_kinds or part.edge_kinds for part in statement.parts
         ):
             presented = syntax_families(statement)
             families.extend(presented.families)
@@ -391,11 +395,18 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
         object sort equated.
     """
     codomains = {
-        constructor.name: constructor.codomain for constructor in syntax.constructors
+        constructor.name: constructor.codomain
+        for part in syntax.parts
+        for constructor in part.constructors
     }
-    objects = [sort.name for sort in syntax.sorts if sort.kind == "object"]
+    objects = [
+        sort.name
+        for part in syntax.parts
+        for sort in part.sorts
+        if sort.kind == "object"
+    ]
     acted: set[str] = set()
-    for equation in syntax.equations:
+    for equation in (item for part in syntax.parts for item in part.equations):
         heads = {
             codomains[side.name]
             for side in (equation.left, equation.right)
@@ -408,7 +419,7 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
             }
         acted |= heads
     edges: dict[str, set[str]] = {sort: set() for sort in objects}
-    for constructor in syntax.constructors:
+    for constructor in (item for part in syntax.parts for item in part.constructors):
         if constructor.codomain not in edges:
             continue
         for argument in constructor.arguments:
@@ -417,6 +428,7 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
             for variable in argument.binds:
                 if variable.sort in edges:
                     edges[constructor.codomain].add(variable.sort)
+    owner = {sort.name: base.name for base in syntax.bases for sort in base.sorts}
     equated: dict[str, str] = {}
     for sort in objects:
         seen = {sort}
@@ -424,7 +436,7 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
         while pending:
             current = pending.pop()
             if current in acted:
-                equated[sort] = member_name(syntax.name, current)
+                equated[sort] = member_name(owner.get(current, syntax.name), current)
                 break
             for reached in sorted(edges[current] - seen):
                 seen.add(reached)
@@ -454,7 +466,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     Returns
     -------
     DataFamilies
-        One family per object sort, with its variable constructor and
+        One family per object sort it declares, with its variable constructor and
         binders; and a refusal of each sort whose terms contain terms of a
         sort an equation of the syntax acts on, since terms built
         differently may then be equal.
@@ -473,10 +485,13 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     kinds = {name: sort.kind for name, sort in signature.sorts.items()}
     written = constant_type_expressions(syntax)
 
+    def qualified(sort: str) -> str:
+        return member_name(signature.owner(sort), sort)
+
     def field(sort: str) -> QiecTypeExpr:
         declared = signature.sorts[sort]
         if declared.kind == "object":
-            return QiecTypeName(name=member_name(syntax.name, sort))
+            return QiecTypeName(name=qualified(sort))
         if declared.constant is not None:
             # a constant holds values of its written type, which a slot
             # reads as it reads a declared family's field type
@@ -488,14 +503,9 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
             return QiecTypeName(name=INT_FIELD)
         if value == REAL:
             return QiecTypeName(name="Real")
-        return QiecTypeName(name=member_name(syntax.name, sort))
+        return QiecTypeName(name=qualified(sort))
 
-    variables = {
-        variable.sort
-        for constructor in syntax.constructors
-        for argument in constructor.arguments
-        for variable in argument.binds
-    }
+    variables = signature.variable_sorts
     families: list[QiecFamilyDecl] = []
     refusals: list[DataRefusal] = []
     sorts: list[SyntaxSort] = []
@@ -520,7 +530,8 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                     syntax=syntax.name,
                     unoriented=tuple(
                         equation.name
-                        for equation in syntax.equations
+                        for part in syntax.parts
+                        for equation in part.equations
                         if not equation.oriented
                     ),
                 )
@@ -530,7 +541,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
         )
         presented = tuple(
             QiecFamilyConstructor(
-                name=constructor.name,
+                name=constructor.member,
                 arguments=tuple(
                     field(argument.sort) for argument in constructor.arguments
                 ),
@@ -566,12 +577,9 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                 variable=variable,
                 scopes=tuple(
                     ConstructorScope(
-                        constructor=constructor.name,
+                        constructor=constructor.member,
                         binds=tuple(
-                            tuple(
-                                member_name(syntax.name, bound.sort)
-                                for bound in argument.binds
-                            )
+                            tuple(qualified(bound.sort) for bound in argument.binds)
                             for argument in constructor.arguments
                         ),
                     )
@@ -580,11 +588,12 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                 ),
                 references=tuple(
                     ConstructorReferences(
-                        constructor=constructor.name,
-                        positions=tuple(
-                            position
-                            for position, argument in enumerate(constructor.arguments)
+                        constructor=constructor.member,
+                        sorts=tuple(
+                            qualified(argument.sort)
                             if kinds[argument.sort] == "index"
+                            else ""
+                            for argument in constructor.arguments
                         ),
                     )
                     for constructor in constructors
@@ -595,7 +604,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                 ),
                 vocabularies=tuple(
                     ConstructorVocabularies(
-                        constructor=constructor.name,
+                        constructor=constructor.member,
                         values=tuple(
                             signature.sorts[argument.sort].vocab_values
                             for argument in constructor.arguments
@@ -607,6 +616,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                         for argument in constructor.arguments
                     )
                 ),
+                variable_sorts=tuple(qualified(sort) for sort in variables),
             )
         )
     return DataFamilies(
@@ -966,7 +976,10 @@ class _Describer:
         # Recorded before the fields are read, so a recursive field finds it.
         syntax = self.syntax.get(name)
         self.described[key] = DeductionDataType(
-            key=key, type=type_expr, syntax=syntax is not None
+            key=key,
+            type=type_expr,
+            syntax=syntax is not None,
+            variable_sorts=() if syntax is None else syntax.variable_sorts,
         )
         scopes = (
             {} if syntax is None else {s.constructor: s.binds for s in syntax.scopes}
@@ -974,7 +987,7 @@ class _Describer:
         references = (
             {}
             if syntax is None
-            else {r.constructor: r.positions for r in syntax.references}
+            else {r.constructor: r.sorts for r in syntax.references}
         )
         vocabularies = (
             {}
@@ -1007,6 +1020,8 @@ class _Describer:
                         f"a variable bound by {owner}",
                         (constructor.line, constructor.col),
                     )
+                    if bound in self.families
+                    else bound
                     for bound in variables
                 )
                 for variables in scopes.get(constructor.name, ())
@@ -1018,7 +1033,7 @@ class _Describer:
                     name=constructor.name,
                     fields=tuple(
                         NAT_FIELD
-                        if variable or position - 1 in indexing
+                        if variable or (indexing and indexing[position - 1])
                         else self.field_key(
                             _substituted(field, substitution),
                             f"field {position} of {owner}",
@@ -1037,6 +1052,7 @@ class _Describer:
             type=type_expr,
             constructors=tuple(constructors),
             syntax=syntax is not None,
+            variable_sorts=() if syntax is None else syntax.variable_sorts,
         )
 
 
@@ -1173,12 +1189,14 @@ def rule_variable_keys(
     DataTypeError
         As `describe_data`.
     """
-    describer = _Describer(data_families(statements))
+    families = data_families(statements)
+    describer = _Describer(families)
     for constructor in deduction.item_constructors:
         describer.item_slots(constructor)
     describer.view_codomains(deduction)
     described, scopes = _typed(
         deduction.with_(data=tuple(describer.described.values())),
+        families,
         _refined_atoms(statements, deduction),
         {
             statement.name: statement.result_type
@@ -1241,7 +1259,9 @@ def data_constructors(
     module: str | None,
     views: tuple[DeductionView, ...] = (),
     where: _Where = (0, 0),
-) -> frozenset[str]:
+    *,
+    reader: str | None = None,
+) -> dict[str, tuple[str, ...]]:
     """The spellings of the constructors of the data item constructors hold.
 
     Parameters
@@ -1257,12 +1277,16 @@ def data_constructors(
         whose codomains' constructors the rules spell as well.
     where : tuple[int, int]
         What a refusal of a view's codomain blames.
+    reader : str | None
+        The module that reads the spelling given for each.
 
     Returns
     -------
-    frozenset[str]
+    dict[str, tuple[str, ...]]
         Each spelling the module's rules name a constructor of a data type
-        the slots reach by (`constructor_spellings`).
+        the slots reach by (`constructor_spellings`), with the ones that name
+        the constructors through their types in the reading module, which no
+        variable shares: several when types share the constructor's name.
 
     Raises
     ------
@@ -1274,12 +1298,17 @@ def data_constructors(
     for constructor in constructors:
         describer.item_slots(constructor)
     describer.rule_views(views, constructors, where)
-    return frozenset(
-        spelling
-        for data in describer.described.values()
-        for constructor in data.constructors
-        for spelling in constructor_spellings(constructor.name, data.key, module)
-    )
+    spelled: dict[str, tuple[str, ...]] = {}
+    for data in describer.described.values():
+        for constructor in data.constructors:
+            owner, local = split_module(constructor.name)
+            type_name = split_module(data.key)[1] if owner == reader else data.key
+            for spelling in constructor_spellings(constructor.name, data.key, module):
+                spelled[spelling] = (
+                    *spelled.get(spelling, ()),
+                    f"{type_name}.{local}",
+                )
+    return spelled
 
 
 def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, ...]:
@@ -1307,6 +1336,7 @@ def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, .
 type _Kind = tuple[str, ...]
 """A slot's kind in the data inference: ``("data", key)`` for a data type,
 ``("scalar", key)`` for data without constructors, an integer or a string,
+``("reference", sort)`` for a bound variable of an index sort of a syntax,
 and ``("plain",)`` for a position or an item."""
 
 _PLAIN: _Kind = ("plain",)
@@ -1356,6 +1386,25 @@ def _field_kind(field: str) -> _Kind:
     if field in SCALAR_FIELDS:
         return ("scalar", field)
     return _data_kind(field)
+
+
+def _variable_kind(sort: str, types: Mapping[str, DeductionDataType]) -> _Kind:
+    """The kind of a variable a scope binds.
+
+    Parameters
+    ----------
+    sort : str
+        The variable's sort.
+    types : Mapping[str, DeductionDataType]
+        The deduction's data types, by key.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Data for an object sort, whose variables are terms, and a reference
+        for an index sort, whose variables only its fields name.
+    """
+    return _data_kind(sort) if sort in types else ("reference", sort)
 
 
 def _data_kind(key: str) -> _Kind:
@@ -1421,6 +1470,8 @@ class _Typing:
     ----------
     deduction : DeductionDecl
         The deduction, with its data described.
+    families : DataFamilies
+        The program's families, whose constructors a pattern may name.
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines.
     computations : Mapping[str, QiecTypeExpr]
@@ -1431,10 +1482,19 @@ class _Typing:
     def __init__(
         self,
         deduction: DeductionDecl,
+        families: DataFamilies,
         inherited: frozenset[str] = frozenset(),
         computations: Mapping[str, QiecTypeExpr] = MappingProxyType({}),
     ) -> None:
         self.deduction = deduction
+        # The types with a constructor of each flat name.
+        self.constructed: dict[str, tuple[str, ...]] = {}
+        for family in families.families:
+            for constructor in family.constructors:
+                self.constructed[constructor.name] = (
+                    *self.constructed.get(constructor.name, ()),
+                    family.name,
+                )
         self.computations = computations
         self.types = {data.key: data for data in deduction.data}
         self.home = split_module(deduction.name)[0]
@@ -1521,7 +1581,7 @@ class _Typing:
         self.conclusion: ObjectExpr | None = None
         self.changed = True
 
-    def fail(self, message: str, node: _Node) -> NoReturn:
+    def fail(self, message: str, node: _Node, at: ObjectExpr | None = None) -> NoReturn:
         """Refuse the deduction at a rule or at the declaration.
 
         Parameters
@@ -1530,14 +1590,17 @@ class _Typing:
             What is wrong.
         node : _Node
             Where.
+        at : ObjectExpr or None
+            The term to blame, when it has a location of its own.
 
         Raises
         ------
         DataTypeError
             Always.
         """
+        place = node if at is None or not at.line else at
         raise DataTypeError(
-            f"deduction {self.deduction.name!r}: {message}", node.line, node.col
+            f"deduction {self.deduction.name!r}: {message}", place.line, place.col
         )
 
     def module(self, node: _Node) -> str | None:
@@ -1605,6 +1668,143 @@ class _Typing:
         """
         return self.types[key].named(self.spelling(written, node), self.module(node))
 
+    def constructs(self, name: str, node: _Node) -> tuple[str, ...]:
+        """The types whose constructor a bare name denotes where it is written.
+
+        A name is read as a variable the rule or the operation declares, a
+        symbol of the deduction's vocabulary, a constructor the writing
+        module declares or one it opens, and only then as a pattern
+        variable; the slot it fills has no part in it.
+
+        Parameters
+        ----------
+        name : str
+            The name as written.
+        node : _Node
+            The rule, declaration, operation or law writing it.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The types, several when they share the constructor's name, and
+            none when the name denotes no constructor.
+        """
+        if name in self.atoms:
+            return ()
+        if isinstance(node, StructuralOperationDecl | StructuralLawDecl):
+            declared = _holes(node)
+        elif isinstance(node, SequentRule):
+            declared = tuple(binder.name for binder in node.parameters)
+        else:
+            declared = ()
+        if name in declared:
+            return ()
+        module = self.module(node)
+        flat = self.opened.get(
+            (module, name),
+            name if module is None else f"{module}{MODULE_SEPARATOR}{name}",
+        )
+        return self.constructed.get(flat, ())
+
+    def constant(self, expr: ObjectExpr, node: _Node) -> bool:
+        """Whether an identifier of a pattern names a constructor, never a variable.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            A pattern.
+        node : _Node
+            The rule, declaration, operation or law writing it.
+
+        Returns
+        -------
+        bool
+            Whether it is a name written through a type or an import, or a
+            bare one that denotes a constructor (`constructs`).
+        """
+        return (
+            isinstance(expr, TypeName)
+            and expr.name not in self.atoms
+            and LABEL_SEPARATOR not in expr.name
+            and (
+                "." in expr.name
+                or split_module(expr.name)[0] is not None
+                or bool(self.constructs(expr.name, node))
+            )
+        )
+
+    def named_constructor(
+        self, expr: TypeName, expected: _Kind | None, node: _Node
+    ) -> _Kind | None:
+        """Read an identifier that names a constructor in the slot it fills.
+
+        Parameters
+        ----------
+        expr : TypeName
+            The identifier (`constant`).
+        expected : tuple[str, ...] or None
+            The kind of the slot, when known.
+        node : _Node
+            The rule, declaration, operation or law writing it.
+
+        Returns
+        -------
+        tuple[str, ...] | None
+            The kind of the constructor's type, or ``None`` while neither
+            the slot nor the name says which type that is.
+
+        Raises
+        ------
+        DataTypeError
+            If the slot holds no value of the constructor's type, or the
+            constructor takes arguments.
+        """
+        name = expr.name
+        denoted = self.constructs(name, node)
+        owners = self.owners_of(name, node)
+        advice = (
+            "; a name in scope as a constructor is that constructor, never a "
+            "variable, so rename the variable if one is meant"
+            if denoted
+            else ""
+        )
+        if expected is None:
+            if self.deferring or len(owners) > 1:
+                return None
+            if owners:
+                expected = _data_kind(owners[0])
+        found = (
+            self.named(expected[1], name, node)
+            if expected is not None and expected[0] == "data"
+            else None
+        )
+        if found is None:
+            types = denoted or tuple(owners)
+            if not types and expected is not None and expected[0] == "data":
+                self.constructor(expected[1], name, node, expr)
+            place = (
+                "a symbol of the deduction or a position is expected"
+                if expected is None or expected == _PLAIN
+                else f"{_spell(expected)} is expected"
+            )
+            self.fail(
+                f"{name!r} is a constructor of {' and of '.join(types)}, written "
+                f"where {place}{advice}"
+                if types
+                else f"{name!r} is no symbol of the deduction and no constructor of "
+                "the data its items hold",
+                node,
+                expr,
+            )
+        if found.fields:
+            self.fail(
+                f"{name!r} takes {len(found.fields)} arguments and is written with "
+                f"none{advice}",
+                node,
+                expr,
+            )
+        return expected
+
     def owners_of(self, symbol: str, node: _Node) -> list[str]:
         """The data types a head names a constructor of, read where it is written.
 
@@ -1628,7 +1828,9 @@ class _Typing:
             if self.named(key, symbol, node) is not None
         ]
 
-    def constructor(self, key: str, name: str, node: _Node) -> DeductionDataConstructor:
+    def constructor(
+        self, key: str, name: str, node: _Node, at: ObjectExpr | None = None
+    ) -> DeductionDataConstructor:
         """The constructor of a data type that a pattern names.
 
         Parameters
@@ -1639,6 +1841,8 @@ class _Typing:
             The name written.
         node : _Node
             Where, for diagnostics.
+        at : ObjectExpr or None
+            The term applying the name, for a more precise location.
 
         Returns
         -------
@@ -1677,6 +1881,7 @@ class _Typing:
             f"{name!r} is written where a {key} is expected, and {key} has no "
             "constructor of that name",
             node,
+            at,
         )
 
     def unify(
@@ -1856,6 +2061,24 @@ class _Typing:
                         node,
                     )
                 return found
+        if (
+            isinstance(expr, TypeName)
+            and self.constant(expr, node)
+            and self.through_view(expr, expected, node) is None
+        ):
+            return self.named_constructor(expr, expected, node)
+        if isinstance(expr, ObjectOffset | ObjectFeatures):
+            name = expr.variable if isinstance(expr, ObjectOffset) else expr.atom
+            types = self.constructs(name, node)
+            if types and all(name != other for other, _ in bound):
+                self.fail(
+                    f"`{_emit_object_expr(expr)}` reads {name!r} as a variable, and "
+                    f"it is a constructor of {' and of '.join(types)}; a name in "
+                    "scope as a constructor is that constructor, so rename the "
+                    "variable",
+                    node,
+                    expr,
+                )
         if self.computes(expr, expected, node):
             if bound:
                 self.fail(
@@ -1901,6 +2124,7 @@ class _Typing:
                     f"`{expr.variable} + {expr.offset}` is a number, written where "
                     f"{_spell(expected)} is expected",
                     node,
+                    expr,
                 )
             variables[expr.variable] = self.unify(
                 variables.get(expr.variable),
@@ -1915,6 +2139,7 @@ class _Typing:
                     f"the string {_quoted(expr)} is written where "
                     f"{_spell(expected)} is expected",
                     node,
+                    expr,
                 )
             return _TEXT
         if self.through_view(expr, expected, node) is not None:
@@ -1960,11 +2185,13 @@ class _Typing:
                     self.fail(
                         f"the numeral {expr.name} is written where a {key} is expected",
                         node,
+                        expr,
                     )
                 if expr.name in self.atoms:
                     self.fail(
                         f"{expr.name!r} is an atom, written where a {key} is expected",
                         node,
+                        expr,
                     )
                 named = self.named(key, expr.name, node)
                 if named is not None and not named.fields:
@@ -2008,8 +2235,8 @@ class _Typing:
                     f"a {expected[1]} is expected, and {symbol!r} builds an item",
                     node,
                 )
-            constructor = self.constructor(expected[1], symbol, node)
-            self.arguments(constructor, arguments, variables, node, bound)
+            constructor = self.constructor(expected[1], symbol, node, expr)
+            self.arguments(constructor, arguments, variables, node, bound, expr)
             return expected
         if (
             self.deferring
@@ -2033,7 +2260,7 @@ class _Typing:
                     node,
                 )
             constructor = self.constructor(owners[0], symbol, node)
-            self.arguments(constructor, arguments, variables, node, bound)
+            self.arguments(constructor, arguments, variables, node, bound, expr)
             return _data_kind(owners[0])
         kinds = self.items.setdefault(symbol, [None] * len(arguments))
         if len(kinds) < len(arguments):
@@ -2281,6 +2508,7 @@ class _Typing:
         variables: dict[str, _Kind | None],
         node: _Node,
         bound: tuple[tuple[str, _Kind], ...] = (),
+        at: ObjectExpr | None = None,
     ) -> None:
         """Constrain the arguments of a data constructor by its field types.
 
@@ -2300,6 +2528,8 @@ class _Typing:
             The rule.
         bound : tuple[tuple[str, tuple[str, ...]], ...]
             The names bound around the application, innermost last.
+        at : ObjectExpr or None
+            The application, for the location of a wrong arity.
 
         Raises
         ------
@@ -2314,12 +2544,27 @@ class _Typing:
                 f"{constructor.name!r} takes {len(constructor.fields)} arguments "
                 f"and is applied to {len(arguments)}",
                 node,
+                at,
             )
         binds = constructor.binds or ((),) * len(constructor.fields)
-        for index, (argument, field, scope) in enumerate(
-            zip(arguments, constructor.fields, binds, strict=True), 1
+        references = constructor.references or ("",) * len(constructor.fields)
+        for index, (argument, field, scope, referred) in enumerate(
+            zip(arguments, constructor.fields, binds, references, strict=True), 1
         ):
             kind = _field_kind(field)
+            named = (
+                dict(bound).get(argument.name)
+                if isinstance(argument, TypeName)
+                else None
+            )
+            if referred and named is not None:
+                self.unify(
+                    ("reference", referred),
+                    named,
+                    f"argument {index} of {constructor.name!r}",
+                    node,
+                )
+                continue
             inner = bound
             if scope:
                 if not isinstance(argument, ObjectScope) or len(argument.names) != len(
@@ -2344,7 +2589,10 @@ class _Typing:
                 self.scoped.setdefault(_node_key(node), set()).update(argument.names)
                 inner = (
                     *bound,
-                    *zip(argument.names, (_data_kind(key) for key in scope)),
+                    *zip(
+                        argument.names,
+                        (_variable_kind(sort, self.types) for sort in scope),
+                    ),
                 )
                 argument = argument.body
             elif isinstance(argument, ObjectScope):
@@ -2571,9 +2819,11 @@ def _spell(kind: _Kind) -> str:
     Returns
     -------
     str
-        ``a value of KEY``, ``a string``, ``an integer``, or ``a position
-        or an item``.
+        ``a value of KEY``, ``a variable of SORT``, ``a string``, ``an
+        integer``, or ``a position or an item``.
     """
+    if kind[0] == "reference":
+        return f"a variable of {kind[1]}"
     if kind[0] == "data":
         return f"a value of {kind[1]}"
     if kind == _TEXT:
@@ -2814,6 +3064,14 @@ class _Labeler:
             if named is not None and not named.fields:
                 assert expected is not None
                 return expr.with_(name=typing.types[expected[1]].label(named.name))
+            if expr.name not in bound and typing.constant(expr, node):
+                types = typing.owners_of(expr.name, node)
+                typing.fail(
+                    f"{expr.name!r} is a constructor of {', '.join(types)}, and the "
+                    "slot it fills does not say which",
+                    node,
+                    expr,
+                )
             return expr
         symbol = pattern_symbol(expr)
         if symbol is None:
@@ -2872,7 +3130,7 @@ class _Labeler:
         kind : tuple[str, ...]
             The field's kind.
         binds : tuple[str, ...]
-            The keys of the types of the variables the field binds.
+            The sorts of the variables the field binds.
         node : _Node
             The rule that writes it.
         bound : tuple[str, ...]
@@ -2881,21 +3139,14 @@ class _Labeler:
         Returns
         -------
         ObjectExpr
-            The argument rewritten; a scope records the label of each of
-            its variables' constructors.
+            The argument rewritten; a scope records its variables' sorts.
         """
         if not binds:
             return self.rewrite(argument, kind, node, bound)
         assert isinstance(argument, ObjectScope)
-        types = self.typing.types
-        labels: list[str] = []
-        for key in binds:
-            variable = types[key].variable()
-            assert variable is not None
-            labels.append(types[key].label(variable.name))
         return argument.with_(
             body=self.rewrite(argument.body, kind, node, (*bound, *argument.names)),
-            variables=tuple(labels),
+            variables=binds,
         )
 
 
@@ -2923,7 +3174,9 @@ def _resolved_slots(typing: _Typing) -> tuple[DeductionDataSlot, ...]:
 
 
 def type_patterns(
-    deduction: DeductionDecl, inherited: frozenset[str] = frozenset()
+    deduction: DeductionDecl,
+    families: DataFamilies,
+    inherited: frozenset[str] = frozenset(),
 ) -> DeductionDecl:
     """Fix which slots hold data and spell data constructors by their labels.
 
@@ -2931,6 +3184,8 @@ def type_patterns(
     ----------
     deduction : DeductionDecl
         A deduction whose data types `describe_data` has described.
+    families : DataFamilies
+        The program's families, whose constructors a pattern may name.
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines,
         which its patterns may write beside its own.
@@ -2950,11 +3205,12 @@ def type_patterns(
         applied at the wrong arity or names no constructor of the type its
         slot holds, or a constructor name is ambiguous between two types.
     """
-    return _typed(deduction, inherited)[0]
+    return _typed(deduction, families, inherited)[0]
 
 
 def _typed(
     deduction: DeductionDecl,
+    families: DataFamilies,
     inherited: frozenset[str] = frozenset(),
     computations: Mapping[str, QiecTypeExpr] = MappingProxyType({}),
 ) -> tuple[DeductionDecl, dict[_NodeKey, dict[str, _Kind | None]]]:
@@ -2964,6 +3220,8 @@ def _typed(
     ----------
     deduction : DeductionDecl
         A deduction whose data types `describe_data` has described.
+    families : DataFamilies
+        The program's families, whose constructors a pattern may name.
     inherited : frozenset[str]
         The atoms and binders it takes from the deductions it refines,
         which its patterns may write beside its own.
@@ -2986,7 +3244,7 @@ def _typed(
         applied at the wrong arity or names no constructor of the type its
         slot holds, or a constructor name is ambiguous between two types.
     """
-    typing = _Typing(deduction, inherited, computations)
+    typing = _Typing(deduction, families, inherited, computations)
     scopes = typing.solve()
     for structure in deduction.structure:
         for node in (*structure.operations, *structure.laws):
@@ -3218,13 +3476,31 @@ def _pattern_names(expr: ObjectExpr) -> set[str]:
     return found
 
 
-def _reaches_variables(types: Mapping[str, DeductionDataType], key: str) -> bool:
-    """Whether a data type's terms can hold a variable of some sort.
+def variable_sorts(data: Iterable[DeductionDataType]) -> tuple[str, ...]:
+    """The variable sorts of a deduction's data, whose order numbers its spaces.
 
-    A sort has free variables when it has a variable constructor or a
-    constructor with a field of a sort that has them; the variables of
-    every sort of a syntax share one index space, so a scope on such a
-    sort bounds them all.
+    Parameters
+    ----------
+    data : Iterable[DeductionDataType]
+        The deduction's data types.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each syntax's variable sorts, in the order the types first list
+        them.
+    """
+    return tuple(dict.fromkeys(sort for item in data for sort in item.variable_sorts))
+
+
+def occurring_variable_sorts(
+    types: Mapping[str, DeductionDataType], key: str
+) -> tuple[str, ...]:
+    """The sorts whose variables can occur free in a data type's terms.
+
+    A variable of an object sort is a term of that sort, so it can occur
+    where such a term can, and a variable of an index sort is named by a
+    field of that sort.
 
     Parameters
     ----------
@@ -3235,23 +3511,32 @@ def _reaches_variables(types: Mapping[str, DeductionDataType], key: str) -> bool
 
     Returns
     -------
-    bool
-        Whether some data type reachable through its constructors' fields,
-        itself included, has a variable constructor.
+    tuple[str, ...]
+        The sorts, in the order their syntaxes declare them; a syntax
+        reached first comes first.
     """
-    seen: set[str] = set()
+    reached: dict[str, None] = {}
+    named: set[str] = set()
     pending = [key]
     while pending:
-        current = pending.pop()
-        if current in seen or current not in types:
+        current = pending.pop(0)
+        if current in reached or current not in types:
             continue
-        seen.add(current)
+        reached[current] = None
         data = types[current]
         if data.variable() is not None:
-            return True
+            named.add(current)
         for constructor in data.constructors:
+            named.update(filter(None, constructor.references))
             pending.extend(constructor.fields)
-    return False
+    return tuple(
+        dict.fromkeys(
+            sort
+            for current in reached
+            for sort in types[current].variable_sorts
+            if sort in named
+        )
+    )
 
 
 def _check_scoped(
@@ -3259,9 +3544,10 @@ def _check_scoped(
 ) -> None:
     """Refuse a scoped variable its rule's patterns do not type as declared.
 
-    ``rule r[T : S[N]]`` declares ``T`` a term of a sort ``S`` whose terms
-    can hold variables, its own or those of a sort its constructors reach,
-    every free variable of every sort below ``N``.
+    ``rule r[T : S[N, H]]`` declares ``T`` a term of a sort ``S`` and bounds
+    its free variables: one bound for each sort whose variables can occur in
+    such a term (`occurring_variable_sorts`), in the order the syntax
+    declares those sorts.
 
     Parameters
     ----------
@@ -3275,29 +3561,37 @@ def _check_scoped(
     Raises
     ------
     DataTypeError
-        If a scoped variable or its bound is no variable of the rule, the
-        variable's positions hold another kind than the declared sort, the
-        bound's hold no number, or the sort has no variables.
+        If a scoped variable or a bound is no variable of the rule, the
+        variable's positions hold another kind than the declared sort, a
+        bound's hold no number, no variable can occur in the sort's terms,
+        or the bounds are not one for each sort whose variables can.
     """
     for binder in scoped_binders(rule):
         sort = binder.sort
         assert isinstance(sort, QiecUserIndexSort)
-        (scope,) = sort.scopes
-        declared = f"{binder.name} : {sort.name}[{scope}]"
-        for name in (binder.name, scope):
+        declared = f"{binder.name} : {sort.name}[{', '.join(sort.scopes)}]"
+        for name in (binder.name, *sort.scopes):
             if name not in kinds:
                 typing.fail(
                     f"rule {rule.name!r} declares `{declared}`, and {name!r} is no "
                     "variable of its premises or its conclusion",
                     rule,
                 )
-        if sort.name not in typing.types or not _reaches_variables(
-            typing.types, sort.name
-        ):
+        occurring = occurring_variable_sorts(typing.types, sort.name)
+        if not occurring:
             typing.fail(
                 f"rule {rule.name!r} declares `{declared}`, and {sort.name!r} is "
                 "no sort of a syntax whose terms have variables; a scope bounds "
                 "the free variables of such a term",
+                rule,
+            )
+        if len(sort.scopes) != len(occurring):
+            typing.fail(
+                f"rule {rule.name!r} declares `{declared}`, with "
+                f"{len(sort.scopes)} bound{'s' if len(sort.scopes) > 1 else ''}, "
+                f"and a term of {sort.name!r} can hold variables of "
+                f"{len(occurring)} sort{'s' if len(occurring) > 1 else ''}; "
+                f"write one bound for each, in this order: {', '.join(occurring)}",
                 rule,
             )
         kind = kinds[binder.name]
@@ -3309,16 +3603,17 @@ def _check_scoped(
                 "expected",
                 rule,
             )
-        if kinds[scope] != _PLAIN:
+        for scope in sort.scopes:
             bound = kinds[scope]
-            typing.fail(
-                f"rule {rule.name!r} declares `{declared}`, and its patterns "
-                f"write {scope!r} where "
-                f"{'nothing fixes a kind' if bound is None else _spell(bound)} is "
-                "expected; the bound is a natural number, which an item "
-                "constructor's slot written `Nat` holds",
-                rule,
-            )
+            if bound != _PLAIN:
+                typing.fail(
+                    f"rule {rule.name!r} declares `{declared}`, and its patterns "
+                    f"write {scope!r} where "
+                    f"{'nothing fixes a kind' if bound is None else _spell(bound)} "
+                    "is expected; the bound is a natural number, which an item "
+                    "constructor's slot written `Nat` holds",
+                    rule,
+                )
 
 
 def _holes(node: StructuralOperationDecl | StructuralLawDecl) -> tuple[str, ...]:

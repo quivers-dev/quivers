@@ -93,6 +93,7 @@ from quivers.qiec import QiecModule
 from quivers.qiec.builtins import BUILTIN_EFFECTS
 from quivers.qiec.effects import EffectDef, OperationDef
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.kinds import ArrowKind, EffectBinder, IndexBinder, TypeBinder
 from quivers.qiec.names import member_name
 from quivers.qiec.types import FunctionType, TypeExpr, render_static
@@ -170,6 +171,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-arrow",
         "qiec-bijector",
         "qiec-capability",
+        "qiec-chain-entry",
         "qiec-collection:filter:arguments",
         "qiec-cumulative",
         "qiec-declared-law",
@@ -212,6 +214,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-row-open",
         "qiec-row-overlap",
         "qiec-run-argument",
+        "qiec-parameter",
         "qiec-run-arity",
         "qiec-run-cache",
         "qiec-run-computation",
@@ -434,9 +437,10 @@ def analyze_module(
     ToolingAnalysis
         The compiler, its environment, the non-QIEC projection, the
         lowered QIEC module when lowering succeeded, the QIEC
-        diagnostics, and the compiler error when one occurred. Nothing
-        raises: a tool needs whichever half succeeded even when the other
-        failed.
+        diagnostics, and the compiler error when one occurred. A refused
+        half does not raise: a tool needs whichever half succeeded even
+        when the other failed. An exception that is no refusal
+        (`refusal_code`) does.
     """
 
     qiec_module: QiecModule | None = None
@@ -455,7 +459,7 @@ def analyze_module(
         assumed_laws = compiler.assumed_effect_laws
         assumed_interchanges = compiler.assumed_effect_interchanges
     except Exception as error:
-        if not has_qiec_surface(module):
+        if not has_qiec_surface(module) or refusal_code(error) is None:
             raise
         qiec_diags.append(qiec_diagnostic(error, module.spellings))
         # Composing deductions generates QIEC declarations of its own (a
@@ -478,9 +482,7 @@ def analyze_module(
         if compile_categorical:
             compiler._compile_exports()
     except CompileError as error:
-        compile_error = error.with_message(
-            written_refusal(error, module.spellings)
-        )
+        compile_error = error.with_message(written_refusal(error, module.spellings))
         env = {}
     # A program gap is one diagnostic at its step: the compile error when
     # compiling stopped at it, and a QIEC diagnostic otherwise.
@@ -526,7 +528,60 @@ def compile_error_code(error: CompileError) -> str:
         The program-gap code for a gap the compiler stopped at, and
         ``"compile"`` for any other error.
     """
-    return GAP_CODE if isinstance(error, ProgramGapError) else "compile"
+    return GAP_CODE if isinstance(error, ProgramGapError) else error.code
+
+
+KERNEL_CODE = re.compile(r"kernel:[a-z0-9_]+(:[a-z0-9_-]+)?")
+"""The codes of the tensor kernels' own rules, ``kernel:KERNEL:PART``, and
+``kernel:unknown`` for a name no kernel has."""
+
+INTERNAL_CODE = "internal-error"
+"""The code a tool reports an `InternalInvariantError` under: a defect of
+Quivers, which no change to the program is asked to repair."""
+
+
+def is_published_code(code: str) -> bool:
+    """Whether a code is one a refusal of a program may carry.
+
+    Parameters
+    ----------
+    code : str
+        A diagnostic code.
+
+    Returns
+    -------
+    bool
+        True for a member of `QIEC_DIAGNOSTIC_CODES`, a tensor kernel's
+        code, and ``compile``.
+    """
+    return (
+        code in QIEC_DIAGNOSTIC_CODES
+        or code == "compile"
+        or KERNEL_CODE.fullmatch(code) is not None
+    )
+
+
+def refusal_code(error: Exception) -> str | None:
+    """The code an exception met while checking a module is reported under.
+
+    Parameters
+    ----------
+    error : Exception
+        The exception.
+
+    Returns
+    -------
+    str | None
+        The published code it carries, the compile code of a compile
+        error, or the internal code of a broken invariant; None for any
+        other exception, which is no refusal and is raised.
+    """
+    if isinstance(error, InternalInvariantError):
+        return INTERNAL_CODE
+    if isinstance(error, CompileError):
+        return compile_error_code(error)
+    code = getattr(error, "code", None)
+    return code if isinstance(code, str) and is_published_code(code) else None
 
 
 def target_diagnostics(
@@ -591,7 +646,7 @@ def target_diagnostics(
 def qiec_diagnostic(
     error: Exception, spellings: Spellings | None
 ) -> QiecToolingDiagnostic:
-    """Normalize lowerer/kernel exceptions into the public QIEC code set.
+    """The diagnostic of a refusal the lowerer or the kernel raised.
 
     Parameters
     ----------
@@ -604,15 +659,18 @@ def qiec_diagnostic(
     Returns
     -------
     QiecToolingDiagnostic
-        A diagnostic whose code is drawn from the published set. An
-        exception carrying a recognised code keeps it; anything else is
-        classified by its text, so a caller always receives a stable code
-        rather than an implementation detail. A QIEC refusal's message
-        names each item as its line's scope writes it (`written_refusal`).
-    """
+        A diagnostic under the code the refusal carries (`refusal_code`).
+        A QIEC refusal's message names each item as its line's scope
+        writes it (`written_refusal`).
 
-    raw_code = str(getattr(error, "code", "") or "")
-    code = raw_code if raw_code in QIEC_DIAGNOSTIC_CODES else _infer_code(error)
+    Raises
+    ------
+    Exception
+        The exception itself, when it is no refusal.
+    """
+    code = refusal_code(error)
+    if code is None:
+        raise error
     return QiecToolingDiagnostic(
         message=written_refusal(error, spellings)
         if isinstance(error, QiecDiagnosticError | CompileError)
@@ -624,40 +682,6 @@ def qiec_diagnostic(
             int(getattr(error, "col", None) or getattr(error, "column", 0) or 0),
         ),
     )
-
-
-def _infer_code(error: Exception) -> str:
-    """Classify an exception that carries no stable code of its own.
-
-    Parameters
-    ----------
-    error : Exception
-        The exception to classify.
-
-    Returns
-    -------
-    str
-        A member of the published code set. The tests are ordered from
-        most specific to least, and ``"qiec-kind"`` is the fallback,
-        since a failure that matches nothing more specific is a kinding
-        failure more often than anything else.
-    """
-    text = f"{type(error).__name__} {error}".lower()
-    if "route" in text or "protocol" in text or "lowering" in text:
-        return "qiec-route"
-    if "coverage" in text or "exhaust" in text or "unreachable" in text:
-        return "qiec-coverage"
-    if "skolem" in text or "escape" in text:
-        return "qiec-skolem-escape"
-    if "handler" in text or "resumption" in text or "resume" in text:
-        return "qiec-handler"
-    if "unhandled" in text:
-        return "qiec-unhandled-effect"
-    if "row" in text or "effect instance" in text or "lacks" in text:
-        return "qiec-row"
-    if "index" in text or "constructor" in text or "family" in text:
-        return "qiec-index"
-    return "qiec-kind"
 
 
 def qiec_bindings(

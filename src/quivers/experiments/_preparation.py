@@ -13,6 +13,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
+from quivers.dsl.modules.elaborate import written_message, written_refusal
 from quivers.dsl.ast_nodes import (
     Module,
     QiecCallComputation,
@@ -349,6 +350,45 @@ def check_experiment_scope(
         If the entry is not in the module, a typed input's type differs
         from the parameter it fills, or a let or null clause does not
         check.
+    """
+    try:
+        return _experiment_scope(
+            module, syntax, file, experiment, entry=entry, upstream_types=upstream_types
+        )
+    except ExperimentError as error:
+        # the checker names a type's parts by their flat names
+        raise error.with_message(
+            written_message(error.message, error.line, syntax.spellings)
+        ) from error
+    except QiecDiagnosticError as error:
+        raise error.with_message(written_refusal(error, syntax.spellings)) from error
+
+
+def _experiment_scope(
+    module: QiecModule,
+    syntax: Module,
+    file: str,
+    experiment: ExperimentDecl,
+    *,
+    entry: str | None = None,
+    upstream_types: Mapping[str, TypeExpr] | None = None,
+) -> ExperimentScope:
+    """The scope `check_experiment_scope` gives, its refusals naming flat names.
+
+    Parameters
+    ----------
+    module, syntax, file, experiment, entry, upstream_types
+        As `check_experiment_scope` takes them.
+
+    Returns
+    -------
+    ExperimentScope
+        The scope.
+
+    Raises
+    ------
+    ExperimentError
+        As `check_experiment_scope` raises it, before its names are written.
     """
     target_name = experiment.program if entry is None else entry
     program = next((item for item in module.entries if item.name == target_name), None)

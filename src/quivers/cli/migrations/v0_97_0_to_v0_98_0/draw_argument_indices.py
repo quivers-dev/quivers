@@ -23,7 +23,7 @@ object Out : Real 1
 program out : Item -> Out
     let w = [0.0, 1.0, 2.0]
     let s = [1.0, 2.0, 3.0]
-    let i : Item <- sample Categorical(probs=[0.2, 0.3, 0.5])
+    let i = 1
     let x : Item <- sample Normal(loc=w[i], scale=s[i])
     return x
 """

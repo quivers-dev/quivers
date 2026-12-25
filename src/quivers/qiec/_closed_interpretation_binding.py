@@ -229,7 +229,9 @@ class ClosedInterpretationBinding(QiecModel):
                 origin=origin,
             )
         except KernelError as error:
-            raise RuleError(f"invalid closed interpretation: {error}") from error
+            raise RuleError(
+                f"invalid closed interpretation: {error}", error.code
+            ) from error
         if expected != root:
             raise RuleError("closed interpretation differs from its checked fold")
 

@@ -72,13 +72,58 @@ class _RecordedTable[Key: Hashable, Value](dict[Key, Value]):
         return super().__getitem__(key)
 
     @overload
-    def get(self, key: Key, default: None = None, /) -> Value | None: ...
+    def get(self, key: Key, default: None = None, /) -> Value | None:
+        """Record a lookup, including a missing entry.
+
+        Parameters
+        ----------
+        key : Key
+            The key to look up.
+        default : None
+            The result when the key is absent.
+
+        Returns
+        -------
+        Value | None
+            The entry if present and the default otherwise.
+        """
+        ...
 
     @overload
-    def get(self, key: Key, default: Value, /) -> Value: ...
+    def get(self, key: Key, default: Value, /) -> Value:
+        """Record a lookup, including a missing entry.
+
+        Parameters
+        ----------
+        key : Key
+            The key to look up.
+        default : Value
+            The result when the key is absent.
+
+        Returns
+        -------
+        Value
+            The entry if present and the default otherwise.
+        """
+        ...
 
     @overload
-    def get[Other](self, key: Key, default: Other, /) -> Value | Other: ...
+    def get[Other](self, key: Key, default: Other, /) -> Value | Other:
+        """Record a lookup, including a missing entry.
+
+        Parameters
+        ----------
+        key : Key
+            The key to look up.
+        default : Other
+            The result when the key is absent.
+
+        Returns
+        -------
+        Value | Other
+            The entry if present and the default otherwise.
+        """
+        ...
 
     def get[Other](
         self, key: Key, default: Value | Other | None = None, /
@@ -101,32 +146,73 @@ class _RecordedTable[Key: Hashable, Value](dict[Key, Value]):
         return super().get(key, default)
 
     def __contains__(self, key: object) -> bool:
-        """Whether a key has an entry, which counts as reading every entry."""
+        """Record a dependency on the whole table.
+
+        Parameters
+        ----------
+        key : object
+            The key to look up.
+
+        Returns
+        -------
+        bool
+            Whether the table has the key.
+        """
         self.enumerated = True
         return super().__contains__(key)
 
     def __iter__(self) -> Iterator[Key]:
-        """Every key."""
+        """Record a dependency on the whole table.
+
+        Returns
+        -------
+        Iterator[Key]
+            The keys in insertion order.
+        """
         self.enumerated = True
         return super().__iter__()
 
     def __len__(self) -> int:
-        """How many entries there are."""
+        """Record a dependency on the whole table.
+
+        Returns
+        -------
+        int
+            The number of entries.
+        """
         self.enumerated = True
         return super().__len__()
 
     def keys(self) -> KeysView[Key]:
-        """Every key."""
+        """Record a dependency on the whole table.
+
+        Returns
+        -------
+        KeysView[Key]
+            A view of the keys.
+        """
         self.enumerated = True
         return super().keys()
 
     def values(self) -> ValuesView[Value]:
-        """Every entry."""
+        """Record a dependency on the whole table.
+
+        Returns
+        -------
+        ValuesView[Value]
+            A view of the values.
+        """
         self.enumerated = True
         return super().values()
 
     def items(self) -> ItemsView[Key, Value]:
-        """Every key with its entry."""
+        """Record a dependency on the whole table.
+
+        Returns
+        -------
+        ItemsView[Key, Value]
+            A view of the key and value pairs.
+        """
         self.enumerated = True
         return super().items()
 
@@ -283,7 +369,13 @@ class RecordingRegistry:
         self.registry._inert_bodies.clear()
 
     def _tables(self) -> tuple[_RecordedTable, ...]:
-        """Every recorded table."""
+        """Collect the tables for one recheck.
+
+        Returns
+        -------
+        tuple[_RecordedTable, ...]
+            The tables consulted when rechecking a body.
+        """
         return (
             self.families,
             self.constructors,

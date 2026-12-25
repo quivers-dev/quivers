@@ -823,7 +823,7 @@ class _RowElaboration:
             self._fail(
                 declaration,
                 f"record type {declaration.name!r} is already declared",
-                code="qiec-kind",
+                code="qiec-duplicate",
             )
         if any(isinstance(binder, QiecRowPredicate) for binder in declaration.binders):
             self._fail(
@@ -915,7 +915,7 @@ class _RowElaboration:
                         " is not a closed value: ",
                         error.message if error.phrase is None else error.phrase,
                     ),
-                    code="qiec-row",
+                    code=error.code,
                 )
             if actual != type_:
                 self._fail(
@@ -2584,7 +2584,7 @@ class _RowElaboration:
                 authored,
                 f"call to {signature.name!r} leaves {', '.join(missing)} undetermined; "
                 "write its static arguments",
-                code="qiec-kind",
+                code="qiec-ambiguous",
             )
         return tuple(solved[binder.name] for binder in signature.telescope)
 

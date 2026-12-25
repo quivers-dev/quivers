@@ -72,6 +72,7 @@ from quivers.dsl.structure_terms import (
     structured_module,
 )
 from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
+from quivers.dsl.static_parameters import check_initializers
 from quivers.dsl.compiler._prelude import (
     CompileError,
     ProgramGapError,
@@ -99,6 +100,7 @@ from quivers.dsl._effect_law_declarations import (
 )
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.ast_nodes.linking import ShareDecl
+from quivers.dsl.modules.elaborate import name_writer
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
@@ -303,6 +305,7 @@ class Compiler(
         self._members = tuple(members)
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
+        check_initializers(module, self._distribution_families, file_path)
         try:
             validate_model_binds(module)
         except ModelBindError as error:
@@ -424,6 +427,9 @@ class Compiler(
         # The checked extents of the values the program being compiled
         # binds, innermost last, by name.
         self._value_extents_stack: list[dict[str, tuple[int, ...]]] = []
+        # The object each axis of each input's declared type names,
+        # innermost program last, by input.
+        self._input_axes_stack: list[dict[str, tuple[str | None, ...]]] = []
         # The checked plate of each site of the program being compiled,
         # innermost last, by name.
         self._site_plate_stack: list[dict[str, PlateShape]] = []
@@ -1337,7 +1343,11 @@ class Compiler(
         checked = self.qiec_module
         if checked is not None:
             try:
-                refuse_holes(checked, action="compilation to PyTorch")
+                refuse_holes(
+                    checked,
+                    action="compilation to PyTorch",
+                    write=name_writer(self._module.spellings),
+                )
             except HoleError as error:
                 first = next(
                     (hole.origin for hole in error.holes if hole.origin is not None),

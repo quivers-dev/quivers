@@ -58,11 +58,11 @@ handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=
     add(w : LogWeight) resumes 1 =>
         resume() with (total + weight_value(w))
 
-define switching_weight[State : Nat, Time : Nat](symbols : Int[Fin Time], initial : Real[Fin State], transition : Real[Fin State, Fin State], emission : Real[Fin State, Fin 2]) : Real * Real !{} =
+define switching_weight[State : Nat, Time : Nat](symbols : (Fin 2)[Fin Time], initial : Real[Fin State], transition : Real[Fin State, Fin State], emission : Real[Fin State, Fin 2]) : Real * Real !{} =
     handle score with weigh[Real](0.0) in
         switching[State, Time](symbols, initial, transition, emission)
 
-define chain_evidence[State : Nat, Time : Nat](symbols : Int[Fin Time], initial : Real[Fin State], transition : Real[Fin State, Fin State], emission : Real[Fin State, Fin 2]) : Real !{} =
+define chain_evidence[State : Nat, Time : Nat](symbols : (Fin 2)[Fin Time], initial : Real[Fin State], transition : Real[Fin State, Fin State], emission : Real[Fin State, Fin 2]) : Real !{} =
     let run <- switching_weight[State, Time](symbols, initial, transition, emission)
     return run[1]
 
@@ -74,7 +74,7 @@ define forward_log_likelihood[State : Nat, Time : Nat](initial : Real[Fin State]
     let last <- fold(likelihoods, initial, filter -> row -> forward_step(transition, filter, row))
     return log(sum(last))
 
-define agreement[State : Nat, Time : Nat](symbols : Int[Fin Time], initial : Real[Fin State], transition : Real[Fin State, Fin State], emission : Real[Fin State, Fin 2]) : Real !{} =
+define agreement[State : Nat, Time : Nat](symbols : (Fin 2)[Fin Time], initial : Real[Fin State], transition : Real[Fin State, Fin State], emission : Real[Fin State, Fin 2]) : Real !{} =
     let likelihoods = for t : Fin Time, j : Fin State. emission[j, symbols[t]]
     let chain <- chain_evidence[State, Time](symbols, initial, transition, emission)
     let forward <- forward_log_likelihood[State, Time](initial, transition, likelihoods)
@@ -370,7 +370,6 @@ LET_FEEDS_OBSERVATION = """\
 import std.weights as weights
 
 object Visit : FinSet 1
-object Position : FinSet 1
 
 object Values : Real 1
 
@@ -385,13 +384,13 @@ program step_cell[Saccade : Nat, State : Nat](k, z_prev) : Saccade * State -> St
 
 define step_chain = scan(step_cell, init=start)
 
-program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Position -> Values
+program stepped_chain[Saccade : Nat, State : Nat](start : Real[Fin State], scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], centers : Real[Fin State]) : Saccade -> Values
     let path <- apply step_chain [scores, logits, centers, start]
     let total = sum(start)
     return total
 
 program outer[Saccade : Nat, State : Nat](scores : Real[Fin Saccade, Fin State], logits : Real[Fin Saccade, Fin State, Fin State], landings : Real[Fin Saccade], centers : Real[Fin State]) : Visit -> Values
-    let order = for k : Fin Saccade. int(k)
+    let order = for k : Fin Saccade. k
     let start = for z : Fin State. select(int(z) == 0, 1.0, 0.0)
     let path <- stepped_chain[Saccade, State, Saccade](order, start, scores, logits, centers, landings)
     score extra = 0.5

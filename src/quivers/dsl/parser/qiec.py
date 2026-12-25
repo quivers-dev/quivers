@@ -165,6 +165,7 @@ from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_request_target
 from quivers.dsl.parser.notation import walk_quotation_pattern
 from quivers.dsl.parser.semirings import walk_deduction_semiring
+from quivers.qiec.names import split_module
 
 
 _QIEC_STATEMENT_KINDS = frozenset(
@@ -1422,15 +1423,16 @@ def _hole_name(t: _Tree, vid: str) -> str:
     Returns
     -------
     str
-        The name, without the ``?``.
+        The name, without the ``?``. A declaration's hole read through a
+        linked view has the declaration's name, module path included.
 
     Raises
     ------
     ParseError
-        If the name is dotted: a hole is named, not qualified.
+        If the name in its module is dotted: a hole is named, not qualified.
     """
     name = _field_text(t, vid, "name")
-    if "." in name:
+    if "." in split_module(name)[1]:
         line, col = t.line_col(vid)
         raise ParseError(
             f"line {line}, col {col}: hole name {name!r} is qualified; a hole "

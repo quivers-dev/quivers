@@ -570,6 +570,7 @@ nav:
     - Structural:
       - Overview: api/structural/signature.md
       - Binding operations: api/structural/binding.md
+      - Conservative extensions: api/structural/conservativity.md
       - Signature families: api/structural/families.md
       - Second-order patterns: api/structural/patterns.md
       - Rewriting: api/structural/rewriting.md

@@ -158,36 +158,51 @@ def test_saturation_decides_associativity_and_commutativity() -> None:
 def test_slots_share_a_class_across_renamed_free_variables() -> None:
     """Require ``Plus(x, y)`` and ``Plus(a, b)`` to be one class at two slot maps."""
     graph = EGraph(SUMS)
-    one = graph.add(Term(op="Plus", args=(bound_var(0), bound_var(1))))
-    two = graph.add(Term(op="Plus", args=(bound_var(3), bound_var(5))))
+    one = graph.add(Term(op="Plus", args=(bound_var("T", 0), bound_var("T", 1))))
+    two = graph.add(Term(op="Plus", args=(bound_var("T", 3), bound_var("T", 5))))
     assert one.eclass == two.eclass
-    assert one.slots == (0, 1) and two.slots == (3, 5)
+    assert one.slots == (("T", 0), ("T", 1))
+    assert two.slots == (("T", 3), ("T", 5))
     assert not graph.same(one, two)
     body = graph.add(
-        Term(op="Lam", args=(Term(op="Plus", args=(bound_var(0), bound_var(2))),))
+        Term(
+            op="Lam",
+            args=(Term(op="Plus", args=(bound_var("T", 0), bound_var("T", 2))),),
+        )
     )
     deeper = graph.add(
-        Term(op="Lam", args=(Term(op="Plus", args=(bound_var(0), bound_var(4))),))
+        Term(
+            op="Lam",
+            args=(Term(op="Plus", args=(bound_var("T", 0), bound_var("T", 4))),),
+        )
     )
-    assert body.eclass == deeper.eclass and body.slots == (1,) and deeper.slots == (3,)
+    assert body.eclass == deeper.eclass and body.slots == (("T", 1),)
+    assert deeper.slots == (("T", 3),)
 
 
 def test_commutativity_is_a_symmetry_of_one_class() -> None:
     """Require commutativity to record a slot swap, so both orders are one value."""
     saturation = Saturation(SUMS, [COMM], CostModel())
     graph = EGraph(SUMS)
-    forward = graph.add(Term(op="Plus", args=(bound_var(0), bound_var(1))))
-    backward = graph.add(Term(op="Plus", args=(bound_var(1), bound_var(0))))
+    forward = graph.add(Term(op="Plus", args=(bound_var("T", 0), bound_var("T", 1))))
+    backward = graph.add(Term(op="Plus", args=(bound_var("T", 1), bound_var("T", 0))))
     assert forward.eclass == backward.eclass and not graph.same(forward, backward)
     result = saturation.saturate(graph)
     assert result.saturated
     assert graph.same(forward, backward)
-    under = Term(op="Lam", args=(Term(op="Plus", args=(bound_var(0), bound_var(1))),))
-    swapped = Term(op="Lam", args=(Term(op="Plus", args=(bound_var(1), bound_var(0))),))
+    under = Term(
+        op="Lam", args=(Term(op="Plus", args=(bound_var("T", 0), bound_var("T", 1))),)
+    )
+    swapped = Term(
+        op="Lam", args=(Term(op="Plus", args=(bound_var("T", 1), bound_var("T", 0))),)
+    )
     assert saturation.equal_modulo(under, swapped)
     assert not saturation.equal_modulo(
         under,
-        Term(op="Lam", args=(Term(op="Plus", args=(bound_var(0), bound_var(0))),)),
+        Term(
+            op="Lam",
+            args=(Term(op="Plus", args=(bound_var("T", 0), bound_var("T", 0))),),
+        ),
     )
 
 

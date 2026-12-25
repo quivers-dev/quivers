@@ -1,0 +1,8 @@
+# What was accepted of the comparison with v0.97.0. A part prints the entries it
+# lacks: its number of programs compared goes above the first table, and each
+# program that is not compared goes last, with a reason.
+
+[[domain]]
+constraint = "simplex"
+reason = "v0.97.0 divided probabilities by their sum"
+row = "simplex_literals"

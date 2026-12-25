@@ -5,7 +5,7 @@ float, and a rational compares with an infinity or a NaN exactly. So the
 primitives that validate their operands with it, `positive_parameter` and
 `real_to_int`, run in exact numbers, and still refuse the values they
 refuse in floating ones. A finite float that is not an integer is still
-refused as an operand, and so is an infinity or a NaN anywhere but in a
+refused as an operand, and so is a NaN anywhere but in a
 comparison.
 """
 
@@ -110,7 +110,7 @@ def test_a_finite_float_that_is_not_an_integer_is_still_refused() -> None:
     ],
     ids=["add", "minimum", "stack", "where"],
 )
-def test_a_nonfinite_float_is_refused_as_an_operand(
+def test_only_nan_is_refused_as_a_nonfinite_operand(
     operation: Callable[[torch.Tensor, torch.Tensor], torch.Tensor], other: float
 ) -> None:
     # No integer is infinite or NaN, and the int64 cast of an infinity is
@@ -118,5 +118,58 @@ def test_a_nonfinite_float_is_refused_as_an_operand(
     # value of an exact run depend on the processor.
     value = RationalTensor([Fraction(1, 3), Fraction(4)])
     bounds = torch.tensor([other, 4.0], dtype=torch.float64)
-    with pytest.raises(InexactOperation, match="infinite or NaN entry"):
-        operation(value, bounds)
+    if math.isnan(other):
+        with pytest.raises(InexactOperation, match="NaN"):
+            operation(value, bounds)
+    else:
+        result = operation(value, bounds)
+        assert isinstance(result, RationalTensor)
+        expected = operation(torch.tensor([1 / 3, 4], dtype=torch.float64), bounds)
+        assert torch.equal(torch.tensor(result.exact(), dtype=torch.float64), expected)
+
+
+def test_the_endpoints_preserve_exact_fractions_and_order():
+    large = Fraction(10**430, 3)
+    row = RationalTensor([-math.inf, large, math.inf])
+    assert row.exact() == (-math.inf, large, math.inf)
+    assert torch.isinf(row).tolist() == [True, False, True]
+    assert torch.isfinite(row).tolist() == [False, True, False]
+    assert torch.isposinf(row).tolist() == [False, False, True]
+    assert torch.isneginf(row).tolist() == [True, False, False]
+    assert (row + RationalTensor(large)).exact() == (-math.inf, 2 * large, math.inf)
+    assert torch.sort(-row).values.exact() == (-math.inf, -large, math.inf)
+    assert (RationalTensor(large) / row).exact() == (0, 1, 0)
+    assert (row * -2).exact() == (math.inf, -2 * large, -math.inf)
+    assert (row / -2).exact() == (math.inf, -large / 2, -math.inf)
+    assert torch.floor(row).exact() == (-math.inf, large // 1, math.inf)
+    assert torch.round(row).exact() == (-math.inf, round(large), math.inf)
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda x: x - x,
+        lambda x: x + (-x),
+        lambda x: x * 0,
+        lambda x: x / x,
+        lambda x: x % 2,
+        lambda x: 1 % x,
+        lambda x: x.to(torch.int64),
+        lambda x: x.frac(),
+        lambda x: x.sum(),
+    ],
+)
+def test_no_indeterminate_form_returns_an_exact_value(operation):
+    with pytest.raises(InexactOperation):
+        operation(RationalTensor([math.inf, -math.inf]))
+
+
+def test_exact_powers_at_the_endpoints():
+    x = RationalTensor([-math.inf, math.inf])
+    assert (x**2).exact() == (math.inf, math.inf)
+    assert (x**3).exact() == (-math.inf, math.inf)
+    assert (x**0).exact() == (1, 1)
+    assert (x**-1).exact() == (0, 0)
+    assert (RationalTensor(2) ** x).exact() == (0, math.inf)
+    with pytest.raises(InexactOperation):
+        _ = RationalTensor(1) ** x

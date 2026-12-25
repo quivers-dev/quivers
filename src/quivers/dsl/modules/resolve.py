@@ -981,6 +981,10 @@ deduction.
 """
 
 
+CONSTRUCTOR_ARGUMENT: tuple[str, str] = ("constructor_argument", "sort")
+"""The position of the sort or type of a syntax constructor's argument."""
+
+
 GUARD_CALL: tuple[str, str] = ("let_call", "func")
 """The position of the head of a call, which in a rule's guard may name a
 computation of the module."""
@@ -1031,10 +1035,40 @@ def _guard_call(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     return _resolve_reference(scope, occurrence)
 
 
+def _argument_type(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
+    """Read a constructor argument that may be an inherited sort or a type.
+
+    Parameters
+    ----------
+    scope : _Scope
+        The scope of the syntax.
+    occurrence : Occurrence
+        The argument's name, in the value position when a syntax of
+        another module may declare the sort.
+
+    Returns
+    -------
+    Resolution | None
+        The type of the scope the name is, unless the syntax inherits a
+        sort of that name, which composition decides
+        (`quivers.dsl.syntax_extension`); ``None`` when no type or more
+        than one has the name, or the argument is a sort.
+    """
+    if occurrence.position != "value":
+        return None
+    try:
+        return _resolve_reference(scope, occurrence.with_(position="other"))
+    except ModuleError as error:
+        if error.diagnostic.code != "name-ambiguous":
+            raise
+        return None
+
+
 def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     """Read a label of a deduction's or a view's own language.
 
-    A pattern's labels (`PATTERN_LABELS`) are the deduction's vocabulary,
+    A pattern's labels (`PATTERN_LABELS`), and the names in a condition on
+    the terms a rule schema's variables take, are the deduction's vocabulary,
     its implicit variables and the data constructors its slots hold. A
     label is read where it is written, in the module that writes it:
 
@@ -1083,7 +1117,12 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
         occurrence.position == "value"
     ):
         return _guard_call(scope, occurrence)
-    if (occurrence.parent_kind, occurrence.field) not in PATTERN_LABELS:
+    if (occurrence.parent_kind, occurrence.field) == CONSTRUCTOR_ARGUMENT:
+        return _argument_type(scope, occurrence)
+    if (
+        occurrence.parent_kind,
+        occurrence.field,
+    ) not in PATTERN_LABELS and occurrence.position != "pattern":
         return None
     head, *rest = occurrence.text.split(".")
     segments = (head, *rest)

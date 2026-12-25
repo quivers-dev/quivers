@@ -123,7 +123,7 @@ a signature with several variable sorts), annotate it: `([| x ⊢ x |] : Lambda.
 
 A splice stands in the context its author sees: under `λx.` it may mention `x`. When a production
 places the splice under a binder of its own, the splice is weakened past it (with the generated
-`Sig.S.shift`), so the production's binder never captures the splice's variables. A splice is checked
+`Sig.S.shift.V`, for a binder of sort `V`), so the production's binder never captures the splice's variables. A splice is checked
 against the field it fills, so a value of the wrong type is refused where it is written.
 
 ## Quotations as patterns

@@ -1107,7 +1107,7 @@ class _TermGuard(NamedComputation):
         try:
             self.terms.validate(self.origin.module, family)
         except KernelError as error:
-            raise RuleError(str(error)) from error
+            raise RuleError(str(error), error.code) from error
         carriers = GuardCarriers.of(families, constructors)
         abstract = MappingProxyType({item.id: item for item in self.abstract})
         total = MappingProxyType({item.id: item for item in self.total})
@@ -1260,7 +1260,7 @@ def matched_type(
     try:
         return guard.terms.variable_types(presentation, rule).get(name)
     except KernelError as error:
-        raise RuleError(str(error)) from error
+        raise RuleError(str(error), error.code) from error
 
 
 def _matched_value(

@@ -78,15 +78,16 @@ import std.weights as Weights
 
 object Trial : FinSet 1
 
-program half[s : Nat](law : Real[Fin s], seen : Int) : Trial -> Trial
+program half[s : Nat](law : Real[Fin s], seen : Fin 2) : Trial -> Trial
+    let position = int(seen)
     marginalize z : s <- Categorical(probs=law)
-        let outcome = for r : Fin 2. select(int(r) == seen, 1.0, 0.0)
+        let outcome = for r : Fin 2. select(r == seen, 1.0, 0.0)
         observe seen <- Categorical(probs=outcome)
-    return seen
+    return position
 
 define weighed(law : Real[Fin 3], seen : Int) : Int * LogWeight !{} =
     handle score with Weights.weigh[Int] in
-        half[3](law, seen)
+        half[3](law, from_int[Fin 2](seen))
 
 define mass(seen : Int) : Real !{} =
     let run <- weighed([0.25, 0.125, 0.125], seen)

@@ -8,7 +8,7 @@ program p : Step -> Val
     let s <- sample HalfNormal(scale=1.0)
     let prior = factor k : K in 0.25
     marginalize z : K <- Categorical(probs=prior) [reduction=logsumexp]
-        let loc = real(z) - 1.5
+        let loc = real(int(z)) - 1.5
         observe y : Step <- Normal(loc=loc, scale=s)
     return s
 

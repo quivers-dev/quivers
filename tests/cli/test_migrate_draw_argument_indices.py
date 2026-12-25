@@ -42,8 +42,11 @@ def test_a_released_index_keeps_its_source_and_names_the_same_index() -> None:
         _arguments(revision) for revision in (hop.SOURCE_REVISION, hop.TARGET_REVISION)
     )
     spans = [
-        {entry[5:] for entry in tree if entry[4] == kind}
-        for tree, kind in ((released, "object_atom"), (working, "let_var"))
+        {entry[5:] for entry in tree if (entry[0], entry[4]) == edge}
+        for tree, edge in (
+            (released, ("index", "object_atom")),
+            (working, ("indices", "let_var")),
+        )
     ]
     assert spans[0] == spans[1]
     assert {_SOURCE[start:end] for start, end in spans[0]} == {b"i"}
@@ -52,7 +55,15 @@ def test_a_released_index_keeps_its_source_and_names_the_same_index() -> None:
     def neutral(
         tree: set[tuple[str, str, int, int, str, int, int]],
     ) -> set[tuple[str, int, int]]:
-        names = {"object_atom": "index", "let_var": "index"}
+        # Another change of the hop reads the argument as an expression, whose
+        # rules name the same parts.
+        names = {
+            "object_atom": "name",
+            "let_var": "name",
+            "identifier": "name",
+            "bracket_index_arg": "let_index",
+            "named_draw_arg": "let_named_argument",
+        }
         return {(names.get(row[4], row[4]), row[5], row[6]) for row in tree}
 
     assert neutral(released) == neutral(working)

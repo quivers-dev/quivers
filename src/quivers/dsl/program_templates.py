@@ -61,6 +61,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     LetExprBinOp,
     LetExprFactor,
     LetExprLiteral,
@@ -1259,6 +1260,10 @@ def _rename_args(
     """
     if args is None:
         return None
+    replaced = {
+        **{old: LetExprVar(name=new) for old, new in rename.items()},
+        **values,
+    }
     out: list[DrawArg] = []
     for argument in args:
         if isinstance(argument, DrawArgNamed):
@@ -1281,11 +1286,11 @@ def _rename_args(
                 out.append(
                     argument.with_(text=rename.get(argument.text, argument.text))
                 )
+        elif isinstance(argument, DrawArgValue):
+            out.append(
+                argument.with_(value=substitute_let_expr(argument.value, replaced))
+            )
         elif isinstance(argument, DrawArgIndex):
-            replaced = {
-                **{old: LetExprVar(name=new) for old, new in rename.items()},
-                **values,
-            }
             out.append(
                 argument.with_(
                     name=_argument_name(argument.name, values, rename),

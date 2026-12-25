@@ -1071,7 +1071,8 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         declared = registry.effects.get(instance.entry.effect.id)
         if declared is None or not declared.matches(instance.entry.effect):
             raise KernelError(
-                f"unknown effect interface for instance {instance.name!r}"
+                f"unknown effect interface for instance {instance.name!r}",
+                "qiec-unbound",
             )
         registry.instance_names[instance.entry.instance] = instance.name
     # Every computation signature is registered before any body is
@@ -1361,7 +1362,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
     """
 
     if module.abi != QIEC_ABI:
-        raise KernelError(f"unsupported QIEC ABI {module.abi!r}")
+        raise KernelError(f"unsupported QIEC ABI {module.abi!r}", "qiec-route")
     rechecked = _RECHECKED in module.__dict__
     if not rechecked:
         _validate_index_sorts(module)
@@ -1371,7 +1372,8 @@ def validate_module(module: QiecModule) -> KernelRegistry:
     ]
     if len(set(names)) != len(names) or any(name in FAMILIES for name in names):
         raise KernelError(
-            "custom distribution contracts must have distinct nonbuiltin names"
+            "custom distribution contracts must have distinct nonbuiltin names",
+            "qiec-declared-law",
         )
     validate_declared_laws(module)
     registry = declaration_registry(module)
@@ -1490,7 +1492,8 @@ def _check_deduction_guard_scope(
             raise KernelError(
                 f"deduction rule guards call {callee.name!r} abstractly, which "
                 "is not an abstract computation of the containing module; only "
-                "a checking program states abstract computations"
+                "a checking program states abstract computations",
+                "qiec-deduction-rule-guard",
             )
     carried: dict[ComputationId, NamedComputation] = {}
     for guard in presentation.conditions:
@@ -1515,7 +1518,8 @@ def _check_deduction_guard_scope(
                 ):
                     raise KernelError(
                         f"deduction term guard {guard.name!r} must capture "
-                        "its exact outer declarations"
+                        "its exact outer declarations",
+                        "qiec-deduction-rule-guard",
                     )
                 try:
                     scoped = _deduction_guards._term_guard_in_scope(
@@ -1532,14 +1536,21 @@ def _check_deduction_guard_scope(
                         module.abstract_computations,
                         guard_bodies,
                     )
-                except (_deduction_guards.RuleError, dx.ValidationError) as error:
-                    raise KernelError(str(error)) from error
+                except _deduction_guards.RuleError as error:
+                    raise KernelError(
+                        str(error), error.code or "qiec-deduction-rule-guard"
+                    ) from error
+                except dx.ValidationError as error:
+                    raise KernelError(
+                        str(error), "qiec-deduction-rule-guard"
+                    ) from error
             else:
                 scoped = _deduction_guards._guard_in_scope(outer, presentation.name)
         if scoped != guard:
             raise KernelError(
                 f"deduction rule guard {guard.name!r} must match "
-                "the outer module's checked computation"
+                "the outer module's checked computation",
+                "qiec-deduction-rule-guard",
             )
         try:
             reached = _deduction_guards.total_callees(
@@ -1555,14 +1566,17 @@ def _check_deduction_guard_scope(
                     abstract,
                 )
         except _deduction_guards.RuleError as error:
-            raise KernelError(str(error)) from error
+            raise KernelError(
+                str(error), error.code or "qiec-deduction-rule-guard"
+            ) from error
         carried.update((item.id, item) for item in reached)
     if tuple(carried[identity] for identity in sorted(carried, key=str)) != (
         presentation.total
     ):
         raise KernelError(
             "deduction rule guards must carry exactly the outer module's "
-            "checked computations their recursive calls reach"
+            "checked computations their recursive calls reach",
+            "qiec-deduction-rule-guard",
         )
     return guard_bodies
 
@@ -1733,6 +1747,12 @@ def _recheck_bodies(
                         " ",
                         mention_row(expected.effects, registry.instance_names),
                     ),
+                    # A result that conforms leaves the row as what differs.
+                    "qiec-row"
+                    if computation_type_conforms(
+                        actual.with_(effects=expected.effects), expected
+                    )
+                    else "qiec-type",
                     expected=expected.result,
                     actual=actual.result,
                 )
@@ -2034,10 +2054,13 @@ def _validate_effect_instances(
         """
         declared = scope.get(instance, interfaces.get(instance))
         if declared is None:
-            raise KernelError(f"{subject} uses an undeclared lexical effect instance")
+            raise KernelError(
+                f"{subject} uses an undeclared lexical effect instance", "qiec-unbound"
+            )
         if effect is not None and declared != effect:
             raise KernelError(
-                f"{subject} assigns the wrong interface to a lexical effect instance"
+                f"{subject} assigns the wrong interface to a lexical effect instance",
+                "qiec-row",
             )
 
     pending: list[tuple[object, dict[EffectInstanceId, EffectRef]]] = [(value, {})]
@@ -2057,17 +2080,23 @@ def _validate_effect_instances(
         if isinstance(node, EffectRequest):
             require(node.instance, scope, node.effect)
             if not isinstance(node.origin, SiteProvenance):
-                raise KernelError(f"{subject} has malformed request provenance")
+                raise KernelError(
+                    f"{subject} has malformed request provenance", "qiec-malformed"
+                )
             request_origin = node.origin.origin
             if not isinstance(request_origin, SourceOrigin):
-                raise KernelError(f"{subject} has malformed request provenance")
+                raise KernelError(
+                    f"{subject} has malformed request provenance", "qiec-malformed"
+                )
             if request_origin.module != module:
                 raise KernelError(
-                    f"{subject} has request provenance from another QIEC module"
+                    f"{subject} has request provenance from another QIEC module",
+                    "qiec-malformed",
                 )
             if request_origin.source_protocol != source_protocol:
                 raise KernelError(
-                    f"{subject} has request provenance from another source protocol"
+                    f"{subject} has request provenance from another source protocol",
+                    "qiec-malformed",
                 )
         elif isinstance(node, Handle):
             require(node.instance, scope)
@@ -2077,7 +2106,8 @@ def _validate_effect_instances(
                 or node.origin.source_protocol != source_protocol
             ):
                 raise KernelError(
-                    f"{subject} has incompatible trace address provenance"
+                    f"{subject} has incompatible trace address provenance",
+                    "qiec-malformed",
                 )
         for child in reversed(_children(node)):
             pending.append((child, scope))
@@ -2109,7 +2139,8 @@ def _validate_closed_effect_instance(instance: NamedEffectInstance) -> None:
             identity = "identity-bearing" if node.identity is not None else "free named"
             raise KernelError(
                 f"module-level effect instance {instance.name!r} contains an "
-                f"{identity} static variable {node.name!r}"
+                f"{identity} static variable {node.name!r}",
+                "qiec-unbound" if node.identity is None else "qiec-skolem-escape",
             )
         pending.extend(reversed(_children(node)))
 
@@ -2164,10 +2195,13 @@ def _validate_index_sorts(module: QiecModule) -> None:
         if isinstance(node, UserIndexSort):
             expected = declared.get(node.name)
             if expected is None:
-                raise KernelError(f"undeclared user index sort {node.name!r}")
+                raise KernelError(
+                    f"undeclared user index sort {node.name!r}", "qiec-unbound"
+                )
             if node != expected:
                 raise KernelError(
-                    f"embedded index sort {node.name!r} disagrees with its declaration"
+                    f"embedded index sort {node.name!r} disagrees with its declaration",
+                    "qiec-index",
                 )
             continue
         pending.extend(reversed(_children(node)))
@@ -2231,21 +2265,37 @@ def _validate_named_static_scope(value: object, telescope: Telescope) -> None:
         node, (type_binders, index_binders, effect_binders) = pending.pop()
         if isinstance(node, TypeVariable) and node.identity is None:
             binder = type_binders.get(node.name)
-            if binder is None or binder.kind != node.kind:
-                raise KernelError(f"unbound or mistyped type variable {node.name!r}")
+            if binder is None:
+                raise KernelError(
+                    f"unbound type variable {node.name!r}", "qiec-unbound"
+                )
+            if binder.kind != node.kind:
+                raise KernelError(
+                    f"type variable {node.name!r} has another kind than its binder",
+                    "qiec-kind",
+                )
             continue
         if isinstance(node, IndexVariable) and node.size_of is not None:
             if node.sort != NAT:
-                raise KernelError(f"the size {node.name!r} is not a Nat")
+                raise KernelError(f"the size {node.name!r} is not a Nat", "qiec-index")
             continue
         if isinstance(node, IndexVariable) and node.identity is None:
             index_binder = index_binders.get(node.name)
-            if index_binder is None or index_binder.sort != node.sort:
-                raise KernelError(f"unbound or mistyped index variable {node.name!r}")
+            if index_binder is None:
+                raise KernelError(
+                    f"unbound index variable {node.name!r}", "qiec-unbound"
+                )
+            if index_binder.sort != node.sort:
+                raise KernelError(
+                    f"index variable {node.name!r} has another sort than its binder",
+                    "qiec-index",
+                )
             continue
         if isinstance(node, EffectVariable) and node.identity is None:
             if node.name not in effect_binders:
-                raise KernelError(f"unbound effect variable {node.name!r}")
+                raise KernelError(
+                    f"unbound effect variable {node.name!r}", "qiec-unbound"
+                )
             continue
         if isinstance(node, CaseMotive):
             nested_types = dict(type_binders)

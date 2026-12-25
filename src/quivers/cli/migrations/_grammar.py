@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import functools
 import hashlib
 import os
 import platform
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import warnings
 from pathlib import Path
 
@@ -32,8 +34,9 @@ from quivers._grammar_build import (
     _validate_native_manifest,
 )
 
-_LIB_KEEPALIVE: dict[str, ctypes.CDLL] = {}
-_REGISTRIES: dict[str, AstParserRegistry] = {}
+#: The library of each loaded snapshot, held while its parser is.
+_LIBRARIES: dict[str, ctypes.CDLL] = {}
+_LOCK = threading.RLock()
 
 
 class HistoricalGrammarUnavailable(RuntimeError):
@@ -300,47 +303,101 @@ def _library_for(snapshot_dir: Path, revision: str) -> Path:
     return _compile_parser(snapshot_dir, revision)
 
 
-def registry_for(revision: str) -> AstParserRegistry:
-    """Return a panproto registry for an immutable grammar revision."""
-    if revision in _REGISTRIES:
-        return _REGISTRIES[revision]
+@functools.cache
+def _registry() -> AstParserRegistry:
+    """The registry that holds every snapshot's grammar.
 
-    snapshot_dir = _snapshot_dir(revision)
-    library_path = _library_for(snapshot_dir, revision)
-    library = ctypes.CDLL(str(library_path))
-    library.tree_sitter_qvr.argtypes = []
-    library.tree_sitter_qvr.restype = ctypes.c_void_p
-    language_ptr = library.tree_sitter_qvr()
-    if not language_ptr:
-        raise HistoricalGrammarUnavailable(
-            f"tree_sitter_qvr() returned NULL for {revision}",
-        )
+    A registry carries the parsers of all the languages panproto ships,
+    and the process does not get that memory back when it is dropped, so
+    the grammars share one.
 
-    src_dir = snapshot_dir / "source" / "src"
+    Returns
+    -------
+    AstParserRegistry
+        The registry.
+    """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        registry = panproto.AstParserRegistry()
-    registry.override_grammar(
-        name="qvr",
-        extensions=["qvr"],
-        language_ptr=language_ptr,
-        node_types=(src_dir / "node-types.json").read_bytes(),
-        grammar_json=(src_dir / "grammar.json").read_bytes(),
-    )
-    _LIB_KEEPALIVE[revision] = library
-    _REGISTRIES[revision] = registry
-    return registry
+        return panproto.AstParserRegistry()
+
+
+def load(revision: str) -> str:
+    """Load the grammar of a revision, once for each parser snapshot.
+
+    Revisions with one parser snapshot share its grammar.
+
+    Parameters
+    ----------
+    revision : str
+        The grammar revision.
+
+    Returns
+    -------
+    str
+        The name the registry holds the grammar under.
+
+    Raises
+    ------
+    HistoricalGrammarUnavailable
+        If the snapshot is missing, fails its integrity check, or cannot
+        be compiled or loaded here.
+    """
+    snapshot_dir = _snapshot_dir(revision)
+    snapshot = snapshot_dir.name
+    protocol = f"qvr {snapshot}"
+    with _LOCK:
+        if snapshot in _LIBRARIES:
+            return protocol
+        library = ctypes.CDLL(str(_library_for(snapshot_dir, revision)))
+        library.tree_sitter_qvr.argtypes = []
+        library.tree_sitter_qvr.restype = ctypes.c_void_p
+        language_ptr = library.tree_sitter_qvr()
+        if not language_ptr:
+            raise HistoricalGrammarUnavailable(
+                f"tree_sitter_qvr() returned NULL for {revision}",
+            )
+        src_dir = snapshot_dir / "source" / "src"
+        _registry().override_grammar(
+            name=protocol,
+            extensions=["qvr"],
+            language_ptr=language_ptr,
+            node_types=(src_dir / "node-types.json").read_bytes(),
+            grammar_json=(src_dir / "grammar.json").read_bytes(),
+        )
+        _LIBRARIES[snapshot] = library
+    return protocol
 
 
 def parse(revision: str, source: bytes) -> panproto.Schema:
-    """Parse bytes through an immutable historical grammar."""
-    return registry_for(revision).lens("qvr").parse(source)
+    """Parse bytes through an immutable historical grammar.
+
+    Parameters
+    ----------
+    revision : str
+        The grammar revision.
+    source : bytes
+        The source.
+
+    Returns
+    -------
+    panproto.Schema
+        The parse, recovery vertices included.
+
+    Raises
+    ------
+    HistoricalGrammarUnavailable
+        If the revision's grammar cannot be loaded here.
+    """
+    protocol = load(revision)
+    # The registry takes no new grammar while a lens on it is held.
+    with _LOCK:
+        return _registry().lens(protocol).parse(source)
 
 
 __all__ = [
     "HistoricalGrammarUnavailable",
     "available_revisions",
     "grammar_identity",
+    "load",
     "parse",
-    "registry_for",
 ]

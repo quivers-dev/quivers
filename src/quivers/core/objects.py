@@ -367,10 +367,14 @@ class ValueSet(SetObject):
         The object's name.
     type_name : str
         The declared type, as the declaration writes it.
+    counted : bool
+        Whether densities on the values are taken against counting
+        measure, as on the integers.
     """
 
     name: str
     type_name: str
+    counted: bool = False
     kind: Literal["value_set"] = "value_set"
 
     @property

@@ -547,6 +547,50 @@ def test_generic_code_has_the_effects_of_every_clause() -> None:
     )
 
 
+COUNTED = """import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Counting
+    atoms count
+    rule next : count(N + 1) |- count(N + 2)
+
+deduction Counted[W = std.semiring.Boolean] : Domain -> Domain
+    extends Counting
+
+module Sums(K : Deduction[W = std.semiring.Boolean] extends Counting)
+    export interpret sum : K -> Int
+        rule next = plus
+        axiom fact = none
+
+    define plus(n : Int, below : Int) : Int !{} =
+        return n + below
+
+    define none() : Int !{} =
+        return 0
+
+    export define total(facts : K.WeightedItems, goal : K.Item) : Int !{} =
+        let result <- K.Certificate.search(facts, goal, 20, 1000)
+        case result
+            K.WitnessResult.Proved(proof) =>
+                sum(proof)
+            _ =>
+                return -1
+
+module S = Sums(Counted)
+
+test "sum" =
+    expect S.total(Counted.weighted_cons(Counted.count(3), true, Counted.weighted_nil), Counted.count(5)) == 5
+"""
+
+
+def test_a_number_written_only_in_an_offset_is_a_binding_of_its_rule() -> None:
+    """The steps from 3 to 4 and to 5 bind ``N`` to 2 and to 3. Mutation
+    caught: a number's type read from the positions it fills, where one
+    written only as ``N + 1`` fills none."""
+    assert _outcomes(COUNTED, {}) == {"sum": "passed"}
+
+
 def test_a_rule_over_items_of_every_form_takes_one_clause() -> None:
     """The premise ``X`` ranges over terms and over each judgment with a
     position slot, so the rule has a node for each. Mutation caught: a slot

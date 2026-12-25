@@ -34,7 +34,8 @@ DRAW = """object Trial : FinSet 1
 
 program p : Trial -> Trial
     let c <- sample Categorical(probs=[{entries}])
-    return c
+    let z = 1
+    return z
 """
 
 
@@ -95,9 +96,12 @@ def test_a_draw_vector_becomes_decimals(tmp_path: Path) -> None:
     assert migrated == DRAW.format(entries="0.25, 0.75")
 
 
-def test_a_draw_share_without_a_decimal_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(MigrationError, match="has no decimal expansion"):
-        _normalized(tmp_path / "draw.qvr", DRAW.format(entries="1, 1, 1"))
+def test_a_draw_share_without_a_decimal_uses_the_new_expression_syntax(
+    tmp_path: Path,
+) -> None:
+    assert _normalized(
+        tmp_path / "draw.qvr", DRAW.format(entries="1, 1, 1")
+    ) == DRAW.format(entries="1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0")
 
 
 def test_an_entry_that_is_not_literal_is_refused(tmp_path: Path) -> None:
@@ -117,17 +121,43 @@ def test_a_vector_that_normalizes_to_no_distribution_is_refused(
         _normalized(tmp_path / "mass.qvr", LET.format(entries=entries))
 
 
-def test_another_refusal_is_not_the_rows(tmp_path: Path) -> None:
-    path = tmp_path / "mass.qvr"
-    text = LET.format(entries="1.0, 1.0")
-    assert _normalized(path, text, _refusing(text, path, "qiec-kind")) == text
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (LET.format(entries="1.0, 1.0"), LET.format(entries="0.5, 0.5")),
+        (
+            LET.format(entries="1.0 / 2.0, 1.0 / 2.0"),
+            LET.format(entries="1.0 / 2.0, 1.0 / 2.0"),
+        ),
+        (LET.format(entries="1.0 / 4.0, 1.0 / 4.0"), LET.format(entries="0.5, 0.5")),
+        (
+            DRAW.format(entries="1, 3"),
+            DRAW.format(entries="0.25, 0.75"),
+        ),
+    ],
+)
+def test_the_hop_normalizes_without_a_synthetic_refusal(
+    text: str, expected: str
+) -> None:
+    actual = hop.migrate(text.encode())
+    assert actual == expected.encode()
+    assert hop.migrate(actual) == actual
 
 
-def test_a_refusal_elsewhere_on_the_line_is_not_the_rows(tmp_path: Path) -> None:
+def test_each_row_of_a_mass_matrix_is_normalized_independently(tmp_path: Path) -> None:
+    text = LET.format(entries="[1.0, 3.0], [0.5, 0.5]")
+    assert _normalized(tmp_path / "matrix.qvr", text) == LET.format(
+        entries="[0.25, 0.75], [0.5, 0.5]"
+    )
+
+
+@pytest.mark.parametrize("argument", ["logits=[1.0, 1.0]", "probs=[1.0, half()]"])
+def test_no_rewrite_for_logits_or_open_expressions(
+    tmp_path: Path, argument: str
+) -> None:
     path = tmp_path / "mass.qvr"
-    text = LET.format(entries="1.0, 1.0")
-    checked = _refusing(text, path).with_(failure_column=4)
-    assert _normalized(path, text, checked) == text
+    text = LET.format(entries="1.0, 1.0").replace("probs=[1.0, 1.0]", argument)
+    assert _normalized(path, text, CheckedFile(observations=())) == text
 
 
 @pytest.mark.parametrize("probe", FEATURE.probes, ids=lambda probe: probe.name)

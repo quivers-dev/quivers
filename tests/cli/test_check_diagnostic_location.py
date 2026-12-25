@@ -3,8 +3,9 @@
 `qvr check` prints a diagnostic as ``file:line:col: severity[code]: message``
 and `check_file` returns it with the location and code in their own fields.
 The message is the refusal's own text: a refusal raised in a functor body's
-checking program, at a program gap of that program or of the module itself, or by the compiler of a module with no
-QIEC surface, carries no location or code of its own in its message.
+checking program, at a program gap of that program or of the module itself,
+or by the compiler of a module with no QIEC surface, carries no location or
+code of its own in its message.
 """
 
 from __future__ import annotations

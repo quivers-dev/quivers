@@ -1855,7 +1855,7 @@ def test_a_scan_step_program_carries_the_cells_inputs() -> None:
     assert [
         (item.name, item.role, render_static(item.type)) for item in entry.parameters
     ] == [
-        ("token", "domain", "Int[Fin token_extent]"),
+        ("token", "domain", "(Fin 5)[Fin token_extent]"),
         ("tok_embed_param_table", "table", "Real[Fin 5, Fin 4]"),
         ("cell_param_weight", "weight", "Real[Fin 6, Fin 5]"),
         ("cell_param_bias", "bias", "Real[Fin 6]"),
