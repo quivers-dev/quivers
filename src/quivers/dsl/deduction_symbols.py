@@ -33,8 +33,13 @@ from quivers.dsl.deduction_reification import (
 )
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name, source_spelling
 
-#: The owner a slot sort names a declared sort by, which no source spells.
 ABSTRACT_OWNER = "$deduction"
+"""The name used for the deduction when comparing slot types across extensions.
+
+Two extensions can name the same sort in a signature. Replacing each
+deduction's name with this constant lets the checker compare the two
+references before it resolves the sort in a particular extension.
+"""
 
 
 class DeductionSymbol(dx.Model):

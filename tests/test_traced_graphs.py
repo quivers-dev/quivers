@@ -202,6 +202,83 @@ def test_cpu_truth_guards_distinguish_nan_and_infinity(dtype: torch.dtype) -> No
         assert _call(cache, owner, classify, values).item() == classify(values).item()
 
 
+@pytest.mark.parametrize("shape", [(), (1,)])
+@pytest.mark.parametrize(
+    "left,right",
+    [
+        (torch.lt, torch.lt),
+        (torch.le, torch.lt),
+        (torch.lt, torch.le),
+        (torch.le, torch.le),
+    ],
+)
+def test_host_interval_guard_reads_promoted_endpoints(shape, left, right) -> None:
+    """The bounds round to the entry dtype only for a nonscalar entry."""
+    lower = torch.tensor(1.0 - 2.0**-36, dtype=torch.float64)
+    upper = torch.tensor(2.0 + 2.0**-36, dtype=torch.float64)
+
+    def branch(x: torch.Tensor) -> torch.Tensor:
+        inside = torch.logical_and(left(lower, x), right(x, upper))
+        return x * (2 if bool(inside) else 3)
+
+    cache, owner = GraphCache(), _Owner()
+    for n in (1.5, 1.75, 1.0, 2.0, torch.inf, -torch.inf, torch.nan):
+        value = torch.full(shape, n, requires_grad=True, dtype=torch.float32)
+        actual = _call(cache, owner, branch, value)
+        expected = branch(value)
+        torch.testing.assert_close(actual, expected, equal_nan=True)
+        assert torch.equal(
+            torch.autograd.grad(actual, value)[0],
+            torch.autograd.grad(expected, value)[0],
+        )
+    # One interval read and the result, plus an explicit bool for a row.
+    sample = torch.full(shape, 1.5, requires_grad=True, dtype=torch.float32)
+    _, graph = trace(branch, (sample,))
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls <= 3
+    _, nested = trace(lambda x: graph.call((x,)), (sample,))
+    assert isinstance(nested, TracedGraph)
+    assert nested.calls <= 3
+    lower.fill_(1.56)
+    changed = torch.full(shape, 1.5, dtype=torch.float32, requires_grad=True)
+    assert torch.equal(_call(cache, owner, branch, changed), branch(changed))
+
+
+def test_host_interval_guard_keeps_the_mask_for_tensor_consumers() -> None:
+    """A returned predicate stays a tensor with the input's axes."""
+    lower, upper = torch.tensor(0.0), torch.tensor(2.0)
+
+    def check(value: torch.Tensor) -> torch.Tensor:
+        inside = torch.logical_and(torch.lt(lower, value), torch.lt(value, upper))
+        return inside if bool(inside) else ~inside
+
+    cache, owner = GraphCache(), _Owner()
+    for x in (0.5, 1.5, 2.0):
+        value = torch.tensor([x])
+        assert torch.equal(_call(cache, owner, check, value), check(value))
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_host_interval_guard_retains_the_order_of_a_write(external: bool) -> None:
+    """A write between comparisons can change the answer."""
+    lower, upper = torch.tensor(0.0), torch.tensor(2.0)
+
+    def check(value: torch.Tensor) -> torch.Tensor:
+        if not external:
+            value = value.clone()
+        first = torch.lt(lower, value)
+        value.add_(1)
+        inside = torch.logical_and(first, torch.lt(value, upper))
+        return value if bool(inside) else -value
+
+    cache, owner = GraphCache(), _Owner()
+    for n in (-0.5, -0.75, 0.5, 1.5):
+        value = torch.tensor([n])
+        actual = value.clone()
+        assert torch.equal(_call(cache, owner, check, actual), check(value))
+        assert torch.equal(actual, value)
+
+
 def test_cpu_truth_guards_keep_their_tensor_when_another_call_reads_it() -> None:
     """A scalar used for both branching and arithmetic retains its tensor layout."""
 

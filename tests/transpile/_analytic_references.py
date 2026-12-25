@@ -46,12 +46,22 @@ def kumaraswamy_terms(
     observations = _gallery_data.observations_for_point(dataset, point)
     x, y = (observations[name].to(dtype) for name in ("x", "y"))
     a = (g0 + g1 * x).exp()
+    # Evaluating the inverse power transforms in float32 loses the low
+    # bits of y**a when the transform subtracts it from one. Evaluate
+    # the closed form at the fixture's precision, and check it separately
+    # against the double-precision transformed distribution.
+    log_y = y.log()
+    power = a * log_y
+    complement = torch.where(
+        power.exp() < 0.5, torch.log1p(-power.exp()), (-power.expm1()).log()
+    )
+    likelihood = a.log() + b.log() + (a - 1) * log_y + (b - 1) * complement
     zero, one, two = (torch.tensor(value, dtype=dtype) for value in (0.0, 1.0, 2.0))
     return {
         "b": td.HalfNormal(two).log_prob(b).sum(),
         "gamma_0": td.Normal(zero, one).log_prob(g0).sum(),
         "gamma_1": td.Normal(zero, one).log_prob(g1).sum(),
-        "y": td.Kumaraswamy(a, b).log_prob(y).sum(),
+        "y": likelihood.sum(),
     }
 
 
