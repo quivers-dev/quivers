@@ -1740,8 +1740,9 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
     list[Finding]
         Those of programs that differ or whose runtimes disagree at the
         working release, of what was not finished, and of the
-        programs with no comparison that neither the previous release nor a
-        row of the migration refuses and that are not listed.
+        programs the previous release accepts without a listed reason
+        for the lack of comparison. A migration row can refuse a source
+        by mistake, so naming the row alone does not excuse the refusal.
     """
     return [
         item
@@ -1750,7 +1751,7 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
         or item.disagrees
         or (
             item.outcome == "not compared"
-            and item.cause not in (REFUSED_BEFORE, REFUSED_BY_ROW)
+            and item.cause != REFUSED_BEFORE
             and not item.listed
         )
     ]

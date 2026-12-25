@@ -66,6 +66,30 @@ reason = "The released tensor plan for prior >> likelihood redrew the intermedia
 changelog = "The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site."
 
 [[uncompared]]
+file = "tests/fixtures/effect_modules/experiment_parity.qvr"
+program = ""
+cause = "boolean_worlds.parity` by the finite method: unsupported finite law type Int"
+reason = "The parity handler must satisfy stable_facts for all integer inputs. The finite checker cannot decide that law and migration cannot assume the axiom."
+
+[[uncompared]]
+file = "tests/fixtures/effect_modules/experiment_threshold.qvr"
+program = ""
+cause = "threshold_worlds.above` by the finite method: unsupported finite law type Int"
+reason = "The threshold handler must satisfy stable_facts for all integer inputs. The finite checker cannot decide that law and migration cannot assume the axiom."
+
+[[uncompared]]
+file = "tests/transpile/fixtures/families/relaxedonehotcategorical.qvr"
+program = ""
+cause = "v0.97.0's normalization was no distribution"
+reason = "The four probabilities in this transpilation fixture are all zero. Dividing by their sum yields no categorical distribution."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_entry_index_line_202_2.qvr"
+program = ""
+cause = "the scan passes 'drift' with extent Step at axis 0, but the cell 'g_step' reads it by 'k', an index of 'Fin 1'"
+reason = "The old program declares Visit of size one but reads drift at positions of Step. The author must choose the domain. The migration regression runs the repaired Step domain."
+
+[[uncompared]]
 file = "embedded/tests/dsl/test_marginal_block_let_extents_line_29_0.qvr"
 program = "switch_step"
 cause = "it is no entry point of its module"

@@ -727,7 +727,7 @@ def test_a_recorded_change_covers_its_own_difference(
 
 @pytest.mark.parametrize(
     ("cause", "passes"),
-    [(REFUSED_BEFORE, True), (REFUSED_BY_ROW, True)]
+    [(REFUSED_BEFORE, True), (REFUSED_BY_ROW, False)]
     + [(name, False) for name in (REFUSED_UNNAMED, NOT_RUN, NO_COUNTERPART, "")],
 )
 def test_a_program_with_no_comparison_fails_unless_it_is_listed(
