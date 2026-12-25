@@ -1316,29 +1316,28 @@ def sample_program(
         The program's return value, with ``sample_shape`` in front.
     """
     given = host_observations(observations)
-    values = {
-        name: value for name, value in given.items() if isinstance(value, torch.Tensor)
-    }
-    if untensored_value(program, given) is not None:
-        # A plan lays every value out as a tensor; a structured datum is
-        # read by the machine.
-        return REFERENCE_EVALUATOR.sample_program(
-            program, x, sample_shape, observations
-        )
-    runs = int(x.shape[0]) if x.dim() else 1
-    if not sample_shape and runs == 1:
-        replay = _prepared_layouts(program).replay
+    # A replay checks the declarations, names and every tensor's layout.
+    # On a miss we still need to distinguish structured data from tensors.
+    if not sample_shape:
+        prepared = _PREPARED.get(program)
         if (
-            replay is not None
-            and not _handler_stack()
-            and not evaluating()
-            and _program_obstacle(program) is None
+            prepared is not None
+            and (replay := prepared.replay) is not None
+            and prepared.declarations.describe(program)
+            and _shared_sample_layout(program)
         ):
-            tensors = replay.arguments(x, values)
-            if tensors is not None and replay.plan.ranges.hold(values):
+            tensors = replay.arguments(x, given)
+            if tensors is not None and replay.plan.ranges.hold(given):
                 return _GRAPHS.call_flat(
                     replay.plan, replay.key, replay.plan._flat, tensors
                 )[0]
+    if untensored_value(program, given) is not None:
+        return REFERENCE_EVALUATOR.sample_program(
+            program, x, sample_shape, observations
+        )
+    values = cast(dict[str, torch.Tensor], given)
+    runs = int(x.shape[0]) if x.dim() else 1
+    if not sample_shape and runs == 1:
         plan = compiled_forward(program, x, values)
         if isinstance(plan, ForwardPlan):
             output = plan.run(x, values)[0]

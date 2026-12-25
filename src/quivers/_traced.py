@@ -1693,7 +1693,7 @@ def physical_guard(value: torch.Tensor, check: Callable[[torch.Tensor], bool]) -
     Parameters
     ----------
     value : torch.Tensor
-        A physical CPU tensor beneath the mapped interpreter.
+        An ordinary CPU tensor or the physical tensor beneath a map.
     check : callable
         A pure check of that tensor alone. It can read scalars into
         Python, but only its Boolean result influences the program.
@@ -1708,9 +1708,15 @@ def physical_guard(value: torch.Tensor, check: Callable[[torch.Tensor], bool]) -
     if not torch._C._len_torch_dispatch_stack():
         return check(value)
     modes = _get_current_dispatch_mode_stack()
-    if len(modes) != 1 or not isinstance(modes[0], _Physical):
+    if len(modes) != 1:
         return False
-    recorder = modes[0].recorder
+    mode = modes[0]
+    if isinstance(mode, _Provenance):
+        if mode.recorder is not _get_current_function_mode() or mode.recorder.opaque:
+            return False
+    elif not isinstance(mode, _Physical):
+        return False
+    recorder = mode.recorder
 
     def run() -> bool:
         recorder.opaque += 1
