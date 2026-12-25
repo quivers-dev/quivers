@@ -3,7 +3,9 @@
 # raw), per Carvalho, Polson, and Scott (2010).
 object Coef : FinSet 4
 object Obs : FinSet 200
-program horseshoe_fixture : Obs -> Obs
+object Values : Real 1
+
+program horseshoe_fixture : Obs -> Values
     let tau <- sample HalfCauchy(scale=1.0)
     let lambda_local : Coef <- sample HalfCauchy(scale=1.0)
     let z_raw : Coef <- sample Normal(loc=0.0, scale=1.0)

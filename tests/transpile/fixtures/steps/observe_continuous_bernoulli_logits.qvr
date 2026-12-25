@@ -2,7 +2,9 @@
 # sampled linear predictor gives.
 object Row : FinSet 4
 object One : FinSet 1
-program continuous_bernoulli_logits : One -> One
+object Values : Real 1
+
+program continuous_bernoulli_logits : One -> Values
     let eta <- sample Normal(loc=0.0, scale=2.0)
     observe u : Row <- ContinuousBernoulli(logits=eta)
     return eta

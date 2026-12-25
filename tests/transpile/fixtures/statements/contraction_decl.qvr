@@ -4,7 +4,9 @@ object B : FinSet 4
 object D : FinSet 5
 contraction op_apply (arg1 : A -> B, kernel : B -> D) : A -> D [rule=product_fuzzy]
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 export prog

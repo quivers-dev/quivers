@@ -1,6 +1,8 @@
 object Unit : FinSet 1
 object Feature : FinSet 2
-program model : Unit -> Unit
+object Values : Real 1
+
+program model : Unit -> Values
     let observed = [false, true]
     observe z <- SarSeries(loc=[0.0, 0.0], rho=0.25, scale=0.5, rows=[0, 1], cols=[1, 0], values=[1.0, 1.0], observed=observed, df=5.0) [over=Feature]
     return z

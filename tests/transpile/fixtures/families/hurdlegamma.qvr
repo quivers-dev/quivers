@@ -1,5 +1,7 @@
 object Row : FinSet 3
-program model : Row -> Row
+object Values : Real 1
+
+program model : Row -> Values
     observe y : Row <- HurdleGamma(zero_prob=0.3, concentration=0.4, rate=1.7)
     return y
 export model

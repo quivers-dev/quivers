@@ -59,7 +59,9 @@ define judged(a : Real, b : Real, w : Real) : Real !{} =
 
 object Row : FinSet 4
 
-program judgments : Row -> Row
+object Values : Real 1
+
+program judgments : Row -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- judged(a, b, 0.25)

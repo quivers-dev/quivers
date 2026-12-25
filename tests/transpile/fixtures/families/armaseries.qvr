@@ -1,6 +1,8 @@
 object Row : FinSet 2
 object Time : FinSet 4
-program armaseries_fixture : Row -> Row
+object Values : Real 1
+
+program armaseries_fixture : Row -> Values
     observe v : Row <- ArmaSeries(loc=[0.0, 0.2, 0.4, 0.6], scale=0.8, ar=[0.5], ma=[0.3]) [over=Time]
     return v
 export armaseries_fixture

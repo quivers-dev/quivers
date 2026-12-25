@@ -1,6 +1,8 @@
 # Exercises LetExprLiteral (numeric constant).
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     let scaled = x * 3.14
     observe y <- Normal(loc=scaled, scale=1.0)

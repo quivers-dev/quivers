@@ -1,6 +1,8 @@
 # Exercises ObjectDecl with a discrete FinSet initializer.
 object Resp : FinSet 4
-program identity_prog : Resp -> Resp
+object Flags : Bool
+
+program identity_prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 export identity_prog

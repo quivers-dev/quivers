@@ -134,7 +134,9 @@ def test_small_regression(regression: MonadicProgram, parity: ParityRecorder) ->
 SCHOOLS = """
 object School : FinSet 8
 
-program schools(sigma : Real[Fin School]) : School -> School
+object Values : Real 1
+
+program schools(sigma : Real[Fin School]) : School -> Values
     let mu <- sample Normal(loc=0.0, scale=5.0)
     let tau <- sample HalfCauchy(scale=5.0)
     let eta : School <- sample Normal(loc=0.0, scale=1.0)

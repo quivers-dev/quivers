@@ -3,7 +3,9 @@
 # row, as the per-row inner products of a factor model do.
 object Dim : FinSet 2
 object Resp : FinSet 3
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let z : Resp <- sample Normal(loc=0.0, scale=1.0) [over=Dim, iid_over=Resp]
     let s = sum(z)
     observe y : Resp <- Normal(loc=s, scale=1.0)

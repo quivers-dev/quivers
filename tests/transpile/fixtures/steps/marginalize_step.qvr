@@ -2,7 +2,9 @@
 object Component : FinSet 3
 object Item : FinSet 8
 object Resp : FinSet 100
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let probs <- sample Dirichlet(concentration=concentration) [over=Component]
     let mu : Component <- sample Normal(loc=0.0, scale=5.0)
     let sigma : Component <- sample HalfNormal(scale=1.0)

@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the Independent family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program independent_fixture : Obs -> Obs
+object Values : Real 1
+
+program independent_fixture : Obs -> Values
     observe y : Obs <- Independent(base=Normal(loc=[0.0, 0.0], scale=1.0), reinterpreted_batch_ndims=1)
     return y
 export independent_fixture
