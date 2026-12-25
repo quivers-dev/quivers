@@ -221,6 +221,21 @@ bool tree_sitter_qvr_external_scanner_scan(
             indent_length = 0;
             skip(lexer);
         } else if (c == '#') {
+            /* A doc comment, pragma or block comment can be the
+             * first token of a body. End INDENT before its '#' so the
+             * parser can read it. Keep skipping ordinary comment lines,
+             * whose indentation need not match that of the body. */
+            if (valid_symbols[INDENT] && scanner->indents.size > 0 &&
+                indent_length > *array_back(&scanner->indents)) {
+                lexer->mark_end(lexer);
+                lexer->advance(lexer, false);
+                if (lexer->lookahead == '!' || lexer->lookahead == '[' ||
+                    lexer->lookahead == '{') {
+                    array_push(&scanner->indents, indent_length);
+                    lexer->result_symbol = INDENT;
+                    return true;
+                }
+            }
             while (lexer->lookahead && lexer->lookahead != '\n') {
                 skip(lexer);
             }

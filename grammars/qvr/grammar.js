@@ -3461,6 +3461,7 @@ module.exports = grammar({
       field('name', $.identifier),
       ':',
       field('kind', $.sort_kind),
+      optional(seq('extends', field('extends', $.identifier))),
       optional(field('options', $.option_block)),
       $._newline,
     ),

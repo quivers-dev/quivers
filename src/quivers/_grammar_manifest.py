@@ -211,10 +211,10 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         compiled_inputs_sha256="237c7c27f7a16c923e8185e854c3029e95e7be57acd013253820c4b899779580",
     ),
     "HEAD": GrammarAsset(
-        grammar_json_sha256="385741210cdc71814bac16e31c461cfca967155a5fa3163d70192559b350bd25",
-        node_types_sha256="11adb216b696314e714aa377da5a4ac9cec73e4e8561b415764cc217842aeb41",
-        parser_c_sha256="8d8ea9d71ea9de7dc842af6e05052a583dc92acc8d0a9798fd1afbb25c8c132f",
-        compiled_inputs_sha256="0efe3e1869783f5318874a5bf5778c72cc44d91e92def8cb5a11d945823bb1c9",
+        grammar_json_sha256="2835b660c40e46911e4fc02d2d8c9caf0ee7daadefa77488477834eec4a7233e",
+        node_types_sha256="b003eb2993150d8bf3494e84a558afa5c5763cbd47eedf2219737fc8c9fb6c62",
+        parser_c_sha256="c5824c4f3707a044b3d02e1965abdfc6b10072fd9654be8ccad6adb0cb8e7ab7",
+        compiled_inputs_sha256="64ef5d033b2a415116d9eaeae3c2a7f01b01859dc6c5631f24b6722d9b2f5e19",
     ),
 }
 
