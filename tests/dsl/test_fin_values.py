@@ -17,6 +17,7 @@ import pytest
 import torch
 
 from quivers._values import HeldValue
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import Compiler, loads, parse
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
@@ -26,6 +27,7 @@ from quivers.dsl._axis_elaboration import (
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.entries import HostValue
+from quivers.qiec.evaluator import EvaluationError
 from quivers.qiec.execution import ExecutionFailure
 
 GRID = torch.tensor([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=torch.float64)
@@ -413,7 +415,78 @@ def test_an_element_selects_the_axis_of_its_type_on_both_runtimes(read: str) -> 
     assert abs(expected - by_row) > 1e-2
     data = {"w": w, "x": torch.tensor(2), "y": y}
     module = loads(source)
-    compiled = module.morphism.log_joint(torch.zeros(1, 1, dtype=torch.float64), data)
+    model = module.morphism
+    assert isinstance(model, MonadicProgram)
+    compiled = model.log_joint(torch.zeros(1, 1, dtype=torch.float64), data)
     assert float(compiled.sum()) == pytest.approx(expected, abs=1e-12)
     run = module.run("p", data={**data, "row": torch.zeros(1)}, seed=0)
+    assert run.log_joint is not None
     assert float(run.log_joint) == pytest.approx(expected, abs=1e-12)
+
+
+# --- the elements at a tensor of positions -------------------------------
+
+
+@pytest.mark.parametrize("element", ["Fin 4", "Color", "Bool * Side"])
+def test_from_int_takes_a_tensor_of_positions_entry_by_entry(element: str) -> None:
+    source = (
+        "object Color : {r, g, b, k}\nobject Side : {left, right}\n"
+        "define f(ks : Int[Fin 3]) : Int[Fin 3] !{} =\n"
+        f"    return int(from_int[{element}](ks))\n"
+    )
+    assert _tensor(_run(source, "f", torch.tensor([3, 0, 2]))).tolist() == [3, 0, 2]
+    with pytest.raises(ExecutionFailure, match=r"a position is outside .*0 to 3"):
+        _run(source, "f", torch.tensor([3, 4, 2]))
+
+
+def test_from_int_of_a_tensor_that_holds_no_positions_is_refused() -> None:
+    _refused(
+        "define f(ks : Real[Fin 2]) : (Fin 3)[Fin 2] !{} =\n"
+        "    return from_int[Fin 3](ks)\n",
+        r"from_int takes an Int position or a tensor of them, not Real\[Fin 2\]",
+    )
+
+
+READ_AT_ENTRY = """\
+object Out : Real 1
+object Trial : FinSet 2
+program p(w : Real[Fin 3], k : {declared}) : Out -> Out
+    let c = from_int[Fin 3](k)
+    let m = w[c]
+    observe y{plate} <- Normal(loc=m, scale=1.0)
+    return m
+export p
+"""
+
+
+@pytest.mark.parametrize(
+    ("declared", "plate", "position", "outside"),
+    [("Int", "", 2, 3), ("Int[Fin 2]", " : Trial", [2, 0], [2, 3])],
+    ids=["scalar", "tensor"],
+)
+def test_a_program_reads_a_position_as_an_element_on_both_runtimes(
+    declared: str, plate: str, position: int | list[int], outside: int | list[int]
+) -> None:
+    source = READ_AT_ENTRY.replace("{declared}", declared).replace("{plate}", plate)
+    if plate:
+        # An entry per trial, each read at its own element.
+        source = source.replace("let m = w[c]", "let m = for t : Fin 2. w[c[t]]")
+    w = torch.tensor([0.5, -1.0, 2.0], dtype=torch.float64)
+    k = torch.tensor(position)
+    y = torch.zeros(k.shape, dtype=torch.float64)
+    expected = float(torch.distributions.Normal(w[k], 1.0).log_prob(y).sum())
+    module = loads(source)
+    model = module.morphism
+    assert isinstance(model, MonadicProgram)
+    data = {"w": w, "k": k, "y": y}
+    start = torch.zeros(1, 1, dtype=torch.float64)
+    compiled = model.log_joint(start, data)
+    assert float(compiled.sum()) == pytest.approx(expected, abs=1e-12)
+    run = module.run("p", data={**data, "out": start[0]}, seed=0)
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(expected, abs=1e-12)
+    data["k"] = torch.tensor(outside)
+    with pytest.raises(EvaluationError, match="a position is outside Fin 3"):
+        model.log_joint(start, data)
+    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
+        module.run("p", data={**data, "out": start[0]}, seed=0)

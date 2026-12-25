@@ -197,6 +197,7 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     ProgramStep,
     QiecAnnotatedValue,
+    QiecConstructorValue,
     QiecIndexBinder,
     QiecTypeExpr,
     QiecTypeName,
@@ -1281,12 +1282,14 @@ def _writes_checked_tensors(
     Returns
     -------
     bool
-        True for a tabulation, a reduction over named axes, a selection whose
-        indices read the axes out of their order, or an operation on finite
-        arrows.
+        True for a tabulation, a reduction over named axes, the element at a
+        position (``from_int``), a selection whose indices read the axes out
+        of their order, or an operation on finite arrows.
     """
     for node in _authored_nodes(decl):
         if isinstance(node, LetExprTabulation | LetExprReduction):
+            return True
+        if isinstance(node, QiecConstructorValue) and node.constructor == "from_int":
             return True
         if isinstance(node, LetExprIndex | DrawArgIndex) and (
             has_checked_arrow_operations()

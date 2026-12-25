@@ -1537,7 +1537,8 @@ class _AxisElaboration:
         evaluation. For ``Fin e`` the element is the position itself; for
         an abstract type it is fixed by the module that realizes the type,
         so the term is typed and never run; for every other finite type it
-        is decoded from the checked position by the type's structure.
+        is decoded from the checked position by the type's structure. A
+        tensor of positions gives the tensor of their elements.
 
         Parameters
         ----------
@@ -1555,13 +1556,13 @@ class _AxisElaboration:
         Returns
         -------
         Value
-            The element.
+            The element, or the tensor of elements.
 
         Raises
         ------
         QiecDiagnosticError
             If the application does not take one type and one ``Int``
-            position, or the type is not finite.
+            position or tensor of them, or the type is not finite.
         """
         if (
             len(authored.static_arguments) != 1
@@ -1587,11 +1588,12 @@ class _AxisElaboration:
             authored.fields[0], scope, context, static_bindings, (*path, 0), INT
         )
         position_type = self._value_type(position, context, authored.fields[0])
-        if position_type != INT:
+        split = tensor_shape(position_type)
+        if (position_type if split is None else split[0]) != INT:
             self._fail(
                 authored.fields[0],
                 phrase(
-                    "from_int takes an Int position, not ",
+                    "from_int takes an Int position or a tensor of them, not ",
                     mention_type(position_type),
                 ),
                 code="qiec-axis",
@@ -1602,7 +1604,10 @@ class _AxisElaboration:
                 axis_extent(target, self._declaration_tables())
             except FiniteAxisError as error:
                 self._fail(written, error.message, code=error.code)
-        return FromOrdinal(value=position, result_type=target)
+        return FromOrdinal(
+            value=position,
+            result_type=target if split is None else tensor_type(target, split[1]),
+        )
 
     def _injection(
         self: _Elaborator,

@@ -55,6 +55,11 @@ This enumeration is the one order of a finite type: `int` and `from_int` convert
 over the type lays out its entries in it, and a host gives an element by its position in it
 ([JSON arguments](execution-and-tooling.md#json-arguments)).
 
+`from_int[T](k)` is the element of the finite type `T` at the position `k`. Given a tensor of
+positions it is the tensor of their elements, so a program whose data holds integers converts
+them once, `let c = from_int[Fin 3](codes)`, and reads `c` as elements from there on. A position
+outside `T` is refused when the conversion runs.
+
 `int(v)` of an element `v` of a finite type is its position in this order, the position at which
 `xs[v]` reads a tensor `xs` over the type: `int(Sigma.b)` is 2 for `object Sigma : {a, i, b}`, and
 `int((Sigma.i, true))` is 3. A binder over the type has its position, including a binder over an
