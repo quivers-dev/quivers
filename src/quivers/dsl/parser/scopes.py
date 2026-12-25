@@ -1962,6 +1962,14 @@ class _Walk:
                 meta=meta or kind == "meta_decl",
             )
             return
+        # A bare pragma has no declared name. A signature's reader
+        # considers only named items and would otherwise drop it.
+        if kind in {"pragma_inner", "pragma_outer"}:
+            line, column = self.tree.line_col(vid)
+            raise ParseError(
+                f"line {line}, col {column}: a {kind.replace('_', ' ')} is no "
+                "declaration of a file or a module body"
+            )
         if kind == "import_decl":
             if self.region:
                 line, column = self.tree.line_col(vid)
