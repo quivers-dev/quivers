@@ -42,11 +42,18 @@ from quivers.effects.host_layout import (
 )
 from torch import nn
 from torch._C._functorch import is_functorch_wrapped_tensor
-from torch.distributions import Distribution
+from torch.distributions import Distribution, constraints
 
 from quivers._positions import depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
+from quivers.continuous.declared_laws import declared_support
+from quivers.continuous.inline import (
+    RESTRICTING_FAMILIES,
+    family_support,
+    restricted_support,
+)
 from quivers.continuous.morphisms import AnySpace
+from quivers.continuous.program_steps import Step
 from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.effects._observation_laws import (
@@ -120,6 +127,9 @@ from quivers.qiec.substitution import (
 )
 from quivers.qiec.terms import (
     Call,
+    Comprehension,
+    DistributionValue,
+    LiteralValue,
     Local,
     Var,
 )
@@ -248,6 +258,26 @@ def _at_run(value: object, sampleable: object, *, row: int, runs: int) -> object
     if value.dim() == rank + 1 and int(value.shape[0]) == runs:
         return value[row]
     return value
+
+
+def _literals(law: DistributionValue) -> dict[str, float]:
+    """The parameters a law is given as numbers.
+
+    Parameters
+    ----------
+    law : DistributionValue
+        The law.
+
+    Returns
+    -------
+    dict[str, float]
+        The numbers, by parameter name.
+    """
+    return {
+        name: float(value.value)
+        for name, value in law.arguments
+        if isinstance(value, LiteralValue) and isinstance(value.value, int | float)
+    }
 
 
 def _computation(module: QiecModule, entry: ProgramEntry) -> NamedComputation:
@@ -501,6 +531,135 @@ class CheckedProgram(MonadicProgram):
             on the values it draws.
         """
         return False
+
+    @property
+    def no_steps(self) -> str:
+        """Why the program has no list of steps.
+
+        Returns
+        -------
+        str
+            That it runs its checked computation, with why the compiled
+            runtime does not run it.
+        """
+        return f"program {self._name!r} runs its checked computation: {self.refusal}"
+
+    @property
+    def steps(self) -> tuple[Step, ...]:
+        """Refuse: the body is a computation, not a list of steps.
+
+        Raises
+        ------
+        TypeError
+            Always. An empty list would answer a question about the body as
+            if the program drew, observed and computed nothing.
+        """
+        raise TypeError(f"{self.no_steps}, so it has no steps to read")
+
+    def overrides_joint(self) -> bool:
+        """Whether something replaces the joint density the program states.
+
+        Returns
+        -------
+        bool
+            ``True`` when an instance or a subclass gives the program another
+            ``log_joint`` than the one its checked computation defines.
+        """
+        return "log_joint" in vars(self) or (
+            type(self).log_joint is not CheckedProgram.log_joint
+        )
+
+    def has_plates(self) -> bool:
+        """Whether a draw or observation a run reaches ranges over a plate.
+
+        Returns
+        -------
+        bool
+            ``True`` when a law of the program, or of a computation it
+            calls, is constructed over a plate.
+        """
+        return any(
+            isinstance(node, DistributionValue) and bool(node.plate.batch)
+            for node in ScoreRoles(self._module).reached_nodes(self._computation.body)
+        )
+
+    def site_names(self) -> frozenset[str]:
+        """The variables a run draws or observes under a law of a family.
+
+        Returns
+        -------
+        frozenset[str]
+            The site names, those of the computations the program calls
+            included.
+        """
+        return frozenset(ScoreRoles(self._module).site_laws(self._computation.body))
+
+    def site_support(self, name: str) -> constraints.Constraint | None:
+        """The support of the law a site is drawn from or scored under.
+
+        Parameters
+        ----------
+        name : str
+            One of `site_names`.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint | None
+            The support the compiled runtime gives the same law; ``None``
+            when the law states none before its parameters are known.
+
+        Raises
+        ------
+        KeyError
+            If no site has that name.
+        ValueError
+            If the law is built from other laws in a way that leaves its
+            support to a run.
+        """
+        law = ScoreRoles(self._module).site_laws(self._computation.body)[name]
+        support = self._law_support(law, name)
+        return None if constraints.is_dependent(support) else support
+
+    def _law_support(self, law: DistributionValue, site: str) -> constraints.Constraint:
+        """The support of a law as its term states it.
+
+        Parameters
+        ----------
+        law : DistributionValue
+            The law.
+        site : str
+            The site it belongs to, for a refusal.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint
+            A declared family's stated support, a builtin family's at the
+            numbers written for its parameters, and for a restricted or
+            normalized law that of its base, between the written bounds.
+
+        Raises
+        ------
+        ValueError
+            If the law's support is only known in a run.
+        """
+        for item in self._module.declared_families:
+            if item.contract.name == law.name:
+                return declared_support(item)
+        if law.name not in RESTRICTING_FAMILIES | {"Independent"}:
+            return family_support(law.name, _literals(law))
+        base = dict(law.arguments).get("base")
+        while isinstance(base, Comprehension):
+            base = base.body
+        if not isinstance(base, DistributionValue):
+            raise ValueError(
+                f"the support of {site!r} is not known before a run: its law, at "
+                f"line {law.origin.line}, is a {law.name} of a law the program "
+                f"computes, and {self.no_steps}"
+            )
+        support = self._law_support(base, site)
+        if law.name == "Independent":
+            return support
+        return restricted_support(law.name, support, _literals(law))
 
     @property
     def module(self) -> QiecModule:
@@ -1537,7 +1696,7 @@ class CheckedProgram(MonadicProgram):
         """
         stack = _handler_stack()
         if not stack:
-            given = dict(intermediates)
+            given = self._at_names(intermediates)
             if (
                 (x.ndim == 0 or x.shape[0] == 1)
                 and not self.weights
@@ -1553,9 +1712,9 @@ class CheckedProgram(MonadicProgram):
         if fixed_site_values() is not None:
             # The stack only fixes sites, so the joint is what each run's
             # accumulator receives, and no run's values are recorded.
-            return self._score_given(x, dict(intermediates))
+            return self._score_given(x, self._at_names(intermediates))
         with TraceHandler() as handler:
-            self.rsample(x, observations=intermediates)
+            self.rsample(x, observations=self._at_names(intermediates))
         for name, site in handler.trace.sites.items():
             if (
                 site.sampleable is not None
@@ -1564,6 +1723,31 @@ class CheckedProgram(MonadicProgram):
             ):
                 raise KeyError(name)
         return handler.total_log_joint(x.device)
+
+    def _at_names(
+        self, intermediates: Mapping[str, GivenValue]
+    ) -> dict[str, GivenValue]:
+        """Values given under the labels the program returns, at their names.
+
+        Parameters
+        ----------
+        intermediates : Mapping[str, GivenValue]
+            Values by site name or by return label.
+
+        Returns
+        -------
+        dict[str, GivenValue]
+            The values, each one given only under a return label moved to
+            the name returned there.
+        """
+        given = dict(intermediates)
+        labels = self._entry.return_labels
+        if labels:
+            for label, name in zip(labels, self._entry.return_names, strict=True):
+                if label != name and label in given:
+                    value = given.pop(label)
+                    given.setdefault(name, value)
+        return given
 
     def _replay_score(
         self, x: torch.Tensor, given: dict[str, GivenValue]

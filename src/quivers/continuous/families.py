@@ -134,6 +134,7 @@ from quivers.continuous.family_spec import (
     ParamSpec,
     register_family as _register_family,
 )
+from quivers.continuous.supports import stated_support
 from quivers.continuous.param_transforms import resolve_transform
 from quivers.continuous.spaces import (
     CholeskyFactor,
@@ -157,20 +158,6 @@ def _lower_bounded(bound: float) -> Callable:
         return F.softplus(x) + bound
 
     return transform
-
-
-def _resolve_support(
-    dist_class: type, override: _constraints.Constraint | None
-) -> _constraints.Constraint:
-    """Look up the family's output support from the torch class, or
-    use the user-supplied override. Falls back to ``real`` when
-    neither is available."""
-    if override is not None:
-        return override
-    support = getattr(dist_class, "support", None)
-    if isinstance(support, _constraints.Constraint):
-        return support
-    return _constraints.real
 
 
 def _resolve_discrete(dist_class: type, override: bool | None) -> bool:
@@ -453,7 +440,6 @@ def _make_family(
     doc: str,
     *,
     dsl_name: str | None = None,
-    support: _constraints.Constraint | None = None,
     discrete: bool | None = None,
     inline_bounds: dict[str, tuple[float, float]] | None = None,
     log_density: LogDensity | None = None,
@@ -482,9 +468,6 @@ def _make_family(
         Class docstring.
     dsl_name : str, optional
         DSL key. Defaults to ``name.removeprefix("Conditional")``.
-    support : Constraint, optional
-        Output support. Auto-detected from ``dist_class.support`` if
-        absent.
     discrete : bool, optional
         Whether the family is discrete. Auto-detected from
         ``not dist_class.has_rsample`` if absent.
@@ -523,7 +506,9 @@ def _make_family(
         (pname, resolve_transform(tname).forward) for pname, tname in param_specs
     ]
     is_discrete = _resolve_discrete(dist_class, discrete)
-    out_support = _resolve_support(dist_class, support)
+    if dsl_name is None:
+        dsl_name = name.removeprefix("Conditional")
+    out_support = stated_support(dsl_name)
 
     class _Cls(_IndependentConditional):
         __doc__ = doc
@@ -561,8 +546,6 @@ def _make_family(
         _Cls.arg_constraints = dict(dist_class.arg_constraints)  # type: ignore[attr-defined]
     _Cls.support = out_support  # type: ignore[assignment]
 
-    if dsl_name is None:
-        dsl_name = name.removeprefix("Conditional")
     _register_family(
         FamilySpec(
             name=dsl_name,
@@ -1241,7 +1224,7 @@ for _name, _distribution, _conditional, _parameter, _transform, _density in (
                 ParamSpec(name="total_count", transform="id", kind="integer"),
                 ParamSpec(name=_parameter, transform=_transform, kind="vector"),
             ),
-            support=_distribution.support,
+            support=stated_support(_name),
             discrete=True,
             output_kind="vector",
             conditional_class_override=_conditional,
@@ -1413,7 +1396,6 @@ ConditionalShiftedLogNormal = _make_family(
     ShiftedLogNormal,
     [("loc", "id"), ("scale", "softplus"), ("shift", "softplus")],
     "Conditional ShiftedLogNormal response distribution.",
-    support=_constraints.real,
     inline_bounds={"shift": (0.0, math.inf)},
     log_density=distribution_log_density(ShiftedLogNormal, ("loc", "scale", "shift")),
 )
@@ -1433,7 +1415,6 @@ ConditionalGeneralizedExtremeValue = _make_family(
     GeneralizedExtremeValue,
     [("loc", "id"), ("scale", "softplus"), ("concentration", "id")],
     "Conditional GeneralizedExtremeValue response distribution.",
-    support=_constraints.real,
     log_density=distribution_log_density(
         GeneralizedExtremeValue, ("loc", "scale", "concentration")
     ),
@@ -1971,7 +1952,7 @@ for _count_name, _count_class, _conditional_count, _extra_heads in (
                     for name, transform in _extra_heads
                 ),
             ),
-            support=_constraints.nonnegative_integer,
+            support=stated_support(_count_name),
             discrete=True,
             output_kind="independent",
             docstring="Structural zero atom plus a finite-trial count component.",
@@ -4507,7 +4488,7 @@ _register_family(
             ParamSpec(name="controls", transform="id"),
             ParamSpec(name="rate", transform="softplus"),
         ),
-        support=_constraints.nonnegative,
+        support=stated_support("BernsteinHazard"),
         output_kind="independent",
         conditional_class_override=ConditionalBernsteinHazard,
     )
@@ -4522,7 +4503,7 @@ _register_family(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale", transform="softplus"),
         ),
-        support=_constraints.real,
+        support=stated_support("Normal"),
         output_kind="independent",
         docstring="Conditional Normal(loc(x), scale(x)).",
         conditional_class_override=ConditionalNormal,
@@ -4544,7 +4525,7 @@ _register_family(
             ParamSpec(name="mu", transform="id"),
             ParamSpec(name="sigma", transform="softplus"),
         ),
-        support=_constraints.unit_interval,
+        support=stated_support("LogitNormal"),
         output_kind="independent",
         docstring="LogitNormal(mu(x), sigma(x)) — Normal pushed through sigmoid.",
         conditional_class_override=ConditionalLogitNormal,
@@ -4567,7 +4548,7 @@ _register_family(
             ParamSpec(name="concentration1", transform="softplus_shifted"),
             ParamSpec(name="concentration0", transform="softplus_shifted"),
         ),
-        support=_constraints.unit_interval,
+        support=stated_support("Beta"),
         output_kind="independent",
         docstring="Conditional Beta(alpha(x), beta(x)) on (0, 1).",
         conditional_class_override=ConditionalBeta,
@@ -4582,7 +4563,7 @@ _register_family(
             ParamSpec(name="mu", transform="id"),
             ParamSpec(name="sigma", transform="softplus"),
         ),
-        support=_constraints.real,  # interval set per-call when bounds are literal
+        support=stated_support("TruncatedNormal"),
         output_kind="independent",
         docstring="TruncatedNormal(mu(x), sigma(x), low, high) — Normal truncated to [low, high].",
         conditional_class_override=ConditionalTruncatedNormal,
@@ -4600,7 +4581,7 @@ _register_family(
                 name="concentration", transform="softplus_shifted", kind="vector"
             ),
         ),
-        support=_constraints.simplex,
+        support=stated_support("Dirichlet"),
         output_kind="vector",
         docstring="Conditional Dirichlet(alpha(x)) on the simplex.",
         conditional_class_override=ConditionalDirichlet,
@@ -4617,7 +4598,7 @@ _register_family(
             ParamSpec(name="loc", transform="id", kind="vector"),
             ParamSpec(name="scale", transform="softplus"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("GroupLaplace"),
         output_kind="vector",
         docstring="Conditional GroupLaplace(mu(x), b(x)) on a real vector.",
         conditional_class_override=ConditionalGroupLaplace,
@@ -4637,7 +4618,7 @@ _register_family(
             ParamSpec(name="constraint_matrix", transform="id", kind="vector"),
             ParamSpec(name="constraint_value", transform="id", kind="vector"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("GaussianMarkov"),
         output_kind="vector",
         conditional_class_override=ConditionalGaussianMarkov,
     )
@@ -4657,7 +4638,7 @@ _register_family(
             ParamSpec(name="first", transform="id", kind="vector"),
             ParamSpec(name="df", transform="softplus"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("ArmaSeries"),
         output_kind="vector",
         conditional_class_override=ConditionalArmaSeries,
         kernel_heads=(
@@ -4679,7 +4660,7 @@ _register_family(
             ParamSpec(name="first", transform="id", kind="vector"),
             ParamSpec(name="df", transform="softplus"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("CovarianceSeries"),
         output_kind="vector",
         conditional_class_override=ConditionalCovarianceSeries,
         kernel_heads=(
@@ -4703,7 +4684,7 @@ _register_family(
             ParamSpec(name="observed", transform="id", kind="vector"),
             ParamSpec(name="df", transform="softplus"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("SarSeries"),
         output_kind="vector",
         conditional_class_override=ConditionalSarSeries,
     )
@@ -4719,7 +4700,7 @@ _register_family(
             ParamSpec(name="row_covariance", transform="id"),
             ParamSpec(name="col_covariance", transform="id"),
         ),
-        support=_constraints.independent(_constraints.real, 2),
+        support=stated_support("MatrixNormal"),
         output_kind="mvn",
         docstring="Conditional MatrixNormal(loc(x), U(x), V(x)) with Kronecker covariance.",
         conditional_class_override=ConditionalMatrixNormal,
@@ -4739,7 +4720,7 @@ _register_family(
             ParamSpec(name="low", transform="id"),
             ParamSpec(name="high", transform="id"),
         ),
-        support=_constraints.real,  # interval set per-call when bounds are literal
+        support=stated_support("Uniform"),
         output_kind="independent",
         docstring="Conditional Uniform(low(x), high(x)).",
         conditional_class_override=ConditionalUniform,
@@ -4760,7 +4741,7 @@ _register_family(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale_tril", transform="id"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("MultivariateNormal"),
         output_kind="mvn",
         docstring="Conditional MultivariateNormal(loc(x), scale_tril(x)).",
         conditional_class_override=ConditionalMultivariateNormal,
@@ -4784,7 +4765,7 @@ _register_family(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale_tril", transform="id"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("MultivariateStudentT"),
         output_kind="mvn",
         conditional_class_override=ConditionalMultivariateStudentT,
         kernel_heads=(
@@ -4806,7 +4787,7 @@ _register_family(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale_tril", transform="id"),
         ),
-        support=_constraints.simplex,
+        support=stated_support("AdditiveLogRatioNormal"),
         output_kind="mvn",
         conditional_class_override=ConditionalAdditiveLogRatioNormal,
         kernel_heads=(
@@ -4831,7 +4812,7 @@ _register_family(
                 name="cov_diag", transform="softplus", inline_bounds=(0.0, math.inf)
             ),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("LowRankMVN"),
         output_kind="mvn",
         docstring="Conditional LowRankMVN(loc(x), W(x), D(x)) — Σ = W W^T + diag(D).",
         conditional_class_override=ConditionalLowRankMVN,
@@ -4855,7 +4836,7 @@ _register_family(
             ParamSpec(name="temperature", transform="softplus"),
             ParamSpec(name="logits", transform="id"),
         ),
-        support=_constraints.unit_interval,
+        support=stated_support("RelaxedBernoulli"),
         output_kind="independent",
         docstring="RelaxedBernoulli(temperature, logits(x)) — Gumbel-softmax / continuous Bernoulli.",
         conditional_class_override=ConditionalRelaxedBernoulli,
@@ -4870,7 +4851,7 @@ _register_family(
             ParamSpec(name="temperature", transform="softplus"),
             ParamSpec(name="logits", transform="id", kind="vector"),
         ),
-        support=_constraints.simplex,
+        support=stated_support("RelaxedOneHotCategorical"),
         output_kind="vector",
         docstring="RelaxedOneHotCategorical(temperature, logits(x)) — Gumbel-softmax on the simplex.",
         conditional_class_override=ConditionalRelaxedOneHotCategorical,
@@ -4887,7 +4868,7 @@ _register_family(
             ParamSpec(name="df", transform="softplus_shifted"),
             ParamSpec(name="scale_tril", transform="id"),
         ),
-        support=_constraints.positive_definite,
+        support=stated_support("Wishart"),
         output_kind="matrix",
         docstring="Conditional Wishart(df(x), scale_tril(x)) — positive-definite matrices.",
         conditional_class_override=ConditionalWishart,
@@ -4902,7 +4883,7 @@ _register_family(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="covariance_matrix", transform="id"),
         ),
-        support=complex_vector,
+        support=stated_support("ComplexNormal"),
         output_kind="mvn",
         docstring="Conditional circular ComplexNormal(loc(x), scale_tril(x)) on C^d.",
         conditional_class_override=ConditionalComplexNormal,
@@ -4917,7 +4898,7 @@ _register_family(
             ParamSpec(name="df", transform="softplus_shifted"),
             ParamSpec(name="covariance_matrix", transform="id"),
         ),
-        support=hermitian_positive_definite,
+        support=stated_support("ComplexWishart"),
         output_kind="matrix",
         docstring="Conditional ComplexWishart(df(x), scale_tril(x)) on Hermitian matrices.",
         conditional_class_override=ConditionalComplexWishart,
@@ -4935,7 +4916,7 @@ _register_family(
         params=(
             ParamSpec(name="probs", transform="sigmoid", inline_bounds=(0.0, 1.0)),
         ),
-        support=_constraints.boolean,
+        support=stated_support("Bernoulli"),
         discrete=True,
         output_kind="categorical",
         docstring="Conditional Bernoulli(probs(x)).",
@@ -4949,7 +4930,7 @@ _register_family(
         name="Categorical",
         dist_class=_ValidatedCategorical,
         params=(ParamSpec(name="probs", transform="id", kind="vector"),),
-        support=_constraints.nonnegative_integer,
+        support=stated_support("Categorical"),
         discrete=True,
         output_kind="categorical",
         docstring="Conditional Categorical(probs(x)) over {0, ..., k-1}.",
@@ -4974,7 +4955,7 @@ _register_family(
             ),
             ParamSpec(name="probs", transform="sigmoid", inline_bounds=(0.0, 1.0)),
         ),
-        support=_constraints.nonnegative_integer,
+        support=stated_support("Binomial"),
         discrete=True,
         output_kind="categorical",
         docstring="Conditional Binomial(n=total_count, probs(x)).",
@@ -4993,7 +4974,7 @@ _register_family(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale", transform="softplus"),
         ),
-        support=_constraints.simplex,
+        support=stated_support("LogisticNormal"),
         output_kind="vector",
         docstring="Conditional LogisticNormal(loc(x), scale(x)) on the simplex.",
         conditional_class_override=ConditionalLogisticNormal,
@@ -5006,7 +4987,7 @@ _register_family(
         name="OneHotCategorical",
         dist_class=D.OneHotCategorical,
         params=(ParamSpec(name="logits", transform="id", kind="vector"),),
-        support=D.OneHotCategorical.support,
+        support=stated_support("OneHotCategorical"),
         discrete=False,  # vector output, not integer-scalar
         output_kind="vector",
         docstring="Conditional OneHotCategorical(logits(x)) — one-hot vector output.",
@@ -5020,7 +5001,7 @@ _register_family(
         name="LKJCholesky",
         dist_class=OnionLKJCholesky,
         params=(ParamSpec(name="concentration", transform="softplus_shifted"),),
-        support=_constraints.corr_cholesky,
+        support=stated_support("LKJCholesky"),
         output_kind="matrix",
         docstring="Conditional LKJCholesky(matrix_dim, concentration(x)) for correlation Cholesky factors.",
         conditional_class_override=ConditionalLKJCholesky,
@@ -5037,7 +5018,7 @@ _register_family(
             ParamSpec(name="amplitude", transform="softplus"),
             ParamSpec(name="inputs", transform="id", kind="vector"),
         ),
-        support=_constraints.real_vector,
+        support=stated_support("GP"),
         output_kind="mvn",
         docstring="Gaussian process prior with covariance kernel evaluated at the inputs.",
         conditional_class_override=ConditionalGaussianProcess,
@@ -5057,7 +5038,7 @@ _register_family(
         log_density=distribution_log_density(Horseshoe, ("scale",)),
         nan_propagating=frozenset({"scale"}),
         params=(ParamSpec(name="scale", transform="softplus"),),
-        support=_constraints.real,
+        support=stated_support("Horseshoe"),
         output_kind="vector",
         docstring="Carvalho-Polson-Scott horseshoe prior with closed-form marginal density.",
         conditional_class_override=ConditionalHorseshoe,
@@ -5075,7 +5056,7 @@ if _HAS_GPD:
                 ParamSpec(name="scale", transform="softplus"),
                 ParamSpec(name="concentration", transform="id"),
             ),
-            support=_constraints.real,
+            support=stated_support("GeneralizedPareto"),
             output_kind="independent",
             docstring="Conditional GeneralizedPareto(loc(x), scale(x), concentration(x)).",
             conditional_class_override=ConditionalGeneralizedPareto,  # type: ignore[name-defined]

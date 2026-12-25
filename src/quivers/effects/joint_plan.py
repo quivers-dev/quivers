@@ -1471,9 +1471,7 @@ def _has_custom_joint(program: MonadicProgram) -> bool:
     bool
         Whether an instance or subclass overrides the canonical joint method.
     """
-    return "log_joint" in vars(program) or (
-        type(program).log_joint is not MonadicProgram.log_joint
-    )
+    return program.overrides_joint()
 
 
 def _machine_obstacle(program: MonadicProgram) -> str | None:
@@ -1507,6 +1505,8 @@ def _program_obstacle(program: MonadicProgram) -> str | None:
     """Check the model and evaluator after checking the handler stack."""
     if not isinstance(program, MonadicProgram):
         return f"the model is a {type(program).__name__}, not a MonadicProgram"
+    if program.no_steps is not None:
+        return program.no_steps
     if _has_custom_joint(program):
         return "the program's log_joint is overridden"
     if _evaluator() is not COMPILED_EVALUATOR:

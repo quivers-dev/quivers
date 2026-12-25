@@ -236,7 +236,9 @@ class LatentSite(ValueModel):
     plate_index_size : int
         ``|A|`` for a plate site, ``0`` otherwise.
     spec_index : int
-        Position in ``model.steps``.
+        Position in ``model.steps``; ``-1`` for a site no step of the model
+        states, as every site of a program that runs its checked
+        computation is.
     flat_offset : int
         Index of this site's first element in the registry's
         flat unconstrained vector.
@@ -1044,7 +1046,7 @@ class LatentRegistry:
             excluded. A finite term has no Euclidean coordinates for this
             registry's continuous estimators.
         """
-        reached = _reaching_steps(model)
+        reached = {} if model.no_steps is not None else _reaching_steps(model)
         sites: dict[str, LatentSite] = {}
         observed: set[str] = set()
         flat_cursor = 0

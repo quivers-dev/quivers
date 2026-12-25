@@ -45,11 +45,12 @@ A program can draw a tuple from another program and destructure it::
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import nn
+from torch.distributions import constraints as _constraints
 
 from quivers._lazy import lazy_module
 from quivers._positions import demand, largest
@@ -732,6 +733,119 @@ class MonadicProgram(ContinuousMorphism):
                 elif isinstance(step, Scan) and isinstance(step.step, MonadicProgram):
                     pending.append(step.step)
         return frozenset(found)
+
+    @property
+    def no_steps(self) -> str | None:
+        """Why the program's body is not a list of steps, when it is not.
+
+        Returns
+        -------
+        str | None
+            ``None``: `steps` is the whole body. A program run another way
+            says why, and a question only steps answer is refused with it.
+        """
+        return None
+
+    def overrides_joint(self) -> bool:
+        """Whether something replaces the joint density the program states.
+
+        Returns
+        -------
+        bool
+            ``True`` when an instance or a subclass gives the program another
+            ``log_joint``, whose factors and normalizing constant nothing
+            declares.
+        """
+        return "log_joint" in vars(self) or (
+            type(self).log_joint is not MonadicProgram.log_joint
+        )
+
+    def has_plates(self) -> bool:
+        """Whether a draw or observation a run reaches ranges over a plate.
+
+        Returns
+        -------
+        bool
+            ``True`` when a draw or observation of the program, or of a
+            program it calls or scans, is plated.
+        """
+        return any(
+            program.has_plates()
+            if step is None
+            else isinstance(program.step_module(step), PlateDraw | VectorisedObserve)
+            for program, step in self._reached()
+        )
+
+    def site_names(self) -> frozenset[str]:
+        """The variables a run draws or observes one at a time.
+
+        Returns
+        -------
+        frozenset[str]
+            The name of every draw or observation that binds one name, those
+            of the programs this one calls and scans included.
+        """
+        return frozenset(self._site_modules())
+
+    def site_support(self, name: str) -> _constraints.Constraint | None:
+        """The support of the law a site is drawn from or scored under.
+
+        Parameters
+        ----------
+        name : str
+            One of `site_names`.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint | None
+            The support; ``None`` when the law states none before its
+            parameters are known.
+
+        Raises
+        ------
+        KeyError
+            If no site has that name.
+        """
+        support = getattr(self._site_modules()[name], "support", None)
+        if not isinstance(support, _constraints.Constraint):
+            return None
+        return None if _constraints.is_dependent(support) else support
+
+    def _site_modules(self) -> dict[str, nn.Module]:
+        """The module of each site that binds one name.
+
+        Returns
+        -------
+        dict[str, nn.Module]
+            The modules by name, a site of this program before one of the
+            same name in a program it runs.
+        """
+        found: dict[str, nn.Module] = {}
+        for program, step in self._reached():
+            if step is None:
+                found = {**program._site_modules(), **found}
+            elif len(step.names) == 1:
+                found[step.names[0]] = program.step_module(step)
+        return found
+
+    def _reached(
+        self,
+    ) -> Iterator[tuple[MonadicProgram, Draw | Observe | None]]:
+        """The program's draws and observations, and the programs it runs.
+
+        Yields
+        ------
+        tuple[MonadicProgram, Draw | Observe | None]
+            This program with each of its own draw and observe steps, and
+            each program a call or a scan runs, with ``None``.
+        """
+        for step in self.steps:
+            if isinstance(step, Draw | Observe):
+                yield self, step
+            elif isinstance(step, Call | Scan):
+                inner = step.program if isinstance(step, Call) else step.step
+                if isinstance(inner, MonadicProgram):
+                    yield inner, None
 
     def step_module(self, step: Draw | Observe) -> nn.Module:
         """The registered module a draw or observe step applies.

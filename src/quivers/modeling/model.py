@@ -1265,7 +1265,10 @@ class BoundModel(ValueModel):
         TypeError
             If the entry requires reference execution.
         """
-        repeated = scanned_sites(self.require_tensor_program())
+        program = self.require_tensor_program()
+        # a checked computation reads each datum at its checked type, whose
+        # leading axis is the scan's, so its values gain no run axis
+        repeated = scanned_sites(program) if program.no_steps is None else frozenset()
         values = {
             name: torch.as_tensor(value) if _numeric(value) else value
             for name, value in self.data.items()

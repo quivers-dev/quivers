@@ -183,6 +183,14 @@ def test_parameters_constraints_and_ranks_match_the_torch_classes() -> None:
             if parameter.name in extras:
                 continue
             symbolic, rank = _symbolic(constraints[parameter.name])
+            # Torch's real constraint admits infinities. QVR uses that
+            # domain for truncation endpoints and finite reals elsewhere.
+            if name in {"Truncated", "TruncatedNormal"} and parameter.name in {
+                "low",
+                "high",
+            }:
+                assert symbolic == "real"
+                symbolic = "extended_real"
             rank = _RANK_OVERRIDES.get(name, {}).get(parameter.name, rank)
             assert (parameter.constraint, parameter.rank) == (symbolic, rank), (
                 name,
@@ -199,7 +207,9 @@ def test_support_event_rank_and_targets_match_the_transpile_metadata() -> None:
         expected = (
             "dependent" if isinstance(support, property) else _symbolic(support)[0]
         )
-        assert record.support == expected, name
+        # torch's Gamma admits 0, where its density is 0, finite or infinite
+        # as the concentration is above, at or below one
+        assert record.support == ("positive" if name == "Gamma" else expected), name
         has_rsample = getattr(meta.distribution_class, "has_rsample", False)
         if isinstance(has_rsample, bool):
             assert record.reparameterizable == has_rsample, name

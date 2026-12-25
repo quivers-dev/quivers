@@ -57,6 +57,7 @@ from quivers.continuous._additive_log_ratio import AdditiveLogRatioNormal
 from quivers.continuous._closed_probability import _ValidatedCategorical
 from quivers.continuous._discrete_weibull import DiscreteWeibull
 from quivers.continuous._wiener import Wiener
+from quivers.continuous._von_mises import VonMises
 from quivers.continuous._zero_inflated_asymmetric_laplace import (
     ZeroInflatedAsymmetricLaplace,
 )
@@ -281,7 +282,7 @@ class HalfStudentT(Distribution):
         "df": c.positive,
         "scale": c.positive,
     }
-    support: c.Constraint = c.positive
+    support: c.Constraint = c.nonnegative
     has_rsample: bool = True
 
     def __init__(
@@ -1461,7 +1462,7 @@ FAMILY_META: dict[str, FamilyMeta] = {
     ),
     "VonMises": FamilyMeta(
         qvr_name="VonMises",
-        distribution_class=td.VonMises,
+        distribution_class=VonMises,
         quivers_class=ConditionalVonMises,
         target_names={
             "stan": "von_mises",

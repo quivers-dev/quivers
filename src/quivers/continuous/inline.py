@@ -89,6 +89,7 @@ from quivers.continuous.measure import (
     Pushforward as _MeasurePushforward,
     Restrict as _MeasureRestrict,
 )
+from quivers.continuous.supports import stated_support
 from quivers.continuous.spaces import ContinuousSpace, Euclidean, ProductSpace
 from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
 from quivers.continuous.family_spec import (
@@ -1806,7 +1807,7 @@ def make_fixed_logitnormal(
         return _logitnormal_builder([mu_t, sigma_t])
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.unit_interval, mappable=True
+        codomain, builder, support=family_support("LogitNormal", {}), mappable=True
     )
 
 
@@ -1839,7 +1840,10 @@ def make_fixed_uniform(
         return D.Uniform(low_t, high_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.interval(low, high), mappable=True
+        codomain,
+        builder,
+        support=family_support("Uniform", {"low": low, "high": high}),
+        mappable=True,
     )
 
 
@@ -1895,7 +1899,11 @@ def make_fixed_bernoulli(prob: float, codomain: AnySpace) -> FixedDistribution:
         return ClosedBernoulli(probs=probs_t)
 
     return FixedDistribution(
-        codomain, builder, discrete=True, support=_constraints.boolean, mappable=True
+        codomain,
+        builder,
+        discrete=True,
+        support=family_support("Bernoulli", {}),
+        mappable=True,
     )
 
 
@@ -1930,7 +1938,7 @@ def make_fixed_beta(
         return D.Beta(a, b)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.unit_interval, mappable=True
+        codomain, builder, support=family_support("Beta", {}), mappable=True
     )
 
 
@@ -1978,7 +1986,7 @@ def make_fixed_logit_beta(
         return LogitBeta(a, b)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.real, mappable=True
+        codomain, builder, support=family_support("LogitBeta", {}), mappable=True
     )
 
 
@@ -2026,7 +2034,7 @@ def make_fixed_log_gamma(
         return LogGamma(conc_t, rate_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.real, mappable=True
+        codomain, builder, support=family_support("LogGamma", {}), mappable=True
     )
 
 
@@ -2074,7 +2082,7 @@ def make_fixed_exponential(rate: float, codomain: AnySpace) -> FixedDistribution
         return D.Exponential(rate_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("Exponential", {}), mappable=True
     )
 
 
@@ -2102,7 +2110,7 @@ def make_fixed_halfcauchy(scale: float, codomain: AnySpace) -> FixedDistribution
         return D.HalfCauchy(scale_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("HalfCauchy", {}), mappable=True
     )
 
 
@@ -2130,7 +2138,7 @@ def make_fixed_halfnormal(scale: float, codomain: AnySpace) -> FixedDistribution
         return D.HalfNormal(scale_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("HalfNormal", {}), mappable=True
     )
 
 
@@ -2163,7 +2171,7 @@ def make_fixed_lognormal(
         return D.LogNormal(loc_t, scale_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("LogNormal", {}), mappable=True
     )
 
 
@@ -2198,7 +2206,7 @@ def make_fixed_gamma(
         return D.Gamma(conc_t, rate_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.positive, mappable=True
+        codomain, builder, support=family_support("Gamma", {}), mappable=True
     )
 
 
@@ -2254,7 +2262,7 @@ def make_fixed_dirichlet(
         return D.Dirichlet(conc_t)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.simplex, mappable=True
+        codomain, builder, support=family_support("Dirichlet", {}), mappable=True
     )
 
 
@@ -2276,7 +2284,10 @@ def make_fixed_truncated_normal(
         return _truncated_normal_builder(params)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.interval(low, high), mappable=True
+        codomain,
+        builder,
+        support=family_support("TruncatedNormal", {"low": low, "high": high}),
+        mappable=True,
     )
 
 
@@ -2376,7 +2387,7 @@ def make_fixed_lkj_cholesky(
         return OnionLKJCholesky(dim, shape)
 
     return FixedDistribution(
-        codomain, builder, support=_constraints.corr_cholesky, mappable=True
+        codomain, builder, support=family_support("LKJCholesky", {}), mappable=True
     )
 
 
@@ -2409,37 +2420,38 @@ _FIXED_FACTORIES: dict[str, tuple[tuple[str, ...], Callable]] = {
     ),
 }
 
-# Per-family support constraints for inline distributions. Used when
-# constructing a `MixedInlineDistribution` (which has at least one
-# variable-bound parameter) so the resulting morphism advertises the
-# correct constrained support to variational guides.
-_FAMILY_SUPPORTS: dict[str, _constraints.Constraint] = {
-    "Normal": _constraints.real,
-    "Bernoulli": _constraints.boolean,
-    "TruncatedNormal": _constraints.real,  # interval is set per-call
-    "LogitNormal": _constraints.unit_interval,
-    "Uniform": _constraints.real,  # interval is set per-call
-    "Beta": _constraints.unit_interval,
-    "Exponential": _constraints.positive,
-    "HalfCauchy": _constraints.positive,
-    "HalfNormal": _constraints.positive,
-    "LogNormal": _constraints.positive,
-    "Gamma": _constraints.positive,
-    "LogGamma": _constraints.real,
-    "LogitBeta": _constraints.real,
-    "Dirichlet": _constraints.simplex,
-    "Logistic": _constraints.real,
-    "HalfStudentT": _constraints.positive,
-    "BetaBinomial": _constraints.nonnegative_integer,
-    "OrderedLogistic": _constraints.nonnegative_integer,
-    "OrderedProbit": _constraints.nonnegative_integer,
-    "InverseWishart": _constraints.positive_definite,
-    "MatrixNormal": _constraints.independent(_constraints.real, 2),
-    "ZeroInflatedPoisson": _constraints.nonnegative_integer,
-    "HurdlePoisson": _constraints.nonnegative_integer,
-    "ZeroOneInflatedBeta": _constraints.unit_interval,
-    "MixtureNormal": _constraints.real,
-}
+
+def family_support(
+    family: str, literals: Mapping[str, float]
+) -> _constraints.Constraint:
+    """The support of a builtin family at the parameters a source writes out.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    literals : Mapping[str, float]
+        The parameters given as numbers, by name.
+
+    Returns
+    -------
+    torch.distributions.constraints.Constraint
+        The interval between the bounds of a ``Uniform`` or a
+        ``TruncatedNormal`` whose bounds are both numbers, and otherwise
+        the support the family declares.
+
+    Raises
+    ------
+    ValueError
+        If no family has the name.
+    """
+    if family in ("Uniform", "TruncatedNormal") and {"low", "high"} <= set(literals):
+        return _constraints.interval(literals["low"], literals["high"])
+    if family in FAMILIES:
+        return stated_support(family)
+    if family in FAMILY_REGISTRY:
+        return FAMILY_REGISTRY[family].support
+    raise ValueError(f"no family is named {family!r}")
 
 
 _OPERATOR_PARAM_NAMES: dict[str, tuple[str, ...]] = {
@@ -2821,7 +2833,7 @@ class _HalfStudentT(D.Distribution):
         "df": _constraints.positive,
         "scale": _constraints.positive,
     }
-    support = _constraints.positive
+    support = _constraints.nonnegative
     has_rsample = False
 
     def __init__(
@@ -3894,6 +3906,69 @@ class _SupportOnlyDistribution(D.Distribution):
         return _SupportOnlyDistribution(self.support, batch_shape, self.event_shape)
 
 
+RESTRICTING_FAMILIES = frozenset({"Normalize", "Restrict", "Truncate"})
+"""The operators whose law keeps its base's values, or those between bounds."""
+
+
+def _restricted_prototype(
+    family: str,
+    base: D.Distribution,
+    static: Mapping[str, torch.Tensor | bool | None],
+) -> D.Distribution:
+    """The support metadata of a law that keeps a part of its base's values.
+
+    Parameters
+    ----------
+    family : str
+        One of `RESTRICTING_FAMILIES`.
+    base : torch.distributions.Distribution
+        The base law, or its support metadata.
+    static : Mapping[str, torch.Tensor | bool | None]
+        The bounds, and whether each is included, that the source writes
+        out.
+
+    Returns
+    -------
+    torch.distributions.Distribution
+        A law with the support: the base's between the written bounds.
+    """
+    if static.get("low") is None and static.get("high") is None:
+        return _SupportOnlyDistribution(
+            base.support, base.batch_shape, base.event_shape
+        )
+    return _raw_distribution_value(family, {"base": base, **static})
+
+
+def restricted_support(
+    family: str, base: _constraints.Constraint, literals: Mapping[str, float]
+) -> _constraints.Constraint:
+    """The support of a law that keeps a part of its base's values.
+
+    Parameters
+    ----------
+    family : str
+        One of `RESTRICTING_FAMILIES`.
+    base : torch.distributions.constraints.Constraint
+        The base law's support.
+    literals : Mapping[str, float]
+        The numbers written for the operator's parameters, by name.
+
+    Returns
+    -------
+    torch.distributions.constraints.Constraint
+        The base's support between the written bounds.
+    """
+    static = {
+        name: bool(value) if name.endswith("_closed") else torch.tensor(value)
+        for name, value in literals.items()
+    }
+    support = _restricted_prototype(
+        family, _SupportOnlyDistribution(base), static
+    ).support
+    assert isinstance(support, _constraints.Constraint)
+    return support
+
+
 def _dynamic_distribution_arguments(arguments, *, families: FamilyCatalog | None):
     """Find free values recursively through the distribution argument AST.
 
@@ -4384,12 +4459,7 @@ def _make_dynamic_operator_distribution(
             name: probe for name, (_, probe) in zip(parameters, children, strict=True)
         }
         if current in OPERATOR_FAMILIES:
-            if current == "Normalize":
-                base = probes["base"]
-                prototype = _SupportOnlyDistribution(
-                    base.support, base.batch_shape, base.event_shape
-                )
-            elif current in {"Restrict", "Truncate"}:
+            if current in RESTRICTING_FAMILIES:
                 static = {
                     name: probe
                     for name, probe, arg in zip(
@@ -4398,22 +4468,14 @@ def _make_dynamic_operator_distribution(
                     if name != "base"
                     and not _dynamic_distribution_arguments((arg,), families=families)
                 }
-                base = probes["base"]
-                if static.get("low") is not None or static.get("high") is not None:
-                    prototype = _raw_distribution_value(
-                        current, {"base": base, **static}, families=families
-                    )
-                else:
-                    prototype = _SupportOnlyDistribution(
-                        base.support, base.batch_shape, base.event_shape
-                    )
+                prototype = _restricted_prototype(current, probes["base"], static)
             else:
                 prototype = _raw_distribution_value(current, probes, families=families)
         else:
             support = (
                 families.support(current)
                 if families is not None and families.is_custom(current)
-                else _FAMILY_SUPPORTS.get(current, _constraints.real)
+                else family_support(current, {})
             )
             batch_shapes = [
                 tuple(
@@ -5054,21 +5116,15 @@ def make_inline_distribution(
     fam_support: _constraints.Constraint = (
         families.support(family)
         if custom and families is not None
-        else _FAMILY_SUPPORTS.get(family, _constraints.real)
+        else family_support(
+            family,
+            {
+                name: float(value)
+                for name, (kind, value) in zip(param_names, param_spec, strict=True)
+                if kind == "lit" and value is not None
+            },
+        )
     )
-    # TruncatedNormal / Uniform encode bounded supports via two literal
-    # arguments; if both bounds are literal we can specialize the
-    # constraint to the matching `interval`. Otherwise we fall
-    # back to ``real`` (the closest correct guide-side approximation).
-    if family in ("TruncatedNormal", "Uniform"):
-        lit_args: list[float] = []
-        for kind, value in param_spec:
-            if kind == "lit" and value is not None:
-                lit_args.append(float(value))
-        if family == "Uniform" and len(lit_args) == 2:
-            fam_support = _constraints.interval(lit_args[0], lit_args[1])
-        elif family == "TruncatedNormal" and len(lit_args) >= 2:
-            fam_support = _constraints.interval(lit_args[-2], lit_args[-1])
     # Dimension-dependent families need the codomain's matrix / vector
     # size baked into the builder closure. The registered
     # `builders` entry carries a dim-agnostic builder; here we
@@ -5791,7 +5847,6 @@ def _auto_register_inline(spec: FamilySpec) -> None:
     if spec.name not in _FAMILY_BUILDERS:
         builder = _build_generic_mixed_builder(spec)
         _FAMILY_BUILDERS[spec.name] = (spec.param_names, builder, spec.discrete)
-        _FAMILY_SUPPORTS.setdefault(spec.name, spec.support)
 
 
 # Ensure [`quivers.continuous.families`][quivers.continuous.families] has registered every

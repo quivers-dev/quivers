@@ -14,8 +14,6 @@ from collections.abc import Callable
 from typing import Self
 
 import torch
-import torch.distributions.constraints as constraints
-from torch.distributions.distribution import Distribution
 from quivers.continuous.spaces import (
     ContinuousSpace,
     Euclidean,
@@ -26,9 +24,9 @@ from quivers.continuous.spaces import (
 )
 from quivers.continuous import families
 from quivers.continuous.morphisms import AnySpace
+from quivers.qiec.families import FAMILIES
 from quivers.qiec.names import shown_names
 from quivers.transpile.family_meta import FAMILY_META
-from quivers.transpile.lower import _LowerCtx, _make_sentinel
 from quivers.core.algebras import (
     BOOLEAN,
     BOOLEAN_DUAL,
@@ -73,7 +71,6 @@ from quivers.dsl.ast_nodes import (
     AxisSpec,
     ObjectEffectApply,
     ObjectProduct,
-    ProgramDecl,
     SortVocabLiteral,
     TypeName,
 )
@@ -233,65 +230,21 @@ def _build_default_trans_constructors() -> dict:
 
 
 def _family_event_rank(family_name: str) -> int:
-    """Return the declared event rank of a family (0 for scalar).
+    """The rank of one sample of a builtin family.
 
-    The event rank is derived from the family's distribution class
-    via [`quivers.transpile.family_meta.FAMILY_META`][quivers.transpile.family_meta.FAMILY_META]:
-    the class-level ``support`` (or, for property-form supports, a
-    sentinel instance built with placeholder parameters) reports an
-    ``event_dim`` attribute that is the family's event rank.
+    Parameters
+    ----------
+    family_name : str
+        The family's source name.
 
-    Returns ``0`` for any family name that is not registered in
-    `FAMILY_META`; the unknown-family condition is caught
-    downstream by the family resolver with a richer diagnostic.
+    Returns
+    -------
+    int
+        The rank its record declares, and 0 for a name that is no builtin
+        family, which the family resolver refuses.
     """
-    meta = FAMILY_META.get(family_name)
-    if meta is None:
-        return 0
-    cls_support = meta.distribution_class.support
-    rank = _event_rank_of_support(cls_support)
-    if rank is not None:
-        return rank
-    sentinel = _family_sentinel(family_name)
-    return int(getattr(sentinel.support, "event_dim", 0))
-
-
-def _event_rank_of_support(support: object) -> int | None:
-    """Return the event rank carried by a class-level ``support``
-    constraint, or ``None`` when the support is a property and must
-    be evaluated on an instance.
-    """
-    if isinstance(support, constraints.Constraint) and not isinstance(
-        support, constraints._DependentProperty
-    ):
-        return int(getattr(support, "event_dim", 0))
-    return None
-
-
-def _family_sentinel(family_name: str):
-    """Build a sentinel instance of the family's distribution class
-    using the shared sentinel construction path in
-    [`quivers.transpile.lower`][quivers.transpile.lower].
-
-    Constructs a minimal `_LowerCtx` so the sentinel cache key path
-    works; the cache is throwaway for this call.
-    """
-    meta = FAMILY_META[family_name]
-    cache: dict[tuple[str, tuple[str, ...]], Distribution] = {}
-    placeholder_program = ProgramDecl(
-        name="_axis_role_sentinel",
-        domain=TypeName(name="X"),
-        codomain=TypeName(name="X"),
-    )
-    ctx = _LowerCtx(
-        morphisms={},
-        lets={},
-        cards={},
-        family_set=frozenset(),
-        sentinel_cache=cache,
-        program=placeholder_program,
-    )
-    return _make_sentinel(meta, (), ctx)
+    record = FAMILIES.get(family_name)
+    return 0 if record is None else record.event_rank
 
 
 def _shape_size(obj) -> int:
