@@ -464,6 +464,10 @@ class _Interpreter:
                 inner = dict(env)
                 inner.update(zip(branch.fields, fields, strict=True))
                 results.extend(self.computation(branch.body, inner))
+            if term.otherwise is not None and not (
+                isinstance(scrutinee, _Built) and term.branch(scrutinee.constructor)
+            ):
+                results.extend(self.computation(term.otherwise, env))
             return tuple(results)
         if isinstance(term, SumCase):
             scrutinee = self.value(term.scrutinee, env)

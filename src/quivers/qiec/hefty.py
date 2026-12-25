@@ -332,7 +332,12 @@ class _Elaborator:
                         body=self._rescoped(branch.body),
                     )
                 )
-            return term.with_(branches=tuple(branches))
+            return term.with_(
+                branches=tuple(branches),
+                otherwise=None
+                if term.otherwise is None
+                else self._rescoped(term.otherwise),
+            )
         if isinstance(term, Bind):
             return term.with_(
                 first=self._rescoped(term.first), then=self._rescoped(term.then)

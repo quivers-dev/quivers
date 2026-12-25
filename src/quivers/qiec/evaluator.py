@@ -7075,14 +7075,9 @@ class Evaluator:
                 raise EvaluationError(
                     "QIEC case scrutinee did not evaluate to a constructor"
                 )
-            branch = next(
-                (
-                    candidate
-                    for candidate in current.branches
-                    if candidate.constructor == scrutinee.constructor
-                ),
-                None,
-            )
+            branch = current.branch(scrutinee.constructor)
+            if branch is None and current.otherwise is not None:
+                return current.otherwise, env, resumption_path
             if branch is None:
                 raise EvaluationError(
                     f"no reachable case branch for constructor {scrutinee.constructor}"

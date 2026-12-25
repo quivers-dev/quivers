@@ -10,6 +10,7 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 import didactic.api as dx
 
+from collections.abc import Callable
 from typing import Literal
 
 from quivers.qiec.evidence import EqualityEvidence
@@ -1557,16 +1558,74 @@ class Case(QiecModel):
     motive
         The result family, over the scrutinee's indices.
     branches
-        One branch per constructor considered; coverage is checked against
-        the exact applied family.
+        One branch per constructor named; coverage is checked against the
+        exact applied family.
     tag
         The serialization discriminator; always ``"case"``.
+    otherwise
+        The computation run for every constructor no branch names, or None
+        when the branches cover the family. It binds nothing and is given no
+        equation of a constructor's indices, so its type is the motive at the
+        scrutinee's own indices.
     """
 
     scrutinee: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     motive: CaseMotive = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     branches: tuple[CaseBranch, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["case"] = "case"
+    otherwise: Computation | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    @property
+    def bodies(self) -> tuple[Computation, ...]:
+        """Every computation the case can run, the default last.
+
+        Returns
+        -------
+        tuple[Computation, ...]
+            The branch bodies in order, then the default when there is one.
+        """
+        bodies = tuple(branch.body for branch in self.branches)
+        return bodies if self.otherwise is None else (*bodies, self.otherwise)
+
+    def with_bodies(self, rewrite: Callable[[Computation], Computation]) -> Case:
+        """Rewrite every computation the case can run.
+
+        Parameters
+        ----------
+        rewrite : Callable[[Computation], Computation]
+            The rewriting, applied to each branch's body and to the default.
+
+        Returns
+        -------
+        Case
+            The case with the rewritten bodies.
+        """
+        return self.with_(
+            branches=tuple(
+                branch.with_(body=rewrite(branch.body)) for branch in self.branches
+            ),
+            otherwise=None if self.otherwise is None else rewrite(self.otherwise),
+        )
+
+    def branch(self, constructor: ConstructorId) -> CaseBranch | None:
+        """The branch that names a constructor.
+
+        Parameters
+        ----------
+        constructor : ConstructorId
+            The constructor.
+
+        Returns
+        -------
+        CaseBranch or None
+            The branch, or None when no branch names the constructor and the
+            default, if there is one, is what runs.
+        """
+        return next(
+            (item for item in self.branches if item.constructor == constructor), None
+        )
 
 
 class Call(QiecModel):

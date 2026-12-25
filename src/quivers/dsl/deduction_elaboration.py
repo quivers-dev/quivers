@@ -5524,14 +5524,15 @@ class _Context:
             The complete case.
         """
         built: list[CaseBranch] = []
-        for position, (symbol, constructor) in enumerate(
-            self.system.term_constructors(of or self.system.item).items()
-        ):
+        constructors = self.system.term_constructors(of or self.system.item)
+        for position, (symbol, constructor) in enumerate(constructors.items()):
+            if symbol not in branches:
+                continue
             fields = tuple(
                 self.system.local(f"f{index}", type_)
                 for index, type_ in enumerate(self.system.field_types(symbol))
             )
-            body = branches[symbol](fields) if symbol in branches else otherwise()
+            body = branches[symbol](fields)
             built.append(
                 CaseBranch(
                     constructor=constructor.id,
@@ -5552,6 +5553,7 @@ class _Context:
             scrutinee=scrutinee,
             motive=CaseMotive(indices=(), result_type=result),
             branches=tuple(built),
+            otherwise=None if len(built) == len(constructors) else otherwise(),
         )
 
     def bind(

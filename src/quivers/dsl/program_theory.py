@@ -603,8 +603,8 @@ def _subcomputations(computation: Computation) -> Iterator[Computation]:
     elif isinstance(computation, Handle):
         yield from _subcomputations(computation.computation)
     elif isinstance(computation, Case):
-        for branch in computation.branches:
-            yield from _subcomputations(branch.body)
+        for body in computation.bodies:
+            yield from _subcomputations(body)
     elif isinstance(computation, If):
         yield from _subcomputations(computation.then)
         yield from _subcomputations(computation.otherwise)

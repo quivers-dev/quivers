@@ -1329,6 +1329,9 @@ def substitute_computation(
                 )
                 for branch in computation.branches
             ),
+            otherwise=None
+            if computation.otherwise is None
+            else substitute_computation(computation.otherwise, substitution),
         )
     if isinstance(computation, If):
         return If(

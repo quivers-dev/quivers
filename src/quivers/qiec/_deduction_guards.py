@@ -494,7 +494,12 @@ def _check_fragment(
                 pending.extend((first, then))
             case If(condition=condition, then=then, otherwise=otherwise):
                 pending.extend((condition, then, otherwise))
-            case Case(scrutinee=scrutinee, motive=motive, branches=branches):
+            case Case(
+                scrutinee=scrutinee,
+                motive=motive,
+                branches=branches,
+                otherwise=otherwise,
+            ):
                 carrier(_value_type(scrutinee), "a case scrutinee")
                 if motive.indices or any(
                     branch.static_arguments for branch in branches
@@ -507,6 +512,8 @@ def _check_fragment(
                     for field in branch.fields:
                         carrier(field.type, f"the field {field.name!r}")
                     pending.append(branch.body)
+                if otherwise is not None:
+                    pending.append(otherwise)
                 pending.append(scrutinee)
             case PrimitiveApplication(name=name, arguments=arguments):
                 signature = PRIMITIVES.get(name)
@@ -748,11 +755,7 @@ def inline_guard_calls(
         elif isinstance(term, If):
             term = term.with_(then=inline(term.then), otherwise=inline(term.otherwise))
         elif isinstance(term, Case):
-            term = term.with_(
-                branches=tuple(
-                    branch.with_(body=inline(branch.body)) for branch in term.branches
-                )
-            )
+            term = term.with_bodies(inline)
         for bind in reversed(chain):
             term = bind.with_(then=term)
         return term

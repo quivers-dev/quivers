@@ -715,7 +715,7 @@ def _subterms(term: Computation) -> tuple[Computation, ...]:
         elif isinstance(item, If):
             pending.extend((item.otherwise, item.then))
         elif isinstance(item, Case):
-            pending.extend(branch.body for branch in item.branches)
+            pending.extend(item.bodies)
         elif isinstance(item, NewInstance | WithTraceAddresses | Mask):
             pending.append(item.body)
     return tuple(found)
@@ -2707,9 +2707,10 @@ class _Discharger:
             The environment extended by the branch's fields, and the
             branch's body at the application's static arguments.
         """
-        branch = next(
-            item for item in term.branches if item.constructor == scrutinee.constructor
-        )
+        branch = term.branch(scrutinee.constructor)
+        if branch is None:
+            assert term.otherwise is not None
+            return environment, term.otherwise
         local = scrutinee.static_arguments[
             len(scrutinee.static_arguments) - len(branch.static_arguments) :
         ]
@@ -2802,6 +2803,8 @@ class _Discharger:
                     "discharged-case", str(self.owner.id), str(scope), self.ordinal()
                 )
             patterns.append(branch.with_(fields=fields, scope=scope))
+        if term.otherwise is not None:
+            branches.append((term.otherwise, environment))
         self.scopes.update(branch.scope for branch in patterns)
 
         def rebuild(bodies: tuple[Computation, ...], type_: TypeExpr) -> Computation:
@@ -2819,13 +2822,15 @@ class _Discharger:
             Computation
                 The case analysis.
             """
+            named = bodies if term.otherwise is None else bodies[:-1]
             return Case(
                 scrutinee=scrutinee,
                 motive=CaseMotive(indices=term.motive.indices, result_type=type_),
                 branches=tuple(
                     pattern.with_(body=body)
-                    for pattern, body in zip(patterns, bodies, strict=True)
+                    for pattern, body in zip(patterns, named, strict=True)
                 ),
+                otherwise=None if term.otherwise is None else bodies[-1],
             )
 
         path = self.branch(

@@ -208,6 +208,7 @@ def _case_axis(
         and isinstance(after.scrutinee, Var)
         and after.scrutinee.local == body.binder
         and len(after.branches) == 2
+        and after.otherwise is None
         and {branch.constructor for branch in after.branches}
         == {left.constructor, right.constructor}
     ):

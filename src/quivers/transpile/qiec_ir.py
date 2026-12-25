@@ -17,6 +17,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec.builtins import RANDOM, SCORE
+from quivers.qiec.case_default import expanded_module
 from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module
 from quivers.qiec import QiecModule
@@ -3261,6 +3262,8 @@ def _lower_target_ir(module: QiecModule) -> IRQiecModule:
         )
     if any(isinstance(item, m._WeakenedComputation) for item in module.computations):
         m.validate_module(module)
+    # The target form of a case has a branch for each constructor.
+    module = expanded_module(module)
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__

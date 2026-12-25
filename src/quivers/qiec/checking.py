@@ -2342,6 +2342,8 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
             for branch in reversed(term.branches):
                 pending.append(branch.body)
                 scopes.append(branch.scope)
+            if term.otherwise is not None:
+                pending.append(term.otherwise)
         elif isinstance(term, VariantCase | SumCase):
             pending.extend(branch.body for branch in term.branches)
         elif isinstance(term, VariantSplit):
@@ -5194,7 +5196,15 @@ def _infer_computation(
                 for branch in computation.branches
             ),
             assumptions,
+            default=computation.otherwise is not None,
         )
+        if computation.otherwise is not None and {
+            branch.constructor for branch in computation.branches
+        } >= set(family.constructors):
+            raise KernelError(
+                f"the default of a case over {family.name!r} covers no "
+                "constructor, since a branch names each"
+            )
         if coverage.status is not CoverageStatus.COMPLETE:
             raise KernelError(
                 f"case coverage is {coverage.status.value}; missing={coverage.missing!r}, "
@@ -5309,6 +5319,29 @@ def _infer_computation(
                     actual=body.result,
                 )
             branch_rows.append((refinement.reachability, body.effects))
+        if computation.otherwise is not None:
+            # The default is given no equation of a constructor's indices, so
+            # it has the case's type at the scrutinee's own.
+            default = _infer_computation(computation.otherwise, registry, context)
+            if not context.converts(default.result, result_type):
+                raise type_mismatch(
+                    phrase(
+                        "the default of a case returns ",
+                        mention_static(default.result),
+                        ", expected ",
+                        mention_static(result_type),
+                    ),
+                    expected=result_type,
+                    actual=default.result,
+                )
+            branch_rows.append(
+                (
+                    Reachability.REACHABLE
+                    if coverage.missing
+                    else Reachability.IMPOSSIBLE,
+                    default.effects,
+                )
+            )
         return _checked_computation_type(
             join_branch_rows(tuple(branch_rows)),
             result_type,
@@ -6778,9 +6811,9 @@ def resumption_use(computation: Computation) -> ResumptionUse:
             resumption_use(computation.otherwise)
         )
     if isinstance(computation, Case):
-        if not computation.branches:
+        if not computation.bodies:
             return NEVER
-        uses = [resumption_use(branch.body) for branch in computation.branches]
+        uses = [resumption_use(body) for body in computation.bodies]
         result = uses[0]
         for use in uses[1:]:
             result = result.join(use)

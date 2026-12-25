@@ -2604,6 +2604,10 @@ def _analyzed(
         for branch in term.branches
         if branch.constructor == scrutinee.constructor
     ]
+    if not matching and term.otherwise is not None:
+        return computation_value(
+            term.otherwise, replaced, result_type, owner, computations, active
+        )
     if not matching:
         raise CallNotLowered(
             f"branches with `case` in `{owner.name}`{origin_line(term)} on a "

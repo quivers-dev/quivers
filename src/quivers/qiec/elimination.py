@@ -1280,6 +1280,8 @@ def _branch_scopes(body: Computation, registry: KernelRegistry) -> _BranchScopes
                 stack.append(
                     (branch.body, (*given, *given_equations(refinement.givens)))
                 )
+            if node.otherwise is not None:
+                stack.append((node.otherwise, given))
             continue
         stack.extend(
             (child, given)

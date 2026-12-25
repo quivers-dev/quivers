@@ -9,6 +9,7 @@ from quivers.qiec.builtins import RANDOM
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.effects import EMPTY_ROW, EffectRequest, ResumptionGrade, RowEntry
+from quivers.qiec.elimination import annotated_type
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
@@ -228,11 +229,16 @@ def _check_scoped_graph(
                     or branch.constructor not in case_constructors
                     for branch in term.branches
                 )
+                or (
+                    # A default can stand for any constructor of the family.
+                    term.otherwise is not None
+                    and annotated_type(term.scrutinee) not in types
+                )
             ):
                 raise JvpUnsupported(
                     f"{fragment} cases need a closed monomorphic family with scalar fields"
                 )
-            pending.extend((caller, branch.body) for branch in term.branches)
+            pending.extend((caller, body) for body in term.bodies)
         elif allow_trace_scopes and isinstance(term, WithTraceAddresses):
             if (
                 term.previous is not None

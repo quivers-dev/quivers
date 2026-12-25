@@ -241,6 +241,19 @@ under `S(S(Z)) = S(k)`, and `Nil` is impossible there. An equation the unifier c
 over a sum of index variables) is left open: the branch stays in the obligation and the effect row,
 so coverage never erases effects on the basis of an unproved contradiction.
 
+A [`Case`][quivers.qiec.terms.Case] may have a default, `otherwise`: the computation run for every
+constructor that no branch names. The checker infers it once, under the case's own givens. It
+receives no equation of a constructor's indices, so its type must be the motive at the scrutinee's own
+indices, and the same body is well typed at every constructor it stands for. The checker refuses a
+default when a branch names each constructor of the family. Whether a constructor is named, and not
+whether it is possible, decides this, since a substitution can make a constructor impossible. A
+default may thus stand only for constructors that are impossible at some instance. It is then checked
+all the same, and its row does not join the case's.
+[`expanded_module`][quivers.qiec.case_default.expanded_module] writes each default as a branch for
+every constructor it stands for. The [target
+representation](../semantics/transpile-architecture.md), in which a case has one branch per constructor, is
+built from this expansion.
+
 The same givens decide type equality inside a branch. The checker has one type equality,
 conversion ([`CheckContext.converts`][quivers.qiec.checking.CheckContext.converts]): two types
 convert when they are equal under the most general unifier of the givens in scope

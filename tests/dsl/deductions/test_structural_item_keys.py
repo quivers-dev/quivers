@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads
+from quivers.qiec.case_default import expanded_module
 from quivers.qiec.entries import invoke_entry
 from quivers.qiec.execution import ExecutionTraceEvent
 from quivers.qiec.module import QiecModule
@@ -175,14 +176,20 @@ def test_items_that_differ_in_a_label_stay_apart(source: str) -> None:
 
 def test_the_equality_grows_with_the_constructors_and_not_with_their_pairs() -> None:
     """Each distinct field type list is compared by one case analysis over the
-    family: here none, two positions, and two positions beside an item."""
+    family: here none, two positions, and two positions beside an item. A
+    comparison names the constructors with its field types and states the rest
+    once, so its expansion has one branch per constructor."""
     names = ", ".join(f"unused{index}" for index in range(20))
     module = _module(BRACKETED.replace("atoms S, np, w", f"atoms S, np, w, {names}"))
-    branches = [
-        len(computation.body.branches)
-        for computation in module.computations
-        if computation.name.startswith("Keyed.$eq")
-        and isinstance(computation.body, Case)
-    ]
+
+    def branches(core: QiecModule) -> list[int]:
+        return [
+            len(computation.body.branches)
+            for computation in core.computations
+            if computation.name.startswith("Keyed.$eq")
+            and isinstance(computation.body, Case)
+        ]
+
     constructors = 20 + 5
-    assert branches == [constructors] * 4
+    assert branches(module) == [constructors, constructors - 2, 1, 1]
+    assert branches(expanded_module(module)) == [constructors] * 4

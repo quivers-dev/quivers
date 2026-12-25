@@ -495,8 +495,8 @@ define chart(tokens : String[Fin 2]) : D.WeightedItems !{} =
 @pytest.mark.parametrize(
     ("source", "expected"),
     (
-        (PLAIN, "d5c7994b4448543645c01aa10964abfa7be86bd9bf82696af0600ca0ddd1024e"),
-        (CHART, "35ba7e1e39e8e26eed722cf6552c58d2654006eb78e76f5372efb90a93d480ec"),
+        (PLAIN, "dc151b4de60160a09c4b6b21f1b1c59513c808824c85de238a27389595cc876b"),
+        (CHART, "fa49738648db741d2a6f3100c9c3f3537f7cb4ddfa15c19962de36922499bda3"),
     ),
 )
 def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
@@ -504,9 +504,9 @@ def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
 ):
     """A deduction whose witness surface no one names elaborates as before.
 
-    The fingerprints are those of the same sources elaborated by a kernel
-    without finite witnesses, with the deduction's helpers under their
-    hidden names. Mutation caught: generating the surface for
+    The expansion of each core is, up to local names and branch scopes, the
+    core of the same source elaborated by a kernel without finite witnesses,
+    with the deduction's helpers under their hidden names. Mutation caught: generating the surface for
     every eligible Boolean deduction.
     """
     module = _load(source)

@@ -226,12 +226,7 @@ class _Tunnel:
                 otherwise=self.term(term.otherwise, handled),
             )
         if isinstance(term, Case):
-            return term.with_(
-                branches=tuple(
-                    branch.with_(body=self.term(branch.body, handled))
-                    for branch in term.branches
-                )
-            )
+            return term.with_bodies(lambda body: self.term(body, handled))
         if isinstance(term, VariantCase | SumCase):
             return term.with_(
                 branches=tuple(

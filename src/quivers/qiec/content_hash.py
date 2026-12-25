@@ -115,6 +115,7 @@ from quivers.qiec.substitution import StaticSubstitution
 from quivers.qiec.terms import (
     Bind,
     Call,
+    Case,
     CaseBranch,
     Comprehension,
     Traverse,
@@ -685,6 +686,9 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
             continue
         if isinstance(value, Rule) and name == "scopes" and not value.scopes:
             # Preserve the canonical encoding of rules without scopes.
+            continue
+        if isinstance(value, Case) and name == "otherwise" and value.otherwise is None:
+            # Preserve the canonical encoding of cases that name every constructor.
             continue
         if (
             isinstance(value, DistributionValue)

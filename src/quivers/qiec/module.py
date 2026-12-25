@@ -671,7 +671,7 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
     elif isinstance(term, Handle):
         nested = (term.computation,)
     elif isinstance(term, Case):
-        nested = tuple(branch.body for branch in term.branches)
+        nested = term.bodies
     elif isinstance(term, If):
         nested = (term.then, term.otherwise)
     elif isinstance(term, NewInstance | WithTraceAddresses | Mask | Traverse | Loop):
