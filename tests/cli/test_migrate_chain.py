@@ -657,12 +657,31 @@ def test_every_revision_shares_one_registry(
 #: newer, whether the older is the one that accepts it, and the program.
 _TOLD_APART = (
     ("v0.3.0", "v0.4.0", True, "program p : A -> B\n    draw x ~ f\n    return x"),
+    (
+        "v0.5.0",
+        "v0.6.0",
+        False,
+        "program p : A -> B\n    let t = factor i : I in i\n    return t",
+    ),
     ("v0.6.0", "v0.7.0", False, "algebra product_fuzzy\ncategory S, NP, N, VP"),
+    ("v0.7.0", "v0.9.0", False, "contraction c (f : A -> B) : A -> B rule r"),
     ("v0.9.0", "v0.11.0", False, "loss neg\n    -x + 1.0"),
+    (
+        "v0.11.0",
+        "v0.14.0",
+        False,
+        "program p : A -> B\n    sample x <- F([0.5])\n    return x",
+    ),
     ("v0.14.0", "v0.15.0", True, "let h = f >> g @ k"),
     ("v0.14.0", "v0.15.0", True, "bundle demo = [first]"),
     ("v0.15.0", "v0.19.0", False, "define one() : Int !{} =\n    return -1"),
     ("v0.62.0", "v0.65.0", True, "rule lift (A, B) : A \u22a2 B / (A \\ B)"),
+    (
+        "legacy-score-heads",
+        "v0.71.0",
+        True,
+        "relation_score s : Real [operation=pair_weight, relation=r]",
+    ),
     (
         "named-law-values",
         "explicit-model-bindings",
