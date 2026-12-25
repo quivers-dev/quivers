@@ -19,6 +19,28 @@ def runner(monkeypatch):
         sys.modules.pop("report", None)
 
 
+def test_build_retries_transient_responses_only(monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    from unittest.mock import Mock
+
+    directory = Path(__file__).resolve().parents[1] / "tools/torch-wasm"
+    monkeypatch.syspath_prepend(str(directory))
+    download = runpy.run_path(str(directory / "build.py"))["_download"]
+    url = "https://example.org/test.whl"
+    wait = Mock()
+    busy = HTTPError(url, 503, "Busy", {}, None)
+    missing = HTTPError(url, 404, "Missing", {}, None)
+    get = Mock(side_effect=[busy, io.BytesIO(b"wheel"), missing])
+    monkeypatch.setitem(download.__globals__, "urlopen", get)
+    monkeypatch.setitem(download.__globals__, "sleep", wait)
+    assert download(url) == b"wheel"
+    with pytest.raises(HTTPError, match="404"):
+        download(url)
+    wait.assert_called_once_with(2)
+    assert get.call_count == 3
+
+
 def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
     nodes = [f"tests/test_a.py::test_a[{i}]" for i in range(1801)]
     other = ["tests/test_b.py::test_b"]
