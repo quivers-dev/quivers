@@ -138,6 +138,7 @@ _DRAW_BINDINGS: dict[OpOverload, Callable[..., object]] = {
     torch.ops.aten.abs.default: torch.abs,
     torch.ops.aten.count_nonzero.default: torch.count_nonzero,
     torch.ops.aten.amin.default: torch.amin,
+    torch.ops.aten.mm.default: torch.mm,
     torch.ops.aten.equal.default: torch.equal,
     torch.ops.aten.gt.Tensor: torch.gt,
     torch.ops.aten.unsqueeze.default: torch.unsqueeze,
@@ -1125,10 +1126,14 @@ class _Recorder(TorchFunctionMode):
                 # A draw advances its generator: it is kept, read or not.
                 effect = True
                 self.draws_from(arguments, leaves)
-            if func in _GUARDS or (
-                isinstance(func, OpOverload)
-                and not effect
-                and not any(isinstance(leaf, torch.Tensor) for leaf in leaves)
+            if (
+                func is physical_guard
+                or func in _GUARDS
+                or (
+                    isinstance(func, OpOverload)
+                    and not effect
+                    and not any(isinstance(leaf, torch.Tensor) for leaf in leaves)
+                )
             ):
                 truth = args[0] if args else None
                 if constant:
@@ -1680,6 +1685,41 @@ _PATCH = threading.RLock()
 its own graphs within the recording, on the same thread."""
 _ACTIVE: list[_Recorder] = []
 _ORIGINAL_APPLY = Function.__dict__["apply"]
+
+
+def physical_guard(value: torch.Tensor, check: Callable[[torch.Tensor], bool]) -> bool:
+    """Record a sufficient test of tensor data as one Boolean guard.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        A physical CPU tensor beneath the mapped interpreter.
+    check : callable
+        A pure check of that tensor alone. It can read scalars into
+        Python, but only its Boolean result influences the program.
+
+    Returns
+    -------
+    bool
+        Whether the check certified the tensor. Under any other capture
+        the caller runs its ordinary tensor checks, so a nested recorder
+        can see their dependencies.
+    """
+    if not torch._C._len_torch_dispatch_stack():
+        return check(value)
+    modes = _get_current_dispatch_mode_stack()
+    if len(modes) != 1 or not isinstance(modes[0], _Physical):
+        return False
+    recorder = modes[0].recorder
+
+    def run() -> bool:
+        recorder.opaque += 1
+        try:
+            return check(value)
+        finally:
+            recorder.opaque -= 1
+
+    return recorder.record(physical_guard, (value, check), {}, run)
 
 
 def recorded_true(value: torch.Tensor) -> bool:
