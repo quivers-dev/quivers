@@ -69,6 +69,7 @@ def test_the_hop_declares_what_it_writes() -> None:
         "fin_selections": ("int",),
         "kernel_draw_readings": ("int", "from_int"),
         "kron_products": ("reindex_axis",),
+        "lkj_cholesky": ("LKJCholesky",),
         "order_statistic_positions": ("int",),
         "positional_concats": ("reindex_axis",),
         "positional_flattens": ("reindex_axis",),
