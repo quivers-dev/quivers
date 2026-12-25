@@ -32,6 +32,7 @@ from quivers.dsl.ast_nodes import (
     ObserveStep,
     SampleStep,
 )
+from quivers.dsl.ast_nodes.program_steps import plain_index
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
 
 __all__: list[str] = []
@@ -45,50 +46,6 @@ class NotAValue(ValueError):
     message : str
         What the argument is instead.
     """
-
-
-def plain_index(index: LetExprNode) -> str | None:
-    """The name a step gathers at, when an index is one.
-
-    Parameters
-    ----------
-    index : LetExprNode
-        The index.
-
-    Returns
-    -------
-    str | None
-        The name; ``None`` for any other expression, an integer and a
-        record's field included, whose value a let computes before the step.
-    """
-    if isinstance(index, LetExprVar) and "." not in index.name:
-        return index.name
-    return None
-
-
-def plain_indices(argument: DrawArgIndex) -> tuple[str, ...]:
-    """The indices of an argument whose computed indices are already bound.
-
-    Parameters
-    ----------
-    argument : DrawArgIndex
-        The argument.
-
-    Returns
-    -------
-    tuple[str, ...]
-        Each index's name.
-
-    Raises
-    ------
-    TypeError
-        If an index is an expression, which `hoist_value_calls` binds to
-        a let before the draw.
-    """
-    texts = tuple(plain_index(index) for index in argument.indices)
-    if any(text is None for text in texts):
-        raise TypeError(f"an index of {argument.name!r} is an expression, not a name")
-    return tuple(text for text in texts if text is not None)
 
 
 def is_value_call(argument: DrawArg) -> bool:

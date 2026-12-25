@@ -51,7 +51,6 @@ from quivers._positions import (
     rsample_distribution,
 )
 from quivers.core.objects import ProductSet, Unit
-from quivers.dsl.draw_value_calls import plain_indices
 from quivers.continuous._closed_densities import normal_log_density
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous._zero_inflated_count import BetaBinomial as _BetaBinomial
@@ -109,6 +108,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgNamed,
     DrawArgScalar,
 )
+from quivers.dsl.ast_nodes.program_steps import plain_indices
 from quivers.dsl.family_schemas import (
     FAMILY_ALIASES,
     PARAMETER_ALIASES,

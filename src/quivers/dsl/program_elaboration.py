@@ -368,10 +368,10 @@ from quivers.dsl.pure_builtins import (
     SHAPE_BUILTINS,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.ast_nodes.program_steps import plain_indices
 from quivers.dsl.draw_value_calls import (
     argument_expression,
     is_value_call,
-    plain_indices,
 )
 from quivers.dsl.markov_chains import (
     MarkovCell,

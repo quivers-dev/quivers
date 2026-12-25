@@ -253,7 +253,8 @@ from quivers.transpile._pure_calls import (
     data_operands,
 )
 from quivers.dsl.compiler.sugar import desugar_step
-from quivers.dsl.draw_value_calls import hoist_value_calls, plain_indices
+from quivers.dsl.ast_nodes.program_steps import plain_indices
+from quivers.dsl.draw_value_calls import hoist_value_calls
 from quivers.dsl.composite_lets import (
     expand_program_scans,
     ScanCall,

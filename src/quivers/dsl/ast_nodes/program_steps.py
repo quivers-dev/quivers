@@ -31,7 +31,7 @@ import didactic.api as dx
 from quivers._observation import ObservationEvent
 
 from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry
-from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.let_expressions import LetExprNode, LetExprVar
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.qiec import QiecCallComputation, QiecStaticArgument
 
@@ -104,6 +104,50 @@ class DrawArgIndex(DrawArg):
     line: int = 0
     col: int = 0
     kind: Literal["index"] = "index"
+
+
+def plain_index(index: LetExprNode) -> str | None:
+    """The name a step gathers at, when an index is one.
+
+    Parameters
+    ----------
+    index : LetExprNode
+        The index.
+
+    Returns
+    -------
+    str | None
+        The name; ``None`` for any other expression, an integer and a
+        record's field included, whose value a let computes before the step.
+    """
+    if isinstance(index, LetExprVar) and "." not in index.name:
+        return index.name
+    return None
+
+
+def plain_indices(argument: DrawArgIndex) -> tuple[str, ...]:
+    """The indices of an argument whose computed indices are already bound.
+
+    Parameters
+    ----------
+    argument : DrawArgIndex
+        The argument.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each index's name.
+
+    Raises
+    ------
+    TypeError
+        If an index is an expression, which the compiler binds to a
+        let before the draw.
+    """
+    texts = tuple(plain_index(index) for index in argument.indices)
+    if any(text is None for text in texts):
+        raise TypeError(f"an index of {argument.name!r} is an expression, not a name")
+    return tuple(text for text in texts if text is not None)
 
 
 class DrawArgScalar(DrawArg):

@@ -24,7 +24,6 @@ index regex consumes, via `encode_index`.
 from __future__ import annotations
 
 from quivers._family_schemas import _select_parameterization
-from quivers.dsl.draw_value_calls import plain_indices
 from quivers.dsl.emit import let_expr_to_source
 from quivers.dsl.ast_nodes import (
     DrawArg,
@@ -35,6 +34,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgNamed,
     DrawArgScalar,
 )
+from quivers.dsl.ast_nodes.program_steps import plain_indices
 from quivers.dsl.family_schemas import (
     family_parameterizations,
     render_parameterizations,
