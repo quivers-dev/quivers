@@ -3,7 +3,12 @@
 # program that is not compared goes last, with a reason.
 
 compared."1/8" = 163
+compared."2/8" = 168
 compared."3/8" = 153
+compared."4/8" = 158
+compared."5/8" = 170
+compared."6/8" = 143
+compared."7/8" = 152
 
 [[domain]]
 constraint = "simplex"
@@ -23,6 +28,13 @@ program = "cell"
 difference = "corrected compiled log joint density"
 reason = "The previous tensor plan omitted a coordinate of the observed vector. Both machine evaluations include it."
 changelog = "The tensor compiler now scores every coordinate of a vector observation whose distribution parameter is computed in a `let` binding."
+
+[[change]]
+file = "embedded/tests/transpile/test_audit_fix_numpyro_line_176_3.qvr"
+program = "p"
+difference = "OneHotCategorical probs needs a nonempty trailing axis"
+reason = "This rendering test gives probs an implicit scalar type. The old machine expanded the scalar to a uniform vector. The checked family now requires a probability vector."
+row = "simplex_literals"
 
 [[uncompared]]
 file = "embedded/tests/cli/test_migrate_named_law_values_line_135_0.qvr"
@@ -89,3 +101,159 @@ file = "embedded/tests/dsl/test_program_static_applications_line_159_1.qvr"
 program = "sub"
 cause = "its file has no checked module"
 reason = "The negative test constructs the incompatible application separately. This extracted string contains only the uninstantiated morphism template."
+
+[[uncompared]]
+file = "docs/examples/qiec/paradigm-reanalysis.qvr"
+program = "reassign"
+cause = "no runtime clauses are attached for handler"
+reason = "The example relies on a handler whose clauses are unavailable to the standalone v0.97.0 machine."
+
+[[uncompared]]
+file = "docs/examples/qiec/paradigm-reanalysis.qvr"
+program = "reassign_retained"
+cause = "no runtime clauses are attached for handler"
+reason = "The retained reassignment shares the handler required by reassign. Its clauses are unavailable to the standalone v0.97.0 machine."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_gaussian_chain_marginalization_line_384_2.qvr"
+program = "ar"
+cause = "the observation noise covariance R is not positive definite"
+reason = "The AR(1) test uses zero observation noise and a missing-data mask. The old simulator rejects the zero covariance on the synthesized inputs."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_gaussian_chain_marginalization_line_384_2.qvr"
+program = "ar_step"
+cause = "it is no entry point"
+reason = "The autoregressive scan step receives its state and parameters from ar."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_program_elaboration_line_570_9.qvr"
+program = "with_prior"
+cause = "it is no entry point"
+reason = "The generic kernel is instantiated by demo with the concrete Subj and my_prior arguments."
+
+[[uncompared]]
+file = "embedded/tests/test_plate_line_277_5.qvr"
+program = "with_prior"
+cause = "it is no entry point"
+reason = "The plate test instantiates the kernel with Subj and my_prior. The uninstantiated template has no machine entry."
+
+[[uncompared]]
+file = "embedded/tests/cli/test_repl_scoped_line_266_6.qvr"
+program = "p"
+cause = "its file has no checked module"
+reason = "The REPL fixture inspects the type of a static morphism parameter. It provides no instantiation to execute."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_generated_names_line_46_0.qvr"
+program = "switch_step"
+cause = "it is no entry point"
+reason = "The wrapper instantiates this finite scan cell with its transition table."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_draw_arg_compound_line_63_1.qvr"
+program = "p"
+cause = "MultivariateNormal requires matching finite location and lower Cholesky factor"
+reason = "The parser test uses a symmetric matrix with a nonzero entry above the diagonal as a nested list. The distribution requires a lower triangular matrix."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_simulation_line_58_0.qvr"
+program = "hmm_step"
+cause = "it is no entry point"
+reason = "The generated path cell in hmm receives the transition and emission matrices through the enclosing scan."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_program_static_applications_line_313_12.qvr"
+program = "sub"
+cause = "the declaration binds 1"
+reason = "The factory test specializes the generic program at Real before testing its data binding. The old standalone validator refuses the open type parameter."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_score_bindings_line_144_0.qvr"
+program = "pair_weight"
+cause = "the declaration binds 1"
+reason = "The wrapper calls pair_weight[Real]. The previous validator rejects an invocation of pair_weight with its type argument still open."
+
+[[uncompared]]
+file = "embedded/tests/test_morphism_module_adapter_line_202_1.qvr"
+program = "p"
+cause = "its file has no checked module"
+reason = "The product-fuzzy morphism adapter requires the static morphism argument k. Its native program has no checked QIEC module."
+
+[[uncompared]]
+file = "embedded/tests/transpile/test_semiring_layer_line_62_2.qvr"
+program = "score"
+cause = "it is no entry point"
+reason = "This string is a parsing template whose GHEAD and semiring the test instantiates separately. The extracted template has no score entry."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_generated_names_line_66_1.qvr"
+program = "cell"
+cause = "it is no entry point"
+reason = "The Gaussian step takes q and r through ssm's generated scan cell."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_finite_arrow_composition_line_274_4.qvr"
+program = "constant"
+cause = "no value of Mor[Real, Bool] is synthesized"
+reason = "The test declares its own Mor family. The input requires an inhabitant of that family, which the numeric input generator cannot construct."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_declared_families_line_54_0.qvr"
+program = "switch_step"
+cause = "it is no entry point"
+reason = "The declared-family scan wrapper binds this step's parameters and initial state."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_program_static_applications_line_72_2.qvr"
+program = "typed_identity"
+cause = "the declaration binds 1"
+reason = "The previous standalone validator rejects the call with a type argument still open."
+
+[[uncompared]]
+file = "embedded/tests/qiec/test_record_resumption_capture_line_146_1.qvr"
+program = "lands"
+cause = "no value of Sampleable[Real] is synthesized"
+reason = "The resumption test constructs a vector of first-class distributions in QVR. These values have no literal representation in the input generator."
+
+[[uncompared]]
+file = "embedded/tests/test_plate_line_403_7.qvr"
+program = "ord"
+cause = "OrderedLogistic cutpoints must be strictly increasing"
+reason = "The test conditions the cutpoints on an increasing sequence. The independent Normal draws at the recorded seeds are unordered."
+
+[[uncompared]]
+file = "tests/transpile/fixtures/steps/scan_marginal_gaussian_chain.qvr"
+program = "cell"
+cause = "it is no entry point"
+reason = "The Gaussian wrapper binds the matrices for the internal scan cell."
+
+[[uncompared]]
+file = "docs/examples/qiec/contextual-edit-channel.qvr"
+program = "observed_pairs"
+cause = "no runtime clauses are attached for handler"
+reason = "The example declares contextual_edits as foreign. The standalone machine has no implementation of that handler."
+
+[[uncompared]]
+file = "docs/examples/qiec/noisy-deletion-channel.qvr"
+program = "score_observation"
+cause = "no runtime clauses are attached for handler"
+reason = "This channel depends on a handler whose clauses the v0.97.0 machine does not install on its own."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_program_static_applications_line_219_7.qvr"
+program = "sub"
+cause = "it is generic in 'E'"
+reason = "This template binds an effect E as well as type and size parameters. The test inspects its four static binders without instantiating the effect."
+
+[[uncompared]]
+file = "embedded/tests/qiec/test_structured_sampleables_line_48_0.qvr"
+program = "inspect"
+cause = "no value of Sampleable[Meaning] is synthesized"
+reason = "The sampleable argument must produce values of the test's recursive Meaning family. The input generator cannot construct a law over it."
+
+[[uncompared]]
+file = "embedded/tests/qiec/test_structured_sampleables_line_48_0.qvr"
+program = "recorded"
+cause = "no value of Sampleable[Meaning] is synthesized"
+reason = "The recorded trace also requires a QVR law over recursive meanings as an input."
