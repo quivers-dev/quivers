@@ -1,0 +1,64 @@
+name: Compare release values
+
+on:
+  push:
+    branches: [fix/axis-order-and-bug-sweep]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-values-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    name: Compare release values (${{ matrix.part }}/8)
+    env:
+      QUIVERS_SKIP_DOCKER: "1"
+      QUIVERS_NO_DOCKER_AUTOSTART: "1"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONHASHSEED: "0"
+      UV_TORCH_BACKEND: cpu
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-environment
+        with:
+          extras: arcweight,data,formulas,layers
+      - name: Install the previous release separately
+        run: |
+          release=$(python -m tests.cli.release_values.previous_release)
+          git fetch --no-tags --depth=1 origin "refs/tags/$release:refs/tags/$release"
+          uv venv --python 3.14 "$RUNNER_TEMP/previous"
+          uv pip install --python "$RUNNER_TEMP/previous/bin/python" \
+            "quivers[arcweight,data,formulas,layers]==${release#v}"
+          echo "PREVIOUS=$release" >> "$GITHUB_ENV"
+      - name: Replay the previous release's programs and embedded fixtures
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          python -u -m tests.cli.release_values.compare_releases \
+            --previous "$RUNNER_TEMP/previous/bin/python" \
+            --from "$PREVIOUS" --ref "$PREVIOUS" --commit "$GITHUB_SHA" \
+            --shard "$PART/8" --require-pins --work "$RUNNER_TEMP/results" \
+            2>&1 | tee "$RUNNER_TEMP/results/report.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-values-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/results/*.txt
+            ${{ runner.temp }}/results/*.jsonl
+          retention-days: 7

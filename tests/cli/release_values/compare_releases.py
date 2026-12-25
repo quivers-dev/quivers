@@ -33,7 +33,8 @@ ends before its runs do, or when a control goes unseen. A program with no
 comparison is counted in the class of its cause, and never as one that agrees.
 Two classes pass: the previous release refuses the text, and a row of the
 migration refuses it. Any other program with no comparison fails unless the
-release's file in `CHANGES` lists it.
+release's file in `CHANGES` lists it. With `--require-pins`, a part must
+compare at least as many programs as the release's file records for it.
 """
 
 from __future__ import annotations
@@ -1702,6 +1703,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     source.add_argument("--ref", metavar="REVISION")
     parser.add_argument("--migrated", type=Path, metavar="DIRECTORY")
     parser.add_argument("--shard", default="1/1", metavar="PART/PARTS")
+    parser.add_argument("--require-pins", action="store_true")
     parser.add_argument("--fetch", action="store_true")
     parser.add_argument("--work", type=Path, metavar="DIRECTORY")
     parser.add_argument("--batch", type=int, default=20, metavar="FILES")
@@ -1771,9 +1773,18 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 batches=batches,
                 part=given.shard,
             )
-        findings = with_accepted(findings, accepted(given.revision))
+        reviewed = accepted(given.revision)
+        findings = with_accepted(findings, reviewed)
         print(report(findings))
         print(reading_times(work))
+        if given.require_pins:
+            missing = entries_to_write(findings, reviewed, given.shard)
+            if missing:
+                print(missing)
+            shortage = too_few(findings, reviewed, given.shard)
+            if shortage:
+                print(shortage)
+                return 1
     return int(bool(failed(findings)))
 
 
