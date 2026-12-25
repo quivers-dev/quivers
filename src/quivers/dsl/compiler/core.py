@@ -424,6 +424,9 @@ class Compiler(
         # The checked extents of the values the program being compiled
         # binds, innermost last, by name.
         self._value_extents_stack: list[dict[str, tuple[int, ...]]] = []
+        # The object each axis of each input's declared type names,
+        # innermost program last, by input.
+        self._input_axes_stack: list[dict[str, tuple[str | None, ...]]] = []
         # The checked plate of each site of the program being compiled,
         # innermost last, by name.
         self._site_plate_stack: list[dict[str, PlateShape]] = []
