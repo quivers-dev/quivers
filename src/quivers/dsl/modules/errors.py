@@ -40,6 +40,7 @@ type ModuleErrorCode = Literal[
     "link-unknown-hole",
     "link-conflict",
     "link-recursion",
+    "syntax-extension",
 ]
 """The codes a module diagnostic carries."""
 

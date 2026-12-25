@@ -197,6 +197,125 @@ the variables of each sort apart in the same way.
 The host terms of [`quivers.structural.signature`][quivers.structural.signature] number variables the
 same way: `bound_var("Term", 0)` is `Proofs.Term.var(0)`, and a hypothesis is written by its number.
 
+## Extending a syntax
+
+`syntax S extends A, B` gives `S` every sort, constructor and equation of `A` and `B`, and of the
+syntaxes they extend, beside its own. A syntax of proofs can thus use the formulas of a syntax that
+another module declares:
+
+<!-- compile: standalone -->
+```qvr
+module Logic
+    export syntax FirstOrder
+        sorts
+            Term : object
+            Formula : object
+            Name : data
+        constructors
+            Pred : Name, Term -> Formula
+            Forall : (x : Term).Formula -> Formula
+
+    export define reflexive() : FirstOrder.Formula !{} =
+        return Forall(Pred("p", FirstOrder.Term.var(0)))
+
+syntax Proofs extends Logic.FirstOrder
+    sorts
+        Derivation : object
+        Hyp : index
+    constructors
+        Assume : Hyp -> Derivation
+        Discharge : Formula, (h : Hyp).Derivation -> Derivation
+        Generalize : (x : Term).Derivation -> Derivation
+
+define identity() : Proofs.Derivation !{} =
+    let formula <- Logic.reflexive()
+    return Generalize(Discharge(formula, Assume(0)))
+```
+
+An inherited sort keeps its family. `Proofs.Formula` and `Logic.FirstOrder.Formula` are two names of
+one type, so a formula built by a function over `FirstOrder` is an argument of `Discharge` as it
+stands. In the body of `Proofs` the inherited names are written bare. The generated operations of
+`Proofs` act on inherited terms too: `Proofs.Derivation.subst.Term` replaces a term variable in the
+formulas of a derivation. A notation for `FirstOrder` writes the formulas inside a quotation of a
+derivation, and equations of `FirstOrder` normalize them there.
+
+A syntax that several extended syntaxes extend is included once. An extension declares sorts,
+constructors into those sorts, and equations between their terms:
+
+| Refused, with code `syntax-extension` | Reason and remedy |
+| --- | --- |
+| a sort or constructor that the syntax already has from one it extends, or two extended syntaxes that each declare it | one name would denote two things; rename one of them, both of which the message locates |
+| a constructor that builds a term of an inherited sort | a function over the extended syntax covers its constructors, and would meet one it has no case for; declare the constructor in the extended syntax, or a sort of the extension that holds the inherited one |
+| a binder of an inherited object sort that no constructor of the extended syntaxes binds | terms of that sort have no variables; bind the sort where it is declared |
+| an equation between terms of an inherited sort | a type has one equality wherever its values are used; state the equation in the extended syntax |
+| a name after `extends` that is no syntax, or a syntax that extends itself | |
+
+An `equations` block of the extension states its own `typing` option. A bare argument type that is
+both an inherited sort and a type in scope is the sort.
+
+### Extending a sort
+
+A sort line with `extends` declares a new sort that has the constructors of an inherited sort and
+those the syntax adds:
+
+<!-- compile: standalone -->
+```qvr
+syntax Propositional
+    sorts
+        Term : object
+        Formula : object
+        Name : data
+    constructors
+        Con : Name -> Term
+        Atom : Name -> Formula
+        Neg : Formula -> Formula
+        Conj : Formula, Formula -> Formula
+    equations
+        twice : Neg(Neg(M)) ~> M
+
+syntax FirstOrder extends Propositional
+    sorts
+        Quantified : object extends Formula
+        Subject : object extends Term
+    constructors
+        Pred : Name, Subject -> Quantified
+        Forall : (x : Subject).Quantified -> Quantified
+    equations [extension=conservative]
+        vacuous : Forall(x. Forall(y. M)) ~> Forall(x. M)
+
+define closure(p : Propositional.Formula) : FirstOrder.Quantified !{} =
+    let formula <- FirstOrder.Quantified.embed(p)
+    return Forall(Conj(formula, Pred("walks", FirstOrder.Subject.var(0))))
+```
+
+The `extends` lines of a syntax are one map of sorts, applied to the arguments, the binders and the
+result of every constructor of an extended sort. `Quantified` thus has `Neg : Quantified ->
+Quantified` and `Conj : Quantified, Quantified -> Quantified`. A copied constructor keeps its name,
+which is read at the sort its place expects. At the head of an equation or of a notation's template
+no sort is expected, and a name that several sorts have is written with its sort, `Quantified.Conj`.
+
+`FirstOrder.Quantified.embed` maps a formula to the same formula of the new sort. It commutes with
+the constructors, `shift` and `subst`, and distinct formulas have distinct images. It commutes with
+`normalize` when every added rule has an added constructor in its left side; an added rule over copied
+constructors alone rewrites embedded formulas too. The
+inherited equations hold of every term of the new sort, so `Neg(Neg(M)) ~> M` rewrites below a
+quantifier as well. `assume terminating` is not inherited. A derived `Fold` for `Quantified` takes
+the functions of a fold for `Formula`, in their order, and then those of the added constructors, and
+agrees with the fold for `Formula` on embedded formulas.
+
+An added equation may equate two embedded formulas that are not equal as formulas of the extended
+sort, as double negation over an intuitionistic syntax does. `equations [extension=conservative]`
+refuses the syntax unless it is shown that this does not happen
+([Equations and normalization §9](../../semantics/equations.md#extensions)); without the option,
+equality may be coarser on embedded terms.
+
+| Refused, with code `syntax-extension` | Reason |
+| --- | --- |
+| two sorts that extend one sort | a copied argument of that sort would have two readings |
+| a sort that extends one of a mutually recursive group without the others | the terms of the group contain each other and have one fold; the message names the sorts to extend |
+| a sort that extends a data or index sort, or a sort that is not inherited | there are no constructors to copy |
+| an added constructor with the name of an inherited one | one name would denote two constructors of the sort |
+
 ## Generated term operations
 
 For each object sort `S` of a syntax `Σ`, the module contains these checked computations, generated
@@ -254,6 +373,7 @@ The block's options are:
 | --- | --- | --- |
 | `strategy` | `innermost` (default), `outermost`, `nodewise` | where rewriting contracts first |
 | `cost` | `size`, `depth` | the extraction cost for laws decided by equality saturation |
+| `extension` | `conservative` | require that no equation of the block equates inherited terms that are not equal already ([Extending a sort](#extending-a-sort)) |
 | `typing` | a judgment name | the typing judgment that eta, surjective pairing, and [monad](https://ncatlab.org/nlab/show/monad) laws are normalized over |
 
 At compile time the rules are checked: their termination is proved by a recursive path order or

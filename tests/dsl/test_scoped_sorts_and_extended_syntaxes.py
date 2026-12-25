@@ -18,7 +18,6 @@ from quivers.dsl.emit import module_to_source
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.parser import parse
 from quivers.dsl.parser.core import file_names, parse_tree
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 BOUNDS = """import std.semiring
 
@@ -107,17 +106,6 @@ def test_every_extended_syntax_is_kept():
     assert module_to_source(parse(emitted)) == emitted
 
 
-def test_an_extension_is_refused_at_the_syntax():
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(EXTENDS)
-    error = raised.value
-    assert error.code == "qvr-unfinished-form"
-    assert error.message == (
-        "`syntax C extends A, B` is read by the grammar and has no meaning yet"
-    )
-    assert (error.line, error.column) == (13, 0)
-
-
 def test_an_extended_syntax_resolves_through_an_import():
     """Mutation caught: the names after ``extends`` left as labels, which an
     import alias would not reach."""
@@ -171,21 +159,12 @@ def test_a_bare_name_of_an_extended_syntaxs_sort_is_that_sort():
     assert _argument_roles(apart) == {"Term": "label", "Type": "reference"}
 
 
-def test_an_extension_in_an_unmatched_signature_is_refused():
-    """A signature's items are never elaborated, so a syntax only a
-    signature declares reaches no other refusal."""
+def test_an_extension_loads_in_a_file_and_in_a_signature():
+    """A signature states the syntaxes a module that matches it declares."""
+    loads(EXTENDS)
     before, _, extension = EXTENDS.partition("syntax C")
     item = "".join(
         f"    {line}\n" if line else "\n"
         for line in f"syntax C{extension}".splitlines()
     )
-    source = f"{before}signature S\n{item}"
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(source)
-    error = raised.value
-    assert error.code == "qvr-unfinished-form"
-    assert error.message == (
-        "`syntax C extends A, B` is read by the grammar and has no meaning yet"
-    )
-    assert (error.line, error.column) == (14, 4)
-    loads(source.replace(" extends A, B", "").replace("Term, Type -> J", "J -> J"))
+    loads(f"{before}signature S\n{item}")

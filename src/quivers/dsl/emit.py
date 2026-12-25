@@ -4153,7 +4153,11 @@ def _emit_model(decl: ModelDecl, indent: int) -> str:
 
 
 def _emit_sort_decl(sort: SortDecl, indent: int) -> str:
-    return f"{_pad(indent)}{sort.name} : {sort.kind}{_emit_options(sort.options)}"
+    extended = "" if sort.extends is None else f" extends {sort.extends}"
+    return (
+        f"{_pad(indent)}{sort.name} : {sort.kind}{extended}"
+        f"{_emit_options(sort.options)}"
+    )
 
 
 def _emit_constructor_decl(ctor: ConstructorDecl, indent: int) -> str:

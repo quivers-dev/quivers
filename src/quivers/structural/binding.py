@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import struct
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from types import MappingProxyType
 from typing import Literal, Protocol
 
 import didactic.api as dx
@@ -940,7 +941,12 @@ def to_named(
     return visit(term, names)
 
 
-def render(term: NamedTerm | Name, quote: str = "") -> str:
+_AS_NAMED: Mapping[str, str] = MappingProxyType({})
+
+
+def render(
+    term: NamedTerm | Name, quote: str = "", written: Mapping[str, str] = _AS_NAMED
+) -> str:
     """The text of a named term.
 
     Parameters
@@ -950,6 +956,9 @@ def render(term: NamedTerm | Name, quote: str = "") -> str:
     quote : str
         Empty to write data leaves as Python literals, or a quotation mark
         written around string leaves instead, with other leaves bare.
+    written : Mapping of str to str
+        How to write a constructor, by its name; one left out is written
+        as it is named.
 
     Returns
     -------
@@ -959,21 +968,23 @@ def render(term: NamedTerm | Name, quote: str = "") -> str:
     """
     if isinstance(term, Name):
         return term.name
+    head = written.get(term.op, term.op)
     if not term.args:
-        return term.op
+        return head
     parts: list[str] = []
     for argument in term.args:
         if isinstance(argument, Abstraction):
-            parts.append(f"{', '.join(argument.names)}. {render(argument.body, quote)}")
+            body = render(argument.body, quote, written)
+            parts.append(f"{', '.join(argument.names)}. {body}")
         elif isinstance(argument, NamedTerm | Name):
-            parts.append(render(argument, quote))
+            parts.append(render(argument, quote, written))
         elif quote and isinstance(argument, str):
             parts.append(f"{quote}{argument}{quote}")
         elif quote:
             parts.append(str(argument))
         else:
             parts.append(repr(argument))
-    return f"{term.op}({', '.join(parts)})"
+    return f"{head}({', '.join(parts)})"
 
 
 def show(
@@ -999,10 +1010,12 @@ def show(
     Returns
     -------
     str
-        The text, as `render` writes `to_named` of the term.
+        The text, as `render` writes `to_named` of the term, with a
+        constructor of an extending sort under the name it is written with.
     """
     named = to_named(term, signature, context, naming)
-    return render(named, '"' if naming == "level" else "")
+    written = {item.name: item.member for item in signature.constructors_t}
+    return render(named, '"' if naming == "level" else "", written)
 
 
 # ---------------------------------------------------------------------------

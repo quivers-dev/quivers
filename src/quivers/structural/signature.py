@@ -148,6 +148,9 @@ class Sort(dx.Model):
         The value type a data sort states, if it states one.
     constant : str or None
         The written declared type of a constant data sort, if it is one.
+    extends : str or None
+        The inherited sort whose constructors an object sort copies, if it
+        extends one.
     """
 
     name: str
@@ -156,6 +159,7 @@ class Sort(dx.Model):
     vocab: tuple[SortVocabEntry, ...] = ()
     stated_type: DataValueType | None = None
     constant: str | None = None
+    extends: str | None = None
 
     @dx.model_validator()
     def _validate_values(self) -> None:
@@ -312,6 +316,10 @@ class Constructor(dx.Model):
     labels : tuple of str
         Empty, or a display label per argument, ``""`` where none is
         given; an annotation names its argument by label in source.
+    copies : str
+        Empty, or the name of the inherited constructor this one is the
+        copy of. The two have one name in a program, where the sort tells
+        them apart, and ``name`` is the copy's own name in the signature.
 
     Raises
     ------
@@ -325,6 +333,19 @@ class Constructor(dx.Model):
     codomain: str = ""
     scopes: tuple[tuple[BoundVariable, ...], ...] = ()
     labels: tuple[str, ...] = ()
+    copies: str = ""
+
+    @property
+    def member(self) -> str:
+        """The name of the constructor of the sort's family.
+
+        Returns
+        -------
+        str
+            The inherited constructor's name for a copy, and its own name
+            otherwise.
+        """
+        return self.copies or self.name
 
     @dx.model_validator()
     def _check_arities(self) -> None:
@@ -501,6 +522,21 @@ class EdgeKind(dx.Model):
 # ---------------------------------------------------------------------------
 
 
+class InheritedSort(dx.Model):
+    """A sort a signature has from one it extends.
+
+    Parameters
+    ----------
+    sort : str
+        The sort.
+    owner : str
+        The name of the signature that declares it.
+    """
+
+    sort: str
+    owner: str
+
+
 class Signature(dx.Model):
     """A multi-sorted second-order signature, or a graph signature.
 
@@ -527,6 +563,8 @@ class Signature(dx.Model):
         Its vertex kinds, for a graph signature.
     edge_kinds_t : tuple of EdgeKind
         Its edge kinds, for a graph signature.
+    inherited : tuple of InheritedSort
+        The sorts it has from the signatures it extends.
     """
 
     name: str
@@ -535,6 +573,56 @@ class Signature(dx.Model):
     constructors_t: tuple[Constructor, ...] = ()
     vertex_kinds_t: tuple[VertexKind, ...] = ()
     edge_kinds_t: tuple[EdgeKind, ...] = ()
+    inherited: tuple[InheritedSort, ...] = ()
+
+    # ---- the declarations it extends ----
+
+    @cached_property
+    def _owners(self) -> Mapping[str, str]:
+        """The signature that declares each inherited sort.
+
+        Returns
+        -------
+        Mapping[str, str]
+            A read-only table, built once.
+        """
+        return MappingProxyType({item.sort: item.owner for item in self.inherited})
+
+    def root_sort(self, sort: str) -> str:
+        """The sort at the start of the chain of extensions a sort ends.
+
+        Parameters
+        ----------
+        sort : str
+            A sort.
+
+        Returns
+        -------
+        str
+            The sort itself when it extends none.
+        """
+        extended = self.sorts[sort].extends
+        return sort if extended is None else self.root_sort(extended)
+
+    def owner(self, sort: str) -> str:
+        """The signature that declares a sort.
+
+        Terms of an inherited sort are terms of the signature that declares
+        it, so the pair of the owner and the sort identifies the sort across
+        signatures.
+
+        Parameters
+        ----------
+        sort : str
+            A sort of the signature.
+
+        Returns
+        -------
+        str
+            The name of the signature that declares it, this one's own when
+            it does not inherit the sort.
+        """
+        return self._owners.get(sort, self.name)
 
     # ---- dict-like lookups ----
     #
@@ -1736,6 +1824,7 @@ __all__ = [
     "BoundVariable",
     "VertexKind",
     "EdgeKind",
+    "InheritedSort",
     "Signature",
     "Term",
     "BOUND_VAR",

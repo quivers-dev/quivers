@@ -183,3 +183,51 @@ of them, over a syntax whose data sorts each hold one type of value, so that ter
 syntax whose rules fall outside this fragment declares none of these computations, and its theory is
 decided on the host by `Program.theories`. They agree with the host normalizer on every term under each strategy, which the
 test suite checks differentially.
+
+## 9. Extensions and inherited equality {#extensions}
+
+A syntax $S$ whose sort $G$ extends the sort $F$ of a syntax $A$ copies the constructors into $F$ and
+adds others ([Extending a sort](../reference/qvr/object-languages.md#extending-a-sort)). The
+generated $e = {}$`embed` maps a term of $F$ to the same term over the copies, and is the identity on
+sorts that are not extended. It is injective, and each inherited equation holds in $S$ of the copies,
+so $f =_A g$ implies $e(f) =_S e(g)$. The extension is *conservative* when the converse holds: $e$
+*reflects* equality. An added equation can break this, and
+[`reflects_equality`][quivers.structural.conservativity.reflects_equality] looks for one of three
+sufficient conditions. An occurrence in a pattern is *kept* when it is outside the arguments of every
+metavariable. A kept constructor is part of every instance of the pattern, whereas $N[C]$ loses $C$
+when $N$ ignores its argument.
+
+**Headed.** Every added equation has an added constructor at the head of both sides, and every sort
+$F$ whose extension gains a constructor has a closed term $c_F$ in $A$. Let $r$ map a term of $S$ over
+the sorts of $A$ and their extensions to a term of $A$, by undoing the copies and by replacing each
+subterm that an added constructor heads by $c_F$. Since $c_F$ is closed, $r$ commutes with
+substitution, and $r(e(f)) = f$. An instance of an inherited equation goes to an instance of it, and
+an instance of an added equation goes to $c_F = c_F$. A derivation of $e(f) =_S e(g)$ therefore goes
+to one of $f =_A g$.
+
+**Kept.** Every added equation has a kept added constructor on both sides, and each metavariable of an
+inherited equation has a kept occurrence on both sides. No step from a term without added
+constructors then introduces one. An added equation does not apply to such a term in either direction.
+In an inherited equation the value of each metavariable is part of the term, so it has no added
+constructor, and the other side has the same metavariables. Every derivation from $e(f)$ is thus the
+image of one in $A$.
+
+**Rewritten.** Every equation is a rule, every added rule has an added constructor in its left side,
+and the rules terminate and are confluent (§3, §4). If $e(f) =_S e(g)$, both reduce to a common term.
+The constructors of a left side are kept, because its metavariables are applied to bound variables, so
+an added rule applies to no term without added constructors, and the other rules lead from such a term
+to such a term. Both reductions are images of reductions in $A$. When termination is assumed, the
+claim rests on that assumption.
+
+The premises on dropped metavariables and on closed terms are needed. Take the inherited law
+$K(M, X) = X$, which drops $M$, and the added equation $K(C(Z), X) = J(C(Z))$ for an added $C$ and an
+inherited $J$. Then $X = K(C(Z), X) = J(C(Z)) = K(C(Z), Y) = Y$. Similarly, let a sort $E$ of $A$ have
+no closed term, and let $A$ have the laws $K(M, X) = X$ and $K(M, X) = J(M)$ for $M$ of sort $E$. They
+have no closed instance in $A$, and as soon as $S$ adds a constant to the extension of $E$, all terms
+are equal without any added equation.
+
+A theory for which a condition holds carries the claim
+[`REFLECTION`][quivers.structural.conservativity.REFLECTION] with its evidence. The conditions are
+sufficient only. A theory with type-directed laws gets no claim, and a sort counts as having a closed
+term only when one can be built without a value of a constant sort or a reference of an index sort.
+`equations [extension=conservative]` requires the claim of the syntax that states it.

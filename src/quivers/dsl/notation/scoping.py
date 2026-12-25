@@ -404,7 +404,7 @@ def root_spellings(
             entries.append(
                 NameSpelling(
                     flat=constructor.name,
-                    written=written_name(constructor.name, checked),
+                    written=written_name(constructor.member, checked),
                 )
             )
     if not entries:

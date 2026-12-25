@@ -103,8 +103,6 @@ from quivers.qiec.types import (
 )
 from quivers.structural.families import (
     SignatureFamilies,
-    family_name,
-    variable_name,
 )
 from quivers.structural.signature import Constructor
 
@@ -365,7 +363,7 @@ class SignatureOperations:
             if operations is None or name not in {
                 member_name(operations.signature.name, sort.name)
                 for sort in operations.signature.sorts_t
-                if sort.kind == "object"
+                if sort.kind == "object" and operations.families.declares(sort.name)
             }:
                 continue
             available = {
@@ -627,7 +625,7 @@ class SignatureOperations:
         str
             ``Sig.S``.
         """
-        return family_name(self.signature.name, sort)
+        return self.families.family_name(sort)
 
     def type_of(self, sort: str) -> TypeApplication:
         """The type of a sort's family.
@@ -659,7 +657,7 @@ class SignatureOperations:
         str
             ``Sig.S.member...``.
         """
-        return member_name(self.family(sort), *members)
+        return member_name(self.signature.name, sort, *members)
 
     # -- declarations ----------------------------------------------------
 
@@ -980,7 +978,7 @@ class SignatureOperations:
         ConstructorValue
             ``Sig.S.var(index)``.
         """
-        return self.construct(variable_name(self.signature.name, sort), (index,), sort)
+        return self.construct(self.families.variable_name(sort), (index,), sort)
 
     def case(
         self,
@@ -1010,9 +1008,9 @@ class SignatureOperations:
         """
         family = self.families.families[sort]
         built: list[CaseBranch] = []
-        by_id = {c.id: c for c in self.families.constructors.values()}
+        by_id = {c.id: (name, c) for name, c in self.families.constructors.items()}
         for position, identity in enumerate(family.constructors):
-            declared = by_id[identity]
+            name, declared = by_id[identity]
             fields = tuple(
                 self.local(f"f{index}", item.type)
                 for index, item in enumerate(declared.fields)
@@ -1022,7 +1020,7 @@ class SignatureOperations:
                     constructor=identity,
                     static_arguments=(),
                     fields=fields,
-                    body=branches(declared.name, fields),
+                    body=branches(name, fields),
                     scope=StaticScopeId.owned(
                         self.module,
                         declaration_of(self.origin_path("case", next(self._serial))),
@@ -1177,7 +1175,7 @@ class SignatureOperations:
         found = self.spellings.get(constructor)
         if found is not None:
             return found
-        module, local = split_module(constructor)
+        module, local = split_module(self.constructor(constructor).member)
         return local if module is None else f"{module}.{local}"
 
     def declare_all(self) -> None:
@@ -1199,6 +1197,8 @@ class SignatureOperations:
                 self._declare_show(sort)
         if self.printable:
             self._declare_lookup()
+        for sort, extended in self.extending.items():
+            self._declare_embed(sort, extended)
 
     def bodies(self) -> tuple[NamedComputation, ...]:
         """Build and check every declared body.
@@ -1349,6 +1349,120 @@ class SignatureOperations:
             )
 
         return self.sequence(steps, rebuild)
+
+    @property
+    def extending(self) -> Mapping[str, str]:
+        """The inherited sort each extending sort of the signature extends.
+
+        Returns
+        -------
+        Mapping of str to str
+            The extended sort, by the sort that extends it.
+        """
+        return {
+            sort.name: sort.extends
+            for sort in self.signature.sorts_t
+            if sort.extends is not None and sort.name in self.sorts
+        }
+
+    def _declare_embed(self, sort: str, extended: str) -> None:
+        """Declare ``Sig.S.embed``, the inclusion of the sort ``S`` extends.
+
+        A node goes to the copy of its constructor and a variable to the
+        variable of the same index, since a binder of the extended sort is
+        copied as a binder of ``S``.
+
+        Parameters
+        ----------
+        sort : str
+            The extending sort.
+        extended : str
+            The inherited sort it extends.
+        """
+        images = {target: source for source, target in self.extending.items()}
+        copies = {
+            split_module(constructor.copies)[1]: constructor
+            for constructor in self.signature.constructors_t
+            if constructor.copies and constructor.codomain == sort
+        }
+        family = self.type_of(sort)
+
+        def body(parameters: tuple[Local, ...]) -> Computation:
+            """The embedding's body.
+
+            Parameters
+            ----------
+            parameters : tuple of Local
+                ``t``, a term of the extended sort.
+
+            Returns
+            -------
+            Computation
+                The case analysis.
+            """
+
+            def branch(constructor: str, fields: tuple[Local, ...]) -> Computation:
+                """Embed one constructor's node.
+
+                Parameters
+                ----------
+                constructor : str
+                    The inherited constructor.
+                fields : tuple of Local
+                    Its fields.
+
+                Returns
+                -------
+                Computation
+                    The node of its copy.
+                """
+                if self.is_variable(constructor):
+                    return Return(value=self.variable(sort, Var(local=fields[0])))
+                declared = self.constructor(constructor)
+                copy = copies[split_module(declared.member)[1]]
+                steps: list[tuple[str, TypeExpr, Computation]] = []
+                positions: list[int] = []
+                for position, (field_sort, local) in enumerate(
+                    zip(declared.domain, fields, strict=True)
+                ):
+                    if field_sort in images:
+                        image = images[field_sort]
+                        steps.append(
+                            (
+                                f"arg{position}",
+                                self.type_of(image),
+                                self.call(self.op(image, "embed"), Var(local=local)),
+                            )
+                        )
+                        positions.append(position)
+
+                def rebuild(results: tuple[Local, ...]) -> Computation:
+                    """Construct the copy from the embedded fields.
+
+                    Parameters
+                    ----------
+                    results : tuple of Local
+                        The embedded fields.
+
+                    Returns
+                    -------
+                    Computation
+                        The return.
+                    """
+                    replaced = dict(zip(positions, results, strict=True))
+                    values = tuple(
+                        Var(local=replaced.get(position, local))
+                        for position, local in enumerate(fields)
+                    )
+                    return Return(value=self.construct(copy.name, values, sort))
+
+                return self.sequence(steps, rebuild)
+
+            return self.case(Var(local=parameters[0]), extended, family, branch)
+
+        self.declare(
+            self.op(sort, "embed"), (self.type_of(extended),), family, body, ("t",)
+        )
 
     def _declare_shift(self, sort: str, variable_sort: str) -> None:
         """Declare ``Sig.S.shift.V``.

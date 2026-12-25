@@ -204,16 +204,24 @@ def _option_number(options: tuple[surface.OptionEntry, ...], key: str) -> int | 
 
 
 def _root_sort(declaration: surface.SyntaxDecl) -> str:
-    """Return a signature's principal object sort."""
+    """A signature's principal object sort.
 
-    for sort in declaration.sorts:
-        if sort.kind == "object":
-            return sort.name
-    if declaration.sorts:
-        return declaration.sorts[0].name
-    if declaration.vertex_kinds:
-        return declaration.vertex_kinds[0].name
-    return "Value"
+    Parameters
+    ----------
+    declaration : surface.SyntaxDecl
+        The signature.
+
+    Returns
+    -------
+    str
+        The first object sort it declares, else the first one it inherits;
+        without object sorts, its first sort or vertex kind.
+    """
+    parts = (declaration, *declaration.bases)
+    sorts = [sort for part in parts for sort in part.sorts]
+    kinds = [kind for part in parts for kind in part.vertex_kinds]
+    objects = [sort for sort in sorts if sort.kind == "object"]
+    return next((item.name for item in (*objects, *sorts, *kinds)), "Value")
 
 
 def _component_dim(
@@ -291,7 +299,7 @@ class _StructuralElaboration:
         # a constant of a later signature may name a sort of an earlier one
         self._structural_signatures = signatures
         for declaration in self._items(surface.SyntaxDecl):
-            if declaration.vertex_kinds or declaration.edge_kinds:
+            if any(part.vertex_kinds or part.edge_kinds for part in declaration.parts):
                 signatures[declaration.name] = self._declare_graph_signature(
                     declaration
                 )
@@ -442,7 +450,9 @@ class _StructuralElaboration:
             Its families and generated operations.
         """
         runtime, families = self._signature_families(declaration)
-        for family in families.families.values():
+        for sort, family in families.families.items():
+            if not families.declares(sort):
+                continue
             if family.name in self.families:
                 self._fail(
                     declaration,
@@ -451,13 +461,20 @@ class _StructuralElaboration:
                     code="qiec-kind",
                 )
             self.families[family.name] = family
-        for name, constructor in families.constructors.items():
-            key = name
+        declared = {
+            family.id
+            for sort, family in families.families.items()
+            if families.declares(sort)
+        }
+        for constructor in families.constructors.values():
+            if constructor.family not in declared:
+                continue
+            key = constructor.name
             if key in self.constructors:
                 owner = next(
                     f for f in families.families.values() if f.id == constructor.family
                 )
-                key = member_name(owner.name, name)
+                key = member_name(owner.name, constructor.name)
             self.constructors[key] = constructor
         self.constructor_bindings.update(families.bindings)
         self.vocabulary_checks.update(
@@ -617,7 +634,11 @@ class _StructuralElaboration:
             signature itself.
         """
         written = constant_type_expressions(declaration)
-        own = {member_name(declaration.name, sort.name) for sort in declaration.sorts}
+        own = {
+            member_name(part.name, sort.name)
+            for part in declaration.parts
+            for sort in part.sorts
+        }
         resolved: list[tuple[str, TypeExpr]] = []
         for sort in runtime.sorts_t:
             if sort.constant is None:
@@ -633,7 +654,11 @@ class _StructuralElaboration:
             try:
                 type_ = self._lower_type(expression, ())
             except QiecDiagnosticError as error:
-                stated = any(item.name == sort.name for item in declaration.sorts)
+                stated = any(
+                    item.name == sort.name
+                    for part in declaration.parts
+                    for item in part.sorts
+                )
                 self._fail(
                     expression,
                     (
@@ -677,7 +702,9 @@ class _StructuralElaboration:
             Its opaque family.
         """
         names = tuple(
-            item.name for item in (*declaration.sorts, *declaration.vertex_kinds)
+            item.name
+            for part in declaration.parts
+            for item in (*part.sorts, *part.vertex_kinds)
         )
         sort_name = member_name(declaration.name, "Kind")
         sort = UserIndexSort(

@@ -78,11 +78,14 @@ from quivers.dsl.notation.table import (
     build_table,
     describe_notation,
     fail,
+    written_member,
 )
 from quivers.dsl.notation.show import printer_statements
 from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.tokens import read_quotation
 from quivers.dsl.parser.core import parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.syntax_extension import SyntaxExtensionError, compose_syntaxes
 from quivers.qiec.names import member_name, split_module
 from quivers.structural.binding import Binding
 from quivers.structural.families import family_name, variable_name
@@ -180,8 +183,9 @@ class NotationProgram:
             return None
         for info in self.syntaxes.values():
             for sort in info.signature.sorts_t:
-                if family_name(info.name, sort.name) == name:
-                    return (info.name, sort.name)
+                key = info.key(sort.name)
+                if family_name(*key) == name:
+                    return key
         return None
 
 
@@ -286,15 +290,15 @@ def read_quoted(
             (info, sort)
             for info in table.syntaxes
             for sort in sorted(variable_sorts(info))
-            if info.is_object(sort)
+            if info.is_object(sort) and info.key(sort) == (info.name, sort)
         ]
         if isinstance(reading.node, ParseName):
             name = reading.node.token.text
             constants = [
                 (table.syntax(info.name), constructor.codomain)
                 for info in table.syntaxes
-                for constructor in info.signature.constructors_t
-                if not constructor.arity and split_module(constructor.name)[1] == name
+                for constructor in info.declared
+                if not constructor.arity and written_member(constructor) == name
             ]
             if constants and name not in context:
                 candidates = constants
@@ -373,9 +377,9 @@ def core_value(core: CoreNode, hoist: Hoist, *, line: int, col: int) -> LetExprN
         return core_value(core.body, hoist, line=line, col=col)
     assert isinstance(core, CoreApply)
     if not core.args:
-        return LetExprVar(name=core.op, line=line, col=col)
+        return LetExprVar(name=core.path, line=line, col=col)
     return LetExprCall(
-        func=core.op,
+        func=core.path,
         args=tuple(core_value(a, hoist, line=line, col=col) for a in core.args),
         line=line,
         col=col,
@@ -450,7 +454,7 @@ def core_pattern(core: CoreNode, *, file: str, line: int, col: int) -> QiecPatte
         return core_pattern(core.body, file=file, line=line, col=col)
     assert isinstance(core, CoreApply)
     return QiecConstructorPattern(
-        constructor=core.op,
+        constructor=core.path,
         arguments=tuple(
             core_pattern(a, file=file, line=line, col=col) for a in core.args
         ),
@@ -657,6 +661,7 @@ def notation_program(
     NotationProgram
         Its notations and signatures.
     """
+    statements = _composed(Module(statements=tuple(statements)), file).statements
     from_files = dict(files or {})
     notations: dict[str, NotationDecl] = {}
     syntaxes: dict[str, SyntaxInfo] = {}
@@ -669,6 +674,39 @@ def notation_program(
                 name=statement.name, signature=_signature_from_declaration(statement)
             )
     return NotationProgram(notations, syntaxes, from_files)
+
+
+def _composed(module: Module, file_path: str) -> Module:
+    """A module with its extensions of syntaxes composed.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Returns
+    -------
+    Module
+        The module (`quivers.dsl.syntax_extension.compose_syntaxes`).
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qvr-syntax-extension`` if an extension is no signature
+        over the syntaxes it extends.
+    """
+    try:
+        return compose_syntaxes(module)
+    except SyntaxExtensionError as error:
+        raise QiecDiagnosticError(
+            str(error),
+            code="qvr-syntax-extension",
+            file=file_path,
+            line=error.line,
+            column=error.col,
+        ) from error
 
 
 def expand_notation(module: Module, *, file_path: str) -> Module:
@@ -700,6 +738,7 @@ def expand_notation(module: Module, *, file_path: str) -> Module:
     """
     if not has_notation_surface(module):
         return module
+    module = _composed(module, file_path)
     program = notation_program(module.statements, file=file_path)
     active: tuple[str, ...] = ()
     opened_at = (0, 0)
@@ -938,7 +977,7 @@ def render_core(core: CoreNode) -> str:
     if isinstance(core, CoreBinding):
         return render_core(core.body)
     assert isinstance(core, CoreApply)
-    head = _local_name(core.op)
+    head = core.path.rpartition(".")[2]
     if not core.args:
         return head
     return f"{head}({', '.join(render_core(a) for a in core.args)})"

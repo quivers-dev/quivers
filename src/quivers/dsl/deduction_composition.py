@@ -174,6 +174,7 @@ from quivers.dsl.deduction_schemata import (
     shared_weight_key,
 )
 from quivers.dsl.step_resolution import located
+from quivers.dsl.syntax_extension import SyntaxExtensionError, compose_syntaxes
 from quivers.qiec.names import member_name, split_module
 
 
@@ -1570,6 +1571,10 @@ def compose_deductions(module: Module) -> Module:
         a signature rule applies an atom the signature lacks, or a schema
         or its instantiation is ill-formed.
     """
+    try:
+        module = compose_syntaxes(module)
+    except SyntaxExtensionError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
     if not any(_needs_composition(statement) for statement in module.statements):
         return _described(module)
     try:

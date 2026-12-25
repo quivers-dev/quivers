@@ -53,6 +53,7 @@ from quivers.dsl.notation.table import (
     TemplateNode,
     TemplateVariable,
     fail,
+    written_member,
 )
 from quivers.dsl.notation.tokens import TokenLiteral, TokenName
 from quivers.qiec.names import split_module
@@ -233,6 +234,8 @@ class CoreApply(CoreNode):
     ----------
     op : str
         The constructor's flat name.
+    path : str
+        Its flat name as a member of its sort's family, ``Sig.S.C``.
     syntax : str
         Its signature's flat name.
     args : tuple[CoreNode, ...]
@@ -240,6 +243,7 @@ class CoreApply(CoreNode):
     """
 
     op: str
+    path: str
     syntax: str
     args: tuple[CoreNode, ...] = ()
     kind: Literal["core_apply"] = "core_apply"
@@ -562,12 +566,14 @@ class _Resolver:
             return self.reference(syntax, info, sort, env, added)
         if isinstance(syntax, SyntaxAntiquote):
             effective = frozenset(syntax.scopes) | added
+            owner = info.signature.owner(sort)
+            movable = variable_sorts(self.table.syntax(owner))
             hidden: dict[str, list[CoreShift]] = {}
             inside: Counter[str] = Counter()
             for binding in reversed(env):
                 met = inside[binding.sort]
                 inside[binding.sort] += 1
-                if binding.scope_set <= effective:
+                if binding.scope_set <= effective or binding.sort not in movable:
                     continue
                 steps = hidden.setdefault(binding.sort, [])
                 if steps and steps[-1].cutoff + steps[-1].amount == met:
@@ -576,7 +582,7 @@ class _Resolver:
                     steps.append(CoreShift(sort=binding.sort, cutoff=met))
             return CoreAntiquote(
                 antiquote=syntax.antiquote,
-                syntax=info.name,
+                syntax=owner,
                 sort=sort,
                 shifts=tuple(step for steps in hidden.values() for step in steps),
                 depth=len(env),
@@ -668,7 +674,12 @@ class _Resolver:
                 args.append(self.leaf(argument, info, argument_sort))
                 continue
             args.append(self.resolve(argument, info, argument_sort, env, added))
-        return CoreApply(op=syntax.op, syntax=info.name, args=tuple(args))
+        return CoreApply(
+            op=syntax.op,
+            path=info.path(constructor),
+            syntax=info.name,
+            args=tuple(args),
+        )
 
     def leaf(self, leaf: SyntaxLeaf, info: SyntaxInfo, sort: str) -> CoreLeaf:
         declared = info.signature.sorts[sort]
@@ -727,7 +738,7 @@ class _Resolver:
                 )
             return CoreVariable(
                 index=sum(inner.sort == sort for inner in env[position + 1 :]),
-                syntax=info.name,
+                syntax=info.signature.owner(sort),
                 sort=sort,
             )
         if name.text in self.context and self.use_scope in effective:
@@ -742,21 +753,29 @@ class _Resolver:
             return CoreVariable(
                 index=sum(binding.sort == sort for binding in env)
                 + self.outside(name, info, sort),
-                syntax=info.name,
+                syntax=info.signature.owner(sort),
                 sort=sort,
             )
-        for constructor in info.signature.constructors_t:
-            if split_module(constructor.name)[1] != name.text or constructor.arity:
-                continue
-            if constructor.codomain != sort:
-                raise fail(
-                    f"`{name.text}` builds a {constructor.codomain}, where {sort} is "
-                    "expected",
-                    file=self.file,
-                    line=name.line,
-                    col=name.col,
+        named = [
+            constructor
+            for constructor in info.signature.constructors_t
+            if written_member(constructor) == name.text and not constructor.arity
+        ]
+        for constructor in named:
+            if constructor.codomain == sort:
+                return CoreApply(
+                    op=constructor.name,
+                    path=info.path(constructor),
+                    syntax=info.name,
                 )
-            return CoreApply(op=constructor.name, syntax=info.name)
+        if named:
+            built = " or a ".join(constructor.codomain for constructor in named)
+            raise fail(
+                f"`{name.text}` builds a {built}, where {sort} is expected",
+                file=self.file,
+                line=name.line,
+                col=name.col,
+            )
         raise fail(
             f"`{name.text}` is not bound in the quotation; bind it, name it in the "
             f"quotation's context (`{name.text} ⊢ ...`), or splice a value with "

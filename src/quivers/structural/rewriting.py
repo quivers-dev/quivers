@@ -124,6 +124,9 @@ class Equation(ValueModel):
         The type of every metavariable it uses.
     oriented : bool
         Whether it is a rule ``left ~> right`` rather than a law.
+    inherited : bool
+        Whether a syntax that the signature extends states it, or it is
+        the image of such an equation at an extending sort.
     line, col : int
         Its source position, zero when built in Python.
     """
@@ -134,6 +137,7 @@ class Equation(ValueModel):
     sort: str
     metas: dict = dx.field(default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE)
     oriented: bool = False
+    inherited: bool = False
     line: int = 0
     col: int = 0
 

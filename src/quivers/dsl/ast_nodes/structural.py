@@ -36,10 +36,13 @@ class SortDecl(dx.Model):
     surface form moves ``dim`` and ``vocab`` into the unified
     option block: ``s : data [dim=16, vocab=["a", "b"]]``. The
     compiler reads them back out of ``options`` at elaboration time.
+    ``extends`` is the inherited sort whose constructors the sort has
+    besides its own, as in ``Quantified : object extends Formula``.
     """
 
     name: str
     kind: Literal["object", "index", "data"]
+    extends: str | None = None
     options: tuple[OptionEntry, ...] = ()
     line: int = 0
     col: int = 0
@@ -63,25 +66,43 @@ class ArgumentDecl(dx.Model):
 
     ``Term`` is an unbound argument, ``(ty : Type)`` an unbound argument
     labeled ``ty``, and ``(x : Term).Term`` an argument of sort ``Term``
-    that binds ``x``.
+    that binds ``x``. ``written`` is the sort's spelling when name
+    resolution read it as a type of the module's scope: a sort the syntax
+    inherits takes the name first (`quivers.dsl.syntax_extension`).
     """
 
     sort: str
     binds: tuple[BoundVariableDecl, ...] = ()
     label: str | None = None
+    written: str | None = None
 
 
 class ConstructorDecl(dx.Model):
     """A typed operation ``name : a_1, ..., a_n -> s`` in a signature.
 
     Each argument ``a_i`` carries its sort and the variables it binds.
+    ``copies`` is the name, in the syntax's own module, of the inherited
+    constructor that a constructor of an extending sort is the copy of; no
+    source writes it.
     """
 
     name: str
     arguments: tuple[ArgumentDecl, ...] = ()
     codomain: str
+    copies: str | None = None
     line: int = 0
     col: int = 0
+
+    @property
+    def member(self) -> str:
+        """The name of the constructor of its sort's family.
+
+        Returns
+        -------
+        str
+            The inherited constructor's for a copy, and its own otherwise.
+        """
+        return self.copies or self.name
 
     @property
     def domain(self) -> tuple[str, ...]:
@@ -99,13 +120,16 @@ class EquationDecl(dx.Model):
     """One equation of a signature: ``name : lhs = rhs`` or ``lhs ~> rhs``.
 
     The sides are written second-order terms whose names are resolved
-    against the signature when the theory is checked.
+    against the signature when the theory is checked. ``copies`` names the
+    inherited equation that an equation of an extending sort is the image
+    of; no source writes it.
     """
 
     name: str
     left: PatternSyntax
     right: PatternSyntax
     oriented: bool = False
+    copies: str | None = None
     line: int = 0
     col: int = 0
 

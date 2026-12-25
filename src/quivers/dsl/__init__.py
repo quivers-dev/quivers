@@ -37,6 +37,10 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.syntax_extension import (
+        SyntaxExtensionError,
+        compose_syntaxes,
+    )
     from quivers.dsl.let_expr_traversal import (
         SelfTraversingExpression,
     )
@@ -156,6 +160,8 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "SyntaxExtensionError",
+    "compose_syntaxes",
     "SelfTraversingExpression",
     "CoordinateType",
     "SPACES",

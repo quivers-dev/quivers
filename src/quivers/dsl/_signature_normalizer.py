@@ -813,6 +813,24 @@ class SignatureNormalizer:
 
     # -- the computations ------------------------------------------------
 
+    def _attempt(self, sort: str, rule: str) -> str:
+        """The computation that tries one rule at the root of a term.
+
+        Parameters
+        ----------
+        sort : str
+            The sort the rule rewrites.
+        rule : str
+            The rule's name, which its sort qualifies when the sort
+            inherits the rule from the sort it extends.
+
+        Returns
+        -------
+        str
+            ``Sig.S.rewrite.rule``, whose path names the sort once.
+        """
+        return self.ops.op(sort, "rewrite", rule.rpartition(".")[2])
+
     def _declare_rewrite(self, sort: str) -> None:
         """Declare ``Sig.S.rewrite``: one contraction at the root.
 
@@ -876,7 +894,11 @@ class SignatureNormalizer:
                 )
 
             ops.declare(
-                ops.op(sort, "rewrite", rule.name), (family,), step, attempt, ("t",)
+                self._attempt(sort, rule.name),
+                (family,),
+                step,
+                attempt,
+                ("t",),
             )
 
         def body(parameters: tuple[Local, ...]) -> Computation:
@@ -911,9 +933,7 @@ class SignatureNormalizer:
                     return self._none(sort)
                 return self._on_step(
                     sort,
-                    ops.call(
-                        ops.op(sort, "rewrite", rules[index].name), Var(local=term)
-                    ),
+                    ops.call(self._attempt(sort, rules[index].name), Var(local=term)),
                     lambda contractum: self._some(sort, Var(local=contractum)),
                     lambda: attempt(index + 1),
                     step,
@@ -1257,7 +1277,7 @@ class SignatureNormalizer:
                 return self._reduce_root(sort, node)
 
             ops.declare(
-                ops.op(sort, "build", constructor.name), types, family, body, hints
+                ops.op(sort, "build", constructor.member), types, family, body, hints
             )
 
     def _declare_equal_modulo(self, sort: str) -> None:

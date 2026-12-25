@@ -29,6 +29,24 @@ The standard library's `std.syntax.lambda` is a complete instance: a simply type
 calculus with products and a [monad](https://ncatlab.org/nlab/show/monad), its computation rules as oriented equations, and a paper
 notation (`λx. f x`, `⟨a, b⟩`, `m >>= λx. n`); `std.syntax.types` adds its typing judgment.
 
+## Extension
+
+`syntax Σ' extends Σ_1, ..., Σ_n` denotes the signature $\Sigma' = \Delta \cup \bigcup_i \Sigma_i$,
+where $\Delta$ holds the declared sorts, constructors and equations and the union identifies symbols by
+the syntax that declares them, so a shared $\Sigma_i$ is included once. Every constructor of $\Delta$
+builds a sort of $\Delta$. A term of an inherited sort $S$ is thus a term of the $\Sigma_i$ that
+declares it,
+
+$$
+T_{\Sigma'}(\Gamma)_S = T_{\Sigma_i}(\Gamma|_{\Sigma_i})_S,
+$$
+
+where $\Gamma|_{\Sigma_i}$ keeps the variables whose sorts $\Sigma_i$ has. The inclusion
+$\Sigma_i \hookrightarrow \Sigma'$ is conservative in both senses: it adds no term to an inherited sort,
+and since every equation of $\Delta$ relates terms of a sort of $\Delta$, no equality between
+inherited terms. The family $\Sigma'.S$ is therefore the family $\Sigma_i.S$, and a function defined by
+recursion on it stays total.
+
 ## 1. The layers and where they run
 
 Every layer elaborates to something the checked core can run or the host can decide, and nothing

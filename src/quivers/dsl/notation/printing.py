@@ -35,8 +35,8 @@ from quivers.dsl.notation.table import (
     TemplateVariable,
     is_word,
     piece_edges,
+    written_member,
 )
-from quivers.qiec.names import split_module
 from quivers.structural.binding import Binding, strengthen
 from quivers.structural.signature import (
     BOUND_VAR,
@@ -189,11 +189,11 @@ class _Printer:
         self.level = level
         self.reserved = set(table.word_tokens)
         for info in table.syntaxes:
-            for constructor in info.signature.constructors_t:
-                self.reserved.add(split_module(constructor.name)[1])
+            for constructor in info.declared:
+                self.reserved.add(written_member(constructor))
         self.ranked: dict[tuple[str, str], list[Production]] = {}
         for production in table.productions:
-            key = (production.syntax, production.sort)
+            key = table.syntax(production.syntax).key(production.sort)
             self.ranked.setdefault(key, []).append(production)
         for productions in self.ranked.values():
             productions.sort(key=lambda p: (-_template_size(p.template), p.order))
@@ -213,7 +213,9 @@ class _Printer:
     ) -> _Printed:
         if term.op == BOUND_VAR:
             return _Printed(text=self.variable(*variable_of(term), info, names))
-        for production in self.ranked.get((info.name, sort), []):
+        key = info.key(sort)
+        info = self.table.syntax(key[0])
+        for production in self.ranked.get(key, []):
             found = _Matcher(production, info)
             if found.run(term):
                 return self.production(production, found, info, names)
@@ -341,7 +343,7 @@ class _Printer:
         self, term: Term, info: SyntaxInfo, names: tuple[Binding, ...]
     ) -> _Printed:
         constructor = info.signature.constructors[term.op]
-        local = split_module(term.op)[1]
+        local = written_member(constructor)
         if not term.args:
             return _Printed(text=local)
         parts: list[str] = []
@@ -467,9 +469,12 @@ def printable_sorts(table: NotationTable) -> frozenset[tuple[str, str]]:
     frozenset[tuple[str, str]]
         Each signature's flat name with one of its sorts.
     """
-    found = {(production.syntax, production.sort) for production in table.productions}
+    found = {
+        table.syntax(production.syntax).key(production.sort)
+        for production in table.productions
+    }
     for info in table.syntaxes:
-        found |= {(info.name, sort) for sort in variable_sorts(info)}
+        found |= {info.key(sort) for sort in variable_sorts(info)}
     return frozenset(found)
 
 

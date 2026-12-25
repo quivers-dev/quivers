@@ -39,10 +39,11 @@ from quivers.dsl.notation.table import (
     TemplateNode,
     TemplateVariable,
     piece_edges,
+    written_member,
 )
 from quivers.dsl.notation.hygiene import variable_sorts
 from quivers.dsl.parser.core import parse
-from quivers.qiec.names import member_name, split_module
+from quivers.qiec.names import member_name
 from quivers.structural.families import family_name, variable_name
 
 _PAD = "    "
@@ -98,7 +99,7 @@ class _Generator:
         self.sorts: dict[tuple[str, str], int] = {}
         for info in table.syntaxes:
             for sort in info.signature.sorts_t:
-                if sort.kind == "object":
+                if sort.kind == "object" and info.key(sort.name)[0] == info.name:
                     self.sorts[(info.name, sort.name)] = len(self.sorts)
         self.productions = list(table.productions)
         self.fresh = 0
@@ -110,10 +111,36 @@ class _Generator:
         return f"__{stem}_{self.fresh}"
 
     def family(self, syntax: str, sort: str) -> str:
-        return self.names(family_name(syntax, sort))
+        return self.names(family_name(*self.table.syntax(syntax).key(sort)))
+
+    def variable(self, syntax: str, sort: str) -> str:
+        """The constructor of a sort's variables."""
+        return self.names(variable_name(*self.table.syntax(syntax).key(sort)))
 
     def show(self, syntax: str, sort: str) -> str:
-        return f"__notation_show_{self.sorts[(syntax, sort)]}"
+        return f"__notation_show_{self.sorts[self.table.syntax(syntax).key(sort)]}"
+
+    def passed(self, syntax: str, sort: str, lists: Sequence[str]) -> list[str]:
+        """The name lists the printer of a sort takes.
+
+        Parameters
+        ----------
+        syntax : str
+            The signature the caller prints a term of.
+        sort : str
+            The sort of the printed argument.
+        lists : Sequence[str]
+            The caller's name lists, one per variable sort of ``syntax``.
+
+        Returns
+        -------
+        list[str]
+            Those of the variables of the signature that declares the
+            sort, whose printer knows no others.
+        """
+        owner = self.table.syntax(syntax).key(sort)[0]
+        by_sort = dict(zip(self.spaces(syntax), lists, strict=True))
+        return [by_sort[space] for space in self.spaces(owner)]
 
     def operation(self, syntax: str, sort: str, *members: str) -> str:
         return self.names(member_name(family_name(syntax, sort), *members))
@@ -133,6 +160,16 @@ class _Generator:
                 f"({', '.join(['t', *self.empty(syntax), '0', '0'])})\n"
                 f"{_PAD}return s\n"
             )
+        for info in self.table.syntaxes:
+            for inherited in info.signature.inherited:
+                sort, owner = inherited.sort, inherited.owner
+                if info.is_object(sort):
+                    parts.append(
+                        f"define {self.operation(info.name, sort, 'show')}"
+                        f"(t : {self.family(owner, sort)}) : String !{{}} =\n"
+                        f"{_PAD}let s <- {self.operation(owner, sort, 'show')}(t)\n"
+                        f"{_PAD}return s\n"
+                    )
         return "\n".join(parts)
 
     def parens(self) -> str:
@@ -293,7 +330,7 @@ class _Generator:
         if isinstance(template, TemplateApply):
             constructor = info.signature.constructors[template.op]
             fields = [self.local("field") for _ in template.args]
-            pattern = self.names(template.op)
+            pattern = self.names(info.path(constructor))
             if fields:
                 pattern = f"{pattern}({', '.join(fields)})"
             lines = [f"{pad}case {value}", f"{pad}{_PAD}{pattern} =>"]
@@ -332,7 +369,7 @@ class _Generator:
             index = self.local("index")
             lines = [
                 f"{pad}case {value}",
-                f"{pad}{_PAD}{self.names(variable_name(production.syntax, sort))}({index}) =>",
+                f"{pad}{_PAD}{self.variable(production.syntax, sort)}({index}) =>",
                 f"{pad}{_PAD * 2}if {index} == {position} then",
             ]
             lines.extend(then(depth + 3))
@@ -415,11 +452,14 @@ class _Generator:
         lines: list[str] = []
         current = value
         inside: Counter[str] = Counter()
+        owner = self.table.syntax(production.syntax).signature.owner(sort)
+        movable = variable_sorts(self.table.syntax(owner))
         for name, visible in reversed(stack):
             variable = self.variable_sort(production, name)
             kept = inside[variable]
             if visible:
                 inside[variable] += 1
+            if visible or variable not in movable:
                 continue
             occurs = self.local("occurs")
             lines.append(
@@ -515,7 +555,7 @@ class _Generator:
                 )
                 lines.append(
                     f"{pad}let {printed} <- {self.show(production.syntax, item.sort)}"
-                    f"({', '.join([field, *scope])}, "
+                    f"({', '.join([field, *self.passed(production.syntax, item.sort, scope)])}, "
                     f"depth + {len(visible)}, {code})"
                 )
                 pieces.append(printed)
@@ -545,7 +585,8 @@ class _Generator:
             (
                 (index, production)
                 for index, production in enumerate(self.productions)
-                if production.syntax == info.name and production.sort == sort
+                if self.table.syntax(production.syntax).key(production.sort)
+                == (info.name, sort)
             ),
             key=lambda pair: (-_size(pair[1].template), pair[1].order),
         )
@@ -569,9 +610,7 @@ class _Generator:
         if sort in variable_sorts(info):
             index = self.local("index")
             name = self.local("name")
-            lines.append(
-                f"{pad}{_PAD}{self.names(variable_name(info.name, sort))}({index}) =>"
-            )
+            lines.append(f"{pad}{_PAD}{self.variable(info.name, sort)}({index}) =>")
             lines.append(
                 f"{pad}{_PAD * 2}let {name} <- "
                 f"{self.looked_up(info.name, sort, index, self.extended(info.name, ()))}"
@@ -580,9 +619,9 @@ class _Generator:
         for constructor in info.signature.constructors_t:
             if constructor.codomain != sort:
                 continue
-            local = split_module(constructor.name)[1]
+            local = written_member(constructor)
             fields = [self.local("field") for _ in constructor.domain]
-            pattern = self.names(constructor.name)
+            pattern = self.names(info.path(constructor))
             if fields:
                 pattern = f"{pattern}({', '.join(fields)})"
             lines.append(f"{pad}{_PAD}{pattern} =>")
@@ -619,7 +658,8 @@ class _Generator:
                 printed = self.local("printed")
                 lines.append(
                     f"{inner}let {printed} <- {self.show(info.name, argument_sort)}"
-                    f"({', '.join([field, *scope])}, depth + {len(bound)}, 0)"
+                    f"({', '.join([field, *self.passed(info.name, argument_sort, scope)])}, "
+                    f"depth + {len(bound)}, 0)"
                 )
                 if bound:
                     names = ' + " " + '.join(

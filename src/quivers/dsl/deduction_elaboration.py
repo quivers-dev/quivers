@@ -6956,7 +6956,7 @@ class _Context:
         order = variable_sorts(self.system.decl.data)
         signature = operations.signature
         return {
-            sort: order.index(member_name(signature.name, sort))
+            sort: order.index(member_name(signature.owner(sort), sort))
             for sort in signature.variable_sorts
         }
 

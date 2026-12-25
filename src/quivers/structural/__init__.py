@@ -11,6 +11,12 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.structural.conservativity import (
+        REFLECTION,
+        Reflection,
+        added_constructors,
+        reflects_equality,
+    )
     from quivers.structural.signature import (
         DataLeaf,
         TermArg,
@@ -178,6 +184,10 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "REFLECTION",
+    "Reflection",
+    "added_constructors",
+    "reflects_equality",
     "FiniteDecoderSupport",
     "StructuralRuntimeProvider",
     "run_structural",

@@ -784,6 +784,7 @@ def _walk_sort_decl(t: _Tree, vid: str) -> SortDecl:
     return SortDecl(
         name=name,
         kind=kind_txt,  # type: ignore[arg-type]
+        extends=_field_text(t, vid, "extends") if t.field(vid, "extends") else None,
         options=options,
         line=ln,
         col=cl,
@@ -844,7 +845,10 @@ def _walk_constructor_argument(t: _Tree, vid: str) -> ArgumentDecl:
     )
     sort_vid = t.field(vid, "sort")
     if sort_vid is not None:
-        return ArgumentDecl(sort=t.text(sort_vid), binds=variables)
+        sort, written = t.text(sort_vid), t.written(sort_vid)
+        return ArgumentDecl(
+            sort=sort, binds=variables, written=None if written == sort else written
+        )
     if len(variables) != 1 or variables[0].annotation is not None:
         ln, cl = t.line_col(vid)
         raise ParseError(

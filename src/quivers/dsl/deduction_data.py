@@ -359,10 +359,8 @@ def data_families(statements: Iterable[Statement]) -> DataFamilies:
     for statement in statements:
         if isinstance(statement, QiecFamilyDecl):
             families.append(statement)
-        elif (
-            isinstance(statement, SyntaxDecl)
-            and not statement.vertex_kinds
-            and not statement.edge_kinds
+        elif isinstance(statement, SyntaxDecl) and not any(
+            part.vertex_kinds or part.edge_kinds for part in statement.parts
         ):
             presented = syntax_families(statement)
             families.extend(presented.families)
@@ -396,11 +394,18 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
         object sort equated.
     """
     codomains = {
-        constructor.name: constructor.codomain for constructor in syntax.constructors
+        constructor.name: constructor.codomain
+        for part in syntax.parts
+        for constructor in part.constructors
     }
-    objects = [sort.name for sort in syntax.sorts if sort.kind == "object"]
+    objects = [
+        sort.name
+        for part in syntax.parts
+        for sort in part.sorts
+        if sort.kind == "object"
+    ]
     acted: set[str] = set()
-    for equation in syntax.equations:
+    for equation in (item for part in syntax.parts for item in part.equations):
         heads = {
             codomains[side.name]
             for side in (equation.left, equation.right)
@@ -413,7 +418,7 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
             }
         acted |= heads
     edges: dict[str, set[str]] = {sort: set() for sort in objects}
-    for constructor in syntax.constructors:
+    for constructor in (item for part in syntax.parts for item in part.constructors):
         if constructor.codomain not in edges:
             continue
         for argument in constructor.arguments:
@@ -422,6 +427,7 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
             for variable in argument.binds:
                 if variable.sort in edges:
                     edges[constructor.codomain].add(variable.sort)
+    owner = {sort.name: base.name for base in syntax.bases for sort in base.sorts}
     equated: dict[str, str] = {}
     for sort in objects:
         seen = {sort}
@@ -429,7 +435,7 @@ def _equated_sorts(syntax: SyntaxDecl) -> dict[str, str]:
         while pending:
             current = pending.pop()
             if current in acted:
-                equated[sort] = member_name(syntax.name, current)
+                equated[sort] = member_name(owner.get(current, syntax.name), current)
                 break
             for reached in sorted(edges[current] - seen):
                 seen.add(reached)
@@ -459,7 +465,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     Returns
     -------
     DataFamilies
-        One family per object sort, with its variable constructor and
+        One family per object sort it declares, with its variable constructor and
         binders; and a refusal of each sort whose terms contain terms of a
         sort an equation of the syntax acts on, since terms built
         differently may then be equal.
@@ -478,10 +484,13 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     kinds = {name: sort.kind for name, sort in signature.sorts.items()}
     written = constant_type_expressions(syntax)
 
+    def qualified(sort: str) -> str:
+        return member_name(signature.owner(sort), sort)
+
     def field(sort: str) -> QiecTypeExpr:
         declared = signature.sorts[sort]
         if declared.kind == "object":
-            return QiecTypeName(name=member_name(syntax.name, sort))
+            return QiecTypeName(name=qualified(sort))
         if declared.constant is not None:
             # a constant holds values of its written type, which a slot
             # reads as it reads a declared family's field type
@@ -493,7 +502,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
             return QiecTypeName(name=INT_FIELD)
         if value == REAL:
             return QiecTypeName(name="Real")
-        return QiecTypeName(name=member_name(syntax.name, sort))
+        return QiecTypeName(name=qualified(sort))
 
     variables = signature.variable_sorts
     families: list[QiecFamilyDecl] = []
@@ -520,7 +529,8 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                     syntax=syntax.name,
                     unoriented=tuple(
                         equation.name
-                        for equation in syntax.equations
+                        for part in syntax.parts
+                        for equation in part.equations
                         if not equation.oriented
                     ),
                 )
@@ -530,7 +540,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
         )
         presented = tuple(
             QiecFamilyConstructor(
-                name=constructor.name,
+                name=constructor.member,
                 arguments=tuple(
                     field(argument.sort) for argument in constructor.arguments
                 ),
@@ -566,12 +576,9 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                 variable=variable,
                 scopes=tuple(
                     ConstructorScope(
-                        constructor=constructor.name,
+                        constructor=constructor.member,
                         binds=tuple(
-                            tuple(
-                                member_name(syntax.name, bound.sort)
-                                for bound in argument.binds
-                            )
+                            tuple(qualified(bound.sort) for bound in argument.binds)
                             for argument in constructor.arguments
                         ),
                     )
@@ -580,9 +587,9 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                 ),
                 references=tuple(
                     ConstructorReferences(
-                        constructor=constructor.name,
+                        constructor=constructor.member,
                         sorts=tuple(
-                            member_name(syntax.name, argument.sort)
+                            qualified(argument.sort)
                             if kinds[argument.sort] == "index"
                             else ""
                             for argument in constructor.arguments
@@ -596,7 +603,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                 ),
                 vocabularies=tuple(
                     ConstructorVocabularies(
-                        constructor=constructor.name,
+                        constructor=constructor.member,
                         values=tuple(
                             signature.sorts[argument.sort].vocab_values
                             for argument in constructor.arguments
@@ -608,9 +615,7 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                         for argument in constructor.arguments
                     )
                 ),
-                variable_sorts=tuple(
-                    member_name(syntax.name, sort) for sort in variables
-                ),
+                variable_sorts=tuple(qualified(sort) for sort in variables),
             )
         )
     return DataFamilies(

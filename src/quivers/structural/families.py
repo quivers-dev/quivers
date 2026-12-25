@@ -151,8 +151,8 @@ def data_value_type(
     if value_type is None:
         return TypeApplication(
             constructor=TypeConstructorRef(
-                id=TypeId.derive("signature", signature.name, "data", sort),
-                name=member_name(signature.name, sort),
+                id=TypeId.derive("signature", signature.owner(sort), "data", sort),
+                name=member_name(signature.owner(sort), sort),
             )
         )
     return {"String": STRING, "Int": INT, "Real": REAL}[value_type]
@@ -228,6 +228,52 @@ class SignatureFamilies(ValueModel):
 
     # -- declarations ----------------------------------------------------
 
+    def family_name(self, sort: str) -> str:
+        """The family of a sort, named by the signature that declares it.
+
+        Parameters
+        ----------
+        sort : str
+            A sort.
+
+        Returns
+        -------
+        str
+            ``Sig.S`` for the declaring signature ``Sig``.
+        """
+        return family_name(self.signature.owner(sort), sort)
+
+    def variable_name(self, sort: str) -> str:
+        """The variable constructor of a sort's family.
+
+        Parameters
+        ----------
+        sort : str
+            An object sort with variables.
+
+        Returns
+        -------
+        str
+            ``Sig.S.var`` for the declaring signature ``Sig``.
+        """
+        return variable_name(self.signature.owner(sort), sort)
+
+    def declares(self, sort: str) -> bool:
+        """Whether the signature declares a sort rather than inheriting it.
+
+        Parameters
+        ----------
+        sort : str
+            A sort.
+
+        Returns
+        -------
+        bool
+            False for a sort of a signature it extends, whose family that
+            signature declares.
+        """
+        return self.signature.owner(sort) == self.signature.name
+
     @cached_property
     def term_variable_sorts(self) -> tuple[str, ...]:
         """The object sorts that have variables, in sort order.
@@ -260,19 +306,24 @@ class SignatureFamilies(ValueModel):
         for sort in self.signature.sorts_t:
             if sort.kind != "object":
                 continue
-            name = family_name(self.signature.name, sort.name)
+            name = self.family_name(sort.name)
             identity = FamilyId.owned(self.module, name, "family", name)
             members = [
-                ConstructorId.declared(identity, c.name)
+                ConstructorId.declared(identity, c.member)
                 for c in self.signature.constructors_t
                 if c.codomain == sort.name
             ]
             if sort.name in self.term_variable_sorts:
-                members.append(
+                # The family of an extended sort is a prefix of the family of
+                # the sort that extends it, so a fold of the second takes the
+                # functions of a fold of the first and then the added ones.
+                root = self.signature.root_sort(sort.name)
+                members.insert(
+                    sum(c.codomain == root for c in self.signature.constructors_t),
                     ConstructorId.declared(
                         identity,
-                        variable_name(self.signature.name, sort.name),
-                    )
+                        self.variable_name(sort.name),
+                    ),
                 )
             found[sort.name] = FamilyDecl(
                 id=identity,
@@ -348,16 +399,16 @@ class SignatureFamilies(ValueModel):
                 for position, sort in enumerate(constructor.domain)
             )
             found[constructor.name] = ConstructorDecl(
-                id=ConstructorId.declared(family.id, constructor.name),
+                id=ConstructorId.declared(family.id, constructor.member),
                 family=family.id,
-                name=constructor.name,
+                name=constructor.member,
                 telescope=(),
                 fields=fields,
                 result_indices=(),
             )
         for sort in self.term_variable_sorts:
             family = self.families[sort]
-            name = variable_name(self.signature.name, sort)
+            name = self.variable_name(sort)
             found[name] = ConstructorDecl(
                 id=ConstructorId.declared(family.id, name),
                 family=family.id,
@@ -384,11 +435,9 @@ class SignatureFamilies(ValueModel):
                 continue
             found[self.constructors[constructor.name].id] = tuple(
                 tuple(
-                    self.constructors[
-                        variable_name(self.signature.name, variable.sort)
-                    ].id
+                    self.constructors[self.variable_name(variable.sort)].id
                     if variable.sort in self.term_variable_sorts
-                    else family_name(self.signature.name, variable.sort)
+                    else self.family_name(variable.sort)
                     for variable in constructor.bound_at(position)
                 )
                 for position in range(constructor.arity)
@@ -445,15 +494,15 @@ class SignatureFamilies(ValueModel):
         return vocabulary_refusal(self.signature, sort, value)
 
     @cached_property
-    def _by_id(self) -> Mapping[ConstructorId, ConstructorDecl]:
-        """Constructors by identity.
+    def _by_id(self) -> Mapping[ConstructorId, str]:
+        """The signature's name of each constructor, by identity.
 
         Returns
         -------
         Mapping
             The table.
         """
-        return MappingProxyType({c.id: c for c in self.constructors.values()})
+        return MappingProxyType({c.id: name for name, c in self.constructors.items()})
 
     @cached_property
     def _variable_ids(self) -> Mapping[ConstructorId, str]:
@@ -466,7 +515,7 @@ class SignatureFamilies(ValueModel):
         """
         return MappingProxyType(
             {
-                self.constructors[variable_name(self.signature.name, sort)].id: sort
+                self.constructors[self.variable_name(sort)].id: sort
                 for sort in self.term_variable_sorts
             }
         )
@@ -529,7 +578,7 @@ class SignatureFamilies(ValueModel):
                 raise SignatureFamilyError(
                     f"sort {sort!r} has no variables, but the term is a variable"
                 )
-            declared = self.constructors[variable_name(self.signature.name, sort)]
+            declared = self.constructors[self.variable_name(sort)]
             return ConstructorValue(
                 constructor=declared.id,
                 static_arguments=(),
@@ -679,21 +728,21 @@ class SignatureFamilies(ValueModel):
                 )
             (index,) = value.fields
             return bound_var(sort, host_index(index, "a variable's index"))
-        declared = self._by_id.get(value.constructor)
-        if declared is None:
+        name = self._by_id.get(value.constructor)
+        if name is None:
             raise SignatureFamilyError(
                 f"a value's constructor is not one of signature "
                 f"{self.signature.name!r}'s"
             )
-        constructor = self.signature.constructor(declared.name)
+        constructor = self.signature.constructor(name)
         if constructor.codomain != sort:
             raise SignatureFamilyError(
-                f"constructor {declared.name!r} of sort {constructor.codomain!r} "
+                f"constructor {constructor.member!r} of sort {constructor.codomain!r} "
                 f"stands where sort {sort!r} is required"
             )
         if len(value.fields) != constructor.arity:
             raise SignatureFamilyError(
-                f"constructor {declared.name!r} has {len(value.fields)} fields, "
+                f"constructor {constructor.member!r} has {len(value.fields)} fields, "
                 f"declared {constructor.arity}"
             )
         arguments: list[TermArg] = []
@@ -733,7 +782,7 @@ class SignatureFamilies(ValueModel):
             if refusal is not None:
                 raise SignatureFamilyError(refusal)
             arguments.append(host)
-        return Term(op=declared.name, args=tuple(arguments))
+        return Term(op=name, args=tuple(arguments))
 
     def sort_of_type(self, type_: TypeExpr) -> str | None:
         """The sort whose family a type is, if any.

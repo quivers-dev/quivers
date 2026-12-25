@@ -803,8 +803,11 @@ class SyntaxDecl(Statement):
     """``syntax NAME[(params)] [extends A, B]``: a second-order binding signature.
 
     Its body declares sorts, constructors with per-argument binding
-    arities, equations, and vertex and edge kinds. ``extends`` holds the
-    syntaxes it extends, as written.
+    arities, equations, and vertex and edge kinds. ``extends`` names the
+    syntaxes it extends, and ``bases`` holds the declarations it extends,
+    directly or through one another, each once and after its own; a
+    composed module fills it
+    (`quivers.dsl.syntax_extension.compose_syntaxes`).
     """
 
     name: str
@@ -817,10 +820,22 @@ class SyntaxDecl(Statement):
     equations: tuple[EquationDecl, ...] = ()
     equation_options: tuple[OptionEntry, ...] = ()
     assume_terminating: bool = False
+    bases: "tuple[SyntaxDecl, ...]" = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
     kind: Literal["syntax_decl"] = "syntax_decl"
+
+    @property
+    def parts(self) -> tuple["SyntaxDecl", ...]:
+        """The declarations whose members the syntax has.
+
+        Returns
+        -------
+        tuple of SyntaxDecl
+            The declarations it extends, then itself.
+        """
+        return (*self.bases, self)
 
 
 # ---------------------------------------------------------------------------

@@ -286,14 +286,17 @@ _ROLES: dict[str, dict[str, _Role]] = {
     # Signatures and judgments: their members and the variables they bind.
     "SyntaxDecl": {"params": "binder"},
     "SortDecl": {"name": "binder"},
-    "ConstructorDecl": {"name": "binder"},
+    # Which constructor or equation a member of an extending sort copies
+    # follows from the sort's declaration.
+    "ConstructorDecl": {"name": "binder", "copies": "metadata"},
     "VertexKindDecl": {"name": "binder"},
     "EdgeKindDecl": {"name": "binder"},
     # An unbound argument's label is what a bound variable's annotation
     # names; the core addresses the argument by position.
-    "ArgumentDecl": {"label": "binder"},
+    # Its written spelling serves name resolution alone.
+    "ArgumentDecl": {"label": "binder", "written": "metadata"},
     "BoundVariableDecl": {"name": "binder", "annotation": "variable"},
-    "EquationDecl": {"name": "binder"},
+    "EquationDecl": {"name": "binder", "copies": "metadata"},
     "JudgmentArgumentDecl": {"name": "binder"},
     "JudgmentRuleDecl": {"name": "binder", "schematic": "binder"},
     "QiecStringGraphVariable": {"name": "binder"},
@@ -418,6 +421,64 @@ def _role(record: type[dx.Model], field: str) -> _Role:
     if field in _METADATA_FIELDS:
         return "metadata"
     return "identifier"
+
+
+def rename_identifiers[T: dx.Model](node: T, renaming: Mapping[str, str]) -> T:
+    """Replace names of declarations wherever a statement refers to them.
+
+    Parameters
+    ----------
+    node : dx.Model
+        A statement, or a record one holds.
+    renaming : Mapping[str, str]
+        The new name of each qualified name to replace.
+
+    Returns
+    -------
+    dx.Model
+        The node with every identifier or variable field that holds a key
+        holding its value instead; the node itself when none does.
+    """
+    record = type(node)
+    changes: dict[str, HeldValue] = {}
+    for field in record.__field_specs__:
+        value = getattr(node, field)
+        renamed = _renamed_value(
+            value, renaming, _role(record, field) in ("identifier", "variable")
+        )
+        if renamed is not value:
+            changes[field] = renamed
+    return node.with_(**changes) if changes else node
+
+
+def _renamed_value(
+    value: HeldValue, renaming: Mapping[str, str], named: bool
+) -> HeldValue:
+    """One field's value under `rename_identifiers`.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value.
+    renaming : Mapping[str, str]
+        The new name of each name to replace.
+    named : bool
+        Whether the field's strings are names of declarations.
+
+    Returns
+    -------
+    HeldValue
+        The value with its names replaced; the value itself when none is.
+    """
+    if isinstance(value, str):
+        return renaming.get(value, value) if named else value
+    if isinstance(value, dx.Model):
+        return rename_identifiers(value, renaming)
+    if isinstance(value, tuple):
+        items = tuple(_renamed_value(item, renaming, named) for item in value)
+        changed = any(new is not old for new, old in zip(items, value, strict=True))
+        return items if changed else value
+    return value
 
 
 def _is_default(record: type[dx.Model], field: str, value: HeldValue) -> bool:

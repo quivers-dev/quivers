@@ -315,6 +315,7 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("edge_kind_decl", "name"),
         ("edge_kind_decl", "src"),
         ("edge_kind_decl", "tgt"),
+        ("sort_decl", "extends"),
         ("constructor_decl", "codomain"),
         ("constructor_argument", "sort"),
         ("argument_variable", "sort"),
@@ -1395,23 +1396,30 @@ class _Walk:
         is_guard = (kind, field) == ("pragma_entry", "value") and self.is_rule_guard(
             vid
         )
+        argument = self.argument_reading(vid, kind, field)
         if not is_guard and (
             self.closed_depth
             or (
                 (kind, field) in LABEL_POSITIONS
                 and option not in {"reindex", "mapped"}
-                and not self.is_constant_argument(vid, kind, field)
+                and argument != "type"
             )
         ):
             # A call in a rule's guard is a label of the deduction's language
             # unless it names a computation of the module, which the
-            # resolver decides (`pattern_label`); the value position marks it.
+            # resolver decides (`pattern_label`); the value position marks it,
+            # as it marks an argument that may be a sort another module's
+            # syntax declares.
             guard_call = (kind, field) == ("let_call", "func") and self.in_rule_guard(
                 vid
             )
             self.occurrences.append(
                 Occurrence(
-                    role="label", position="value" if guard_call else "other", **common
+                    role="label",
+                    position=(
+                        "value" if guard_call or argument == "undecided" else "other"
+                    ),
+                    **common,
                 )
             )
             return
@@ -1463,14 +1471,16 @@ class _Walk:
             Occurrence(role="reference", local=head in env, position=position, **common)
         )
 
-    def is_constant_argument(self, vid: str, kind: str, field: str) -> bool:
-        """Whether a constructor argument of a syntax names a type, not a sort.
+    def argument_reading(
+        self, vid: str, kind: str, field: str
+    ) -> Literal["label", "type", "undecided"]:
+        """What a name in a syntax's constructor argument may be.
 
-        A constructor argument names a sort of its syntax's ``sorts`` block
-        or of a syntax of this file it extends, a member of the syntax read
-        bare; any other name is a type of the
-        module's scope, such as another syntax's sort, which the argument
-        holds as a constant of the signature.
+        A constructor argument names a sort of its syntax, declared in the
+        ``sorts`` block or inherited from a syntax it extends, read bare;
+        any other name is a type of the module's scope, such as another
+        syntax's sort, which the argument holds as a constant of the
+        signature.
 
         Parameters
         ----------
@@ -1481,19 +1491,24 @@ class _Walk:
 
         Returns
         -------
-        bool
-            True for an argument naming no sort of its syntax.
+        Literal["label", "type", "undecided"]
+            ``"type"`` for an argument naming no sort of its syntax,
+            ``"undecided"`` for one that may be a sort of a syntax this
+            file does not declare, and ``"label"`` for any other token.
         """
         if (kind, field) != ("constructor_argument", "sort"):
-            return False
+            return "label"
         current = vid
         while current in self.parents and self.tree.kind(current) != "syntax_decl":
             current = self.parents[current][0]
         if self.tree.kind(current) != "syntax_decl":
-            return False
-        return self.tree.text(vid) not in self.syntax_sorts(current)
+            return "label"
+        sorts, complete = self.syntax_sorts(current)
+        if self.tree.text(vid) in sorts:
+            return "label"
+        return "type" if complete else "undecided"
 
-    def syntax_sorts(self, declaration: str) -> set[str]:
+    def syntax_sorts(self, declaration: str) -> tuple[set[str], bool]:
         """The sorts of a syntax and of the syntaxes of its scope it extends.
 
         Parameters
@@ -1503,11 +1518,14 @@ class _Walk:
 
         Returns
         -------
-        set of str
-            The names its ``sorts`` blocks declare.
+        tuple of set of str and bool
+            The names its ``sorts`` blocks declare, and whether every
+            syntax it extends is one of its scope, so the names are all of
+            its sorts.
         """
         sorts: set[str] = set()
         reached: set[str] = set()
+        complete = True
         pending = [declaration]
         while pending:
             syntax = pending.pop()
@@ -1517,13 +1535,12 @@ class _Walk:
             extended = {
                 self.tree.text(base) for base in self.tree.fields(syntax, "extends")
             }
-            if extended:
-                pending.extend(
-                    found
-                    for found in self.sibling_syntaxes(syntax)
-                    if (name := self.tree.field(found, "name")) is not None
-                    and self.tree.text(name) in extended
-                )
+            for found in self.sibling_syntaxes(syntax) if extended else ():
+                name = self.tree.field(found, "name")
+                if name is not None and self.tree.text(name) in extended:
+                    extended.discard(self.tree.text(name))
+                    pending.append(found)
+            complete = complete and not extended
             stack = [syntax]
             while stack:
                 node = stack.pop()
@@ -1533,7 +1550,7 @@ class _Walk:
                         sorts.add(self.tree.text(name))
                     continue
                 stack.extend(child for _, child in self.children(node))
-        return sorts
+        return sorts, complete
 
     def sibling_syntaxes(self, declaration: str) -> list[str]:
         """The syntaxes a syntax's scope declares, the enclosing scopes included.

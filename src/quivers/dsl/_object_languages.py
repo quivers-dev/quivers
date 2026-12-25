@@ -53,7 +53,7 @@ from quivers.structural.rewriting import (
 from quivers.structural.signature import Signature, Term, TermArg, bound_var
 from quivers.structural.theories.theory import SignatureTheory
 
-_EQUATION_OPTIONS = frozenset({"strategy", "cost", "typing"})
+_EQUATION_OPTIONS = frozenset({"strategy", "cost", "typing", "extension"})
 _JUDGMENT_OPTIONS = frozenset({"lexicon"})
 _RULE_OPTIONS = frozenset({"weight"})
 
@@ -85,6 +85,94 @@ def _option_name(entry: surface.OptionEntry, owner: str) -> str:
     return entry.value.value
 
 
+def _covering(declaration: surface.SyntaxDecl) -> surface.SyntaxDecl | None:
+    """The declaration whose equations are all the equations of a syntax.
+
+    Parameters
+    ----------
+    declaration : SyntaxDecl
+        The syntax.
+
+    Returns
+    -------
+    SyntaxDecl or None
+        The syntax itself when it states equations or assumes their
+        termination, else a syntax it extends whose own and inherited
+        equations are all of them, or ``None`` when they come from several
+        that no one of them extends.
+    """
+    if declaration.equations or declaration.assume_terminating:
+        return declaration
+    by_name = {base.name: base for base in declaration.bases}
+    stating = {base.name for base in declaration.bases if base.equations}
+    for base in declaration.bases:
+        reached: set[str] = set()
+        pending = [base.name]
+        while pending:
+            name = pending.pop()
+            if name not in reached:
+                reached.add(name)
+                pending.extend(by_name[name].extends)
+        if stating <= reached:
+            return base
+    return None
+
+
+def _equation_options(
+    declaration: surface.SyntaxDecl, owner: str
+) -> tuple[surface.OptionEntry, ...]:
+    """The options of a syntax's equations, with those it inherits.
+
+    Parameters
+    ----------
+    declaration : SyntaxDecl
+        The syntax.
+    owner : str
+        The syntax as a diagnostic names it.
+
+    Returns
+    -------
+    tuple of OptionEntry
+        The options it states, and each other option the syntaxes it
+        extends state alike.
+
+    Raises
+    ------
+    CompileError
+        If two of those syntaxes state an option differently and the
+        extension does not state it, or one of them types its equations by
+        a judgment and the extension names none of its own.
+    """
+    stated = {entry.key for entry in declaration.equation_options}
+    inherited: dict[str, surface.OptionEntry] = {}
+    for base in declaration.bases:
+        for entry in base.equation_options:
+            # A requirement on the extension that states it, not on the
+            # syntaxes that extend it in turn.
+            if entry.key in stated or entry.key == "extension":
+                continue
+            if entry.key == "typing":
+                raise CompileError(
+                    f"{owner}: the equations it has from syntax {base.name!r} are "
+                    f"typed by the judgment {_option_name(entry, owner)!r}, whose "
+                    f"arguments are terms of {base.name!r} alone; state a judgment "
+                    f"over {declaration.name!r} with `equations [typing=...]`",
+                    declaration.line,
+                    declaration.col,
+                )
+            earlier = inherited.setdefault(entry.key, entry)
+            if _option_name(earlier, owner) != _option_name(entry, owner):
+                raise CompileError(
+                    f"{owner}: the syntaxes it extends state the equations option "
+                    f"{entry.key!r} as {_option_name(earlier, owner)} and as "
+                    f"{_option_name(entry, owner)}; state it in an `equations` "
+                    "block of its own",
+                    declaration.line,
+                    declaration.col,
+                )
+    return (*declaration.equation_options, *inherited.values())
+
+
 def compile_theory(
     declaration: surface.SyntaxDecl, signature: Signature
 ) -> SignatureTheory | None:
@@ -100,7 +188,8 @@ def compile_theory(
     Returns
     -------
     SignatureTheory or None
-        The theory, or ``None`` when the signature declares no equations.
+        The theory of its equations and those of the syntaxes it extends,
+        or ``None`` when there are none.
 
     Raises
     ------
@@ -109,7 +198,8 @@ def compile_theory(
         is ill-sorted, or is outside the pattern fragment, or the theory
         fails a check; the error is located at the equation or the block.
     """
-    if not declaration.equations:
+    items = tuple(item for part in declaration.parts for item in part.equations)
+    if not items:
         if declaration.assume_terminating or declaration.equation_options:
             raise CompileError(
                 f"syntax {declaration.name!r}: an equations block declares at "
@@ -122,7 +212,8 @@ def compile_theory(
     strategy = Strategy.INNERMOST
     cost: CostModel | None = None
     typing: str | None = None
-    for entry in declaration.equation_options:
+    conservative: surface.OptionEntry | None = None
+    for entry in _equation_options(declaration, owner):
         if entry.key not in _EQUATION_OPTIONS:
             raise CompileError(
                 f"{owner}: unknown equations option {entry.key!r}; the options are "
@@ -149,11 +240,21 @@ def compile_theory(
                     entry.col,
                 )
             cost = CostModel(kind=value)
+        elif entry.key == "extension":
+            if value != "conservative":
+                raise CompileError(
+                    f"{owner}: the equations option 'extension' takes "
+                    f"`conservative`, not {value!r}",
+                    entry.line,
+                    entry.col,
+                )
+            conservative = entry
         else:
             typing = value
     equations: list[Equation] = []
     seen: set[str] = set()
-    for item in declaration.equations:
+    own = set(declaration.equations)
+    for item in items:
         if item.name in seen:
             raise CompileError(
                 f"{owner}: equation {item.name!r} is declared twice",
@@ -170,32 +271,85 @@ def compile_theory(
                 right, PatternApplication | Metavariable | PatternVariable
             ):
                 raise PatternError("an equation relates terms, not data values")
+            equation = make_equation(
+                item.name,
+                left,
+                right,
+                signature,
+                oriented=item.oriented,
+                line=item.line,
+                col=item.col,
+            )
             equations.append(
-                make_equation(
-                    item.name,
-                    left,
-                    right,
-                    signature,
-                    oriented=item.oriented,
-                    line=item.line,
-                    col=item.col,
-                )
+                equation.with_(inherited=item not in own or item.copies is not None)
             )
         except (PatternError, RewriteError) as error:
             raise CompileError(
                 f"{owner}: equation {item.name!r}: {error}", item.line, item.col
             ) from error
     try:
-        return SignatureTheory(
+        theory = SignatureTheory(
             signature,
             equations,
-            assume_terminating=declaration.assume_terminating,
+            assume_terminating=(covering := _covering(declaration)) is not None
+            and covering.assume_terminating,
             strategy=strategy,
             cost=cost,
             typing=typing,
         )
     except (RewriteError, SaturationError) as error:
         raise CompileError(str(error), declaration.line, declaration.col) from error
+    if conservative is not None:
+        _require_reflection(theory, equations, conservative, owner)
+    return theory
+
+
+def _require_reflection(
+    theory: SignatureTheory,
+    equations: Sequence[Equation],
+    option: surface.OptionEntry,
+    owner: str,
+) -> None:
+    """Require that an extension identifies no inherited terms.
+
+    Parameters
+    ----------
+    theory : SignatureTheory
+        The extension's theory.
+    equations : Sequence of Equation
+        Its equations.
+    option : OptionEntry
+        The option that states the requirement.
+    owner : str
+        The syntax as a diagnostic names it.
+
+    Raises
+    ------
+    CompileError
+        If the syntax has no extending sort, or the property is not
+        established; the error is located at the equation in the way, or at
+        the option.
+    """
+    reflection = theory.reflection
+    if reflection is None:
+        raise CompileError(
+            f"{owner}: `extension=conservative` is a requirement on the sorts that "
+            "extend an inherited sort, and the syntax has none",
+            option.line,
+            option.col,
+        )
+    if reflection.claim is not None:
+        return
+    line, col = option.line, option.col
+    for equation in equations:
+        if equation.name == reflection.equation:
+            line, col = equation.line, equation.col
+    raise CompileError(
+        f"{owner}: the extension is not shown to be conservative: "
+        f"{reflection.obstacle}",
+        line,
+        col,
+    )
 
 
 def judgment_signature(
@@ -213,19 +367,28 @@ def judgment_signature(
     Returns
     -------
     Signature
-        The signature.
+        The signature that has every argument sort, and of a signature and
+        its extensions the one the others extend.
 
     Raises
     ------
     CompileError
-        If no signature, or more than one, declares every argument sort.
+        If no signature, or more than one, has every argument sort.
     """
     wanted = {
         argument.argument if argument.sort == "Context" else argument.sort
         for argument in declaration.arguments
     }
-    owners = [
+    having = [
         signature for signature in signatures.values() if wanted <= set(signature.sorts)
+    ]
+    # An extension has the sorts of the signature it extends, which stays the
+    # one a judgment over those sorts is about.
+    names = {signature.name for signature in having}
+    owners = [
+        signature
+        for signature in having
+        if names.isdisjoint(item.owner for item in signature.inherited)
     ]
     if len(owners) != 1:
         found = sorted(s.name for s in owners)

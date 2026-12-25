@@ -199,7 +199,7 @@ from quivers.dsl.parser.core import walk_statements
 from quivers.dsl.parser.module_language import walk_signature_law
 from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
 from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
-from quivers.dsl.qiec_diagnostics import QiecDiagnosticError, unfinished_form
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
@@ -3400,8 +3400,6 @@ class ModuleSystem:
         ModuleError
             If an item is not a form a signature can state, or two items
             of one name are neither the same item nor a refinement.
-        QiecDiagnosticError
-            If an item is written with a form no construct gives a meaning.
         """
         info = self.info(context.region)
         assert info is not None
@@ -3451,7 +3449,6 @@ class ModuleSystem:
                     "are plain declarations, all of which a matching module exports",
                     location,
                 )
-            _refuse_unfinished_forms(tree, vid, location.file)
             form = self._item_form(tree, vid, declared.kind, declared.name, location)
             self._merge_item(
                 items,
@@ -4709,6 +4706,8 @@ class ModuleSystem:
             found[declaration.name] = declaration
             if isinstance(declaration, QiecFamilyDecl):
                 pending.extend(_qiec_type_names(declaration))
+            else:
+                pending.extend(declaration.extends)
         return tuple(found.values())
 
     def _data_declaration(self, name: str) -> QiecFamilyDecl | SyntaxDecl | None:
@@ -11380,45 +11379,6 @@ def _render_goal(
         for name in sorted(goal)
     )
     return base + constraints
-
-
-def _refuse_unfinished_forms(tree: _Tree, vid: str, file: str) -> None:
-    """Refuse a signature item written with a form that has no meaning.
-
-    A signature's item is compared with a module's declaration and never
-    elaborated itself, so the refusals of elaboration do not reach it.
-
-    Parameters
-    ----------
-    tree : _Tree
-        The signature's tree.
-    vid : str
-        The item's statement.
-    file : str
-        The file it is written in.
-
-    Raises
-    ------
-    QiecDiagnosticError
-        If a syntax of the item extends another.
-    """
-    pending = [vid]
-    while pending:
-        node = pending.pop()
-        pending.extend(edge.tgt for edge in tree.children.get(node, ()))
-        if tree.kind(node) != "syntax_decl":
-            continue
-        extended = tree.fields(node, "extends")
-        if not extended:
-            continue
-        name = tree.field(node, "name")
-        assert name is not None
-        parts = ", ".join(tree.text(part) for part in extended)
-        raise unfinished_form(
-            f"syntax {tree.text(name)} extends {parts}",
-            *tree.line_col(node),
-            file=file,
-        )
 
 
 def _sharing_keyword(item: SignatureItem | None) -> SharingForm:
