@@ -43,6 +43,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A signature that derives a class and leaves open a slot that an extension fills with data no longer fails with an internal error.
 - A refused argument of a call is reported with the name of the parameter it is for, and a refused case of a derived fold with its constructor, as in `argument 2: expected Real, got Int, for the case of constructor 'Node'`.
 - A draw through an alias of a learned kernel now uses the same weights and output shape as a draw through the kernel itself.
+- A checked program now reads every coordinate of a product input. When a row packs a finite index alongside real coordinates, the program checks that the index is integral and within bounds.
 - Conditional distributions over finite product domains now read each row of coordinates as one row-major table index. Previously the compiled runtime read each coordinate as a separate input, so it could score a single draw multiple times.
 - The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site. In 0.97.0 the compiled `prog` in the scan-binding migration test scored `prior >> likelihood` as one site and missed the given draw from `prior`.
 - The tensor compiler now scores every coordinate of a vector observation whose distribution parameter is computed in a `let` binding. In 0.97.0 the compiled `cell` in `scan_cell_reads_matrix_data.qvr` scored a single coordinate.

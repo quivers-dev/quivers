@@ -39,6 +39,7 @@ from typing import cast
 
 import torch
 
+from quivers._positions import everywhere
 from quivers._values import HeldValue
 from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
@@ -541,7 +542,7 @@ def _hold_to_extent(type_: TypeExpr, value: object, path: str) -> None:
                 not item.is_floating_point()
                 and not item.is_complex()
                 and item.dtype != torch.bool
-                and bool(((item < 0) | (item >= size)).any())
+                and not everywhere((item >= 0) & (item < size))
             )
         else:
             outside = (
