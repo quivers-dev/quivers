@@ -256,7 +256,7 @@ class TestDSLSurface:
         object Verb : FinSet 3
 
         object Values : Real 1
-        
+
         program random_intercepts[G : FinSet](scale : Real) : G -> Real 1
             let sigma <- sample HalfNormal(scale=scale)
             let v : G <- sample Normal(loc=0.0, scale=sigma)

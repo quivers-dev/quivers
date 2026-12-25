@@ -14,8 +14,10 @@ A draw reports a named argument or the vector itself. A family expression
 reports the vector. The latter may contain arithmetic, in which case the
 check is deferred until the program runs. For those expressions, the row
 reads the simplex constraint from the same family registry as the compiler.
-A list of rows is normalized one row at a time. A computed parameter
-whose value depends on program inputs is left for the runtime check.
+A list of rows is normalized one row at a time. For a weight vector sampled entry by entry, or a table of weights built by
+a factor, the hop makes the last-axis normalization explicit at the use.
+The draw and any other uses keep their original values. A parameter read
+directly from data is left for the runtime check.
 """
 
 from __future__ import annotations
@@ -27,6 +29,9 @@ from quivers._family_schemas import PARAMETER_ALIASES
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import Edit, Feature, IdentityProbe, line_column
 from quivers.cli.migrations._unit import FileContext
+from quivers.cli.migrations.v0_97_0_to_v0_98_0.kernel_draw_readings import (
+    step_bindings,
+)
 from quivers.dsl.static_parameters import SIMPLEX_CODE
 from quivers.qiec.families import FAMILIES
 
@@ -63,6 +68,64 @@ def _arithmetic_sites(view: SchemaView) -> set[str]:
     return found
 
 
+def _from_weights(view: SchemaView, value: str, weights: set[str]) -> bool:
+    """Whether a variable or gather reads a table of weights."""
+    if view.kind(value) == "let_index":
+        array = view.field(value, "array")
+        return array is not None and view.text(array) in weights
+    return view.kind(value) == "let_var" and view.text(value) in weights
+
+
+def _weight_edits(view: SchemaView, steps: list[str], outer: set[str]) -> list[Edit]:
+    """Preserve the old row normalization of computed categorical weights."""
+    weights = outer.copy()
+    edits: list[Edit] = []
+    for step in steps:
+        kind = view.kind(step)
+        name = view.field(step, "morphism")
+        family = FAMILIES.get(view.text(name)) if name is not None else None
+        if family is not None and "probs" in family.class_count:
+            for argument in view.fields(step, "args"):
+                label = view.field(argument, "name")
+                value = view.field(argument, "value")
+                if (
+                    label is not None
+                    and view.text(label) == "probs"
+                    and value is not None
+                    and _from_weights(view, value, weights)
+                ):
+                    start, end = view.span(value)
+                    edits.append(
+                        Edit(
+                            start=start,
+                            end=end,
+                            replacement=f"normalize({view.text(value)})",
+                        )
+                    )
+        bound = step_bindings(view, step)
+        rhs = view.field(step, "value")
+        produces = (
+            kind == "sample_step"
+            and family is not None
+            and family.event_rank == 0
+            and not family.discrete
+            and family.support in ("nonnegative", "positive", "unit_interval")
+        ) or (
+            kind == "let_step"
+            and rhs is not None
+            and (view.kind(rhs) == "let_factor" or _from_weights(view, rhs, weights))
+        )
+        if kind == "marginalize_step":
+            edits.extend(
+                _weight_edits(view, view.fields(step, "scope"), weights - bound)
+            )
+        else:
+            weights.difference_update(bound)
+            if produces:
+                weights.update(bound)
+    return edits
+
+
 def site_bound(view: SchemaView) -> int:
     """The sites this feature can rewrite in a file.
 
@@ -74,11 +137,11 @@ def site_bound(view: SchemaView) -> int:
     Returns
     -------
     int
-        The lists in expressions and draw arguments; each is
-        rewritten at most once, since its rewrite sums to one.
+        Each list and named argument can be normalized at most once.
     """
     return sum(
-        view.kind(v.id) in ("let_list", "list_arg") for v in view.schema.vertices
+        view.kind(v.id) in ("let_list", "list_arg", "let_named_argument")
+        for v in view.schema.vertices
     )
 
 
@@ -189,6 +252,12 @@ def normalized_literals(view: SchemaView, context: FileContext) -> list[Edit]:
         negative or their sum is not positive, or an entry of a draw
         argument has no decimal expansion.
     """
+    weights = [
+        edit
+        for v in view.schema.vertices
+        if view.kind(v.id) == "program_decl"
+        for edit in _weight_edits(view, view.fields(v.id, "steps"), set())
+    ]
     sites = _arithmetic_sites(view)
     lists = [
         v.id
@@ -197,7 +266,7 @@ def normalized_literals(view: SchemaView, context: FileContext) -> list[Edit]:
         in ("list_arg", "let_list", "named_draw_arg", "let_named_argument")
     ]
     if not lists:
-        return []
+        return weights
     checked = context.unit.checked(context.path)
     refused: set[str] = set()
     if (
@@ -216,7 +285,7 @@ def normalized_literals(view: SchemaView, context: FileContext) -> list[Edit]:
                 )
                 if vector is not None and view.kind(vector) in ("let_list", "list_arg"):
                     refused.add(vector)
-    return [
+    return weights + [
         edit
         for vector in sorted(sites | refused, key=view.span)
         for edit in _normalized_rows(view, vector, vector in refused)
@@ -278,7 +347,7 @@ FEATURE = Feature(
     semantic=(
         "an off-simplex literal mass vector is refused at the target, and the "
         "rewrite writes the vector v0.97.0 normalized it to, so the core's "
-        "literal changes"
+        "literal changes. Computed weights are normalized along their final axis."
     ),
     probes=(
         IdentityProbe(

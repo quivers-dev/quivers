@@ -1117,3 +1117,39 @@ program mix(pi : Real[Fin 2]) : Row -> Out
     assert set(hashes) == {"mix.z_marginal"}
     assert members("\n" + source) == hashes
     assert members(source.replace("loc=1.0", "loc=2.0")) != hashes
+
+
+def test_a_compiler_correction_cannot_cover_another_seeds_regression() -> None:
+    old = RunRecord(
+        style="one",
+        seed=1,
+        value="1",
+        log_joint="-1.0",
+        compiled="-2.0",
+        runtime="compiled",
+    )
+    fixed = old.with_(compiled="-1.0")
+    before = ProgramRecord(name="p", runs=(old, old.with_(seed=2)))
+    after = ProgramRecord(name="p", runs=(fixed, fixed.with_(seed=2)))
+    assert (
+        "compiled log joint density is -2.0 and -1.0"
+        in compare_program(before, after)[1]
+    )
+    wrong = after.with_(runs=(fixed, fixed.with_(seed=2, value="2")))
+    assert "value is 1 and 2" in compare_program(before, wrong)[1]
+    missing = after.with_(
+        runs=(fixed, fixed.with_(seed=2, runtime="", compiled="null"))
+    )
+    assert "no compiled log joint" in compare_program(before, missing)[1]
+
+
+def test_deduction_input_uses_the_declared_lexicon() -> None:
+    path = Path("docs/examples/qiec/packed-boolean-proof-outcomes.qvr")
+    job = read_programs.Job(
+        root=str(path.parent), files=(), repeat=False, output="", seconds=60, laws=_LAWS
+    )
+    record = read_programs.read_file(job, FileRecord(path=path.name))
+    assert not record.reason
+    fit = next(p for p in record.programs if p.name == "fit")
+    assert fit.runs, fit.reason
+    assert "x" in fit.runs[0].inputs["sentence"]

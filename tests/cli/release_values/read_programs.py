@@ -23,7 +23,7 @@ import torch
 
 from quivers._positions import evaluating
 from quivers.dsl import load, parse
-from quivers.dsl.ast_nodes import ProgramDecl, QiecComputationDecl
+from quivers.dsl.ast_nodes import DeductionDecl, ProgramDecl, QiecComputationDecl
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.content_hash import module_hashes
@@ -388,14 +388,22 @@ class ProgramReader:
         The module's file.
     declared : Sequence[str]
         The programs its text declares.
+    words : Sequence[str]
+        Lexical forms of its deductions, in declaration order.
     """
 
     def __init__(
-        self, module: QiecModule, laws: Laws, path: Path, declared: Sequence[str]
+        self,
+        module: QiecModule,
+        laws: Laws,
+        path: Path,
+        declared: Sequence[str],
+        words: Sequence[str] = (),
     ) -> None:
         self._module = module
         self._path = path
         self._declared = frozenset(declared)
+        self._words = tuple(dict.fromkeys(words))
         self._labels = site_labels(module)
         self._compiled: dict[str, CompiledProgram] = {}
         stated = {family.name: family for family in module.distribution_families}
@@ -434,7 +442,9 @@ class ProgramReader:
                 for place, style in enumerate(program_plans(entry)):
                     if accepted and place >= len(STYLES):
                         break
-                    given = program_inputs(entry, style, declarations)
+                    given = program_inputs(
+                        entry, style.with_(words=self._words), declarations
+                    )
                     inputs = {name: encode(value, {}) for name, value in given.items()}
                     if json.dumps(inputs, sort_keys=True) in seen:
                         continue
@@ -686,7 +696,14 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
                 reason=f"hashing generated computations: {error}",
                 unfinished=True,
             )
-    reader = ProgramReader(module, job.laws, path, declared)
+    words = [
+        word
+        for statement in statements
+        if isinstance(statement, DeductionDecl)
+        for entry in statement.lexicon
+        for word in entry.words
+    ]
+    reader = ProgramReader(module, job.laws, path, declared, words)
     if job.repeat:
         programs = [reader.repeated(record, job.seconds) for record in file.programs]
     else:

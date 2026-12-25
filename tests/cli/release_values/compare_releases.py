@@ -942,10 +942,25 @@ def compare_program(
         return "unfinished", f"at the working release, {after.reason}"
     if after.reason:
         return "differs", after.reason
+    # A documented fix to a compiled density on one seed cannot account
+    # for a change of the reference machine, or a lost density on another.
+    correction = ""
     for one, other in zip(before.runs, after.runs, strict=True):
         found = run_difference(one, other)
-        if found:
-            return "differs", f"{found} (inputs {one.style}; seed {one.seed})"
+        if not found:
+            continue
+        detail = f"{found} (inputs {one.style}; seed {one.seed})"
+        if (
+            other.runtime
+            and found == compiled_difference(one, other)
+            and runtimes_disagree([one])
+            and not runtimes_disagree([other])
+        ):
+            correction = correction or detail
+            continue
+        return "differs", detail
+    if correction:
+        return "differs", f"corrected compiled log joint density: {correction}"
     return "agrees", f"{len(before.runs)} runs"
 
 

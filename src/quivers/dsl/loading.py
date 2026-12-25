@@ -269,10 +269,12 @@ def check_module_language(
 
 
 class LawReport(dx.Model):
-    """A law that a module or a model was checked or tested to satisfy.
+    """A law of a module, a model, or a view.
 
-    The law is a law of a signature the module matches, or an equation of
-    the theory a model interprets. A ``checked`` law held at every
+    A view maps each equation of its domain into its codomain. The
+    image is either ``established`` by the codomain or explicitly
+    ``assumed``. For a module or model the report concerns a law of its
+    signature or theory. A ``checked`` law held at every
     assignment of the finite carriers that its guard admits, which decides
     it. A ``tested`` law held at every assignment it was evaluated at, which
     is evidence for it and no proof: generated values of its variables, at
@@ -282,15 +284,15 @@ class LawReport(dx.Model):
     Attributes
     ----------
     signature : str
-        The signature, or the model's theory.
+        The signature, the model's theory, or the domain and codomain of
+        the view.
     instance : str
-        The module, or the model.
+        The module, model, or view.
     law : str
         The law, as the signature or theory names it; an equation a theory
         includes from another is named ``law of origin``.
-    status : {"checked", "tested"}
-        Whether the law was decided at every assignment of finite carriers
-        or tested at generated values.
+    status : {"checked", "tested", "established", "assumed"}
+        How the law was decided, tested, or taken as an assumption.
     cases : int
         The assignments a tested law was evaluated at, those its guard
         excludes not counted; 0 for a checked law.
@@ -312,7 +314,7 @@ class LawReport(dx.Model):
     signature: str
     instance: str
     law: str
-    status: Literal["checked", "tested"] = "checked"
+    status: Literal["checked", "tested", "established", "assumed"] = "checked"
     cases: int = 0
     exhaustive: bool = True
     seed: int | None = None
@@ -756,9 +758,8 @@ class CheckedFlatProgram(ValueModel):
     program
         The compiled program, when the check compiled it.
     laws
-        Every law the check decided or tested: each equation of the theory
-        of each model it checked, then each law of each signature a module
-        matches.
+        The equations of each model, the obligations of each view and the
+        laws of each matched signature, in that order.
     assumed_effect_laws
         The effect laws the program takes as assumed, located in the file
         that declares each.
@@ -964,6 +965,37 @@ def model_law_reports(layer: TheoryLayer) -> tuple[LawReport, ...]:
                 LawReport(signature=theory.name, instance=model.name, law=law)
             )
     return tuple(reports)
+
+
+def _view_law_reports(layer: TheoryLayer) -> tuple[LawReport, ...]:
+    """Report each equation a view must preserve.
+
+    Parameters
+    ----------
+    layer : TheoryLayer
+        The checked theory layer.
+
+    Returns
+    -------
+    tuple[LawReport, ...]
+        The obligations in declaration order. An assumption remains an
+        assumption even when its image holds in every available model.
+    """
+    return tuple(
+        LawReport(
+            signature=f"{view.domain} -> {view.codomain}",
+            instance=view.name,
+            law=(
+                obligation.equation.local
+                if obligation.equation.origin == view.domain
+                else obligation.equation.name
+            ),
+            status=obligation.status,
+            exhaustive=False,
+        )
+        for view in layer.views.values()
+        for obligation in view.obligations
+    )
 
 
 def check_flat_program(
@@ -1177,7 +1209,9 @@ def _checked(
             program = None
     except (CompileError, QiecDiagnosticError) as error:
         raise located_error(error, flat) from error
-    laws = model_law_reports(compiler.theory_layer)
+    laws = model_law_reports(compiler.theory_layer) + _view_law_reports(
+        compiler.theory_layer
+    )
     if flat.laws and runtime is not None:
         laws += check_signature_laws(flat, runtime)
     return CheckedFlatProgram(
