@@ -20,7 +20,9 @@ from quivers.testing import run_module
 _LITERAL = """\
 object Trial : FinSet 1
 
-program fixed(choice : Int) : Trial -> Trial
+object Answer : Int
+
+program fixed(choice : Fin 2) : Trial -> Answer
     observe choice <- Categorical(probs=[0.5, 0.5])
     return 0
 

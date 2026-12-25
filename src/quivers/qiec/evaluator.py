@@ -3511,7 +3511,9 @@ def _gathers_host_entries(
     selection index varies with the table's axes when it reads any local
     that does (`_varying_locals`): an index, a ``let`` bound to a value
     that reads one, or a fold's accumulator that starts from or steps by
-    one.
+    one. Decoding a position to a host value or reading its ordinal
+    also needs an individual index, even if the comprehension ultimately
+    returns numbers.
 
     Parameters
     ----------
@@ -3530,12 +3532,25 @@ def _gathers_host_entries(
     """
     _, body = comprehension_axes(value)
     varying = _varying_locals(value)
-    return any(
-        isinstance(node, Gather)
-        and varying & reads(node.index)
-        and not _tabulable(node.result_type, records, laws=laws)
-        for node in nodes(body)
-    )
+    for node in nodes(body):
+        if isinstance(node, Gather):
+            if varying & reads(node.index) and not _tabulable(
+                node.result_type, records, laws=laws
+            ):
+                return True
+        elif isinstance(node, FromOrdinal | Ordinal):
+            element = (
+                node.axis
+                if isinstance(node, Ordinal)
+                else _element_type(node.result_type)
+            )
+            if (
+                element != BOOL
+                and fin_extent(element) is None
+                and varying & reads(node.value)
+            ):
+                return True
+    return False
 
 
 def _varying_locals(value: Comprehension) -> frozenset[Local]:
