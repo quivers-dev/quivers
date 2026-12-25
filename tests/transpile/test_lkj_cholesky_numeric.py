@@ -24,7 +24,7 @@ import torch.distributions as D
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 _SOURCE = """
@@ -137,10 +137,12 @@ def test_target_scores_the_factor(backend: str, scratch: pathlib.Path) -> None:
     image, extension, script_name = _BACKENDS_WITH_IMAGES[backend]
     if not _docker.image_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
+    module = parse(_SOURCE)
+    source = transpile(module, target=backend)
     raw = _docker.run_probe(
         image=image,
         script=pathlib.Path(__file__).parent / "probes" / "_scripts" / script_name,
-        source=transpile(parse(_SOURCE), target=backend),
+        source=source,
         source_ext=extension,
         points=[
             {
@@ -162,6 +164,7 @@ def test_target_scores_the_factor(backend: str, scratch: pathlib.Path) -> None:
             for concentration, correlations in _POINTS
         ],
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, module, source),
         atol=_equivalence.adaptive_atol(n_obs=1),
         context=f"{backend}@lkj-cholesky",
     )
