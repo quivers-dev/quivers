@@ -2,6 +2,9 @@
 other hidden helpers.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -15,6 +18,9 @@ from quivers.cli.migrations._features import (
 )
 from quivers.cli.migrations.v0_96_0_to_v0_97_0._deductions import PROVIDED_MEMBERS
 from quivers.cli.migrations.v0_96_0_to_v0_97_0.hidden_helpers import FEATURE
+from quivers.cli.migrations.v0_97_0_to_v0_98_0.structural_step_families import (
+    FEATURE as STRUCTURAL_STEP_FAMILIES,
+)
 from quivers.dsl import loads
 from quivers.dsl.deduction_interface import PROGRAM_MEMBERS
 from tests.cli._migration_support import parse_at
@@ -113,7 +119,22 @@ define reached(a : G.Item) : Bool !{} =
     assert release.migrate(source) == source
 
 
-def test_the_provided_members_are_the_ones_a_program_names() -> None:
-    """Pin the snapshot to the compiler's table, so a change of the table
-    comes with a migration."""
-    assert PROVIDED_MEMBERS == frozenset(PROGRAM_MEMBERS)
+def test_the_provided_members_are_the_ones_of_the_release() -> None:
+    """The hop ends at v0.97.0, so it reads the members v0.97.0 provides.
+
+    The compiler's table may gain a member after that release, which its own
+    hop then answers for, and may lose none without one.
+    """
+    recorded = json.loads(
+        (
+            Path(__file__).resolve().parent
+            / "fixtures/released-v0.97.0/deduction-members.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert recorded["package"] == "quivers 0.97.0"
+    assert PROVIDED_MEMBERS == frozenset(recorded["members"])
+    added = frozenset(PROGRAM_MEMBERS) - PROVIDED_MEMBERS
+    assert PROVIDED_MEMBERS <= frozenset(PROGRAM_MEMBERS)
+    assert added == {"StructuralPosition", "StructuralSubstitution"}
+    stated = b"".join(probe.source for probe in STRUCTURAL_STEP_FAMILIES.probes)
+    assert all(member.encode() in stated for member in added)
