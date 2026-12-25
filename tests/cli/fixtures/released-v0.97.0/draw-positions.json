@@ -1,0 +1,1078 @@
+{
+ "package": "quivers 0.97.0",
+ "cases": [
+  {
+   "name": "class-kernel-argument-index-declared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    observe y <- Normal(loc=t[x], scale=1.0)\n    let r = 1.0\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0,
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.0,
+     "log_joint": -2.430232894324563
+    },
+    {
+     "site": 3,
+     "value": 1.0,
+     "log_joint": -3.430232894324563
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-table-read-declared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = t[x]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.5,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 3.5,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-computed-index-declared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = t[(x + 1) % 4]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 2.5,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 0.5,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-call-argument-declared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let k <- twice(x)\n    let r = real(k)\n    return r\nexport prog\n",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ],
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 2.0,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 6.0,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-draw-argument-declared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let z <- sample Binomial(total_count=x, probs=1.0)\n    let r = real(z)\n    return r\nexport prog\n",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ],
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.0,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 3.0,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-lambda-body-declared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = sum(for i : Fin 4. t[x] * real(i))\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 9.0,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 21.0,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-argument-index-undeclared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    observe y <- Normal(loc=t[x], scale=1.0)\n    let r = 1.0\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0,
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.0,
+     "log_joint": -2.430232894324563
+    },
+    {
+     "site": 3,
+     "value": 1.0,
+     "log_joint": -3.430232894324563
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-table-read-undeclared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = t[x]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.5,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 3.5,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-computed-index-undeclared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = t[(x + 1) % 4]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 2.5,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 0.5,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "class-kernel-lambda-body-undeclared",
+   "source": "object In : Real 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Categorical\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = sum(for i : Fin 4. t[x] * real(i))\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ],
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2,
+     0.2,
+     0.2,
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 9.0,
+     "log_joint": -1.3862943611198906
+    },
+    {
+     "site": 3,
+     "value": 21.0,
+     "log_joint": -1.3862943611198906
+    }
+   ]
+  },
+  {
+   "name": "count-kernel-table-read-declared",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = t[x]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": [
+      1.5
+     ],
+     "log_joint": -1.00988692887709
+    },
+    {
+     "site": 3,
+     "value": [
+      3.5
+     ],
+     "log_joint": -3.0896341814991746
+    }
+   ]
+  },
+  {
+   "name": "count-kernel-computed-index-declared",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = t[(x + 1) % 4]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": [
+      2.5
+     ],
+     "log_joint": -1.00988692887709
+    },
+    {
+     "site": 3,
+     "value": [
+      0.5
+     ],
+     "log_joint": -3.0896341814991746
+    }
+   ]
+  },
+  {
+   "name": "count-kernel-draw-argument-declared",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let z <- sample Binomial(total_count=x, probs=1.0)\n    let r = real(z)\n    return r\nexport prog\n",
+   "data": {
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2
+    ],
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": [
+      1.0
+     ],
+     "log_joint": -1.00988692887709
+    },
+    {
+     "site": 3,
+     "value": [
+      3.0
+     ],
+     "log_joint": -3.0896341814991746
+    }
+   ]
+  },
+  {
+   "name": "count-kernel-lambda-body-declared",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog(t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample kernel\n    let r = sum(for i : Fin 4. t[x] * real(i))\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      1.5,
+      3.0,
+      4.5
+     ],
+     "log_joint": -1.00988692887709
+    },
+    {
+     "site": 3,
+     "value": [
+      0.0,
+      3.5,
+      7.0,
+      10.5
+     ],
+     "log_joint": -3.0896341814991746
+    }
+   ]
+  },
+  {
+   "name": "count-kernel-table-read-undeclared",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = t[x]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": [
+      1.5
+     ],
+     "log_joint": -1.00988692887709
+    },
+    {
+     "site": 3,
+     "value": [
+      3.5
+     ],
+     "log_joint": -3.0896341814991746
+    }
+   ]
+  },
+  {
+   "name": "count-kernel-computed-index-undeclared",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = t[(x + 1) % 4]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": [
+      2.5
+     ],
+     "log_joint": -1.00988692887709
+    },
+    {
+     "site": 3,
+     "value": [
+      0.5
+     ],
+     "log_joint": -3.0896341814991746
+    }
+   ]
+  },
+  {
+   "name": "count-kernel-lambda-body-undeclared",
+   "source": "object In : Real 1\nobject Draw : Real 1\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nmorphism kernel : In -> Draw ~ Poisson\n\nprogram prog : In -> Out\n    let x <- sample kernel\n    let r = sum(for i : Fin 4. t[x] * real(i))\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "in": [
+     0.3
+    ],
+    "kernel_param_weight": [
+     [
+      0.4
+     ]
+    ],
+    "kernel_param_bias": [
+     0.2
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": [
+      0.0,
+      1.5,
+      3.0,
+      4.5
+     ],
+     "log_joint": -1.00988692887709
+    },
+    {
+     "site": 3,
+     "value": [
+      0.0,
+      3.5,
+      7.0,
+      10.5
+     ],
+     "log_joint": -3.0896341814991746
+    }
+   ]
+  },
+  {
+   "name": "class-draw-argument-index-declared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4], t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample Categorical(probs=p)\n    observe y <- Normal(loc=t[x], scale=1.0)\n    let r = 1.0\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0,
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.0,
+     "log_joint": -2.6533764456387727
+    },
+    {
+     "site": 3,
+     "value": 1.0,
+     "log_joint": -2.9602292650788278
+    }
+   ]
+  },
+  {
+   "name": "class-draw-table-read-declared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4], t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let r = t[x]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.5,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 3.5,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  },
+  {
+   "name": "class-draw-computed-index-declared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4], t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let r = t[(x + 1) % 4]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 2.5,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 0.5,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  },
+  {
+   "name": "class-draw-call-argument-declared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4], t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let k <- twice(x)\n    let r = real(k)\n    return r\nexport prog\n",
+   "data": {
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ],
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 2.0,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 6.0,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  },
+  {
+   "name": "class-draw-draw-argument-declared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4], t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let z <- sample Binomial(total_count=x, probs=1.0)\n    let r = real(z)\n    return r\nexport prog\n",
+   "data": {
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ],
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.0,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 3.0,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  },
+  {
+   "name": "class-draw-lambda-body-declared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4], t : Real[Fin 4], y : Real) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let r = sum(for i : Fin 4. t[x] * real(i))\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ],
+    "y": 2.0
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 9.0,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 21.0,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  },
+  {
+   "name": "class-draw-argument-index-undeclared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4]) : In -> Out\n    let x <- sample Categorical(probs=p)\n    observe y <- Normal(loc=t[x], scale=1.0)\n    let r = 1.0\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "y": 2.0,
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.0,
+     "log_joint": -2.6533764456387727
+    },
+    {
+     "site": 3,
+     "value": 1.0,
+     "log_joint": -2.9602292650788278
+    }
+   ]
+  },
+  {
+   "name": "class-draw-table-read-undeclared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4]) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let r = t[x]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 1.5,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 3.5,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  },
+  {
+   "name": "class-draw-computed-index-undeclared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4]) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let r = t[(x + 1) % 4]\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 2.5,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 0.5,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  },
+  {
+   "name": "class-draw-lambda-body-undeclared",
+   "source": "object In : FinSet 1\nobject Draw : FinSet 4\nobject Out : Real 1\n\ndefine twice(n : Int) : Int !{} =\n    return 2 * n\n\nprogram prog(p : Real[Fin 4]) : In -> Out\n    let x <- sample Categorical(probs=p)\n    let r = sum(for i : Fin 4. t[x] * real(i))\n    return r\nexport prog\n",
+   "data": {
+    "t": [
+     0.5,
+     1.5,
+     2.5,
+     3.5
+    ],
+    "p": [
+     0.1,
+     0.2,
+     0.3,
+     0.4
+    ]
+   },
+   "runs": [
+    {
+     "site": 1,
+     "value": 9.0,
+     "log_joint": -1.6094379124341003
+    },
+    {
+     "site": 3,
+     "value": 21.0,
+     "log_joint": -0.916290731874155
+    }
+   ]
+  }
+ ]
+}

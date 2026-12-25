@@ -554,7 +554,10 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     if not programs:
         return []
     checked = context.unit.checked(context.path)
-    pending = [factor for factor in checked.codomains if not factor.fits]
+    # A class returned at a finite set of another size is read as its position.
+    pending = [
+        factor for factor in checked.codomains if not factor.fits and not factor.counted
+    ]
     if not pending:
         return []
     insertions: dict[int, list[tuple[str, str]]] = {}
