@@ -228,6 +228,21 @@ export predict
         "probs=probs", "probs=normalize(probs)"
     )
 
+    module = loads(result.files[0].source.decode()).qiec
+    assert module is not None
+    effects = torch.tensor([-1.0, 0.25, 2.0], dtype=torch.double)
+    indices, labels = torch.tensor([0, 1, 2, 1, 0]), torch.tensor([1, 2, 3, 0, 3])
+    run = sample_program(
+        module, "predict", data={"idx": indices, "y": labels}, sites={"e": effects}
+    )
+    table = torch.sigmoid(effects[:, None] + torch.arange(4))
+    prior = torch.distributions.Normal(0.0, 1.0).log_prob(effects).sum()
+    observed = torch.distributions.Categorical(probs=table[indices])
+    torch.testing.assert_close(torch.as_tensor(run.value), table)
+    torch.testing.assert_close(
+        torch.as_tensor(run.log_joint), prior + observed.log_prob(labels).sum()
+    )
+
 
 def test_a_draw_from_the_simplex_is_left_alone(tmp_path: Path) -> None:
     text = WEIGHTS.replace("HalfNormal(scale=1.0)", "Dirichlet(concentration=1.0)")

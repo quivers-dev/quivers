@@ -11139,10 +11139,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         for step in steps:
             if not isinstance(step, SampleStep | ObserveStep) or not step.args:
                 continue
+            # Resolve the family alone. A nested expression has no wire
+            # argument, but its siblings still fix the event ranks.
             try:
                 resolved = resolve_step_dist(
                     step.morphism,
-                    step.args,
+                    None,
                     morphisms=self._program_morphisms,
                     lets=self._program_lets,
                     family_registry=frozenset(self.distribution_families),
@@ -11299,20 +11301,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         if isinstance(step, MarginalizeStep)
                         else list(step.vars)
                     )
+                    # The family fixes the plate. Read the argument names
+                    # structurally below, including those in nested calls.
                     try:
                         resolved = resolve_step_dist(
                             step.morphism,
-                            step.args,
+                            None,
                             morphisms=self._program_morphisms,
                             lets=self._program_lets,
                             family_registry=frozenset(self.distribution_families),
                             target="qvr-qiec",
                         )
                     except StepResolutionError, TypeError:
-                        # A step the resolver has no wire form for, such
-                        # as an operator form over nested distributions,
-                        # shapes nothing here; the elaboration reads it
-                        # structurally.
                         bound.update(names)
                         continue
                     record = self.distribution_families.get(resolved.family)
