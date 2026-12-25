@@ -17,12 +17,17 @@ import pytest
 import torch
 
 from quivers.cli import main
-from quivers.dsl import loads
-from quivers.dsl._axis_elaboration import _AxisElaboration
+from quivers.dsl import loads, parse
+from quivers.dsl.qiec_lowering import _Elaborator, kept_or_prepared_source
+from quivers.qiec import CheckContext
+from quivers.qiec.canonical import tensor_type
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.elimination import nodes
 from quivers.qiec.terms import (
     ConditionalValue,
+    ConstructorValue,
+    Gather,
+    TensorValue,
     LetBinding,
     LetValue,
     Local,
@@ -265,24 +270,25 @@ def _varying(inspection: str) -> str:
     """
     return (
         f"this {inspection} reads the structure of a value built from k, which "
-        "varies with k across the positions k ranges over, and a tabulation or a "
-        "case does not hold such a value at every position at once; read k "
+        "varies with k across the positions k ranges over, and the value is built "
+        "by a form whose position is not computed from its parts, so a "
+        "tabulation or a case does not hold it at every position at once; read k "
         "itself: its position is int(k), and it compares with == directly"
     )
 
 
 @pytest.mark.parametrize("path", sorted(VARYING_SOURCES))
 @pytest.mark.parametrize(
-    "body",
+    ("body", "expected"),
     [
-        "int({x = k}.x)",
-        "int((k, true))",
-        "int({x = k, y = true})",
-        "int(box(k))",
-        "sum over j : Fin 2. int({x = k}.x)",
-        "int(from_int[FLOW](int(k)))",
-        "int(all[{x = k}.x])",
-        "int(all[from_int[FLOW](int(k))])",
+        ("int({x = k}.x)", 1),
+        ("int((k, true))", 4),
+        ("int({x = k, y = true})", 4),
+        ("int(box(k))", 1),
+        ("sum over j : Fin 2. int({x = k}.x)", 2),
+        ("int(from_int[FLOW](int(k)))", 1),
+        ("int(all[{x = k}.x])", 1),
+        ("int(all[from_int[FLOW](int(k))])", 1),
     ],
     ids=[
         "record-field",
@@ -295,33 +301,25 @@ def _varying(inspection: str) -> str:
         "selection-by-from-int",
     ],
 )
-def test_a_position_of_a_value_that_varies_with_a_binder_is_refused(
-    path: str, body: str
+def test_a_position_of_a_value_that_varies_with_a_binder_is_computed(
+    path: str, body: str, expected: int
 ) -> None:
-    template, line = VARYING_SOURCES[path]
+    template, _ = VARYING_SOURCES[path]
     source = template.replace("BODY", body).replace(
         "FLOW", "P.Flow" if path == "functor" else "Flow"
     )
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(source)
-    diagnostic = raised.value
-    assert diagnostic.code == "qiec-axis"
-    assert diagnostic.line == line
-    assert diagnostic.message == _varying("position")
-    assert "__axis_" not in str(raised.value)
+    # Positions of the two elements are 0 and 1. Appending a true field
+    # makes those mixed-radix positions 1 and 3.
+    assert int(loads(source).run("main").value) == expected
 
 
 @pytest.mark.parametrize("path", ["tabulation", "payload"])
-def test_a_comparison_of_a_value_that_varies_with_a_binder_is_refused(
+def test_a_comparison_of_a_value_that_varies_with_a_binder_uses_its_position(
     path: str,
 ) -> None:
-    template, line = VARYING_SOURCES[path]
+    template, _ = VARYING_SOURCES[path]
     source = template.replace("BODY", "select({x = k}.x == Flow.f, 1, 0)")
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(source)
-    assert raised.value.code == "qiec-axis"
-    assert raised.value.line == line
-    assert raised.value.message == _varying("comparison")
+    assert int(loads(source).run("main").value) == 1
 
 
 @pytest.mark.parametrize("path", sorted(VARYING_SOURCES))
@@ -358,13 +356,15 @@ def test_check_and_test_agree_on_a_position_of_a_varying_value(
 ) -> None:
     module = tmp_path / "varying.qvr"
     module.write_text(VARYING_FUNCTOR.replace("BODY", "int({x = k}.x)"))
-    assert main(["check", str(module)]) == 1
-    checked = capsys.readouterr()
-    assert main(["test", str(module), "--no-cache"]) == 1
-    tested = capsys.readouterr()
-    for output in (checked, tested):
+    assert main(["check", str(module)]) == 0
+    assert main(["test", str(module), "--no-cache"]) == 0
+    capsys.readouterr()
+    module.write_text(VARYING_FUNCTOR.replace("BODY", "int(select(int(k) == 0, k, k))"))
+    for command in (["check", str(module)], ["test", str(module), "--no-cache"]):
+        assert main(command) == 1
+        output = capsys.readouterr()
         text = output.out + output.err
-        assert _varying("position") in text
+        assert "select" in text
         assert "__axis_" not in text
 
 
@@ -388,51 +388,29 @@ def test_a_position_of_a_value_whose_elements_differ_only_in_number_stays_accept
     assert int(loads(source).run("main").value) == expected  # type: ignore[arg-type]
 
 
-class _Refused(Exception):
-    """The refusal the rule raised, with its site and message."""
+def _probe() -> tuple[_Elaborator, ConstructorValue, ConstructorValue]:
+    """Lower two explicit named elements before probing bindings built in QIEC."""
+    source = kept_or_prepared_source(
+        parse(
+            "object Flow : {s, f}\ndefine both() : Flow[Flow] !{} =\n    return [Flow.s, Flow.f]\n"
+        ),
+        module_name="main",
+        file_path="main.qvr",
+    )
+    elaborator = _Elaborator(source)
+    module = elaborator.elaborate()
+    first, second = (
+        node for node in nodes(module) if isinstance(node, ConstructorValue)
+    )
+    return elaborator, first, second
 
 
-class _RuleProbe:
-    """The varying-inspection rule, run over a hand-built body.
-
-    Every surface route reaches the rule with the binder's own decode as
-    the varying value, so the rule's propagation through a binding of the
-    body is checked over kernel terms built directly.
-    """
-
-    _uniform_element = _AxisElaboration._uniform_element
-    _refuse_varying_inspections = _AxisElaboration._refuse_varying_inspections
-
-    def __init__(self) -> None:
-        self._inspection_sites: dict[int, object] = {}
-
-    def _fail(self, node: object, message: str, *, code: str) -> None:
-        raise _Refused(node, message, code)
-
-
-def _flow_decode() -> ConditionalValue:
-    """The decode of a binder over a two-symbol object, as the lowering builds it.
-
-    Returns
-    -------
-    ConditionalValue
-        The choice between the object's two elements.
-    """
-    module = loads(
-        "object Flow : {s, f}\n\n"
-        "define main() : Int !{} =\n"
-        "    let e = for k : Flow. k\n"
-        "    return length(e)\n"
-    ).qiec
-    return next(node for node in nodes(module) if isinstance(node, ConditionalValue))
-
-
-def _position(probe: _RuleProbe, value: Value, axis: TypeExpr) -> Ordinal:
+def _position(probe: _Elaborator, value: Value, axis: TypeExpr) -> Ordinal:
     """A position of a value, registered as an inspection site.
 
     Parameters
     ----------
-    probe : _RuleProbe
+    probe : _Elaborator
         The probe whose sites it is registered in.
     value : Value
         The value.
@@ -453,44 +431,42 @@ def _position(probe: _RuleProbe, value: Value, axis: TypeExpr) -> Ordinal:
 def test_a_binding_of_a_value_that_varies_carries_the_variation_to_its_reads(
     reads_binder: bool,
 ) -> None:
-    decode = _flow_decode()
-    flow = decode.result_type
+    probe, first, second = _probe()
+    flow = first.result_type
     binder = Local(name="k_held", type=flow)
     held = Local(name="held", type=flow)
-    probe = _RuleProbe()
     body = LetValue(
         bindings=(
-            LetBinding(
-                binder=held, value=Var(local=binder) if reads_binder else decode.then
-            ),
+            LetBinding(binder=held, value=Var(local=binder) if reads_binder else first),
         ),
         body=_position(probe, Var(local=held), flow),
         result_type=INT,
     )
+    index = Var(local=Local(name="k_index", type=INT))
+    result = probe._positional_inspections(
+        body, {}, {"k_held": ("k", index)}, CheckContext(), ()
+    )
     if reads_binder:
-        with pytest.raises(_Refused) as raised:
-            probe._refuse_varying_inspections(body, {}, {"k_held": "k"})
-        site, message, code = raised.value.args
-        assert (site, code) == ("the position", "qiec-axis")
-        assert message == _varying("position")
+        assert result == index
     else:
-        probe._refuse_varying_inspections(body, {}, {"k_held": "k"})
+        assert result == body
 
 
 @pytest.mark.parametrize("reads_position", [True, False])
 def test_a_binding_of_a_binders_position_carries_it_to_a_choice_that_reads_it(
     reads_position: bool,
 ) -> None:
-    decode = _flow_decode()
-    flow = decode.result_type
+    probe, first, second = _probe()
+    flow = first.result_type
     index = Local(name="k_index", type=INT)
     other = Local(name="other", type=INT)
     held = Local(name="p", type=INT)
-    probe = _RuleProbe()
     choice = ConditionalValue(
-        condition=Var(local=held),
-        then=decode.then,
-        otherwise=decode.otherwise,
+        condition=probe._primitive(
+            "eq_int", (Var(local=held), probe._int(0)), probe.statements[0], ()
+        ),
+        then=first,
+        otherwise=second,
         result_type=flow,
     )
     body = LetValue(
@@ -502,12 +478,17 @@ def test_a_binding_of_a_binders_position_carries_it_to_a_choice_that_reads_it(
         body=_position(probe, choice, flow),
         result_type=INT,
     )
+    result = probe._positional_inspections(
+        body, {"k_index": "k"}, {}, CheckContext(), ()
+    )
     if reads_position:
-        with pytest.raises(_Refused) as raised:
-            probe._refuse_varying_inspections(body, {"k_index": "k"}, {})
-        assert raised.value.args[1] == _varying("position")
+        assert isinstance(result, LetValue)
+        assert result.bindings == body.bindings
+        assert isinstance(result.body, ConditionalValue)
+        assert result.body.condition == choice.condition
+        assert result.body.result_type == INT
     else:
-        probe._refuse_varying_inspections(body, {"k_index": "k"}, {})
+        assert result == body
 
 
 @pytest.mark.parametrize("uniform", [True, False])
@@ -517,16 +498,48 @@ def test_a_position_at_a_type_of_uniform_elements_reads_no_structure(
     # the position of a Fin value is a number at every position, whatever
     # the value is computed from; only a type whose elements differ in
     # structure makes taking a position an inspection of the structure
-    flow = _flow_decode().result_type
+    probe, first, _ = _probe()
+    flow = first.result_type
     axis = fin_type(IndexLiteral(value=2, sort=NAT)) if uniform else flow
     binder = Local(name="k_held", type=axis)
-    probe = _RuleProbe()
     body = _position(probe, Var(local=binder), axis)
-    if uniform:
-        probe._refuse_varying_inspections(body, {}, {"k_held": "k"})
-    else:
-        with pytest.raises(_Refused):
-            probe._refuse_varying_inspections(body, {}, {"k_held": "k"})
+    index = Var(local=Local(name="k_index", type=INT))
+    result = probe._positional_inspections(
+        body, {}, {"k_held": ("k", index)}, CheckContext(), ()
+    )
+    assert result == (body if uniform else index)
+
+
+@pytest.mark.parametrize("inspection", ["position", "comparison"])
+def test_unsupported_varying_selections_are_still_located_at_the_inspection(
+    inspection: str,
+) -> None:
+    probe, first, _ = _probe()
+    flow = first.result_type
+    binder = Var(local=Local(name="k_held", type=flow))
+    index = Var(local=Local(name="k_index", type=INT))
+    # Gathering from a table that still holds the decoded binder has no
+    # positional rule. This differs from gathering by a rewritten position.
+    table = TensorValue(
+        items=(binder,),
+        result_type=tensor_type(flow, (IndexLiteral(value=1, sort=NAT),)),
+    )
+    value = Gather(value=table, index=probe._int(0), result_type=flow)
+    site = parse("object Flow : {s, f}\n").statements[0]
+    body = (
+        Ordinal(value=value, axis=flow, result_type=INT)
+        if inspection == "position"
+        else probe._primitive("structural_equal", (value, binder), site, ())
+    )
+    probe._inspection_sites[id(body)] = site
+    with pytest.raises(QiecDiagnosticError) as raised:
+        probe._positional_inspections(
+            body, {}, {"k_held": ("k", index)}, CheckContext(), ()
+        )
+    assert raised.value.code == "qiec-axis"
+    assert raised.value.line == site.line
+    assert raised.value.message == _varying(inspection)
+    assert "__axis_" not in str(raised.value)
 
 
 ABSTRACT_PAYLOAD = """\
