@@ -17,6 +17,13 @@ reason = "v0.97.0 divided probabilities by their sum"
 row = "simplex_literals"
 
 [[change]]
+file = "embedded/tests/test_inline_mcmc_domains_line_56_0.qvr"
+program = "p"
+difference = "rejected 3 Bernoulli draws outside the unit interval"
+reason = "The Gaussian draws used as probabilities on seeds 0, 1 and 2 all exceed one. The checked machine now refuses them. The values and densities on valid draws must still agree."
+row = "parameter_sets"
+
+[[change]]
 file = "embedded/tests/cli/test_migrate_scan_bindings_line_105_1.qvr"
 program = "prog"
 difference = "corrected compiled log joint density"

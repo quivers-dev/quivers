@@ -86,6 +86,7 @@ from tests.cli.release_values.program_inputs import (
 )
 from tests.cli.release_values.read_programs import ProgramReader
 from tests.cli.release_values.records import (
+    DrawRecord,
     FileRecord,
     ProgramRecord,
     RunRecord,
@@ -520,6 +521,43 @@ def test_inputs_inside_the_law_are_preferred(
     record = ProgramReader(module, {}, Path("unused"), ()).fresh(module.entries[0], 60)
     assert record.runs and all(bool(run.outside) == always for run in record.runs)
     assert [run.constraint for run in record.aside] == ([] if always else ["simplex"])
+
+
+def test_invalid_draws_are_replayed_alongside_valid_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old machine scored out-of-range Bernoulli probabilities."""
+
+    def run(
+        self: ProgramReader, entry: ProgramEntry, given: RunRecord, *, repeat: bool
+    ) -> RunRecord:
+        assert not given.draws
+        if given.seed in {0, 1, 2, 5}:
+            return given.with_(
+                draws=(DrawRecord(family="Normal", value="2.0"),),
+                outside="Bernoulli probs",
+                constraint="unit_interval",
+            )
+        return given.with_(value="0.5")
+
+    monkeypatch.setattr(ProgramReader, "run", run)
+    module = loads(_CHOICE).qiec
+    assert module is not None
+    reader = ProgramReader(module, {}, Path("unused"), ())
+    before = reader.fresh(module.entries[0], 60)
+    assert [record.seed for record in before.runs] == [0, 1, 2, 3, 4, 6]
+    refusal = "Bernoulli probs must be a number from zero to one"
+    after = before.with_(
+        runs=tuple(
+            record.with_(failure=refusal) if record.outside else record
+            for record in before.runs
+        )
+    )
+    assert "rejected 3 Bernoulli draws" in compare_program(before, after)[1]
+    wrong = after.with_(runs=(*after.runs[:-1], after.runs[-1].with_(value="0.6")))
+    assert "value is 0.5 and 0.6" in compare_program(before, wrong)[1]
+    partial = after.with_(runs=(before.runs[0], *after.runs[1:]))
+    assert "some invalid draws were accepted" in compare_program(before, partial)[1]
 
 
 _LABELED = """object Out : Real 1

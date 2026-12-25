@@ -405,7 +405,8 @@ class ProgramReader:
             Its runs under the first styles that run inside the domains of
             its laws, with one run outside for each constraint another style
             broke; or its runs outside where no style runs inside, as for a
-            program that writes such an argument; or why nothing runs. A
+            program that writes such an argument, with further seeds for a
+            law depending on an earlier draw; or why nothing runs. A
             program whose time ends is unfinished, whatever ran before.
         """
         accepted: list[RunRecord] = []
@@ -452,6 +453,28 @@ class ProgramReader:
                     styles += 1
                     if styles == ACCEPTED_STYLES:
                         break
+                # An unconstrained sample can parameterize a later law. If
+                # every input style broke a constraint, keep the original
+                # draws and seek an equal number of valid controls on the
+                # very same inputs. Never consult the candidate to pick seeds.
+                if not accepted and outside and any(run.draws for run in outside):
+                    first = outside[0]
+                    template = RunRecord(
+                        style=first.style,
+                        seed=first.seed,
+                        statics=first.statics,
+                        inputs=first.inputs,
+                    )
+                    valid = sum(not run.outside for run in outside)
+                    for seed in range(SEEDS[-1] + 1, 4 * len(SEEDS)):
+                        if valid >= len(SEEDS):
+                            break
+                        control = self.run(
+                            entry, template.with_(seed=seed), repeat=False
+                        )
+                        if not control.failure and not control.outside:
+                            outside.append(control)
+                            valid += 1
         except InputError as error:
             reason = failure_text(error)
         except OutOfTime as error:
