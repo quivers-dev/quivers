@@ -123,6 +123,8 @@ from quivers.dsl.ast_nodes import (
     QiecFamilyDecl,
     QiecTypeKind,
     SortDecl,
+    FormerClause,
+    DeductionFormers,
     SortedAtom,
 )
 from quivers.dsl.ast_nodes.deduction_parts import WeightMode
@@ -266,6 +268,7 @@ class _Composition:
         self.lexicons = lexicons
         self.deductions = deductions
         self.index_sorts = sorts
+        self.formers: dict[str, dict[str, FormerClause]] = {}
         self.atoms: dict[str, _Declared] = {}
         self.item_constructors: dict[
             str, tuple[DeductionItemConstructor, _Declared]
@@ -979,6 +982,7 @@ class _Composition:
         self.assertions.extend(item.with_(origin=name) for item in signature.assertions)
         self.instantiations.extend((item, name) for item in signature.instantiations)
         self.included.append(name)
+        self.add_formers(signature.formers, name)
         self._check_heads(signature, name)
 
     def extend_view(
@@ -1106,8 +1110,95 @@ class _Composition:
             | frozenset(self.sorted)
         )
 
+    def add_formers(self, blocks: tuple[DeductionFormers, ...], origin: str) -> None:
+        """Check totality and the names of clauses, including unused ones.
+
+        Parameters
+        ----------
+        blocks : tuple[DeductionFormers, ...]
+            The interpretations this part declares.
+        origin : str
+            The module-qualified part that gives the clauses their scope.
+
+        Raises
+        ------
+        CompositionError
+            If an index value has no unique interpretation, a term has
+            unbound names, or two parts give a value different images.
+        """
+        for block in blocks:
+            index = self.index_sorts.get(block.sort)
+            if index is None or any(ctor.arguments for ctor in index.constructors):
+                raise CompositionError(
+                    f"`formers {block.sort}` requires a finite index sort",
+                    block.line,
+                    block.col,
+                )
+            constants = self.constants(
+                origin, _Declared(origin, self.description, block.line, block.col), None
+            )
+            values = {split_module(ctor.name)[1] for ctor in index.constructors}
+            clauses: dict[str, FormerClause] = {}
+            for clause in block.clauses:
+                value = clause.constructor
+                if value not in values or value in clauses:
+                    problem = "repeats" if value in clauses else "has no value"
+                    raise CompositionError(
+                        f"`formers {block.sort}` {problem} {value!r}",
+                        clause.line,
+                        clause.col,
+                    )
+                holes = frozenset(clause.parameters)
+                if len(holes) != len(clause.parameters):
+                    raise CompositionError(
+                        f"former {value!r} repeats a parameter", clause.line, clause.col
+                    )
+                pending = [clause.body]
+                while pending:
+                    term = pending.pop()
+                    if isinstance(term, TypeName):
+                        label = term.name
+                        if label in holes or label.isdigit():
+                            continue
+                    elif isinstance(term, ObjectText):
+                        continue
+                    elif isinstance(term, ObjectEffectApply):
+                        label = term.effect
+                        pending.extend(term.args)
+                    else:
+                        raise CompositionError(
+                            f"former {value!r} requires a constructor term with named holes",
+                            clause.line,
+                            clause.col,
+                        )
+                    if label not in constants:
+                        raise CompositionError(
+                            f"former {value!r} names {label!r}, which is neither a parameter "
+                            "nor a constructor in scope",
+                            clause.line,
+                            clause.col,
+                        )
+                clauses[value] = clause
+            if missing := values - clauses.keys():
+                raise CompositionError(
+                    f"`formers {block.sort}` has no clause for {', '.join(sorted(missing))}",
+                    block.line,
+                    block.col,
+                )
+            earlier = self.formers.setdefault(block.sort, clauses)
+            for value, clause in clauses.items():
+                previous = earlier[value]
+                if previous.parameters != clause.parameters or (
+                    _emit_object_expr(previous.body) != _emit_object_expr(clause.body)
+                ):
+                    raise CompositionError(
+                        f"former {value!r} differs from its clause on line {previous.line}",
+                        clause.line,
+                        clause.col,
+                    )
+
     def constants(
-        self, origin: str, declared: _Declared, schema: SequentRule
+        self, origin: str, declared: _Declared, schema: SequentRule | None
     ) -> dict[str, tuple[str, ...]]:
         """The names a constraint on a schema reads as constants.
 
@@ -1117,9 +1208,8 @@ class _Composition:
             The signature or deduction whose text writes the constraint.
         declared : _Declared
             Where the schema is written.
-        schema : SequentRule
-            The schema, whose views read data at the constructors of their
-            codomains as well.
+        schema : SequentRule or None
+            A schema may read data through views. A former has no views.
 
         Returns
         -------
@@ -1146,8 +1236,10 @@ class _Composition:
                     if name in visible
                 ),
                 module,
-                tuple(dict.fromkeys(schema.readable)),
-                (schema.line, schema.col),
+                tuple(dict.fromkeys(schema.readable)) if schema is not None else (),
+                (schema.line, schema.col)
+                if schema is not None
+                else (declared.line, declared.col),
                 reader=split_module(declared.origin)[0],
             )
         except DataTypeError as error:
@@ -1377,6 +1469,7 @@ class _Composition:
                     restrictions,
                     frozenset(self.constants(declared.origin, declared, schema)),
                     self.index_sorts,
+                    self.formers,
                 ):
                     produced.setdefault(schema.name, []).append(instance)
                     named[instance.name] = (
@@ -1684,6 +1777,7 @@ def _instances(
     restrictions: tuple[tuple[SchemaConstraint, Mapping[str, tuple[str, ...]]], ...],
     visible: frozenset[str],
     sorts: Mapping[str, QiecIndexDecl],
+    formers: Mapping[str, Mapping[str, FormerClause]],
 ) -> Iterator[tuple[SequentRule, frozenset[str]]]:
     """The instances of a schema that a ``rules`` line admits.
 
@@ -1709,6 +1803,8 @@ def _instances(
         The symbols in scope where the schema is written.
     sorts : Mapping[str, QiecIndexDecl]
         The module's index sorts.
+    formers : Mapping[str, Mapping[str, FormerClause]]
+        The term each interpreted index value denotes in a pattern.
 
     Yields
     ------
@@ -1766,7 +1862,7 @@ def _instances(
                 on_parameters.append(part)
     admitted = instantiation.with_(constraints=tuple(on_parameters), condition=None)
     for assignment in assignments(schema, admitted, sorts):
-        instance = instantiate(schema, assignment)
+        instance = instantiate(schema, assignment, formers)
         if not on_terms:
             yield instance, frozenset()
             continue
@@ -3178,6 +3274,7 @@ def _compose(
                 deduction.name, own.description, constructor.line, constructor.col
             ),
         )
+    composition.add_formers(deduction.formers, deduction.name)
     for rule in deduction.rules:
         composition.add_rule(
             rule, _Declared(deduction.name, own.description, rule.line, rule.col)

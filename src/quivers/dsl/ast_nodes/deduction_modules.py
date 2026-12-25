@@ -20,6 +20,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionItemConstructor,
     RuleAssertion,
     RuleInstantiation,
+    DeductionFormers,
     SortedAtom,
 )
 from quivers.dsl.ast_nodes.lexical import (
@@ -103,6 +104,7 @@ class DeductionSignatureDecl(Statement):
     lexical_rules: tuple[LexicalRuleDecl, ...] = ()
     features: tuple[AtomFeatures, ...] = ()
     assertions: tuple[RuleAssertion, ...] = ()
+    formers: tuple[DeductionFormers, ...] = ()
     sorts: tuple[SortDecl, ...] = ()
     sorted_atoms: tuple[SortedAtom, ...] = ()
     kind: Literal["deduction_signature_decl"] = "deduction_signature_decl"

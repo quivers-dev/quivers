@@ -152,6 +152,47 @@ ITEM_SORT = "Item"
 """The sort of a deduction's items, which every deduction has."""
 
 
+class FormerClause(dx.Model):
+    """The term an index constructor denotes in a rule schema.
+
+    Attributes
+    ----------
+    constructor
+        The value of the index sort.
+    parameters
+        The names of the holes, in application order.
+    body
+        The term with those holes.
+    line, col
+        The position of the clause.
+    """
+
+    constructor: str
+    parameters: tuple[str, ...]
+    body: ObjectExpr
+    line: int = 0
+    col: int = 0
+
+
+class DeductionFormers(dx.Model):
+    """A finite index sort interpreted as a family of term formers.
+
+    Attributes
+    ----------
+    sort
+        The index sort.
+    clauses
+        One clause per value.
+    line, col
+        The position of the block.
+    """
+
+    sort: str
+    clauses: tuple[FormerClause, ...]
+    line: int = 0
+    col: int = 0
+
+
 class SortedAtom(dx.Model):
     """An atom declared with a sort: ``Star`` of ``atoms Star, Plain : Mode``.
 
@@ -710,6 +751,8 @@ __all__ = [
     "SchemaCondition",
     "SchemaConstraint",
     "SchemaMembership",
+    "DeductionFormers",
+    "FormerClause",
     "SortedAtom",
     "StructuralLawDecl",
     "StructuralOperationDecl",

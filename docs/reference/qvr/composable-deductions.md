@@ -1458,6 +1458,38 @@ those schemata is refused. A schema no `rules` line names contributes no rule.
 
 A slash spine is a pattern of a schema only; anywhere else it does not parse.
 
+### The terms an index denotes
+
+Suppose that we have one rule for each direction, and that the categories
+in the rule record both a direction and a mode. Which constructor do we
+apply when we instantiate the rule at `Fwd`? We can specify the answer once
+for every rule of the signature.
+
+```qvr
+index Dir = Fwd | Bwd
+
+deduction signature Directed
+    sorts
+        Mode : object
+    atoms Plain : Mode
+    constructor Forward : Mode, Item, Item -> Item
+    constructor Backward : Mode, Item, Item -> Item
+    formers Dir
+        Fwd(X, Y) => Forward(Plain, X, Y)
+        Bwd(X, Y) => Backward(Plain, Y, X)
+    rule apply[e : Dir] : e(X, Y), Y |- X
+    rules apply[e in Dir]
+```
+
+The first premise of `apply_Bwd` is `Backward(Plain, Y, X)`. Note that
+the clause fixes the mode and reverses the arguments. A clause may also
+name a constant, in which case we omit the parentheses.
+
+Each value of the finite index sort must have exactly one clause. A spine
+uses the clause at each application. Conditions on `e`, instance names,
+and indices of shared weights still refer to the index value. A signature
+that extends `Directed` inherits these clauses.
+
 ### Restricting a schema by terms
 
 A grammar may apply a rule to some categories only. A condition that equates a variable of the

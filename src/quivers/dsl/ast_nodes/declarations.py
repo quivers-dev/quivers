@@ -58,6 +58,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     LexiconReference,
     RuleAssertion,
     RuleInstantiation,
+    DeductionFormers,
     SortedAtom,
     SymbolOrigin,
 )
@@ -798,6 +799,7 @@ class DeductionDecl(Statement):
     refines: str = ""
     opened: tuple[OpenedName, ...] = ()
     assertions: tuple[RuleAssertion, ...] = ()
+    formers: tuple[DeductionFormers, ...] = ()
     sorts: tuple[SortDecl, ...] = ()
     sorted_atoms: tuple[SortedAtom, ...] = ()
     declared_sorts: tuple[DeductionSort, ...] = ()

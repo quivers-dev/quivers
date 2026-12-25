@@ -116,6 +116,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     DataSlot,
     ItemSlot,
     NatSlot,
+    DeductionFormers,
     SortedAtom,
 )
 from quivers.dsl.ast_nodes.declarations import (
@@ -3418,6 +3419,7 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     if decl.atoms:
         lines.append(_emit_atoms(decl, indent + 1))
     lines.extend(_emit_sorted_atoms(decl.sorted_atoms, indent + 1))
+    lines.extend(_emit_formers(decl.formers, indent + 1))
     for constructor in decl.item_constructors:
         fields = ", ".join(map(_emit_item_slot, constructor.slots))
         lines.append(
@@ -3556,6 +3558,7 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     if decl.atoms:
         lines.append(_emit_atoms(decl, indent + 1))
     lines.extend(_emit_sorted_atoms(decl.sorted_atoms, indent + 1))
+    lines.extend(_emit_formers(decl.formers, indent + 1))
     for constructor in decl.item_constructors:
         fields = ", ".join(map(_emit_item_slot, constructor.slots))
         lines.append(
@@ -3597,6 +3600,19 @@ def _emit_atoms(decl: DeductionDecl | DeductionSignatureDecl, indent: int) -> st
         _emit_atom_features(featured[atom]) if atom in featured else atom
         for atom in decl.atoms
     )
+
+
+def _emit_formers(blocks: tuple[DeductionFormers, ...], indent: int) -> list[str]:
+    """Print each block and its clauses in source order."""
+    lines: list[str] = []
+    for block in blocks:
+        lines.append(f"{_pad(indent)}formers {block.sort}")
+        for clause in block.clauses:
+            lhs = clause.constructor
+            if clause.parameters:
+                lhs += "(" + ", ".join(clause.parameters) + ")"
+            lines.append(f"{_pad(indent + 1)}{lhs} => {_emit_object_expr(clause.body)}")
+    return lines
 
 
 def _emit_sorted_atoms(atoms: tuple[SortedAtom, ...], indent: int) -> list[str]:
