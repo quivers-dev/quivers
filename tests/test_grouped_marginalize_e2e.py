@@ -313,6 +313,40 @@ def _two_task_mixture_model() -> str:
     """
 
 
+@pytest.mark.parametrize("reduction", ["logsumexp", "sum"])
+def test_grouped_half_normal_includes_mass_at_each_row_and_class(
+    reduction: str,
+) -> None:
+    """Every class has the same emission, so its density factors out."""
+    source = textwrap.dedent(_two_task_mixture_model()).replace(
+        "[over=Item]", f"[over=Item, reduction={reduction}]"
+    )
+    model = loads(source).morphism
+    assert isinstance(model, MonadicProgram)
+    probs = torch.tensor([0.6, 0.4], dtype=torch.float64)
+    response = torch.linspace(0.1, 1.4, 14, dtype=torch.float64, requires_grad=True)
+    data = {
+        "probs": probs,
+        "idx_a": torch.tensor([1, 0] * 4),
+        "idx_b": torch.tensor([1, 0] * 3),
+        "r_a": response[:8],
+        "r_b": response[8:],
+    }
+    actual = model.log_joint(probs.new_zeros(1, 1), data).sum()
+    # The uniform Dirichlet prior over two classes has density one.
+    expected = (
+        torch.distributions.HalfNormal(probs.new_tensor(1.0)).log_prob(response).sum()
+    )
+    if reduction == "sum":
+        # Sum log weights for both classes at each of the four units.
+        expected = 4 * probs.log().sum() + 2 * expected
+    torch.testing.assert_close(actual, expected, atol=1e-12, rtol=1e-12)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, response)[0],
+        torch.autograd.grad(expected, response)[0],
+    )
+
+
 def test_two_task_mixture_compiles() -> None:
     """A single grouped marginalize block with two observe steps,
     each carrying its own ``via`` clause, compiles cleanly."""
