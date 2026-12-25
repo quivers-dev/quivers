@@ -12,6 +12,7 @@ import json
 import random
 import signal
 import sys
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,8 +21,9 @@ from types import FrameType
 import didactic.api as dx
 import torch
 
-from quivers.dsl import load, parse_file
+from quivers.dsl import load, parse
 from quivers.dsl.ast_nodes import ProgramDecl
+from quivers.dsl.literate.tangle import read_module_text
 from quivers.qiec.distributions import (
     DistributionBackend,
     RuntimeDistribution,
@@ -77,6 +79,14 @@ class Job(dx.Model):
     repeat: bool
     output: str
     seconds: int
+
+
+class OutOfTime(BaseException):
+    """The time allowed ended.
+
+    It is no `Exception`, so that no handler of the code it interrupts takes
+    it for a refusal of the program.
+    """
 
 
 class DrawMismatch(ValueError):
@@ -138,8 +148,8 @@ class RecordingBackend:
         )
         return drawn
 
-    def log_prob(
-        self, distribution: RuntimeDistribution, value: torch.Tensor, keep_batch: bool
+    def log_prob[T](
+        self, distribution: RuntimeDistribution, value: T, keep_batch: bool
     ) -> torch.Tensor:
         """Evaluate the log density at a value.
 
@@ -147,7 +157,7 @@ class RecordingBackend:
         ----------
         distribution : RuntimeDistribution
             The distribution.
-        value : torch.Tensor
+        value : T
             The point.
         keep_batch : bool
             Whether to keep one density per batch position.
@@ -247,12 +257,12 @@ def time_limit(seconds: int) -> Iterator[None]:
 
     Raises
     ------
-    TimeoutError
+    OutOfTime
         If the work takes longer.
     """
 
     def stop(number: int, frame: FrameType | None) -> None:
-        raise TimeoutError(f"it took more than {seconds} seconds")
+        raise OutOfTime(f"it exceeded {seconds} seconds")
 
     previous = signal.signal(signal.SIGALRM, stop)
     signal.alarm(seconds)
@@ -308,7 +318,8 @@ class ProgramReader:
         Returns
         -------
         ProgramRecord
-            Its runs under the first styles that run, or why none does.
+            Its runs under the first styles that run, or why none does. A
+            program whose time ends is unfinished, whatever ran before.
         """
         accepted: list[RunRecord] = []
         styles, seen, reason = 0, set[str](), "it has no runs"
@@ -340,8 +351,10 @@ class ProgramReader:
                     styles += 1
                     if styles == ACCEPTED_STYLES:
                         break
-        except (InputError, TimeoutError) as error:
+        except InputError as error:
             reason = failure_text(error)
+        except OutOfTime as error:
+            return ProgramRecord(name=entry.name, reason=str(error), unfinished=True)
         if accepted:
             return ProgramRecord(name=entry.name, runs=tuple(accepted))
         return ProgramRecord(name=entry.name, reason=reason)
@@ -371,10 +384,8 @@ class ProgramReader:
             with time_limit(seconds):
                 for run in record.runs:
                     runs.append(self.run(entry, run, repeat=True))
-        except TimeoutError as error:
-            return ProgramRecord(
-                name=record.name, runs=tuple(runs), reason=failure_text(error)
-            )
+        except OutOfTime as error:
+            return ProgramRecord(name=record.name, reason=str(error), unfinished=True)
         return ProgramRecord(name=record.name, runs=tuple(runs))
 
     def run(self, entry: ProgramEntry, run: RunRecord, *, repeat: bool) -> RunRecord:
@@ -397,7 +408,7 @@ class ProgramReader:
 
         Raises
         ------
-        TimeoutError
+        OutOfTime
             If the time allowed ends during the run.
         """
         installed = distribution_backend()
@@ -430,8 +441,6 @@ class ProgramReader:
                 value=encode(done.value, self._constructors),
                 log_joint=encode(done.log_joint, self._constructors),
             )
-        except TimeoutError:
-            raise
         except Exception as error:  # noqa: BLE001 - every refusal is reported
             return run.with_(failure=failure_text(error))
 
@@ -471,10 +480,6 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
     FileRecord
         The programs' runs, or why the file did not load.
 
-    Raises
-    ------
-    KeyboardInterrupt
-        If the reader is stopped by hand.
     """
     try:
         with time_limit(job.seconds):
@@ -482,11 +487,13 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
             module = load(path).qiec
             declared = [
                 statement.name
-                for statement in parse_file(path).statements
+                for statement in parse(read_module_text(path), str(path)).statements
                 if isinstance(statement, ProgramDecl)
             ]
         if module is None:
             return FileRecord(path=file.path, reason="it has no checked module")
+    except OutOfTime as error:
+        return FileRecord(path=file.path, reason=str(error), unfinished=True)
     except Exception as error:  # noqa: BLE001 - every refusal is reported
         return FileRecord(path=file.path, reason=failure_text(error))
     reader = ProgramReader(module)
@@ -519,7 +526,10 @@ def main(arguments: Sequence[str]) -> int:
     job = Job.model_validate_json(Path(arguments[0]).read_text())
     with Path(job.output).open("a") as output:
         for file in job.files:
-            output.write(read_file(job, file).model_dump_json() + "\n")
+            started = time.monotonic()
+            record = read_file(job, file)
+            taken = round(time.monotonic() - started, 1)
+            output.write(record.with_(seconds=taken).model_dump_json() + "\n")
             output.flush()
     return 0
 

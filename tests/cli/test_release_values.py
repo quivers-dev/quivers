@@ -8,8 +8,9 @@ earlier release's environment is the command
 
 from __future__ import annotations
 
-import sys
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -21,17 +22,26 @@ from quivers.qiec.types import TypeVariable
 from tests.cli.release_values.compare_releases import (
     Batches,
     Finding,
+    Release,
     compare,
+    compare_migrated,
+    compare_program,
     copy_sources,
     extract_revision,
+    extract_test_programs,
+    failed,
     import_units,
+    main,
     migrate,
-    migrate_batch,
-    packed,
+    previous_release,
+    reading_times,
     report,
+    shard,
     source_files,
     unseen_controls,
+    working_release,
 )
+from tests.cli.release_values.migrate_programs import migrate_unit
 from tests.cli.release_values.program_inputs import (
     STYLES,
     InputError,
@@ -39,7 +49,17 @@ from tests.cli.release_values.program_inputs import (
     program_inputs,
     type_input,
 )
-from tests.cli.release_values.records import decode, difference, encode
+from tests.cli.release_values import read_programs
+from tests.cli.release_values.read_programs import ProgramReader
+from tests.cli.release_values.records import (
+    ProgramRecord,
+    RunRecord,
+    decode,
+    difference,
+    encode,
+)
+
+PREVIOUS, WORKING = previous_release(sys.executable), working_release()
 
 _COUNTS = """object Out : Real 1
 object Count : Int
@@ -117,7 +137,7 @@ _CASES: dict[str, tuple[str, str, str, str]] = {
     ),
     "template": (_APPLIED, _APPLIED, "not compared", "no entry point"),
     "broken": ("object A :: 2\n", _HALVED, "not compared", "the previous release"),
-    "unmigrated": (_HALVED, "", "not compared", "the migration refuses the file"),
+    "unmigrated": (_HALVED, "", "not compared", "the file has no migrated counterpart"),
 }
 """A source at each side, and the outcome and detail expected; an empty source
 is a file the migration left out."""
@@ -135,7 +155,8 @@ def findings(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Finding]:
     found = compare(
         root / "before",
         root / "after",
-        previous=sys.executable,
+        previous=PREVIOUS,
+        working=WORKING,
         work=root,
         batches=Batches(size=5),
     )
@@ -158,32 +179,128 @@ def test_a_program_without_a_comparison_is_listed(findings: dict[str, Finding]) 
 
 def test_a_control_that_does_not_differ_is_unseen() -> None:
     """The controls are of another release, so this one reads them alike."""
-    unseen = unseen_controls("v0.97.0", sys.executable)
+    unseen = unseen_controls("v0.97.0", PREVIOUS, WORKING)
     assert {finding.outcome for finding in unseen} == {"agrees"}
     with pytest.raises(FileNotFoundError, match="no control program for v0.1.0"):
-        unseen_controls("v0.1.0", sys.executable)
+        unseen_controls("v0.1.0", PREVIOUS, WORKING)
 
 
-def test_a_migration_goes_on_from_its_last_batch(tmp_path: Path) -> None:
+def test_a_migration_goes_on_from_its_last_unit(tmp_path: Path) -> None:
     before, after = tmp_path / "before", tmp_path / "after"
     before.mkdir()
     good = "object A : FinSet 2\n"
     for name, text in (("bad", "object A :: 2\n"), ("good", good), ("late", good)):
         (before / f"{name}.qvr").write_text(text)
-    batches = Batches(size=2)
-    refused = migrate(before, after, "v0.97.0", work=tmp_path, batches=batches)
-    assert list(refused) == ["bad.qvr"]
+
+    def migrated() -> list[str]:
+        refused = migrate(
+            before,
+            after,
+            "v0.97.0",
+            working=WORKING,
+            work=tmp_path,
+            batches=Batches(),
+            units=import_units(before),
+        )
+        assert not any(record.unfinished for record in refused.values())
+        return list(refused)
+
+    assert migrated() == ["bad.qvr"]
     assert source_files(after) == ("good.qvr", "late.qvr")
     log = tmp_path / "migrated.jsonl"
-    first, second = log.read_text().splitlines()
-    log.write_text(first + "\n")
+    records = log.read_text().splitlines()
+    assert len(records) == 3
+    log.write_text("".join(f"{line}\n" for line in records[:2]))
     (after / "good.qvr").write_text("kept\n")
     (after / "late.qvr").unlink()
-    again = migrate(before, after, "v0.97.0", work=tmp_path, batches=batches)
-    assert again == refused
-    assert log.read_text().splitlines() == [first, second]
+    assert migrated() == ["bad.qvr"]
+    assert log.read_text().splitlines() == records
     assert (after / "good.qvr").read_text() == "kept\n"
     assert (after / "late.qvr").read_text() == good
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "after",
+        "before",
+        "migrated.jsonl",
+    ]
+
+
+_LITERATE = f"""# A drawn count
+
+A module page, whose prose is no source.
+
+```qvr
+{_HALVED}```
+
+The program above halves what it draws.
+"""
+
+
+def test_a_literate_module_is_migrated_and_compared(tmp_path: Path) -> None:
+    """Its blocks are read as the release's own loader reads them."""
+    before = tmp_path / "before"
+    before.mkdir()
+    (before / "page.qvr.md").write_text(_LITERATE)
+    found = compare_migrated(
+        before, "v0.97.0", previous=PREVIOUS, working=WORKING, work=tmp_path
+    )
+    assert [(item.program, item.outcome) for item in found] == [("drawn", "agrees")]
+    assert "before: 1 files in " in reading_times(tmp_path)
+
+
+def test_a_release_that_does_not_import_is_unfinished(tmp_path: Path) -> None:
+    """A migration that cannot start refuses nothing, and nothing passes."""
+    before, broken = tmp_path / "before", tmp_path / "broken"
+    before.mkdir()
+    (before / "good.qvr").write_text(_HALVED)
+    (broken / "quivers").mkdir(parents=True)
+    (broken / "quivers" / "__init__.py").write_text("raise ImportError('halfway')\n")
+    working = Release(python=WORKING.python, path=(str(broken), *WORKING.path))
+    (found,) = compare_migrated(
+        before, "v0.97.0", previous=PREVIOUS, working=working, work=tmp_path
+    )
+    assert found.outcome == "unfinished" and "halfway" in found.detail
+    assert failed([found]) == [found]
+
+
+@pytest.mark.parametrize("side", ["previous", "working"])
+def test_a_program_that_exceeds_its_time_is_unfinished(side: str) -> None:
+    done = ProgramRecord(name="p", runs=(RunRecord(style="a", seed=0),))
+    late = ProgramRecord(name="p", reason="it exceeded 900 seconds", unfinished=True)
+    before, after = (late, done) if side == "previous" else (done, late)
+    outcome, detail = compare_program(before, after)
+    assert outcome == "unfinished"
+    assert detail == f"at the {side} release, it exceeded 900 seconds"
+    finding = Finding(path="a.qvr", program="p", outcome=outcome, detail=detail)
+    assert failed([finding]) == [finding]
+
+
+def test_time_that_ends_is_no_refusal_of_the_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The interrupted code cannot take the end of its time for an error."""
+
+    def endless(*given: str, **named: str) -> None:
+        for _ in range(2):
+            try:
+                time.sleep(2)
+            except Exception:  # noqa: BLE001, S112 - a program's own handler
+                continue
+        raise ValueError("the program ends")
+
+    monkeypatch.setattr(read_programs, "invoke_entry", endless)
+    module = loads(_HALVED).qiec
+    assert module is not None
+    record = ProgramReader(module).fresh(module.entries[0], 1)
+    assert record.unfinished and record.reason == "it exceeded 1 seconds"
+    assert not record.runs
+
+
+def test_another_release_than_the_named_one_is_refused(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["--previous", sys.executable, "--from", "v0.1.0", str(tmp_path)])
+    assert "and not v0.1.0" in capsys.readouterr().err
 
 
 def test_a_package_is_copied_with_its_build(tmp_path: Path) -> None:
@@ -200,6 +317,17 @@ def test_a_package_is_copied_with_its_build(tmp_path: Path) -> None:
     assert source_files(target) == ("src/a.qvr", "src/b.qvr.md")
 
 
+_TEST_FILE = '''ONE = """
+    object A : FinSet 2
+    program p : A -> A
+"""
+SAID = "a program is no source"
+
+TWO = """export program q : B -> B
+"""
+'''
+
+
 def test_a_revision_is_read_with_its_manifests_and_data(tmp_path: Path) -> None:
     """The committed files are read, of the directories that hold QVR files."""
     repository = tmp_path / "repository"
@@ -212,6 +340,7 @@ def test_a_revision_is_read_with_its_manifests_and_data(tmp_path: Path) -> None:
     left = {
         "grammars/schema.json": "{}\n",
         "docs/ccg/build.py": "",
+        "tests/dsl/test_a.py": _TEST_FILE,
     }
     for name, text in {**kept, **left}.items():
         (repository / name).parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +364,16 @@ def test_a_revision_is_read_with_its_manifests_and_data(tmp_path: Path) -> None:
         if path.is_file()
     }
     assert read == kept
+    programs = tmp_path / "programs"
+    extract_test_programs("one", programs, repository)
+    written = {
+        path.relative_to(programs).as_posix(): path.read_text()
+        for path in programs.rglob("*.qvr")
+    }
+    assert written == {
+        "tests/dsl/test_a_line_1_0.qvr": "object A : FinSet 2\nprogram p : A -> A\n",
+        "tests/dsl/test_a_line_7_1.qvr": "export program q : B -> B\n",
+    }
 
 
 def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
@@ -242,13 +381,13 @@ def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
     (tmp_path / "good.qvr").write_text("object A : FinSet 2\n")
     (tmp_path / "lost.qvr").write_text("import absent.module as absent\n")
     names = ("good.qvr", "lost.qvr")
-    refused = migrate_batch(tmp_path, names, "v0.97.0", Batches())
-    assert list(refused) == ["lost.qvr"]
-    assert "does not resolve" in refused["lost.qvr"]
-    assert not refused["lost.qvr"].startswith(str(tmp_path))
+    (refused,) = migrate_unit(tmp_path, names, "v0.97.0", 60)
+    assert refused.path == "lost.qvr" and not refused.unfinished
+    assert "does not resolve" in refused.reason
+    assert not refused.reason.startswith(str(tmp_path))
 
 
-def test_files_that_import_each_other_stay_in_one_batch(tmp_path: Path) -> None:
+def test_files_that_import_each_other_stay_in_one_shard(tmp_path: Path) -> None:
     (tmp_path / "lib").mkdir()
     (tmp_path / "pack" / "src").mkdir(parents=True)
     (tmp_path / "pack" / "qvr.toml").write_text("")
@@ -267,9 +406,12 @@ def test_files_that_import_each_other_stay_in_one_batch(tmp_path: Path) -> None:
         ("lib/base.qvr", "user.qvr"),
         ("pack/src/a.qvr", "pack/src/b.qvr"),
     ]
-    assert [len(batch) for batch in packed(units, 3)] == [3, 2]
-    assert [len(batch) for batch in packed(units, 1)] == [1, 2, 2]
-    assert [len(batch) for batch in packed(units, 2)] == [1, 2, 2]
+    parts = [shard(units, f"{index}/2") for index in (1, 2)]
+    assert parts == [[units[0], units[2]], [units[1]]]
+    assert shard(units, "1/1") == units
+    for part in ("0/2", "3/2", "2", "a/b"):
+        with pytest.raises(ValueError, match="is no part"):
+            shard(units, part)
 
 
 @pytest.mark.parametrize(

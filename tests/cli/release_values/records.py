@@ -116,11 +116,15 @@ class ProgramRecord(dx.Model):
         Its runs.
     reason
         Why it has none, or empty.
+    unfinished
+        Whether its time or its process ended before its runs did, so that
+        nothing can be said of it.
     """
 
     name: str
     runs: tuple[RunRecord, ...] = ()
     reason: str = ""
+    unfinished: bool = False
 
 
 class FileRecord(dx.Model):
@@ -133,12 +137,19 @@ class FileRecord(dx.Model):
     programs
         Its programs.
     reason
-        Why the file did not load, or empty.
+        Why the file did not load or did not migrate, or empty.
+    unfinished
+        Whether the time or the process ended before the file was read, so
+        that nothing can be said of it.
+    seconds
+        The time the file took.
     """
 
     path: str
     programs: tuple[ProgramRecord, ...] = ()
     reason: str = ""
+    unfinished: bool = False
+    seconds: float = 0.0
 
 
 def encode[T](value: T, constructors: Mapping[str, str]) -> str:
@@ -330,8 +341,10 @@ def _number_form(form: Encoded) -> tuple[str, list[int], list[Encoded]] | None:
         case {"complex": list() as parts}:
             return "complex", [], [parts]
         case {"tensor": str() as dtype, "shape": list() as shape, "entries": entries}:
-            axes = [axis for axis in shape if isinstance(axis, int)]
-            found = entries if isinstance(entries, list) else [entries]
+            axes: list[int] = [axis for axis in shape if isinstance(axis, int)]
+            found: list[Encoded] = (
+                [*entries] if isinstance(entries, list) else [entries]
+            )
             return _kind(dtype), axes, found
         case _:
             return None
