@@ -91,7 +91,7 @@ def test_categorical_posterior():
     model = loads("""object Rows : FinSet 6
 object K : FinSet 3
 object Out : Real 1
-program estimate(y:Int[Fin Rows]) : Rows -> Out
+program estimate(y:(Fin K)[Fin Rows]) : Rows -> Out
     let w <- sample Dirichlet(concentration=1.0) [over=K]
     observe y : Rows <- Categorical(probs=w)
     return w
