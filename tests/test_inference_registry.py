@@ -370,3 +370,19 @@ def test_trace_row_rejects_values_without_the_trace_side_layout() -> None:
         reg.trace_row({"sigma": torch.ones(2), "by_subj": torch.zeros(4)}, row=2)
     with pytest.raises(KeyError, match="missing site 'by_subj'"):
         reg.trace_row({"sigma": torch.ones(1)})
+
+
+def test_a_discrete_latent_is_refused_by_its_name() -> None:
+    model = loads(
+        "object Resp : FinSet 12\n"
+        "object Value : Real 1\n\nprogram p : Resp -> Value\n"
+        "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
+        "    let on <- sample Bernoulli(probs=0.5)\n"
+        "    observe r : Resp <- Normal(loc=mu, scale=1.0)\n"
+        "    return mu\n"
+        "export p\n"
+    ).morphism
+    with pytest.raises(ValueError, match="latent site 'on' is discrete.*marginalize"):
+        LatentRegistry.from_model(model, {"r"})
+    with pytest.raises(ValueError, match="latent site 'on' is discrete"):
+        AutoNormalGuide(model, observed_names={"r"})
