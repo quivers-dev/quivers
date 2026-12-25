@@ -3292,7 +3292,13 @@ class CallLowering:
                 f"from it with `let {step.name} <- program {step.call.callee}(...)`, "
                 f"which runs it in place"
             )
-        callee = self.computations.get(step.call.callee)
+        binding = self.bindings.get(step.name)
+        checked = binding[1] if binding is not None else None
+        # Specializing a finite axis may replace the written callee by
+        # several closed instances. The checked call names the one here.
+        callee = self.computations.get(
+            checked.name if isinstance(checked, Call) else step.call.callee
+        )
         if callee is None:
             raise CallNotLowered(
                 f"names `{step.call.callee}`, which is not a computation of the module"
@@ -3302,8 +3308,6 @@ class CallLowering:
                 f"passes {len(step.call.arguments)} argument(s) to "
                 f"`{callee.name}`, which takes {len(callee.parameters)}"
             )
-        binding = self.bindings.get(step.name)
-        checked = binding[1] if binding is not None else None
         has_statics = bool(step.call.static_arguments or callee.telescope)
         # A call mentioning no static binder of the owner leaves no outer
         # static argument to substitute.

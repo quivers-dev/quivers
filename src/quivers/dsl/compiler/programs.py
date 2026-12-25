@@ -64,6 +64,7 @@ from quivers.dsl._grouping_plates import (
 )
 from quivers.dsl.latent_weights import latent_kernel_draw_refusal, latent_weight_layout
 from quivers.dsl.program_elaboration import (
+    ENUMERATE_JOINT_HANDLER,
     LEARNED_KERNEL_FAMILIES,
     _axis_name,
     _bound_names,
@@ -353,6 +354,7 @@ from quivers.qiec.elimination import nodes
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import Call as CheckedCall, Computation, Local
 from quivers.qiec.terms import (
+    Handle,
     DistributionValue,
     EffectRequest,
     LogDensity,
@@ -1414,19 +1416,6 @@ def _writes_checked_tensors(
         if isinstance(node, LetStep) and isinstance(node.value, LetExprLambda):
             return True
         if isinstance(node, LetExprTabulation | LetExprReduction):
-            return True
-        # A class vector observed as a whole has one likelihood for a
-        # joint assignment. The grouped step only reduces row likelihoods.
-        if (
-            isinstance(node, MarginalizeStep)
-            and node.index is not None
-            and node.over is not None
-            and any(
-                isinstance(step, ScoreStep)
-                or (isinstance(step, ObserveStep) and step.index is None)
-                for step in node.scope
-            )
-        ):
             return True
         if isinstance(node, QiecConstructorValue) and node.constructor == "from_int":
             return True
@@ -6174,6 +6163,7 @@ class _ProgramsMixin:
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or parameter_law
+            or self._enumerates_jointly(decl.name)
             or ranges_over_open_axis
             or decl.name in self._call_refusals
             or self._draws_at_statics(decl.draws)
@@ -7912,6 +7902,42 @@ class _ProgramsMixin:
                     )
             cells[name] = lowered
         return cells
+
+    def _enumerates_jointly(self, program: str) -> bool:
+        """Whether the checked program sums joint assignments of a latent vector.
+
+        A grouped step combines row scores independently. A body that reads
+        several entries together instead requires the joint handler, even
+        when its tabulations have already lowered to native steps.
+
+        Parameters
+        ----------
+        program : str
+            The program's name.
+
+        Returns
+        -------
+        bool
+            Whether the program or one of its helpers installs that handler.
+        """
+        module = self._available_qiec_module()
+        if module is None:
+            return False
+        joint = next(
+            (
+                item.id
+                for item in module.handlers
+                if item.name == ENUMERATE_JOINT_HANDLER
+            ),
+            None,
+        )
+        if joint is None or (checked := self._checked_program_body(program)) is None:
+            return False
+        _, body = checked
+        return any(
+            isinstance(node, Handle) and node.handler == joint
+            for node in nodes((body, *_program_helpers(module, body)))
+        )
 
     def _checked_program_body(
         self, program: str
