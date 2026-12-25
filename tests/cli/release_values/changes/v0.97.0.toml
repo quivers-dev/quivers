@@ -16,6 +16,11 @@ constraint = "simplex"
 reason = "v0.97.0 divided probabilities by their sum"
 row = "simplex_literals"
 
+[[domain]]
+constraint = "lower_cholesky"
+reason = "v0.97.0 used the lower triangle even when scale_tril contained nonzero entries above the diagonal"
+row = "parameter_sets"
+
 [[change]]
 file = "embedded/tests/test_inline_mcmc_domains_line_56_0.qvr"
 program = "p"
@@ -77,6 +82,13 @@ file = "embedded/tests/dsl/test_pushforwards_line_225_1.qvr"
 program = "p"
 difference = "corrected compiled log joint density"
 reason = "The old tensor plan evaluated the inverse of an exponential transform outside its image and returned NaN. Both machine scores and the corrected compiled score give negative infinity."
+changelog = "Scalar and vector pushforwards give observations outside their image zero density."
+
+[[change]]
+file = "embedded/tests/dsl/test_pushforwards_line_294_2.qvr"
+program = "score"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan applied inverse stick breaking to a vector outside the simplex. Both machine scores and the corrected compiled score give negative infinity."
 changelog = "Scalar and vector pushforwards give observations outside their image zero density."
 
 [[uncompared]]
@@ -390,3 +402,27 @@ file = "embedded/tests/dsl/test_program_runtime_arguments_line_416_18.qvr"
 program = "sub"
 cause = "the declaration binds 1"
 reason = "The fixture specializes sub[Real] in another string. The previous validator refuses a standalone call to the open template."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_chain_entry_index_line_29_0.qvr"
+program = ""
+cause = "the scan passes 'logits' with extent Saccade at axis 0, but the cell 'step_cell' reads it by 'k', an index of 'Fin 1'"
+reason = "The program declares one Position but indexes logits and scores by Saccade. The current regression tests both this refusal and the corrected Saccade domain."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_static_states_line_34_0.qvr"
+program = "switch_step"
+cause = "it is no entry point"
+reason = "The switching scan binds the cell parameters and exposes switching.path_chain_row."
+
+[[uncompared]]
+file = "docs/examples/source/finite_state_dirichlet_allocation.qvr"
+program = "step_a"
+cause = "it is no entry point"
+reason = "The first cell runs at fsda.path_a_chain_row with parameters bound by fsda."
+
+[[uncompared]]
+file = "docs/examples/source/finite_state_dirichlet_allocation.qvr"
+program = "step_b"
+cause = "it is no entry point"
+reason = "The second cell runs at fsda.path_b_chain_row with parameters bound by fsda."

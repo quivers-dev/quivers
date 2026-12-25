@@ -246,6 +246,25 @@ def program_plans(entry: ProgramEntry) -> Iterator[InputStyle]:
                 extent=3,
                 fillings={item.name: "boundaries"},
             )
+    # A law can take one Cholesky factor together with several covariance
+    # matrices. In lexicographic order the first input may never vary
+    # within the search budget, so try each matrix as the factor first.
+    matrices = [
+        item.name
+        for item in entry.parameters
+        if item.name in tensors
+        and (shape := tensor_shape(item.type)) is not None
+        and len(shape[1]) >= 2
+        and shape[1][-1] == shape[1][-2]
+    ]
+    if len(matrices) > 1:
+        for name in matrices:
+            yield InputStyle(
+                reals="definite",
+                integers="positions",
+                extent=3,
+                fillings={name: "factor"},
+            )
     if len(tensors) > 1:
         for given in islice(product(REALS, repeat=len(tensors)), MIXED):
             if len(set(given)) > 1:

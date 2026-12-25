@@ -494,6 +494,27 @@ def test_inputs_inside_every_law_are_found_together() -> None:
     assert {run.constraint for run in record.aside} <= {"simplex", "positive_definite"}
 
 
+def test_one_factor_is_tried_alongside_two_covariances() -> None:
+    module = loads("""object One : FinSet 1
+object K : FinSet 3
+object R : FinSet 2
+object C : FinSet 3
+program p : One -> One
+    let S : K <- sample InverseWishart(df=6.0, scale_tril=L)
+    let M <- sample MatrixNormal(loc=M0, row_covariance=U, col_covariance=V) [over=[R, C]]
+    return S
+export p
+""").qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, Path("unused"), ())
+    entry = module.entries[0]
+    record = reader.fresh(entry, 60)
+    assert record.runs and not any(run.outside for run in record.runs), record.reason
+    run = record.runs[0]
+    assert "L=factor" in run.style
+    assert not reader.run(entry, run, repeat=True).failure
+
+
 _CHOICE = """object Start : FinSet 1
 object Out : Real 1
 
