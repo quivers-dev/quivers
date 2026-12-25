@@ -82,6 +82,8 @@ class InputStyle(dx.Model):
         Another length for some of those axes, by binder name.
     fillings
         Another filling for some of its parameters, by name.
+    words
+        Forms in the module's lexicon, for sentence inputs.
     """
 
     reals: RealFilling
@@ -89,6 +91,7 @@ class InputStyle(dx.Model):
     extent: int
     extents: dict[str, int] = dx.field(default_factory=dict)
     fillings: dict[str, RealFilling] = dx.field(default_factory=dict)
+    words: tuple[str, ...] = ()
 
     def described(self) -> str:
         """The style on one line, for a report.
@@ -479,7 +482,8 @@ def _entries(
     if name == "Bool":
         return [at % 2 == 0 for at in range(size)]
     if name == "String":
-        return ["a"] * size
+        vocabulary = style.words or ("a",)
+        return [vocabulary[i % len(vocabulary)] for i in range(size)]
     if name in ("Int", "Nat"):
         return [_integer(at, style.integers) for at in range(size)]
     if name == "Fin" and isinstance(element, TypeApplication):
