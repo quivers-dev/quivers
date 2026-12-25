@@ -37,9 +37,6 @@ __all__: list[str] = []
 _DRAWS = frozenset({"sample_step", "observe_step", "marginalize_step"})
 """The steps that draw from a family."""
 
-_NUMBER = "signed_number"
-"""The rule of a number written among a draw's arguments."""
-
 
 def _draws(view: SchemaView) -> dict[str, str]:
     """Every drawing step of a file, with the program that holds it.
@@ -87,8 +84,12 @@ def _numbers(view: SchemaView, step: str) -> list[str]:
     found: list[str] = []
     for argument in view.fields(step, "args"):
         for item in view.fields(argument, "value") or (argument,):
-            if view.kind(item) == _NUMBER:
+            if view.kind(item) in ("signed_number", "let_literal"):
                 found.append(item)
+            elif view.kind(item) == "let_unary":
+                operand = view.field(item, "operand")
+                if operand and view.kind(operand) == "let_literal":
+                    found.append(item)
     return found
 
 

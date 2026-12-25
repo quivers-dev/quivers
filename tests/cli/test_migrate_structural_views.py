@@ -1,4 +1,4 @@
-"""The structural-views feature of the open release hop keeps released meaning.
+"""The structural-views feature of the v0.97.0 release hop keeps released meaning.
 
 The grammar is unchanged: every probe parses to the same tree at both
 revisions and migrates byte for byte. A view into a deduction signature
@@ -31,7 +31,7 @@ def test_every_probe_keeps_its_bytes_and_tree(probe: IdentityProbe) -> None:
 
 def test_the_hop_is_the_release_edge_and_not_an_identity_migrator() -> None:
     pair = (release.SOURCE_REVISION, release.TARGET_REVISION)
-    assert CHAIN[-3:] == (*pair, "HEAD")
+    assert pair in zip(CHAIN, CHAIN[1:])
     assert MIGRATORS[pair] is release.migrate
     assert pair not in IDENTITY_PAIRS
 
