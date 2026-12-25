@@ -108,6 +108,54 @@ def _value(compiled, name: str, *arguments) -> np.ndarray:
     return compiled.run(name, *arguments).value.detach().numpy()
 
 
+def test_compiled_product_uses_the_worker_adjoint_before_a_frequency_slice(monkeypatch):
+    from quivers.qiec import axis_kernels, loops, primitives
+
+    calls = []
+    product = axis_kernels._bounded_product
+    limit = 3 * 2 * 1024 * 8
+
+    def bounded(left, right):
+        result = product(left, right, limit=limit)
+        calls.append(type(result.grad_fn).__name__)
+        return result
+
+    monkeypatch.setattr(loops, "_BROADCAST_MUL", primitives._worker_product)
+    monkeypatch.setattr(axis_kernels, "_PRODUCT_TILE_BYTES", limit)
+    monkeypatch.setattr(axis_kernels, "_bounded_product", bounded)
+    monkeypatch.setattr(signal, "_RFFT_SCRATCH", limit)
+    model = _program("""
+object Row : FinSet 8
+object Samples : FinSet 1024
+object K : FinSet 3
+object One : FinSet 1
+program density(x : Real[Fin Row, Fin Samples], h : Real[Fin K, Fin Samples]) : One -> One
+    let s <- sample HalfNormal(scale=1.0)
+    let t = for k : Fin K, i : Fin Row, j : Fin Samples. x[i, j] * h[k, j]
+    let y = slice(rdft(t), 2, 4)
+    let p = matmul(y, adjoint(y))
+    let m = sum(abs(p[0] + p[1] + p[2]))
+    observe w : Row <- Normal(loc=m, scale=s)
+    return w
+export density
+""")
+    x = torch.randn(8, 1024, dtype=torch.float64, requires_grad=True)
+    h = torch.randn(3, 1024, dtype=x.dtype)
+    s, w = x.new_tensor(40.0), x.new_zeros(8)
+    y = torch.fft.rfft(x * h[:, None, :])[..., 2:6]
+    m = (y @ y.mH).sum(0).abs().sum(-1)
+    expected = torch.distributions.Normal(m, s).log_prob(w).sum()
+    expected += torch.distributions.HalfNormal(x.new_tensor(1.0)).log_prob(s)
+    (gradient,) = torch.autograd.grad(expected, x)
+    for _ in range(2):
+        calls.clear()
+        score = model.log_joint(x.new_zeros(1, 1), {"x": x, "h": h, "s": s, "w": w})
+        assert "_BroadcastProductBackward" in calls
+        torch.testing.assert_close(score.sum(), expected)
+        (actual,) = torch.autograd.grad(score.sum(), x)
+        torch.testing.assert_close(actual, gradient)
+
+
 def test_program_rdft_slice_bounds_the_cold_and_replayed_transforms(monkeypatch):
     monkeypatch.setattr(signal, "_RFFT_SCRATCH", 2 * 64 * 16)
     program = loads("""
