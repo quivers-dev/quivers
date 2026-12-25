@@ -18,6 +18,11 @@ position the canonical order gives it
 | a product | the tuple of its components, each held by this table |
 | any other type | itself, over the erasure of its parts |
 
+How an element is held is a function of its type alone, given by this table.
+`Erasure.encode` and `Erasure.decode` are the only conversions between an
+element so held and its position, and each is the inverse of the other on every
+element of a finite type.
+
 A term that builds an element computes its ordinal by mixed radix, a case on
 one compares the ordinal and takes the fields as its digits, and the two
 terms that pass between an element and its position,
@@ -1395,6 +1400,44 @@ class Erasure:
         return result
 
 
+class _Unerased(Exception):
+    """A node the erasure changes."""
+
+
+class _FixedPoint(Erasure):
+    """The erasure stopped at the first node it changes.
+
+    It asks whether a graph is its own erasure by the erasure's own rules and
+    rebuilds nothing. A record that holds declarations and terms over them,
+    such as a deduction's guard, is checked when it is built, and a partly
+    erased one would be refused.
+    """
+
+    def erase[T](self, node: T) -> T:
+        """The node, when nothing under it changes.
+
+        Parameters
+        ----------
+        node : T
+            A kernel record, a tuple, or a leaf.
+
+        Returns
+        -------
+        T
+            The node itself.
+
+        Raises
+        ------
+        _Unerased
+            If erasure changes the node or anything under it.
+        TypeError
+            As `Erasure.erase` does.
+        """
+        if super().erase(node) is not node:
+            raise _Unerased
+        return node
+
+
 def _stated_type(value: Value) -> TypeExpr:
     """The type a value of a checked term states.
 
@@ -1552,10 +1595,16 @@ def is_axis_erased(module: QiecModule) -> bool:
         Whether `erase_axes` returns the module itself; False for a
         checking program's module, which it refuses.
     """
+    key = (id(module), True)
+    entry = _ERASED.get(key)
+    if entry is not None and entry[0]() is module:
+        return entry[1] is None
     try:
-        return _erased_module(module) is module
-    except TypeError:
+        _FixedPoint(module_layout(module)).erase(module)
+    except _Unerased, TypeError:
         return False
+    _ERASED[key] = (weakref.ref(module, _forgetter(_ERASED, key)), None)
+    return True
 
 
 def _forgetter[K, V](
