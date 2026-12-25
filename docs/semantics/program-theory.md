@@ -18,8 +18,8 @@ with kinds, constraints, and edge rules for QVR. Its vertices fall into these gr
 
 | Group | Kinds |
 |---|---|
-| Finite sets | `finset`, `product_set`, `coproduct_set`, `free_monoid`, `empty_set`, `enum_set`, `free_residuated` |
-| Spaces | `euclidean`, `simplex`, `positive_reals`, `product_space` |
+| Sets | one kind for each variant of [`SetObject`](../api/core/objects.md), named by its `kind` field: `finset`, `enum_set`, `product_set`, `coproduct_set`, `free_monoid`, `string_set`, `value_set`, `free_residuated`, `empty_set` |
+| Spaces | one kind for each variant of [`ContinuousSpace`](../api/continuous/spaces.md), named likewise: `euclidean`, `complex_euclidean`, `simplex`, `covariance`, `product_space`, and the rest |
 | Declarations | `object_decl`, `space_decl`, a kind for each morphism role, `output_decl`, `schema_decl` |
 | Declarations of the Quivers Indexed Effect Core (QIEC) | `effect_decl`, `operation`, `instance_decl`, `handler_decl`, `handler_clause`, `handler_parameter`, `computation_decl`, `computation_parameter` |
 | Entry points | `program_entry`, `program_parameter`, `program_site` |
@@ -27,7 +27,9 @@ with kinds, constraints, and edge rules for QVR. Its vertices fall into these gr
 
 Edges record membership in the module, the binding of declarations to values, the components of
 products, generators, the domains and codomains of morphisms, and the selected output. Constraints
-record names, cardinalities, dimensions, families, roles, and bounds.
+record names, cardinalities, dimensions, families, roles, and bounds. Every field of a set or a space
+is recorded, and an edge to a component carries its position, so `A * B` and `B * A` have different
+schemas.
 
 The QIEC group mirrors the checked [`QiecModule`](../api/qiec/module.md) that the compiler keeps as
 [`Compiler.qiec_module`](../api/dsl/compiler.md), with one vertex for each effect interface and each

@@ -13,9 +13,43 @@ from pathlib import Path
 import panproto
 import pytest
 
+from quivers.categorical.monoidal import EmptySet
+from quivers.continuous.spaces import (
+    Ball,
+    CholeskyFactor,
+    ComplexEuclidean,
+    ContinuousSpace,
+    Correlation,
+    Covariance,
+    Diagonal,
+    Euclidean,
+    HermitianCovariance,
+    LowerTriangular,
+    Orthogonal,
+    PositiveReals,
+    ProductSpace,
+    Simplex,
+    Sphere,
+    Stiefel,
+)
+from quivers.core.objects import (
+    CoproductSet,
+    EnumSet,
+    FinSet,
+    FreeMonoid,
+    FreeResiduated,
+    ProductSet,
+    SetObject,
+    StringSet,
+    ValueSet,
+)
 from quivers.dsl.compiler import Compiler
 from quivers.dsl.parser import parse
-from quivers.dsl.program_theory import QVR_PROGRAM_PROTOCOL, extract_program_schema
+from quivers.dsl.program_theory import (
+    QVR_PROGRAM_PROTOCOL,
+    _SchemaWriter,
+    extract_program_schema,
+)
 from tests._gallery import gallery_module, gallery_root, gallery_stems
 
 
@@ -108,9 +142,9 @@ def test_diff_distinguishes_distinct_programs() -> None:
     schema_b = extract_program_schema(compiler_b)
 
     diff = panproto.diff_schemas(schema_a, schema_b).to_dict()
-    # at minimum, the two schemas should differ — they declare different
-    # objects (State/Symbol vs N/T) and different morphisms.
-    assert len(diff["added_vertices"]) > 0 or len(diff["removed_vertices"]) > 0
+    # The two declare different objects (State/Symbol against N/T) and
+    # different morphisms.
+    assert diff["added_vertices"] or diff["removed_vertices"]
 
 
 def test_identical_compilation_produces_equal_schemas() -> None:
@@ -123,8 +157,8 @@ def test_identical_compilation_produces_equal_schemas() -> None:
     # set-object subtrees) so the schemas should be structurally identical.
     assert a.vertex_count == b.vertex_count
     assert a.edge_count == b.edge_count
-    assert len(diff["added_vertices"]) == 0
-    assert len(diff["removed_vertices"]) == 0
+    assert diff["added_vertices"] == []
+    assert diff["removed_vertices"] == []
 
 
 PROGRAM_ONLY = """\
@@ -288,3 +322,146 @@ def test_diff_sees_a_changed_site() -> None:
     assert panproto.diff_schemas(schema_a, schema_b).to_dict() != (
         panproto.diff_schemas(schema_a, schema_a).to_dict()
     )
+
+
+_A = FinSet(name="A", cardinality=2)
+_B = FinSet(name="B", cardinality=3)
+_WORDS = EnumSet(name="W", elements=("z", "a", "m"))
+
+SAMPLES: tuple[SetObject | ContinuousSpace, ...] = (
+    _A,
+    _WORDS,
+    ProductSet(components=(_A, _B, _A)),
+    CoproductSet(components=(_B, _A)),
+    FreeMonoid(generators=_B, max_length=2),
+    StringSet(alphabet=_B),
+    ValueSet(name="Shapes", type_name="Shape"),
+    FreeResiduated(generators=_WORDS, depth=1, ops=("\\", "/")),
+    EmptySet(),
+    Euclidean(name="E", dim=2, low=-1.0, high=2.5),
+    Euclidean(name="P", dim=6, plate_rows=2, intrinsic_shape=(2, 3)),
+    Euclidean(name="O", dim=1, intrinsic_shape=()),
+    ComplexEuclidean(name="C", dim=3),
+    Simplex(name="S", dim=3),
+    PositiveReals(name="R", dim=2),
+    CholeskyFactor(name="L", dim=2),
+    ProductSpace(components=(Simplex(name="S", dim=3), Euclidean(name="E", dim=1), _A)),
+    Sphere(name="U", dim=3),
+    Ball(name="O", dim=2, radius=1.5),
+    Covariance(name="V", dim=2),
+    HermitianCovariance(name="H", dim=2),
+    Correlation(name="K", dim=2),
+    Orthogonal(name="Q", dim=2),
+    Stiefel(name="F", rows=3, cols=2),
+    LowerTriangular(name="T", dim=2),
+    Diagonal(name="D", dim=2),
+)
+
+_ENTRIES = {
+    "component": "components",
+    "element": "elements",
+    "op": "ops",
+}
+_WHOLE = {
+    "cardinality",
+    "max_length",
+    "depth",
+    "dim",
+    "plate_rows",
+    "rows",
+    "cols",
+}
+_REAL = {"low", "high", "radius"}
+
+
+def _written(value: SetObject | ContinuousSpace) -> tuple[panproto.Schema, str]:
+    """The schema that holds one object or space, and its root vertex."""
+    builder = QVR_PROGRAM_PROTOCOL.schema()
+    root = _SchemaWriter(builder).write(value)
+    return builder.build(), root
+
+
+def _read(schema: panproto.Schema, vertex: str) -> SetObject | ContinuousSpace:
+    """The object or space a vertex records, from its kind, edges and constraints."""
+    recorded = schema.vertex(vertex)
+    assert recorded is not None
+    variants = {**SetObject.__variants__, **ContinuousSpace.__variants__}
+    single: dict[
+        str, SetObject | ContinuousSpace | str | int | float | tuple[int, ...]
+    ] = {}
+    several: dict[str, list[SetObject | ContinuousSpace | str | int]] = {}
+    for item in schema.constraints_for(vertex):
+        if item.sort in _WHOLE:
+            read: str | int | float | tuple[int, ...] = int(item.value)
+        elif item.sort in _REAL:
+            read = float(item.value)
+        elif item.sort == "intrinsic_shape":
+            read = tuple(int(extent) for extent in item.value.split())
+        else:
+            read = item.value
+        if item.sort in _ENTRIES:
+            assert not isinstance(read, float | tuple)
+            several.setdefault(_ENTRIES[item.sort], []).append(read)
+        else:
+            single[item.sort] = read
+    edges = [edge for edge in schema.edges if edge.src == vertex]
+    for edge in sorted(edges, key=lambda edge: int(edge.name or 0)):
+        part = _read(schema, edge.tgt)
+        if edge.kind in _ENTRIES:
+            several.setdefault(_ENTRIES[edge.kind], []).append(part)
+        else:
+            single[edge.kind] = part
+    value = variants[recorded.kind](
+        **single, **{field: tuple(entries) for field, entries in several.items()}
+    )
+    assert isinstance(value, SetObject | ContinuousSpace)
+    return value
+
+
+def test_every_set_object_and_space_has_a_sample() -> None:
+    kinds = {str(value.kind) for value in SAMPLES}
+    variants = [*SetObject.__variants__, *ContinuousSpace.__variants__]
+    assert kinds == {str(kind) for kind in variants}
+
+
+@pytest.mark.parametrize("value", SAMPLES, ids=[f"{v.kind}" for v in SAMPLES])
+def test_a_schema_records_every_field_of_an_object(
+    value: SetObject | ContinuousSpace,
+) -> None:
+    schema, root = _written(value)
+    schema.validate(QVR_PROGRAM_PROTOCOL)
+    assert _read(schema, root) == value
+
+
+def test_every_part_of_a_nested_object_has_its_own_vertex() -> None:
+    value = CoproductSet(
+        components=tuple(
+            ProductSet(
+                components=(
+                    FinSet(name=f"L{index}", cardinality=index + 1),
+                    FinSet(name=f"R{index}", cardinality=index + 2),
+                )
+            )
+            for index in range(20)
+        )
+    )
+    schema, root = _written(value)
+    assert _read(schema, root) == value
+
+
+def test_a_program_over_an_unbounded_type_and_a_complex_space_is_extracted() -> None:
+    compiler = Compiler(
+        parse("""object Row : FinSet 1
+object Integers : Int
+object Signal : Complex 3
+
+program model(count : Nat) : Row -> Integers
+    return count
+export model
+""")
+    )
+    compiler.compile_env()
+    schema = extract_program_schema(compiler)
+    schema.validate(QVR_PROGRAM_PROTOCOL)
+    kinds = {vertex.kind for vertex in schema.vertices}
+    assert {"value_set", "complex_euclidean"} <= kinds
