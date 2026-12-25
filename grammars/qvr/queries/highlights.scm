@@ -96,6 +96,7 @@
   "for"
   "forall"
   "foreign"
+  "formers"
   "forwards"
   "free"
   "freeze"

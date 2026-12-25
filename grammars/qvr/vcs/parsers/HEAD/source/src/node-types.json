@@ -2906,6 +2906,16 @@
             "named": true
           }
         ]
+      },
+      "sort": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -3159,6 +3169,10 @@
           "named": true
         },
         {
+          "type": "deduction_formers",
+          "named": true
+        },
+        {
           "type": "deduction_item_constructor",
           "named": true
         },
@@ -3200,6 +3214,10 @@
         },
         {
           "type": "static_assert_decl",
+          "named": true
+        },
+        {
+          "type": "syntax_sorts",
           "named": true
         }
       ]
@@ -3258,6 +3276,108 @@
     }
   },
   {
+    "type": "deduction_former_clause",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_features",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          },
+          {
+            "type": "object_spine",
+            "named": true
+          }
+        ]
+      },
+      "constructor": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": ",",
+            "named": false
+          },
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "deduction_formers",
+    "named": true,
+    "fields": {
+      "clauses": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "deduction_former_clause",
+            "named": true
+          }
+        ]
+      },
+      "sort": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "deduction_item_constructor",
     "named": true,
     "fields": {
@@ -3277,6 +3397,16 @@
         "types": [
           {
             "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -3798,6 +3928,10 @@
           "named": true
         },
         {
+          "type": "deduction_formers",
+          "named": true
+        },
+        {
           "type": "deduction_item_constructor",
           "named": true
         },
@@ -3839,6 +3973,10 @@
         },
         {
           "type": "static_assert_decl",
+          "named": true
+        },
+        {
+          "type": "syntax_sorts",
           "named": true
         }
       ]
@@ -30185,6 +30323,10 @@
   },
   {
     "type": "foreign",
+    "named": false
+  },
+  {
+    "type": "formers",
     "named": false
   },
   {

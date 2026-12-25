@@ -2887,7 +2887,9 @@ module.exports = grammar({
     ),
 
     _deduction_body_entry: $ => choice(
+      $.syntax_sorts,
       $.deduction_atoms,
+      $.deduction_formers,
       $.deduction_item_constructor,
       $.deduction_binders,
       $.deduction_rule,
@@ -3009,9 +3011,29 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    /* ``formers Dir`` and one clause per value: the term each value of an
+     * index sort stands for in the patterns of a rule schema. */
+    deduction_formers: $ => seq(
+      'formers',
+      field('sort', $.identifier),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('clauses', $.deduction_former_clause), $._newline)),
+      $._dedent,
+    ),
+
+    deduction_former_clause: $ => seq(
+      field('constructor', $.identifier),
+      optional(seq('(', field('parameters', commaSep1($.identifier)), ')')),
+      '=>',
+      field('body', $._object_expr),
+      $._newline,
+    ),
+
     deduction_atoms: $ => seq(
       'atoms',
       field('atoms', commaSep1(choice($.identifier, $.atom_features))),
+      optional(seq(':', field('sort', $.identifier))),
       $._newline,
     ),
 
@@ -3021,7 +3043,7 @@ module.exports = grammar({
       'constructor',
       field('name', $.identifier),
       ':',
-      arity(field('slots', $.deduction_item_slot), 'Item', null),
+      arity(field('slots', $.deduction_item_slot), choice('Item', field('result', $.identifier)), null),
       optional(field('options', $.option_block)),
       $._newline,
     ),
