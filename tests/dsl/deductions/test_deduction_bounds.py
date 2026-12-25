@@ -460,11 +460,13 @@ define listed(module K : Deduction extends Core) : Bool !{} =
 
 
 def test_a_lexical_and_a_learned_deduction_match_the_items():
+    """The slots of `accepted` hold chart positions in the deduction with a
+    lexicon, and items in the one whose facts are its input."""
     source = (
         READERS
         + '\ntest "items" =\n'
         + "    expect accepting(G, G.accepted(0, 1))\n"
-        + "    expect accepting(L, L.accepted(0, 1))\n"
+        + "    expect accepting(L, L.accepted(L.S, L.S))\n"
     )
     assert _outcomes(source, {}) == {"items": "passed"}
 
