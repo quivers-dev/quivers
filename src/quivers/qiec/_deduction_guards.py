@@ -32,7 +32,7 @@ of a deduction's ground terms as runtime values.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from functools import cached_property
 from types import MappingProxyType
 from typing import cast
@@ -63,6 +63,8 @@ from quivers.qiec.substitution import (
     instantiate_telescope,
     substitute_computation,
     substitute_local,
+    substitute_type,
+    substitute_row,
 )
 from quivers.qiec.rules import (
     PRESENTATION_PROTOCOL,
@@ -97,6 +99,7 @@ from quivers.qiec.types import (
     INT,
     STRING,
     UNIT,
+    StaticArgument,
     TypeApplication,
     TypeConstructorRef,
     TypeExpr,
@@ -352,6 +355,76 @@ def _check_guard_body(
     _check_fragment(computation, computation, admitted, abstract, total)
 
 
+def _calls(body: Computation) -> Iterator[Call]:
+    """Visit calls in one body without following its dependencies."""
+    pending: list[HeldValue] = [body]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Call):
+            yield node
+        elif isinstance(node, tuple):
+            pending.extend(node)
+        elif isinstance(node, dx.Model):
+            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
+
+
+def _closed_callees(
+    guard: NamedComputation, total: Mapping[ComputationId, NamedComputation]
+) -> Iterator[NamedComputation]:
+    """Check each closed use of a helper, retaining the original for execution.
+
+    A call may choose a different instance on another path. On a cycle,
+    require a return to the same static arguments, so that checking the
+    instances terminates even before the size-change proof is checked.
+    """
+    if not any(c.telescope for c in total.values()):
+        yield from total.values()
+        return
+    type Arguments = tuple[StaticArgument, ...]
+    checked: set[tuple[ComputationId, Arguments]] = set()
+    pending: list[tuple[NamedComputation, dict[ComputationId, Arguments]]] = [
+        (guard, {})
+    ]
+    while pending:
+        owner, path = pending.pop()
+        for call in _calls(owner.body):
+            callee = total.get(call.callee)
+            if callee is None:
+                continue
+            arguments = call.static_arguments
+            if call.callee in path and path[call.callee] != arguments:
+                raise _refuse(
+                    guard,
+                    f"calls {callee.name!r} with changing static arguments on a recursive cycle",
+                )
+            key = (call.callee, arguments)
+            if key in checked:
+                continue
+            checked.add(key)
+            if callee.telescope or arguments:
+                try:
+                    substitution = instantiate_telescope(callee.telescope, arguments)
+                except (KernelError, TypeError, ValueError) as error:
+                    raise _refuse(
+                        guard,
+                        f"calls {callee.name!r} with invalid static arguments: {error}",
+                    ) from error
+                callee = callee.with_(
+                    telescope=(),
+                    parameters=tuple(
+                        substitute_local(param, substitution)
+                        for param in callee.parameters
+                    ),
+                    type=ComputationType(
+                        result=substitute_type(callee.type.result, substitution),
+                        effects=substitute_row(callee.type.effects, substitution),
+                    ),
+                    body=substitute_computation(callee.body, substitution),
+                )
+            yield callee
+            pending.append((callee, {**path, call.callee: arguments}))
+
+
 def check_total_callees(
     guard: NamedComputation,
     total: Mapping[ComputationId, NamedComputation],
@@ -388,13 +461,7 @@ def check_total_callees(
     if not total:
         return
     admitted = carriers if carriers is not None else GuardCarriers({}, {})
-    for callee in total.values():
-        if callee.telescope:
-            raise _refuse(
-                guard,
-                f"calls {callee.name!r}, a recursive computation with static "
-                "parameters, which a guard calls only at one closed type",
-            )
+    for callee in _closed_callees(guard, total):
         if callee.type.effects != EMPTY_ROW:
             raise _refuse(guard, f"calls {callee.name!r}, which performs effects")
         reason = admitted.refusal(callee.type.result)
@@ -559,12 +626,7 @@ def _check_fragment(
                 pending.extend(arguments)
             case Call(callee=callee, arguments=arguments) if callee in total:
                 carried = total[callee]
-                if carried.telescope or term.static_arguments:
-                    raise refuse(
-                        f"calls {carried.name!r} with static arguments, which a "
-                        "recursive computation a guard calls does not take",
-                    )
-                carrier(carried.type.result, f"the result of {carried.name!r}")
+                carrier(term.result_type, f"the result of {carried.name!r}")
                 pending.extend(arguments)
             case Call(name=name):
                 raise refuse(f"calls {name!r}, which is not inlined")
@@ -829,14 +891,11 @@ def reached_callees(
         If a reached call names no checked computation of the module.
     """
     reached: dict[ComputationId, NamedComputation] = {}
-    pending: list[HeldValue] = [computation.body]
+    pending = [computation.body]
     while pending:
-        node = pending.pop()
-        if (
-            isinstance(node, Call)
-            and node.callee not in abstract
-            and node.callee not in reached
-        ):
+        for node in _calls(pending.pop()):
+            if node.callee in abstract or node.callee in reached:
+                continue
             callee = computations.get(node.callee)
             if callee is None:
                 raise _refuse(
@@ -845,10 +904,6 @@ def reached_callees(
                 )
             reached[node.callee] = callee
             pending.append(callee.body)
-        if isinstance(node, tuple):
-            pending.extend(node)
-        elif isinstance(node, dx.Model):
-            pending.extend(getattr(node, name) for name in type(node).__field_specs__)
     return tuple(reached[identity] for identity in sorted(reached, key=str))
 
 

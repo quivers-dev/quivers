@@ -1241,6 +1241,12 @@ carried computations from the module again and proves them total again, so a
 presentation cannot carry a body the module does not define. A cycle of calls along
 which no argument decreases is refused, naming the call and the cycle.
 
+A recursive helper may take static arguments. Each call from a guard fixes
+those arguments, and Quivers checks the resulting parameter types, body and
+result at that instance. Two calls can choose different types. A recursive
+cycle must return to the same static arguments so that the checker can
+enumerate the instances it has to check.
+
 Below, `target` walks to the category that remains after a functor's arguments are taken,
 recurring on a field of the category it was given, and crossed composition is licensed
 only when both functors share a target:

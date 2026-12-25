@@ -4575,9 +4575,10 @@ def _contains_rule_weight_guard(body: tm.Computation) -> bool:
     return False
 
 
-def _guarded_deduction_bodies(module: QiecModule) -> tuple[StableId, ...]:
-    """Find generated bodies using the deduction rule guard contract."""
-    guarded: list[StableId] = []
+def _guarded_deduction_bodies(module: QiecModule) -> dict[StableId, set[str]]:
+    """Group guard names by the generated computation calling them."""
+    guarded: dict[StableId, set[str]] = defaultdict(set)
+    names = {item.id: item.name for item in module.computations}
     for computation in module.computations:
         if not _is_deduction_origin(computation.origin):
             continue
@@ -4592,10 +4593,11 @@ def _guarded_deduction_bodies(module: QiecModule) -> tuple[StableId, ...]:
                 isinstance(node, tm.Call | tm.ApplyPure)
                 and node.origin.role == "deduction-rule-guard"
             ):
-                guarded.append(computation.id)
-                break
+                guarded[computation.id].add(
+                    node.name if isinstance(node, tm.Call) else names[node.callee]
+                )
             pending.extend(m._children(node))
-    return tuple(guarded)
+    return guarded
 
 
 def _native_term_bodies(
@@ -4796,6 +4798,14 @@ def outcome_capability_diagnostics(
         return computation.origin
 
     entries = _native_scope_roots(module)
+    guards = _guarded_deduction_bodies(module)
+    graph = _core_dependencies(module) if guards else {}
+
+    def guard_detail(root: StableId, detail: str) -> str:
+        reachable = _dependency_closure(graph, {root})
+        names = sorted({name for body in reachable for name in guards.get(body, ())})
+        return detail + " " + ", ".join(repr(name) for name in names)
+
     queries: tuple[tuple[frozenset[StableId], QiecFeature, str], ...] = (
         (
             _outcome_dependents(module, _OUTCOME_SEMANTICS),
@@ -4835,7 +4845,7 @@ def outcome_capability_diagnostics(
             "has no checked runtime for deductions taken modulo structural laws",
         ),
         (
-            _outcome_dependents(module, None, _guarded_deduction_bodies(module)),
+            _outcome_dependents(module, None, tuple(guards)),
             "deduction-rule-guard",
             "has no checked runtime for deduction rule guards",
         ),
@@ -4876,7 +4886,9 @@ def outcome_capability_diagnostics(
                 origin=cast(
                     IRQiecSourceOrigin, _convert(origin(computation, affected, feature))
                 ),
-                detail=detail,
+                detail=guard_detail(computation.id, detail)
+                if feature == "deduction-rule-guard"
+                else detail,
             )
             for computation in module.computations
             if computation.id in roots
