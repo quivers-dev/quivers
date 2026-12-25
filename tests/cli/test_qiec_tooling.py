@@ -594,7 +594,9 @@ object Item : FinSet 3
 object Resp : FinSet 6
 object Class : FinSet 4
 
-program demo : Resp -> Resp
+object Values : Real 1
+
+program demo : Resp -> Values
     let probs : Class <- sample HalfNormal(scale=1.0)
     marginalize cls : Class <- Categorical(probs=probs) [over=Item, reduction=sum]
         observe r : Resp <- HalfNormal(scale=1.0) [via=idx]
@@ -628,7 +630,7 @@ def test_status_line_shows_program_entries_and_failures(tmp_path: Path) -> None:
     path = tmp_path / "prog.qvr"
     path.write_text(
         "object Obs : FinSet 4\n\n"
-        "program prog : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram prog : Obs -> Values\n"
         "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=a, scale=0.5)\n"
         "    return a\n"

@@ -285,7 +285,9 @@ define flips(n : Int) : Int !{random, score} =
             return rest + 1
         else
             return 0
-program counted : Unit -> B
+object Flags : Bool
+
+program counted : Unit -> Flags
     let first <- sample Bernoulli(probs=0.6)
     let heads <- flips(2)
     return first
