@@ -123,9 +123,8 @@ export ssm
 """
 
 CLASSES = (
-    # Both programs return the class codes they draw: integers.
-    "object Class : FinSet 3\nobject Row : FinSet 4\nobject Codes : Int\n"
-    "program p : Row -> Codes\n"
+    "object Class : FinSet 3\nobject Row : FinSet 4\n"
+    "program p : Row -> Class\n"
     "    let probs <- sample Dirichlet(concentration=1.0) [over=Class]\n"
 )
 GATHERED = (
