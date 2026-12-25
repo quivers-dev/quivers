@@ -462,6 +462,9 @@ MARGINAL_HANDLERS: dict[tuple[bool, EnumerationReduction], str] = {
 #: The name of the handler enumerating a marginalized chain's next state,
 #: which answers the weighted shots one per support value.
 ENUMERATE_TABLE_HANDLER = f"{ENUMERATE_HANDLER}_table"
+#: The name of the handler enumerating a latent vector one element at a time,
+#: whose answer is the scope's weight at the values the later elements take.
+ENUMERATE_JOINT_HANDLER = "enumerate_joint_marginal"
 #: The name of the handler collecting a marginalization scope's weights.
 COLLECT_HANDLER = "collect_marginal"
 #: The canonical instance names a program's requests address.
@@ -1029,6 +1032,9 @@ class _Scope(QiecModel):
         axis names no object.
     grouping_text
         The grouping object as written.
+    latent
+        The latent and the place of the step whose marginalization scope
+        this is, for a block not grouped by an ``over`` clause.
     weight_instance_cell
         Owned one-element cell.
         The local ``Weight`` instance a marginalization scope adds its
@@ -1063,6 +1069,9 @@ class _Scope(QiecModel):
     )
     grouping: tuple[str, ...] | None = None
     grouping_text: str = ""
+    latent: tuple[str, int, int] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
     weight_instance_cell: list[NamedEffectInstance | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -1496,6 +1505,50 @@ def _fixed_event(record: DistributionFamily) -> bool:
     """
     shape = record.effective_shape_signature.event_shape
     return bool(shape) and all(isinstance(extent, IndexLiteral) for extent in shape)
+
+
+JOINT_VALUES = 1 << 16
+"""The most joint values of a latent vector a marginalization enumerates."""
+
+
+class _JointWeight(Exception):
+    """A weight of a per-element block reads its whole latent vector."""
+
+    def __init__(self, latent: tuple[str, int, int]) -> None:
+        """Name the block.
+
+        Parameters
+        ----------
+        latent : tuple[str, int, int]
+            The block's latent and the place of its step.
+        """
+        super().__init__(latent[0])
+        self.latent = latent
+
+
+def _support_count(
+    record: DistributionFamily, distribution: DistributionValue
+) -> int | None:
+    """How many values one element of an enumerated latent takes.
+
+    Parameters
+    ----------
+    record : DistributionFamily
+        The family.
+    distribution : DistributionValue
+        The latent's distribution.
+
+    Returns
+    -------
+    int | None
+        The size of the family's support, or the extent of the class axis of
+        a class-index family; ``None`` when that is not a number.
+    """
+    if record.finite_support is not None:
+        return len(record.finite_support)
+    if distribution.plate.event:
+        return _fixed_extent(distribution.plate.event[-1].size)
+    return None
 
 
 def _enumerable(record: DistributionFamily) -> bool:
@@ -4821,12 +4874,52 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 and declaration.name not in cells
             ):
                 try:
-                    with self._own_readings():
-                        computations.extend(self._elaborate_program(declaration))
+                    computations.extend(self._elaborate_blocks(declaration))
                 except QiecDiagnosticError as error:
                     error.program = declaration.name
                     raise
         return tuple(computations)
+
+    def _elaborate_blocks(
+        self: _Elaborator, declaration: ProgramDecl
+    ) -> tuple[NamedComputation, ...]:
+        """Elaborate a program, finding which latents its blocks sum jointly.
+
+        A block over an index object sums its latent vector out. When every
+        weight of the scope is one per element the sum factors into one per
+        element, which is how the block is first elaborated. A scope that
+        adds a weight of the whole vector does not factor; its latent is
+        recorded, and the program is elaborated with that block enumerating
+        the vector's joint values.
+
+        Parameters
+        ----------
+        declaration : ProgramDecl
+            The program.
+
+        Returns
+        -------
+        tuple[NamedComputation, ...]
+            As `_elaborate_program` gives them.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            As `_elaborate_program` raises.
+        """
+        self._joint_latents = frozenset()
+        while True:
+            instances = dict(self.instances)
+            objects = dict(self._program_objects)
+            try:
+                with self._own_readings():
+                    return self._elaborate_program(declaration)
+            except _JointWeight as found:
+                assert found.latent not in self._joint_latents
+                self._joint_latents |= {found.latent}
+                self.instances.clear()
+                self.instances.update(instances)
+                self._program_objects = objects
 
     def _named_type_objects(self: _Elaborator) -> dict[str, ObjectInfo]:
         """The objects a program or morphism names by a type.
@@ -5485,6 +5578,57 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self.handlers[name] = definition
             self.registry.register_handler(definition)
         return declared_handlers
+
+    def _joint_handler(self: _Elaborator) -> HandlerDef:
+        """The handler that sums a latent vector's joint values.
+
+        A traversal requests the elements in turn, so the answer the handler
+        weighs at one element is the sum it computed over the later ones, a
+        ``LogWeight`` on both sides. It is declared by the first block that
+        needs it.
+
+        Returns
+        -------
+        HandlerDef
+            The handler of ``Random``, from ``LogWeight`` to ``LogWeight``.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the module declares a handler under the reserved name.
+        """
+        declared = self.handlers.get(ENUMERATE_JOINT_HANDLER)
+        if declared is not None:
+            if declared.implementation != "foreign":
+                self._fail(
+                    self.source.syntax.statements[0],
+                    f"handler {ENUMERATE_JOINT_HANDLER!r} is reserved for "
+                    "marginalization",
+                    code="qiec-program",
+                )
+            return declared
+        random = self._prelude_effect("Random")
+        sample = next(item for item in random.operations if item.name == "sample")
+        definition = HandlerDef(
+            id=HandlerId.derive(PRELUDE, "handler", ENUMERATE_JOINT_HANDLER),
+            name=ENUMERATE_JOINT_HANDLER,
+            effect=random.ref,
+            clauses=(
+                HandlerClauseDef(
+                    operation=sample.id, grade=ResumptionGrade.UNRESTRICTED
+                ),
+            ),
+            input_type=LOG_WEIGHT,
+            output_type=LOG_WEIGHT,
+            introduced=EffectRow(),
+            total=True,
+            telescope=(),
+            implementation="foreign",
+            foreign=Enumeration(reduction="log_expectation"),
+        )
+        self.handlers[ENUMERATE_JOINT_HANDLER] = definition
+        self.registry.register_handler(definition)
+        return definition
 
     # ------------------------------------------------------------------
     # one program
@@ -7723,6 +7867,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     groups=weight_scope.group.size,
                     result_type=tensor_type(LOG_WEIGHT, (weight_scope.group.size,)),
                 )
+            elif not batch and weight_scope.latent is not None:
+                raise _JointWeight(weight_scope.latent)
             elif not batch:
                 weight = density
             elif (
@@ -9852,6 +9998,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if weight_scope is None:
             self._add_score(state.score, weight, scope, state, step)
             return
+        if weight_scope.group is not None and weight_scope.latent is not None:
+            raise _JointWeight(weight_scope.latent)
         if weight_scope.group is not None:
             self._fail(
                 step,
@@ -12155,17 +12303,32 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 factors = (axis,)
                 grouping = nominal_factors(step.index, self._nominal_factors_of)
                 grouping_text = object_text(step.index)
+        weight_scope = _weight_scope(scope)
+        outer_group = weight_scope.group if weight_scope is not None else None
+        block = (step.var, step.line, step.col)
+        joint = block in self._joint_latents
+        if joint and outer_group is not None:
+            self._fail(
+                step,
+                f"a weight in the block of {step.var!r} reads the whole latent "
+                "vector, and the block lies inside a grouped marginalization, "
+                "which adds one weight per group",
+                code="qiec-program",
+            )
         inner = _Scope(
             outer=scope,
-            group=group,
-            factors=factors,
-            grouping=grouping,
-            grouping_text=grouping_text,
+            group=None if joint else group,
+            factors=() if joint else factors,
+            grouping=None if joint else grouping,
+            grouping_text="" if joint else grouping_text,
+            # For a class family the annotation names its support. An
+            # explicit single plate then gives the vector of class draws.
+            latent=block
+            if not step.over_objs and (step.over is None or step.index is not None)
+            else None,
         )
         remaining = self._hoist_draws(step, scope, state)
         latent_name = step.var
-        weight_scope = _weight_scope(scope)
-        outer_group = weight_scope.group if weight_scope is not None else None
         projection: Value | None = None
         if outer_group is not None:
             if group is None:
@@ -12219,6 +12382,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
             return
         sampled = self._sampled_type(distribution)
+        elements = group if joint else None
+        if joint:
+            group = None
         weight_type: TypeExpr = (
             LOG_WEIGHT if group is None else tensor_type(LOG_WEIGHT, (group.size,))
         )
@@ -12226,6 +12392,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         # marginal per group position for the enclosing group's weights.
         result_type: TypeExpr = LOG_WEIGHT if outer_group is None else weight_type
         chooser = handlers[MARGINAL_HANDLERS[(outer_group is not None, reduction)]]
+        if elements is not None:
+            if reduction != "logsumexp":
+                self._fail(
+                    step,
+                    f"marginalize reduction {reduction!r} aggregates one element's "
+                    f"values, and a weight in the block of {latent_name!r} reads "
+                    "the whole latent vector",
+                    code="qiec-program",
+                )
+            chooser = self._joint_handler()
         # The row of a marginalized chain's cell keeps the block's weighted
         # shots, one per state, which the forward algorithm reduces.
         table = (
@@ -12246,9 +12422,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         inner.weight_instance_cell[0] = weight
         inner.weight_type_cell[0] = weight_type
-        request = self._sample_request(
-            choice, latent_name, sampled, distribution, step, state
-        )
+        first: Computation
+        if elements is None:
+            first = Perform(
+                request=self._sample_request(
+                    choice, latent_name, sampled, distribution, step, state
+                )
+            )
+        else:
+            first = self._joint_draw(
+                choice, latent_name, sampled, distribution, elements, inner, step, state
+            )
         self._record_draw(step, latent_name, "marginal", distribution, state)
         state.sites.append(
             ProgramSite(
@@ -12289,12 +12473,25 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         del self.instances[weight.name]
         del self.instances[choice.name]
+        if elements is not None:
+            # The joint handler weighs the scope's weight alone.
+            paired = product_type(UNIT, LOG_WEIGHT)
+            answer = self._shared_local("joint_answer", paired, inner.context())
+            collected = Bind(
+                binder=answer,
+                first=collected,
+                then=Return(
+                    value=Projection(
+                        value=Var(local=answer), position=1, result_type=LOG_WEIGHT
+                    )
+                ),
+            )
         enumerated = Handle(
             instance=choice.entry.instance,
             handler=chooser.id,
             computation=Bind(
                 binder=latent,
-                first=Perform(request=request),
+                first=first,
                 then=NewInstance(
                     instance=weight.entry.instance,
                     effect=weight.entry.effect,
@@ -12302,7 +12499,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     origin=_origin_at(self, (*path, "weight"), "local-instance", step),
                 ),
             ),
-            static_arguments=(result_type if table else weight_type,),
+            static_arguments=(
+                () if elements is not None else (result_type if table else weight_type,)
+            ),
         )
         body = NewInstance(
             instance=choice.entry.instance,
@@ -12333,6 +12532,99 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         self._add_weight(
             weight_scope.weight_instance_cell[0], marginal_weight, scope, state, step
+        )
+
+    def _joint_draw(
+        self: _Elaborator,
+        choice: NamedEffectInstance,
+        latent: str,
+        sampled: TypeExpr,
+        distribution: DistributionValue,
+        elements: PlateAxis,
+        scope: _Scope,
+        step: MarginalizeStep,
+        state: _ProgramState,
+    ) -> Computation:
+        """Draw a latent vector one element at a time.
+
+        The enumeration handler resumes each request once per value of its
+        support, so the requests of a traversal are resumed at every joint
+        value of the vector, and the block's answer is the sum over them.
+
+        Parameters
+        ----------
+        choice : NamedEffectInstance
+            The block's ``Random`` instance.
+        latent : str
+            The latent.
+        sampled : TypeExpr
+            The type of the latent vector.
+        distribution : DistributionValue
+            The vector's distribution, plated over its elements.
+        elements : PlateAxis
+            The axis of the elements.
+        scope : _Scope
+            The scope the distribution is read in.
+        step : MarginalizeStep
+            The block.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        Computation
+            The traversal, whose result is the vector.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the vector has more than `JOINT_VALUES` joint values.
+        """
+        record = self.distribution_families[distribution.name]
+        shape = tensor_shape(sampled)
+        assert shape is not None
+        count = _support_count(record, distribution)
+        size = _fixed_extent(elements.size)
+        if count is not None and size is not None and count**size > JOINT_VALUES:
+            self._fail(
+                step,
+                f"a weight in the block of {latent!r} reads the whole latent "
+                f"vector, so the block sums its {count}^{size} joint values, more "
+                f"than the {JOINT_VALUES} a block enumerates",
+                code="qiec-program",
+            )
+        index = self._shared_local("latent_element", INT, scope.context())
+        ranks = {parameter.name: parameter.rank for parameter in record.parameters}
+        arguments: list[tuple[str, Value]] = []
+        for name, value in distribution.arguments:
+            axes = tensor_shape(self._value_type(value, scope.context(), step))
+            if (
+                axes is not None
+                and len(axes[1]) > ranks[name]
+                and axes[1][0] == elements.size
+            ):
+                value = Gather(
+                    value=value,
+                    index=Var(local=index),
+                    result_type=(
+                        tensor_type(axes[0], axes[1][1:]) if axes[1][1:] else axes[0]
+                    ),
+                )
+            arguments.append((name, value))
+        element = distribution.with_(
+            arguments=tuple(arguments),
+            result_type=sampleable_type(shape[0]),
+            plate=distribution.plate.with_(batch=()),
+        )
+        return Traverse(
+            binder=index,
+            extent=elements.size,
+            body=Perform(
+                request=self._sample_request(
+                    choice, latent, shape[0], element, step, state
+                )
+            ),
+            result_type=sampled,
         )
 
     def _elaborate_marginal_draw(
@@ -12888,12 +13180,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"marginalization helper {name!r} is declared twice",
                 code="qiec-program",
             )
-        # The helper takes the program's open extents its parameters and
-        # its result are shaped by, so a captured input keeps its type
-        # and a table over a state set of open extent is one per state.
+        # The helper takes the program's open extents its parameters, its
+        # result and its body mention, so a captured input keeps its type,
+        # a table over a state set of open extent is one per state, and a
+        # latent vector of open extent is drawn over it.
         mentioned = _index_variables_in(
             (*(parameter.type for parameter in parameters), result_type)
-        )
+        ) | _program_extent_mentions((body,), {})
         telescope = tuple(
             binder for name_, binder in state.extents.items() if name_ in mentioned
         )

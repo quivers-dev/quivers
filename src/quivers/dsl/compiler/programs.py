@@ -1403,6 +1403,19 @@ def _writes_checked_tensors(
             return True
         if isinstance(node, LetExprTabulation | LetExprReduction):
             return True
+        # A class vector observed as a whole has one likelihood for a
+        # joint assignment. The grouped step only reduces row likelihoods.
+        if (
+            isinstance(node, MarginalizeStep)
+            and node.index is not None
+            and node.over is not None
+            and any(
+                isinstance(step, ScoreStep)
+                or (isinstance(step, ObserveStep) and step.index is None)
+                for step in node.scope
+            )
+        ):
+            return True
         if isinstance(node, QiecConstructorValue) and node.constructor == "from_int":
             return True
         if isinstance(node, LetExprIndex | DrawArgIndex) and (

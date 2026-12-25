@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 import torch.nn as nn
+from quivers.dsl.plated_programs import PlatedDrawError, expand_plated_draws
 from quivers.dsl.composite_lets import ModelBindError, validate_model_binds
 from quivers.dsl.markov_chains import chain_cells
 from quivers.continuous.deterministic import LearnedFunction
@@ -365,6 +366,10 @@ class Compiler(
             module = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
+        try:
+            module = expand_plated_draws(module)
+        except PlatedDrawError as error:
+            raise CompileError(error.detail, error.line, error.col) from error
         self._shares = module
         structured = self._read_structures(module)
         if lower_qiec and has_qiec_surface(module):

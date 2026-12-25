@@ -3352,6 +3352,9 @@ class _Elaborator(
         self._program_lets: dict[str, surface.Expr] = {}
         self._program_declarations: dict[str, surface.ProgramDecl] = {}
         self._site_ties: SiteTies | None = None
+        # The marginalized latents of the program being elaborated whose
+        # blocks sum over the whole vector's joint values.
+        self._joint_latents: frozenset[tuple[str, int, int]] = frozenset()
         # Types fixed for input labels of the program being elaborated: a
         # scan cell specialized to its scanning program reads each label
         # its apply step binds to one of that program's bindings at that

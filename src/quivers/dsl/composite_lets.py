@@ -51,6 +51,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.markov_chains import markov_cell, returns_marginalized_latent
+from quivers.dsl.plated_programs import expand_plated_draws
 from quivers.dsl.sequence_functions import sequence_source_kind
 from quivers.dsl.step_resolution import StepResolutionError, _step_value_names
 from quivers.dsl.ast_nodes import atom_to_draw_arg
@@ -121,40 +122,6 @@ class ModelBindError(StepResolutionError):
         )
 
 
-class PlatedProgramDrawError(ModelBindError):
-    """A draw from a program carries a plate annotation, which no draw repeats.
-
-    ``let x : A <- program sub(...)`` runs ``sub`` once, inlined; a plate
-    over ``A`` would denote ``A`` independent runs, which the inlining
-    does not state, so the annotation is refused at the step rather than
-    ignored.
-    """
-
-    def __init__(self, step: SampleStep) -> None:
-        """Locate the refusal at the step.
-
-        Parameters
-        ----------
-        step : SampleStep
-            The annotated draw from a program.
-        """
-        binder = step.vars[0] if len(step.vars) == 1 else f"({', '.join(step.vars)})"
-        self.step = step
-        StepResolutionError.__init__(
-            self,
-            "qvr-expand",
-            ["program:plated-draw"],
-            explanation=(
-                f"`let {binder} <- program {step.morphism}(...)` runs "
-                f"{step.morphism!r} once, so it takes no plate or axis "
-                f"annotation; to draw independent runs, call the program once "
-                f"per index, as in `let {binder} <- traverse(for i : Fin n. i, "
-                f"i -> {step.morphism}(...))`, giving any static arguments in "
-                f"a program that takes none"
-            ),
-        )
-
-
 def _validate_draw_operations(
     steps: tuple[ProgramStep, ...],
     program: _Program,
@@ -181,10 +148,6 @@ def _validate_draw_operations(
             expected = "sample"
         if step.operation != expected:
             raise ModelBindError(step, expected)
-        if step.operation == "program" and (
-            step.index is not None or step.axes is not None
-        ):
-            raise PlatedProgramDrawError(step)
         if (
             step.bindings
             and step.operation == "apply"
@@ -265,7 +228,9 @@ def expand_composite_lets(
     `ObserveStep` whose `morphism` slot names such a let is rewritten
     into a sequence of fresh `SampleStep`s, one per element of the
     composition chain, with the trailing step keeping the original
-    step's bound variable name.
+    step's bound variable name. A program drawn over a plate is first
+    written as one draw from its plated copy
+    ([`expand_plated_draws`][quivers.dsl.plated_programs.expand_plated_draws]).
 
     The returned `Module` shares vertex identity with the input for
     every non-rewritten statement; only the `program_decl`s with
@@ -279,6 +244,7 @@ def expand_composite_lets(
     without the pass branching on it.
     """
     validate_model_binds(module)
+    module = expand_plated_draws(module)
     morphism_table, let_table, program_table = _model_tables(module)
 
     del target
