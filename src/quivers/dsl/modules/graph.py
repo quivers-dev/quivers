@@ -158,7 +158,24 @@ def _location(source: ModuleSource, line: int, column: int) -> SourceLocation:
     return SourceLocation(file=source.label, line=line, column=column)
 
 
-def _load_one(source: ModuleSource) -> LoadedModule:
+def load_source(source: ModuleSource) -> LoadedModule:
+    """Parse a module's source and collect its names.
+
+    Parameters
+    ----------
+    source : ModuleSource
+        The source.
+
+    Returns
+    -------
+    LoadedModule
+        Its tree and names, unresolved.
+
+    Raises
+    ------
+    ParseError
+        If the text does not parse.
+    """
     tree = parse_tree(source.text, source.label)
     return LoadedModule(source, tree, file_names(tree, source.label))
 
@@ -212,7 +229,7 @@ def _reachable(
             found = loader.find(identity.path)
             if len(found) != 1:
                 continue
-            cache[identity] = _load_one(next(iter(found)))
+            cache[identity] = load_source(next(iter(found)))
         seen.add(identity)
         reached.append(identity)
         names = cache[identity].names
@@ -377,7 +394,7 @@ def load_graph(
         If a module does not parse.
     """
     extra_links = dict(links or {})
-    cache: dict[ModuleIdentity, LoadedModule] = {root.identity: _load_one(root)}
+    cache: dict[ModuleIdentity, LoadedModule] = {root.identity: load_source(root)}
     extra_paths = tuple(parse_module_path(text) for text in extra_links.values())
     hole_paths: frozenset[tuple[str, ...]] = frozenset()
     while True:
@@ -428,7 +445,7 @@ def load_graph(
             loaded[target] = (
                 cached
                 if cached is not None
-                else _load_one(_found(loader, target.path, text, location))
+                else load_source(_found(loader, target.path, text, location))
             )
         if target not in finished:
             visit(target, location, path_so_far)

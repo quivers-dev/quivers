@@ -69,6 +69,14 @@ which the QIEC checker checks with the rest of the program. It checks exactly wh
 called at the specified type and its effects are among the specified ones, which is the subtyping
 of the computation item: $w_f$ *is* the coercion.
 
+A [theory](theories.md) $T$ without dependent sorts denotes a signature $\llbracket T \rrbracket$: an
+abstract type for each sort, a function for each operation, and the theory's equations as laws. A
+module that matches $\llbracket T \rrbracket$ is a model of $T$, and a model
+$\mathcal{M}$ of $T$ is the module whose items are the declarations that interpret $T$'s symbols, so
+$\mathcal{M}$ matches $\llbracket T \rrbracket$. A view $v : T \to S$ into a signature adds the
+equations $v(l) = v(r)$ to the laws of $S$: a module satisfies them exactly when its reduct along
+$v$ is a model of $T$.
+
 Transparent ascription `M : S` keeps $M$'s identity and exports only $S$'s items, so the realization
 stays visible [@leroy1995applicative]. Sealing `M :> S` is the coercion followed by packing: the
 result is a new identity $(\iota_M :> S)\#s$ whose abstract families are known only through $S$.

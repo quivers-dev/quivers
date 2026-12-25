@@ -50,6 +50,25 @@ def test_an_unapplied_functor_missing_its_ascription_is_refused_at_it(
     ) in message
 
 
+def test_an_unapplied_functor_ascribed_no_signature_is_refused_at_it(
+    tmp_path: Path,
+) -> None:
+    source = b"""family Letter : Type
+    constructor P : Letter
+
+signature Values
+    family V : Type
+
+module Copy(M : Values) : Letter
+    export family V : Type = M.V
+"""
+    with pytest.raises(MigrationError) as caught:
+        _migrate(tmp_path / "ascribed.qvr", source)
+    message = str(caught.value)
+    assert "line 7, column 1: a functor's body is now matched" in message
+    assert "error[signature-item]: 'Letter' is not a signature" in message
+
+
 def test_a_mismatch_off_the_ascription_line_is_not_the_rows(tmp_path: Path) -> None:
     """A mismatch of another module is the compiler's refusal, not the row's."""
     (cut,) = FEATURE.cuts
