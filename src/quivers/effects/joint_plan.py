@@ -593,7 +593,14 @@ class _Sample(_Instruction):
                 (
                     "site",
                     None,
-                    (self.label, torch.zeros((), device=state.steps.x.device)),
+                    (
+                        self.label,
+                        torch.zeros(
+                            (),
+                            device=state.steps.x.device,
+                            dtype=state.steps.literal_dtype,
+                        ),
+                    ),
                     index,
                 )
             )
@@ -1408,7 +1415,9 @@ class JointPlan:
                 density = (
                     torch.zeros_like(payload)
                     if step.kind == "score"
-                    else torch.zeros((), device=payload.device)
+                    else torch.zeros(
+                        (), device=payload.device, dtype=state.steps.literal_dtype
+                    )
                 )
                 scored.discard(step.spec.name)
             densities[step.spec.name] = density
@@ -1423,11 +1432,11 @@ class JointPlan:
         addends = (density for label, density in per_run.items() if label in scored)
         total = next(addends, None)
         if total is None:
-            return per_run, torch.zeros(1, device=device)
-        # The zero the sum would start from carries the default dtype.
-        promoted = torch.promote_types(torch.get_default_dtype(), total.dtype)
-        if total.dtype != promoted:
-            total = total.to(promoted)
+            return per_run, torch.zeros(
+                1, device=device, dtype=state.steps.literal_dtype
+            )
+        # The first density already fixes a working precision. Adding an
+        # ambient default-precision zero here can widen a float32 run.
         for density in addends:
             total = total + density
         return per_run, total
