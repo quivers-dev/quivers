@@ -11,7 +11,10 @@ compares the returned values and the log joint densities.
         --previous OTHER_ENVIRONMENT/bin/python --from v0.97.0 DIRECTORY
 
 `--ref` reads the directory from a revision of the enclosing repository, and
-`--migrated` compares against a directory rewritten by other means. The exit
+`--migrated` compares against a directory rewritten by other means. The work is
+done in batches, each in processes of its own that `--through` can start under
+another command, and `--work` keeps what each batch found, so a run that is
+stopped goes on from its last batch when it is started again. The exit
 status is one when a program differs or a control goes unseen. A program with
 no comparison is listed with the reason, and never counted as one that agrees.
 """
@@ -20,13 +23,15 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from io import BytesIO
 from pathlib import Path
 
@@ -141,51 +146,247 @@ def extract_revision(revision: str, target: Path) -> None:
         files.extractall(target, filter="data")
 
 
-def migrate(root: Path, revision: str) -> dict[str, str]:
-    """Migrate the QVR files of a directory in place.
+class Migrated(dx.Model):
+    """What the migration did with one batch of files.
+
+    Parameters
+    ----------
+    files
+        The batch.
+    refused
+        Why each file the migration refuses is refused, by path.
+    """
+
+    files: tuple[str, ...]
+    refused: dict[str, str] = dx.field(default_factory=dict)
+
+
+class Batches(dx.Model):
+    """How the work is divided among processes.
+
+    Parameters
+    ----------
+    size
+        The number of files one process reads or migrates. Files that import
+        each other stay together, however many they are.
+    through
+        A command each process is started under, such as one that waits for
+        memory; empty for none.
+    seconds
+        The time allowed for loading a file and for one program's runs.
+    """
+
+    size: int = 20
+    through: tuple[str, ...] = ()
+    seconds: int = 60
+
+
+_IMPORT = re.compile(r"^\s*(?:export\s+)?(?:import|from|open)\s+([\w.]+)", re.MULTILINE)
+
+
+def import_units(root: Path) -> list[tuple[str, ...]]:
+    """The files of a directory that have to be migrated together.
 
     Parameters
     ----------
     root : Path
         The directory.
+
+    Returns
+    -------
+    list[tuple[str, ...]]
+        The modules of each package, and the files outside a package that
+        import each other, directly or through others.
+    """
+    files = source_files(root)
+    known = set(files)
+    owner = {file: file for file in files}
+
+    def head(file: str) -> str:
+        while owner[file] != file:
+            file = owner[file]
+        return file
+
+    for file in files:
+        path = root / file
+        package = next(
+            (
+                above
+                for above in path.parents
+                if above.is_relative_to(root) and (above / "qvr.toml").is_file()
+            ),
+            None,
+        )
+        if package is not None:
+            first = next(
+                other for other in files if (root / other).is_relative_to(package)
+            )
+            owner[head(file)] = head(first)
+            continue
+        for name in _IMPORT.findall(path.read_text()):
+            parts = name.split(".")
+            for length in range(1, len(parts) + 1):
+                target = path.parent.joinpath(*parts[:length]).relative_to(root)
+                for ending in SOURCES:
+                    if f"{target}{ending}" in known:
+                        owner[head(f"{target}{ending}")] = head(file)
+    units: dict[str, list[str]] = {}
+    for file in files:
+        units.setdefault(head(file), []).append(file)
+    return [tuple(unit) for unit in units.values()]
+
+
+def packed[T](units: Iterable[Sequence[T]], size: int) -> Iterator[tuple[T, ...]]:
+    """Pack units into batches.
+
+    Parameters
+    ----------
+    units : Iterable[Sequence[T]]
+        The units, each kept whole.
+    size : int
+        The length a batch does not pass unless one unit alone does.
+
+    Yields
+    ------
+    tuple[T, ...]
+        The items of each batch.
+    """
+    batch: list[T] = []
+    for unit in units:
+        if batch and len(batch) + len(unit) > size:
+            yield tuple(batch)
+            batch = []
+        batch.extend(unit)
+    if batch:
+        yield tuple(batch)
+
+
+def migrate(
+    before: Path, after: Path, revision: str, *, work: Path, batches: Batches
+) -> dict[str, str]:
+    """Migrate the QVR files of a directory into another.
+
+    Parameters
+    ----------
+    before : Path
+        The directory.
+    after : Path
+        The directory the migrated files are written to.
     revision : str
-        The release its files are written for.
+        The release the files are written for.
+    work : Path
+        A directory that keeps what each batch did. A batch found there is
+        not migrated again.
+    batches : Batches
+        How the files are divided.
 
     Returns
     -------
     dict[str, str]
         Why each file the migration refuses is refused, by path. Such a file
-        is removed from the directory, and the others are migrated.
+        is not in the second directory.
+    """
+    log, stage = work / "migrated.jsonl", work / "stage"
+    done = (
+        [Migrated.model_validate_json(line) for line in log.read_text().splitlines()]
+        if log.is_file()
+        else []
+    )
+    if stage.exists():
+        shutil.rmtree(stage)
+    shutil.copytree(before, stage)
+    if not after.exists():
+        shutil.copytree(before, after)
+        for file in source_files(after):
+            (after / file).unlink()
+    finished = {file for batch in done for file in batch.files}
+    units = [unit for unit in import_units(before) if not finished.issuperset(unit)]
+    for files in packed(units, batches.size):
+        result = Migrated(
+            files=files, refused=migrate_batch(stage, files, revision, batches)
+        )
+        for file in files:
+            if file not in result.refused:
+                shutil.copy(stage / file, after / file)
+            shutil.copy(before / file, stage / file)
+        with log.open("a") as output:
+            output.write(result.model_dump_json() + "\n")
+        done.append(result)
+    shutil.rmtree(stage)
+    return {file: why for batch in done for file, why in batch.refused.items()}
 
-    Raises
-    ------
-    RuntimeError
-        If the migration fails without naming a file.
+
+def migrate_batch(
+    root: Path, files: Sequence[str], revision: str, batches: Batches
+) -> dict[str, str]:
+    """Migrate files of a directory in place.
+
+    Parameters
+    ----------
+    root : Path
+        The directory.
+    files : Sequence[str]
+        The files, relative to it.
+    revision : str
+        The release they are written for.
+    batches : Batches
+        How the process is started.
+
+    Returns
+    -------
+    dict[str, str]
+        Why each file the migration refuses is refused, by path. The others
+        are migrated. Where the process ends without naming a file, the
+        batch is halved, so one file alone is refused with that ending.
     """
     refused: dict[str, str] = {}
-    while files := source_files(root):
+    remaining = list(files)
+    while remaining:
         done = subprocess.run(
-            [sys.executable, "-W", "ignore", "-m", "quivers.cli", "migrate"]
-            + ["--from", revision, str(root)],
+            [*batches.through, sys.executable, "-W", "ignore", "-m", "quivers.cli"]
+            + [
+                "migrate",
+                "--from",
+                revision,
+                *(str(root / file) for file in remaining),
+            ],
             capture_output=True,
             text=True,
         )
         if done.returncode == 0:
-            break
-        lines = done.stderr.splitlines()
+            return refused
         named = {
             file: line.removeprefix(prefix)
-            for file in files
+            for file in remaining
             for prefix in (f"qvr migrate: {root / file}: ",)
-            for line in lines
+            for line in done.stderr.splitlines()
             if line.startswith(prefix)
         }
-        if not named:
-            raise RuntimeError(f"the migration failed: {done.stderr[-2000:]}")
-        refused.update(named)
-        for file in named:
-            (root / file).unlink()
+        if not named and len(remaining) > 1:
+            middle = len(remaining) // 2
+            for half in (remaining[:middle], remaining[middle:]):
+                refused.update(migrate_batch(root, half, revision, batches))
+            return refused
+        refused.update(named or {remaining[0]: ending(done)})
+        remaining = [file for file in remaining if file not in refused]
     return refused
+
+
+def ending(done: subprocess.CompletedProcess[str]) -> str:
+    """How a process that failed ended, on one line.
+
+    Parameters
+    ----------
+    done : subprocess.CompletedProcess[str]
+        The process.
+
+    Returns
+    -------
+    str
+        Its status and the last line it wrote.
+    """
+    last = done.stderr.strip().splitlines()[-1:] or ["no message"]
+    return f"its process ended with status {done.returncode}: {last[0]}"
 
 
 def read_programs(
@@ -194,8 +395,8 @@ def read_programs(
     files: Sequence[FileRecord],
     *,
     repeat: bool,
-    work: Path,
-    seconds: int,
+    log: Path,
+    batches: Batches,
 ) -> dict[str, FileRecord]:
     """Run the programs of files under one release.
 
@@ -209,10 +410,11 @@ def read_programs(
         The files, with the runs to repeat.
     repeat : bool
         Whether they carry runs to repeat.
-    work : Path
-        A directory for the job and its records.
-    seconds : int
-        The time allowed for loading a file and for one program's runs.
+    log : Path
+        The file the records are kept in. A file with a record there is not
+        read again.
+    batches : Batches
+        How the files are divided.
 
     Returns
     -------
@@ -220,38 +422,43 @@ def read_programs(
         The record of each file, by path. Where a file ends the reader's
         process, its record says so and the next files are read by another.
     """
-    output, job = work / "records.jsonl", work / "job.json"
     environment = {**os.environ, "PYTHONPATH": str(REPOSITORY)}
-    found: dict[str, FileRecord] = {}
-    remaining = list(files)
-    while remaining:
-        output.write_text("")
+    job = log.with_suffix(".job.json")
+    log.touch()
+
+    def recorded() -> dict[str, FileRecord]:
+        lines = log.read_text().splitlines()
+        records = map(FileRecord.model_validate_json, lines)
+        return {record.path: record for record in records}
+
+    found = recorded()
+    while remaining := [file for file in files if file.path not in found]:
+        batch = tuple(remaining[: batches.size])
         job.write_text(
             Job(
                 root=str(root.resolve()),
-                files=tuple(remaining),
+                files=batch,
                 repeat=repeat,
-                output=str(output),
-                seconds=seconds,
+                output=str(log.resolve()),
+                seconds=batches.seconds,
             ).model_dump_json()
         )
+        reader = [python, "-W", "ignore", "-m", f"{__package__}.read_programs"]
         done = subprocess.run(
-            [python, "-W", "ignore", "-m", f"{__package__}.read_programs", str(job)],
-            cwd=work,
+            [*batches.through, *reader, str(job.resolve())],
+            cwd=log.parent,
             env=environment,
             stderr=subprocess.PIPE,
             text=True,
         )
-        for line in output.read_text().splitlines():
-            record = FileRecord.model_validate_json(line)
+        found = recorded()
+        missed = [file.path for file in batch if file.path not in found]
+        if missed:
+            record = FileRecord(path=missed[0], reason=ending(done))
+            with log.open("a") as output:
+                output.write(record.model_dump_json() + "\n")
             found[record.path] = record
-        remaining = [file for file in remaining if file.path not in found]
-        if remaining:
-            path = remaining.pop(0).path
-            last = done.stderr.strip().splitlines()[-1:] or ["no message"]
-            found[path] = FileRecord(
-                path=path, reason=f"it ended the reader ({done.returncode}): {last[0]}"
-            )
+    job.unlink(missing_ok=True)
     return found
 
 
@@ -336,9 +543,10 @@ def compare(
     after_root: Path,
     *,
     previous: str,
+    work: Path,
     working: str = sys.executable,
     refused: Mapping[str, str] | None = None,
-    seconds: int = 60,
+    batches: Batches | None = None,
 ) -> list[Finding]:
     """Compare the programs of two directories, each under its own release.
 
@@ -350,35 +558,46 @@ def compare(
         Its counterpart for the working release.
     previous : str
         The interpreter of the previous release's environment.
+    work : Path
+        A directory that keeps the record of each file.
     working : str
         The interpreter of the working release's environment.
     refused : Mapping[str, str] or None
         Why the migration refuses each file it refuses, by path.
-    seconds : int
-        The time allowed for loading a file and for one program's runs.
+    batches : Batches or None
+        How the files are divided; the defaults of `Batches` when ``None``.
 
     Returns
     -------
     list[Finding]
         The findings, by file and program.
     """
+    batches = batches or Batches()
     files = [FileRecord(path=path) for path in source_files(before_root)]
-    with tempfile.TemporaryDirectory(prefix="release-values-") as name:
-        work = Path(name)
-        before = read_programs(
-            previous, before_root, files, repeat=False, work=work, seconds=seconds
+    before = read_programs(
+        previous,
+        before_root,
+        files,
+        repeat=False,
+        log=work / "before.jsonl",
+        batches=batches,
+    )
+    repeats = [
+        FileRecord(
+            path=record.path,
+            programs=tuple(item for item in record.programs if item.runs),
         )
-        repeats = [
-            FileRecord(
-                path=record.path,
-                programs=tuple(item for item in record.programs if item.runs),
-            )
-            for record in before.values()
-            if not record.reason and (after_root / record.path).is_file()
-        ]
-        after = read_programs(
-            working, after_root, repeats, repeat=True, work=work, seconds=seconds
-        )
+        for record in before.values()
+        if not record.reason and (after_root / record.path).is_file()
+    ]
+    after = read_programs(
+        working,
+        after_root,
+        repeats,
+        repeat=True,
+        log=work / "after.jsonl",
+        batches=batches,
+    )
     reasons = refused or {}
     return [
         finding
@@ -441,7 +660,8 @@ def unseen_controls(revision: str, previous: str) -> list[Finding]:
     controls = CONTROLS / revision
     if not controls.is_dir():
         raise FileNotFoundError(f"no control program for {revision} in {CONTROLS}")
-    findings = compare(controls, controls, previous=previous)
+    with tempfile.TemporaryDirectory(prefix="release-values-") as work:
+        findings = compare(controls, controls, previous=previous, work=Path(work))
     return [finding for finding in findings if finding.outcome != "differs"]
 
 
@@ -466,29 +686,41 @@ def main(arguments: Sequence[str] | None = None) -> int:
     source.add_argument("directory", nargs="?", type=Path)
     source.add_argument("--ref", metavar="REVISION")
     parser.add_argument("--migrated", type=Path, metavar="DIRECTORY")
+    parser.add_argument("--work", type=Path, metavar="DIRECTORY")
+    parser.add_argument("--batch", type=int, default=20, metavar="FILES")
+    parser.add_argument("--through", default="", metavar="COMMAND")
     parser.add_argument("--seconds", type=int, default=60)
     given = parser.parse_args(arguments)
     unseen = unseen_controls(given.revision, given.previous)
     if unseen:
         print("the comparison does not flag its controls:\n" + report(unseen))
         return 1
+    batches = Batches(
+        size=given.batch,
+        through=tuple(shlex.split(given.through)),
+        seconds=given.seconds,
+    )
     with tempfile.TemporaryDirectory(prefix="release-values-") as name:
-        before, after = Path(name) / "before", Path(name) / "after"
-        if given.ref is not None:
-            extract_revision(given.ref, before)
-        else:
-            copy_sources(given.directory, before)
+        work = (given.work or Path(name)).resolve()
+        work.mkdir(parents=True, exist_ok=True)
+        before, after = work / "before", work / "after"
+        if not before.exists():
+            if given.ref is not None:
+                extract_revision(given.ref, before)
+            else:
+                copy_sources(given.directory, before)
+        refused: dict[str, str] = {}
         if given.migrated is not None:
-            after, refused = given.migrated.resolve(), {}
+            after = given.migrated.resolve()
         else:
-            shutil.copytree(before, after)
-            refused = migrate(after, given.revision)
+            refused = migrate(before, after, given.revision, work=work, batches=batches)
         findings = compare(
             before,
             after,
             previous=given.previous,
+            work=work,
             refused=refused,
-            seconds=given.seconds,
+            batches=batches,
         )
     print(report(findings))
     return int(any(finding.outcome == "differs" for finding in findings))

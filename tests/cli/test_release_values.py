@@ -18,10 +18,14 @@ from quivers.dsl import loads
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.types import TypeVariable
 from tests.cli.release_values.compare_releases import (
+    Batches,
     Finding,
     compare,
+    import_units,
     migrate,
+    packed,
     report,
+    source_files,
     unseen_controls,
 )
 from tests.cli.release_values.program_inputs import (
@@ -124,7 +128,13 @@ def findings(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Finding]:
         for name, case in _CASES.items():
             if case[place]:
                 (root / side / f"{name}.qvr").write_text(case[place])
-    found = compare(root / "before", root / "after", previous=sys.executable)
+    found = compare(
+        root / "before",
+        root / "after",
+        previous=sys.executable,
+        work=root,
+        batches=Batches(size=5),
+    )
     assert len(found) == len(_CASES)
     return {finding.path.removesuffix(".qvr"): finding for finding in found}
 
@@ -150,16 +160,49 @@ def test_a_control_that_does_not_differ_is_unseen() -> None:
         unseen_controls("v0.1.0", sys.executable)
 
 
-def test_a_file_the_migration_refuses_does_not_hold_back_the_others(
-    tmp_path: Path,
-) -> None:
+def test_a_migration_goes_on_from_its_last_batch(tmp_path: Path) -> None:
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
     good = "object A : FinSet 2\n"
-    (tmp_path / "good.qvr").write_text(good)
-    (tmp_path / "bad.qvr").write_text("object A :: 2\n")
-    refused = migrate(tmp_path, "v0.97.0")
+    for name, text in (("bad", "object A :: 2\n"), ("good", good), ("late", good)):
+        (before / f"{name}.qvr").write_text(text)
+    batches = Batches(size=2)
+    refused = migrate(before, after, "v0.97.0", work=tmp_path, batches=batches)
     assert list(refused) == ["bad.qvr"]
-    assert (tmp_path / "good.qvr").read_text() == good
-    assert not (tmp_path / "bad.qvr").exists()
+    assert source_files(after) == ("good.qvr", "late.qvr")
+    log = tmp_path / "migrated.jsonl"
+    first, second = log.read_text().splitlines()
+    log.write_text(first + "\n")
+    (after / "good.qvr").write_text("kept\n")
+    (after / "late.qvr").unlink()
+    again = migrate(before, after, "v0.97.0", work=tmp_path, batches=batches)
+    assert again == refused
+    assert log.read_text().splitlines() == [first, second]
+    assert (after / "good.qvr").read_text() == "kept\n"
+    assert (after / "late.qvr").read_text() == good
+
+
+def test_files_that_import_each_other_stay_in_one_batch(tmp_path: Path) -> None:
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "pack" / "src").mkdir(parents=True)
+    (tmp_path / "pack" / "qvr.toml").write_text("")
+    texts = {
+        "alone.qvr": "",
+        "lib/base.qvr": "",
+        "pack/src/a.qvr": "",
+        "pack/src/b.qvr": "",
+        "user.qvr": "import lib.base as base\n",
+    }
+    for name, text in texts.items():
+        (tmp_path / name).write_text(text)
+    units = import_units(tmp_path)
+    assert units == [
+        ("alone.qvr",),
+        ("lib/base.qvr", "user.qvr"),
+        ("pack/src/a.qvr", "pack/src/b.qvr"),
+    ]
+    assert [len(batch) for batch in packed(units, 3)] == [3, 2]
+    assert [len(batch) for batch in packed(units, 1)] == [1, 2, 2]
 
 
 @pytest.mark.parametrize(
