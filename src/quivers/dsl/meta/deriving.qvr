@@ -1220,36 +1220,87 @@ define show_separator(accumulated : SynValue, first : Bool) : SynValue !{} =
 #! signature morphism. The morphism gives, for each constructor, a term of
 #! the target over the constructor's field names; the derived `F.quote` is
 #! the unique fold it induces: a recursive field stands for its own
-#! reification, every other field for itself.
-define Quote(d : Desc, instances : Seq[String], target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
-    let declarations <- induced_fold(d, "quote", target, q)
+#! reification, every other field for itself. The items of a many-sorted
+#! deduction are given as one family per sort, `D.Item` first, with one
+#! target each, `Quote[T0, T1 via q]`: the derived functions are the
+#! homomorphism into the many-sorted algebra the morphism states, and a field
+#! of a sort stands for its reification in that sort's target.
+define Quote(sorts : Seq[Desc], instances : Seq[String], targets : Seq[SynType], q : Morph) : Seq[SynDecl] !{refusal} =
+    let declarations <- induced_folds(sorts, "quote", targets, q)
     return declarations
 
 #! Derive the inclusion of the family into another along a signature
 #! morphism, `F.include(x) : T`: the same fold as `Quote`, under the name
 #! `include`, so a family can be both reified and included.
-define Include(d : Desc, instances : Seq[String], target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
-    let declarations <- induced_fold(d, "include", target, q)
+define Include(sorts : Seq[Desc], instances : Seq[String], targets : Seq[SynType], q : Morph) : Seq[SynDecl] !{refusal} =
+    let declarations <- induced_folds(sorts, "include", targets, q)
     return declarations
 
-#! The fold a signature morphism induces, declared as the family's member
-#! named by `method`.
+#! The fold a signature morphism induces on the sorts it is given, declared
+#! as each family's member named by `method`, into the target at the same
+#! position.
+define induced_folds(sorts : Seq[Desc], method : String, targets : Seq[SynType], q : Morph) : Seq[SynDecl] !{refusal} =
+    let names <- desc_names(sorts)
+    let count <- seq_length[String](names)
+    let given <- seq_length[SynType](targets)
+    if count == given then
+        case q
+            Morph(clauses) =>
+                let constructors <- sort_constructors(sorts)
+                let unknown <- unknown_clause(clauses, constructors)
+                case unknown
+                    SeqCons(name, _) =>
+                        let owners <- shown_names(names)
+                        let refused <- refuse[Seq[SynDecl]]("the morphism has a clause for " + name + ", which is not a constructor of " + owners)
+                        return refused
+                    SeqNil =>
+                        let folds <- sort_folds(sorts, names, method, targets, clauses)
+                        return folds
+    else
+        let owners <- shown_names(names)
+        let refused <- refuse[Seq[SynDecl]]("a fold along a morphism takes one target type per sort, in order; the sorts are " + owners + ", and it is given " + string(given))
+        return refused
+
+#! The fold a signature morphism induces on one family.
 define induced_fold(d : Desc, method : String, target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
-    case (d, q)
-        (Desc(family, parameters, indices, constructors), Morph(clauses)) =>
-            let unknown <- unknown_clause(clauses, constructors)
-            case unknown
-                SeqCons(name, _) =>
-                    let refused <- refuse[Seq[SynDecl]]("the morphism has a clause for " + name + ", which is not a constructor of " + family)
-                    return refused
-                SeqNil =>
-                    let operands = SeqCons("x", SeqNil)
-                    let binders <- operand_binders(parameters, indices, operands)
-                    let params <- operand_parameters(family, parameters, indices, operands)
-                    let name <- instance_name(family, method)
-                    let branches <- quote_branches(name, constructors, clauses)
-                    let main : SynDecl = DeclComputation(name, binders, params, target, RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
-                    return SeqCons(main, SeqNil)
+    let folds <- induced_folds(SeqCons(d, SeqNil), method, SeqCons(target, SeqNil), q)
+    return folds
+
+#! The fold of each family into its target.
+define sort_folds(sorts : Seq[Desc], names : Seq[String], method : String, targets : Seq[SynType], clauses : Seq[MorphClause]) : Seq[SynDecl] !{refusal} =
+    case (sorts, targets)
+        (SeqCons(Desc(family, parameters, indices, constructors), rest), SeqCons(target, others)) =>
+            let operands = SeqCons("x", SeqNil)
+            let binders <- operand_binders(parameters, indices, operands)
+            let params <- operand_parameters(family, parameters, indices, operands)
+            let name <- instance_name(family, method)
+            let branches <- quote_branches(name, names, method, constructors, clauses)
+            let main : SynDecl = DeclComputation(name, binders, params, target, RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
+            let folds <- sort_folds(rest, names, method, others, clauses)
+            return SeqCons(main, folds)
+        _ =>
+            return SeqNil
+
+#! The constructors of every family, in order.
+define sort_constructors(sorts : Seq[Desc]) : Seq[CtorDesc] !{} =
+    case sorts
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(_, _, _, constructors), tail) =>
+            let rest <- sort_constructors(tail)
+            let all <- seq_append[CtorDesc](constructors, rest)
+            return all
+
+#! Names as a refusal lists them, separated by commas.
+define shown_names(names : Seq[String]) : String !{} =
+    case names
+        SeqNil =>
+            return ""
+        SeqCons(name, SeqNil) =>
+            return name
+        SeqCons(name, tail) =>
+            let rest <- shown_names(tail)
+            return name + ", " + rest
 
 #! The clause names that are not constructor names, as at most one name.
 define unknown_clause(clauses : Seq[MorphClause], constructors : Seq[CtorDesc]) : Seq[String] !{} =
@@ -1286,7 +1337,7 @@ define clause_for(clauses : Seq[MorphClause], constructor : String) : SynValue !
                 let found <- clause_for(tail, constructor)
                 return found
 
-define quote_branches(quote : String, constructors : Seq[CtorDesc], clauses : Seq[MorphClause]) : Seq[SynBranch] !{refusal} =
+define quote_branches(quote : String, sorts : Seq[String], method : String, constructors : Seq[CtorDesc], clauses : Seq[MorphClause]) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -1295,8 +1346,8 @@ define quote_branches(quote : String, constructors : Seq[CtorDesc], clauses : Se
             let xs <- field_locals("x", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
-            let body <- quote_fields(quote, fields, xs, txs, CompReturn(template))
-            let rest <- quote_branches(quote, tail, clauses)
+            let body <- quote_fields(quote, sorts, method, fields, xs, txs, CompReturn(template))
+            let rest <- quote_branches(quote, sorts, method, tail, clauses)
             return SeqCons(Branch(px, body), rest)
 
 #! A constructor's fields as a refusal lists them.
@@ -1322,19 +1373,39 @@ define quoted_field_list(names : Seq[String]) : String !{} =
             return ", " + head + rest
 
 #! Bind each field's name to its image ahead of the template: the
-#! reification of a recursive field, and the field itself otherwise.
-define quote_fields(quote : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{} =
+#! reification of a recursive field and of a field of another sort, and the
+#! field itself otherwise.
+define quote_fields(quote : String, sorts : Seq[String], method : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{} =
     case (fields, xs, txs)
         (SeqCons(FieldDesc(field, _, role), ftail), SeqCons(x, xtail), SeqCons(tx, txtail)) =>
-            let rest <- quote_fields(quote, ftail, xtail, txtail, body)
+            let rest <- quote_fields(quote, sorts, method, ftail, xtail, txtail, body)
             case role
                 RoleRecursive =>
                     let statics <- instance_statics(SeqCons(tx, SeqNil))
                     return CompBind(field, CompCall(quote, statics, SeqCons(ValueVar(x), SeqNil)), rest)
                 _ =>
-                    return CompLet(field, ValueVar(x), rest)
+                    let image <- sort_image(tx, sorts, method, x)
+                    case image
+                        SeqCons(call, _) =>
+                            return CompBind(field, call, rest)
+                        SeqNil =>
+                            return CompLet(field, ValueVar(x), rest)
         _ =>
             return body
+
+#! The call that reifies a field of another sort, as at most one computation.
+#! The family of a sort has no parameters, so its name is the whole type.
+define sort_image(t : SynType, sorts : Seq[String], method : String, x : String) : Seq[SynComp] !{} =
+    case t
+        TypeName(head) =>
+            let known <- seq_contains(sorts, head)
+            if known then
+                let name <- instance_name(head, method)
+                return SeqCons(CompCall(name, SeqNil, SeqCons(ValueVar(x), SeqNil)), SeqNil)
+            else
+                return SeqNil
+        _ =>
+            return SeqNil
 
 # ----------------------------------------------------------------------
 # shared by Map, Traverse, and Fold

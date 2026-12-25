@@ -31,10 +31,13 @@ from quivers.dsl.ast_nodes import (
     SchemaConstraint,
     SchemaMembership,
     SequentRule,
+    SortDecl,
+    SortedAtom,
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
     INT_FIELD,
     NAT_FIELD,
+    BareTypeName,
     DataSlot,
     ItemSlot,
     NatSlot,
@@ -45,7 +48,7 @@ from quivers.dsl.parser._helpers import _required_field, _required_text, opened_
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith
 from quivers.dsl.parser.lexical import walk_lexical_body
-from quivers.dsl.parser.options import _walk_option_block
+from quivers.dsl.parser.options import _walk_option_block, _walk_sort_decl
 from quivers.dsl.parser.qiec import (
     _docs,
     _walk_telescope_field,
@@ -69,6 +72,10 @@ class DeductionBody(dx.Model):
     ----------
     atoms
         The declared atoms.
+    sorts
+        The additional sorts the body declares.
+    sorted_atoms
+        The atoms the body declares at one of those sorts.
     binders
         The declared binder constructors.
     rules
@@ -94,6 +101,8 @@ class DeductionBody(dx.Model):
     """
 
     atoms: tuple[str, ...] = ()
+    sorts: tuple[SortDecl, ...] = ()
+    sorted_atoms: tuple[SortedAtom, ...] = ()
     item_constructors: tuple[DeductionItemConstructor, ...] = ()
     binders: tuple[str, ...] = ()
     rules: tuple[SequentRule, ...] = ()
@@ -189,10 +198,22 @@ def _walk_item_slot(t: _Tree, vid: str) -> ItemSlot:
     if text == "Item":
         return SubItemSlot()
     written = t.field(vid, "type")
+    pending = [written] if written is not None else []
+    bare: list[BareTypeName] = []
+    while pending:
+        node = pending.pop()
+        if t.kind(node) == "qiec_type_name":
+            name = t.written(node)
+            if "." not in name and t.text(node) != name:
+                line, col = t.line_col(node)
+                bare.append(BareTypeName(line=line, col=col, name=name))
+        else:
+            pending.extend(edge.tgt for edge in t.children.get(node, ()))
     return DataSlot(
+        bare_names=tuple(bare),
         type=QiecTypeName(name=INT_FIELD)
         if written is None
-        else _walk_qiec_type(t, written)
+        else _walk_qiec_type(t, written),
     )
 
 
@@ -218,6 +239,23 @@ def _walk_rule(t: _Tree, vid: str, pragma: PragmaWalker) -> SequentRule:
         line=line,
         col=col,
         parameters=parameters,
+    )
+
+
+def _sorted_atoms(t: _Tree, declaration: str) -> tuple[SortedAtom, ...]:
+    """Read constants whose sort the declaration states explicitly."""
+    sort = t.field(declaration, "sort")
+    if sort is None or t.text(sort) == "Item":
+        return ()
+    line, col = t.line_col(declaration)
+    names = t.fields(declaration, "atoms")
+    if any(t.kind(vid) == "atom_features" for vid in names):
+        raise ParseError(
+            f"line {line}, col {col}: only atoms of Item can carry features"
+        )
+    return tuple(
+        SortedAtom(atom=t.text(vid), sort=t.text(sort), line=line, col=col)
+        for vid in names
     )
 
 
@@ -248,6 +286,8 @@ def walk_deduction_body(
         If an entry is malformed.
     """
     atoms: list[str] = []
+    sorts: list[SortDecl] = []
+    sorted_atoms: list[SortedAtom] = []
     item_constructors: list[DeductionItemConstructor] = []
     binders: list[str] = []
     rules: list[SequentRule] = []
@@ -262,12 +302,24 @@ def walk_deduction_body(
     for child in t.positional(vid):
         kind = t.kind(child)
         if kind == "deduction_atoms":
-            atoms.extend(t.text(atom) for atom in t.fields(child, "atoms"))
+            declared = _sorted_atoms(t, child)
+            if declared:
+                sorted_atoms.extend(declared)
+            else:
+                atoms.extend(t.text(atom) for atom in t.fields(child, "atoms"))
+        elif kind == "syntax_sorts":
+            sorts.extend(
+                _walk_sort_decl(t, node)
+                for node in t.positional(child)
+                if t.kind(node) == "sort_decl"
+            )
         elif kind == "deduction_item_constructor":
             line, col = t.line_col(child)
             options = t.field(child, "options")
+            result = t.field(child, "result")
             item_constructors.append(
                 DeductionItemConstructor(
+                    result=t.text(result) if result else "Item",
                     name=_required_text(t, t.field(child, "name"), child, "name"),
                     slots=tuple(
                         _walk_item_slot(t, slot) for slot in t.fields(child, "slots")
@@ -352,6 +404,8 @@ def walk_deduction_body(
             )
     return DeductionBody(
         atoms=tuple(atoms),
+        sorts=tuple(sorts),
+        sorted_atoms=tuple(sorted_atoms),
         item_constructors=tuple(item_constructors),
         binders=tuple(binders),
         rules=tuple(rules),
@@ -435,6 +489,8 @@ def walk_deduction_signature_decl(
         name=name,
         extends=body.extends,
         atoms=lexical.atoms,
+        sorts=body.sorts,
+        sorted_atoms=body.sorted_atoms,
         item_constructors=body.item_constructors,
         binders=body.binders,
         rules=body.rules,
@@ -486,7 +542,11 @@ def walk_lexicon_decl(
         atoms=tuple(
             t.text(atom)
             for atoms in t.fields(vid, "atoms")
+            if not _sorted_atoms(t, atoms)
             for atom in t.fields(atoms, "atoms")
+        ),
+        sorted_atoms=tuple(
+            atom for atoms in t.fields(vid, "atoms") for atom in _sorted_atoms(t, atoms)
         ),
         entries=tuple(entry(t, item) for item in t.fields(vid, "entries")),
         docs=docs,

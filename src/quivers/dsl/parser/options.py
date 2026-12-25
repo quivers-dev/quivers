@@ -27,12 +27,30 @@ from quivers.dsl.ast_nodes import (
     OptionString,
     OptionTuple,
     OptionValue,
+    SortDecl,
 )
+from quivers.dsl.parser._helpers import _field_text
 from quivers.dsl.parser._registry import ParseError, _Tree
 
 OPTION_VALUE_WALKERS: dict[str, Callable[[_Tree, str], OptionValue]] = {}
 """Walkers for option values whose parser modules register them on import,
 such as the applied type of `quivers.dsl.parser.qiec`."""
+
+
+def _walk_sort_decl(t: _Tree, vid: str) -> SortDecl:
+    name = _field_text(t, vid, "name")
+    kind_txt = _field_text(t, vid, "kind")
+    opt_vid = t.field(vid, "options")
+    options = _walk_option_block(t, opt_vid) if opt_vid else ()
+    ln, cl = t.line_col(vid)
+    return SortDecl(
+        name=name,
+        kind=kind_txt,  # type: ignore[arg-type]
+        extends=_field_text(t, vid, "extends") if t.field(vid, "extends") else None,
+        options=options,
+        line=ln,
+        col=cl,
+    )
 
 
 def _walk_option_block(t: _Tree, vid: str) -> tuple[OptionEntry, ...]:

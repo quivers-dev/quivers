@@ -12,6 +12,10 @@ folds, state the members every deduction provides, and classify an extension. Se
 
 ::: quivers.dsl.deduction_schemata
 
+::: quivers.dsl.schema_restrictions
+
+::: quivers.dsl.deduction_symbols
+
 ::: quivers.dsl.deduction_reification
 
 ::: quivers.dsl.deduction_conservativity

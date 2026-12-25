@@ -111,6 +111,22 @@ class SubItemSlot(ItemSlot):
     kind: Literal["sub_item_slot"] = "sub_item_slot"
 
 
+class BareTypeName(dx.Model):
+    """The spelling of an unqualified type name before module resolution.
+
+    Attributes
+    ----------
+    name : str
+        The name as written.
+    line, col : int
+        Its source position.
+    """
+
+    name: str
+    line: int
+    col: int
+
+
 class DataSlot(ItemSlot):
     """A slot holding a value of a first-order data type.
 
@@ -119,16 +135,72 @@ class DataSlot(ItemSlot):
     type
         The slot's type, such as ``Int``, ``String``, ``Formula`` or
         ``F.Formula``.
+    bare_names
+        The original spelling and source position of each unqualified type name
+        resolved through a module. A deduction may inherit a sort of the same
+        name, in which case the sort takes precedence.
     kind
         The discriminator; always ``"data_slot"``.
     """
 
     type: QiecTypeExpr
+    bare_names: tuple[BareTypeName, ...] = ()
     kind: Literal["data_slot"] = "data_slot"
 
 
+ITEM_SORT = "Item"
+"""The sort of a deduction's items, which every deduction has."""
+
+
+class SortedAtom(dx.Model):
+    """An atom declared with a sort: ``Star`` of ``atoms Star, Plain : Mode``.
+
+    Parameters
+    ----------
+    atom
+        The atom.
+    sort
+        The sort it is a term of, declared by the deduction or by a
+        signature it extends.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
+
+    atom: str
+    sort: str
+    line: int = 0
+    col: int = 0
+
+
+class DeductionSort(dx.Model):
+    """A sort a composed deduction declares or takes from a signature.
+
+    Composition declares each sort as a family of the deduction, whose
+    constructors are the sort's atoms and declared constructors, and types
+    a slot of the sort by that family.
+
+    Parameters
+    ----------
+    name
+        The sort as declared, ``Mode``.
+    family
+        Its family in the flat program, ``G.Mode``.
+    symbols
+        Its atoms and declared constructors, in declaration order.
+    origin
+        The deduction signature or deduction declaring the sort.
+    """
+
+    name: str
+    family: str
+    symbols: tuple[str, ...] = ()
+    origin: str = ""
+
+
 class DeductionItemConstructor(dx.Model):
-    """An explicit constructor of a deduction's generated Item family.
+    """An explicit constructor of a sort of a deduction, `ITEM_SORT` or another.
 
     Parameters
     ----------
@@ -145,6 +217,8 @@ class DeductionItemConstructor(dx.Model):
     options
         The bracketed options after the arity, such as ``terms=built``,
         which says how the terms its slots hold are told apart.
+    result
+        The sort of the terms it builds: ``Item``, or a declared sort.
     """
 
     name: str
@@ -152,6 +226,7 @@ class DeductionItemConstructor(dx.Model):
     line: int = 0
     col: int = 0
     options: tuple[OptionEntry, ...] = ()
+    result: str = ITEM_SORT
 
 
 NAT_FIELD = "Nat"
@@ -165,6 +240,10 @@ integer."""
 TEXT_FIELD = "String"
 """The key of an item slot or a data constructor's field that holds a
 string."""
+
+ITEM_FIELD = "an item"
+"""The key of a data constructor's field that holds an item of the deduction
+itself; the space occurs in no type's key."""
 
 SCALAR_FIELDS = (INT_FIELD, TEXT_FIELD)
 """The keys of the data without constructors, whose values are compared by
@@ -184,6 +263,7 @@ class DeductionDataConstructor(dx.Model):
         The constructor's name, as the program spells it.
     fields
         The key of each field's type in order: ``"Int"``, ``"String"``,
+        `ITEM_FIELD` for an item of the deduction,
         ``"Nat"`` for the de Bruijn index of a variable, or the key of
         another data type of the same deduction.
     binds
@@ -459,7 +539,8 @@ class DeductionCore(dx.Model):
         The signature.
     symbols
         Every symbol the signature declares or includes, in declaration
-        order: the constructors of its item family.
+        order: the constructors of its item family. The symbols of its
+        other sorts are in `DeductionSort.symbols`.
     deriving
         The classes the signature derives for its item family; an
         extension deriving a class into the same target copairs the
@@ -467,12 +548,16 @@ class DeductionCore(dx.Model):
     includes
         The signatures it includes, itself among them: the declarations
         whose atoms and rules are its language.
+    sorts
+        The sorts it declares or includes beside ``Item``, in the order a
+        class derived with one target per sort lists them.
     """
 
     name: str
     symbols: tuple[str, ...] = ()
     deriving: tuple[DerivingClass, ...] = ()
     includes: tuple[str, ...] = ()
+    sorts: tuple[str, ...] = ()
 
 
 class RuleAssertion(dx.Model):
@@ -602,10 +687,13 @@ class DeductionStructure(dx.Model):
 
 __all__ = [
     "INT_FIELD",
+    "ITEM_FIELD",
+    "ITEM_SORT",
     "NAT_FIELD",
     "SCALAR_FIELDS",
     "TEXT_FIELD",
     "LABEL_SEPARATOR",
+    "BareTypeName",
     "DataSlot",
     "DeductionCore",
     "DeductionStructure",
@@ -614,6 +702,7 @@ __all__ = [
     "DeductionDataType",
     "DeductionExtension",
     "DeductionItemConstructor",
+    "DeductionSort",
     "NatSlot",
     "ItemSlot",
     "LexiconReference",
@@ -621,6 +710,7 @@ __all__ = [
     "SchemaCondition",
     "SchemaConstraint",
     "SchemaMembership",
+    "SortedAtom",
     "StructuralLawDecl",
     "StructuralOperationDecl",
     "SubItemSlot",

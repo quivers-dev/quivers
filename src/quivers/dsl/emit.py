@@ -30,6 +30,7 @@ Canonical formatting conventions:
 
 from __future__ import annotations
 
+from itertools import groupby
 import json
 import math
 import re
@@ -111,7 +112,12 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     SchemaConstraint,
     SchemaMembership,
 )
-from quivers.dsl.ast_nodes.deduction_parts import DataSlot, ItemSlot, NatSlot
+from quivers.dsl.ast_nodes.deduction_parts import (
+    DataSlot,
+    ItemSlot,
+    NatSlot,
+    SortedAtom,
+)
 from quivers.dsl.ast_nodes.declarations import (
     RETURNED_VALUE,
     BundleDecl,
@@ -3406,13 +3412,17 @@ def _emit_deduction(decl: DeductionDecl, indent: int) -> str:
     pad1 = _pad(indent + 1)
     if decl.refines:
         lines.append(f"{pad1}refines {decl.refines}")
+    if decl.sorts:
+        lines.append(f"{pad1}sorts")
+        lines.extend(_emit_sort_decl(sort, indent + 2) for sort in decl.sorts)
     if decl.atoms:
         lines.append(_emit_atoms(decl, indent + 1))
+    lines.extend(_emit_sorted_atoms(decl.sorted_atoms, indent + 1))
     for constructor in decl.item_constructors:
         fields = ", ".join(map(_emit_item_slot, constructor.slots))
         lines.append(
-            f"{pad1}constructor {constructor.name} : {fields} -> Item"
-            f"{_emit_options(constructor.options)}"
+            f"{pad1}constructor {constructor.name} : {fields} -> "
+            f"{constructor.result}{_emit_options(constructor.options)}"
         )
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
@@ -3540,13 +3550,17 @@ def _emit_deduction_signature(decl: DeductionSignatureDecl, indent: int) -> str:
     )
     body_start = len(lines)
     pad1 = _pad(indent + 1)
+    if decl.sorts:
+        lines.append(f"{pad1}sorts")
+        lines.extend(_emit_sort_decl(sort, indent + 2) for sort in decl.sorts)
     if decl.atoms:
         lines.append(_emit_atoms(decl, indent + 1))
+    lines.extend(_emit_sorted_atoms(decl.sorted_atoms, indent + 1))
     for constructor in decl.item_constructors:
         fields = ", ".join(map(_emit_item_slot, constructor.slots))
         lines.append(
-            f"{pad1}constructor {constructor.name} : {fields} -> Item"
-            f"{_emit_options(constructor.options)}"
+            f"{pad1}constructor {constructor.name} : {fields} -> "
+            f"{constructor.result}{_emit_options(constructor.options)}"
         )
     if decl.binders:
         lines.append(f"{pad1}binders " + ", ".join(decl.binders))
@@ -3583,6 +3597,27 @@ def _emit_atoms(decl: DeductionDecl | DeductionSignatureDecl, indent: int) -> st
         _emit_atom_features(featured[atom]) if atom in featured else atom
         for atom in decl.atoms
     )
+
+
+def _emit_sorted_atoms(atoms: tuple[SortedAtom, ...], indent: int) -> list[str]:
+    """The ``atoms`` lines of the atoms declared with a sort.
+
+    Parameters
+    ----------
+    atoms : tuple[SortedAtom, ...]
+        The atoms, in declaration order.
+    indent : int
+        The lines' indentation level.
+
+    Returns
+    -------
+    list of str
+        One line per run of atoms of one sort.
+    """
+    return [
+        f"{_pad(indent)}atoms {', '.join(item.atom for item in run)} : {sort}"
+        for sort, run in groupby(atoms, key=lambda item: item.sort)
+    ]
 
 
 def _emit_lexical_declarations(
@@ -3636,7 +3671,8 @@ def _emit_lexicon_module(decl: LexiconDecl, indent: int) -> str:
     lines.append(f"{_pad(indent)}lexicon {decl.name} for {decl.signature}")
     if decl.atoms:
         lines.append(f"{_pad(indent + 1)}atoms " + ", ".join(decl.atoms))
-    if not decl.entries and not decl.atoms:
+    lines.extend(_emit_sorted_atoms(decl.sorted_atoms, indent + 1))
+    if not decl.entries and not decl.atoms and not decl.sorted_atoms:
         raise EmitError(f"emit: lexicon {decl.name!r} has an empty body")
     lines.extend(_emit_lexicon_entry(entry, indent + 1) for entry in decl.entries)
     return "\n".join(lines)

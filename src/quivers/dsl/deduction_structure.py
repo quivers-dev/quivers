@@ -52,6 +52,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 
 from quivers.dsl.ast_nodes import (
+    ITEM_SORT,
     DeductionSignatureDecl,
     DeductionStructure,
     Module,
@@ -73,9 +74,6 @@ from quivers.dsl.theories.presentation import (
 )
 from quivers.gat.engine import Json
 from quivers.structural.patterns import PatternSyntax
-
-ITEM_SORT = "Item"
-"""The sort of a deduction's item terms, the image of every theory sort."""
 
 __all__ = [
     "ITEM_SORT",

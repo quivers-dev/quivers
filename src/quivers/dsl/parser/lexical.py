@@ -98,6 +98,9 @@ def walk_lexical_body(t: _Tree, vid: str, *, pragma: PragmaWalker) -> LexicalBod
         kind = t.kind(child)
         line, col = t.line_col(child)
         if kind == "deduction_atoms":
+            sort = t.field(child, "sort")
+            if sort and t.text(sort) != "Item":
+                continue
             for item in t.fields(child, "atoms"):
                 if t.kind(item) == "atom_features":
                     featured = _walk_atom_features(t, item)

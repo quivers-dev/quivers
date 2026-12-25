@@ -256,6 +256,12 @@ class _DerivingRequest(dx.Model):
     shown
         How diagnostics name the family, or ``None`` to name it by its
         dotted source spelling.
+    sorts
+        The families of the other sorts, when the family is the item family
+        of a many-sorted deduction or signature.
+    implied
+        Whether the request is for one of those families, made by a clause
+        that names the item family.
     line
         The source line of the class in its clause.
     col
@@ -269,6 +275,8 @@ class _DerivingRequest(dx.Model):
     family: str | None = None
     deduction: str | None = None
     shown: str | None = None
+    sorts: tuple[str, ...] = ()
+    implied: bool = False
     line: int
     col: int
     anchor: int
@@ -280,7 +288,8 @@ class _Families(ValueModel):
     Parameters
     ----------
     families
-        Each family by name, with its constructors.
+        Each family by name, with its constructors, in declaration order. The
+        item family of a deduction precedes the families of its other sorts.
     deduction_items
         Each deduction's name mapped to its item family's name.
     computations
@@ -500,6 +509,7 @@ class _MetaPhase:
             for declaration in (*self.meta_declarations, *self.library.statements)
             if isinstance(declaration, QiecComputationDecl)
         }
+        self.requests = self._per_sort(self.requests)
         self.generated_requests = self._generated_requests()
         self._taken = _authored_names(module) | self.library.names
         # per request: the names a membership-only handler asked about and
@@ -510,6 +520,38 @@ class _MetaPhase:
         self._outcomes: set[str] = set()
         # per meta computation: the computations its body calls, read once
         self._callees: dict[str, tuple[str, ...]] = {}
+
+    def _per_sort(
+        self, requests: tuple[_DerivingRequest, ...]
+    ) -> tuple[_DerivingRequest, ...]:
+        """The requests, a class of a many-sorted deduction asked for at each sort.
+
+        A handler over the sorts (`_is_many_sorted_handler`) derives for all of
+        them at once. Any other class is derived for the item family and then
+        for the family of each other sort.
+
+        Parameters
+        ----------
+        requests : tuple[_DerivingRequest, ...]
+            The module's requests, in source order.
+
+        Returns
+        -------
+        tuple[_DerivingRequest, ...]
+            The requests, each followed by those it implies.
+        """
+        expanded: list[_DerivingRequest] = []
+        for request in requests:
+            expanded.append(request)
+            if self._is_many_sorted_handler(request.item.name):
+                continue
+            expanded.extend(
+                request.with_(
+                    family=sort, deduction=None, shown=None, sorts=(), implied=True
+                )
+                for sort in request.sorts
+            )
+        return tuple(expanded)
 
     def _generated_requests(self) -> dict[str, _DerivingRequest]:
         """The instances at deductions' families the module's requests may need.
@@ -1205,11 +1247,21 @@ class _MetaPhase:
         by_family: dict[FamilyId, list[ConstructorDecl]] = {}
         for constructor in declared.constructors:
             by_family.setdefault(constructor.family, []).append(constructor)
+        described = {
+            family.name: (family, tuple(by_family.get(family.id, ())))
+            for family in declared.families
+        }
+        order = list(described)
+        for statement in self.runtime:
+            if not isinstance(statement, DeductionDecl) or not statement.declared_sorts:
+                continue
+            # The sorts of a deduction are `Item` and then its declared ones,
+            # whose families stand before the deduction that holds them.
+            item = declared.deduction_items[statement.name]
+            order.remove(item)
+            order.insert(order.index(statement.declared_sorts[0].family), item)
         return _Families(
-            families={
-                family.name: (family, tuple(by_family.get(family.id, ())))
-                for family in declared.families
-            },
+            families={name: described[name] for name in order},
             deduction_items=dict(declared.deduction_items),
             computations=frozenset(declared.computations),
         )
@@ -1658,7 +1710,9 @@ class _MetaPhase:
         QiecComputationDecl
             ``define __meta_derive_n(desc : Desc, instances : Seq[String],
             t0 : SynType, ...) : Outcome[Seq[SynDecl]] !{}``, with
-            ``desc : Seq[Desc]`` for a handler over a group.
+            ``desc : Seq[Desc]`` for a handler over a group, and with
+            ``desc : Seq[Desc]`` and one ``ts : Seq[SynType]`` for a handler
+            over the sorts of a deduction.
         """
         line, col = request.line, request.col
         handler = self._generator(request.item.name, line, col)
@@ -1685,7 +1739,12 @@ class _MetaPhase:
             )
         description = self._fresh("description")
         instances = self._fresh("instances")
-        statics = [self._fresh("static") for _ in request.item.static_arguments]
+        sorted_targets = self._is_many_sorted_handler(request.item.name)
+        statics = (
+            [self._fresh("static")]
+            if sorted_targets
+            else [self._fresh("static") for _ in request.item.static_arguments]
+        )
         morphisms = [self._fresh("morphism") for _ in request.item.morphisms]
         local = self._fresh("result")
         call = QiecCallComputation(
@@ -1722,6 +1781,11 @@ class _MetaPhase:
                 line=line,
                 col=col,
             )
+        quoted: QiecTypeExpr = QiecTypeName(name="SynType", line=line, col=col)
+        if sorted_targets:
+            quoted = QiecTypeApplication(
+                constructor=_SEQUENCE, static_arguments=(quoted,), line=line, col=col
+            )
         parameters = (
             QiecValueParameter(
                 name=description,
@@ -1743,7 +1807,7 @@ class _MetaPhase:
             *(
                 QiecValueParameter(
                     name=name,
-                    type_expr=QiecTypeName(name="SynType", line=line, col=col),
+                    type_expr=quoted,
                     line=line,
                     col=col,
                 )
@@ -2184,14 +2248,18 @@ class _MetaPhase:
         shown_class = source_spelling(request.item.name)
         described = self._described_families(request, target, families)
         method = _method(request.item.name)
-        group = (
-            _recursive_group(target, families)
-            if self._is_group_handler(request.item.name)
-            else (target,)
+        over = (
+            "sorts"
+            if self._is_many_sorted_handler(request.item.name)
+            else "recursive group"
         )
-        for member in group:
+        for member in self._members(request, families):
             instance = member_name(member, method)
             earlier = self._earlier_group_request(request, member, families)
+            if earlier is not None and request.implied:
+                # The family is in the recursive group of an earlier sort,
+                # whose request derived for the whole group.
+                return []
             if (
                 instance in families.computations
                 or any(
@@ -2204,7 +2272,7 @@ class _MetaPhase:
                 derived_with = (
                     ""
                     if earlier is None
-                    else f", derived with the recursive group of "
+                    else f", derived with the {over} of "
                     f"{source_spelling(self._target_family(earlier, families))} "
                     f"at line {earlier.line}"
                 )
@@ -2241,6 +2309,8 @@ class _MetaPhase:
                 syn_type(universe, _as_type(argument, line, col, self))
                 for argument in request.item.static_arguments
             )
+            if self._is_many_sorted_handler(request.item.name):
+                statics = (universe.seq(statics, universe.family_type("SynType")),)
         except (ReflectionError, MetaValueError) as error:
             raise self._fail(
                 f"cannot describe family {target!r}: {error}",
@@ -2537,11 +2607,13 @@ class _MetaPhase:
         )
 
     def _is_group_handler(self, name: str) -> bool:
-        """Whether a deriving handler takes the descriptions of a group.
+        """Whether a deriving handler takes the descriptions of several families.
 
-        A handler whose first parameter is a ``Seq[Desc]`` derives for the
-        requested family's recursive group at once; any other handler
-        receives the requested family's description alone.
+        A handler whose first parameter is a ``Seq[Desc]`` derives for several
+        families at once: for the requested family's recursive group, or, when
+        its targets are a sequence too (`_is_many_sorted_handler`), for the
+        sorts of a deduction. Any other handler receives the requested
+        family's description alone.
 
         Parameters
         ----------
@@ -2553,17 +2625,79 @@ class _MetaPhase:
         bool
             Whether its first parameter has type ``Seq[Desc]``.
         """
+        return self._takes_sequence(name, 0, "Desc")
+
+    def _is_many_sorted_handler(self, name: str) -> bool:
+        """Whether a deriving handler takes one target per sort of a deduction.
+
+        Parameters
+        ----------
+        name : str
+            The handler, a meta computation.
+
+        Returns
+        -------
+        bool
+            Whether it takes a ``Seq[Desc]``, the instances, and a
+            ``Seq[SynType]``, which receives all of the class's static
+            arguments.
+        """
+        return self._is_group_handler(name) and self._takes_sequence(name, 2, "SynType")
+
+    def _takes_sequence(self, name: str, position: int, element: str) -> bool:
+        """Whether a parameter of a meta computation is a sequence of a type.
+
+        Parameters
+        ----------
+        name : str
+            The computation.
+        position : int
+            The parameter's position, from zero.
+        element : str
+            The type of the elements.
+
+        Returns
+        -------
+        bool
+            Whether the computation has the parameter, at ``Seq[element]``.
+        """
         handler = self.meta_computations.get(name)
-        if handler is None or not handler.parameters:
+        if handler is None or len(handler.parameters) <= position:
             return False
-        written = handler.parameters[0].type_expr
+        written = handler.parameters[position].type_expr
         return (
             isinstance(written, QiecTypeApplication)
             and written.constructor == _SEQUENCE
             and len(written.static_arguments) == 1
             and isinstance(written.static_arguments[0], QiecTypeName)
-            and written.static_arguments[0].name == "Desc"
+            and written.static_arguments[0].name == element
         )
+
+    def _members(
+        self, request: _DerivingRequest, families: _Families
+    ) -> tuple[str, ...]:
+        """The families a request derives an instance for.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family of the run-time declarations.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The requested family and the other sorts for a handler over the
+            sorts, the family's recursive group for a group handler, and the
+            family alone otherwise.
+        """
+        target = self._target_family(request, families)
+        if self._is_many_sorted_handler(request.item.name):
+            return (target, *request.sorts)
+        if self._is_group_handler(request.item.name):
+            return _recursive_group(target, families)
+        return (target,)
 
     def _described_families(
         self, request: _DerivingRequest, target: str, families: _Families
@@ -2585,11 +2719,14 @@ class _MetaPhase:
             The requested family alone for a handler over one description;
             for a group handler, the family's recursive group in declaration
             order followed by every other family the group's fields reach,
-            in declaration order.
+            in declaration order; for a handler over sorts, the family of each
+            sort, ``Item`` first.
         """
-        if not self._is_group_handler(request.item.name):
-            return (target,)
-        group = _recursive_group(target, families)
+        group = self._members(request, families)
+        if not self._is_group_handler(
+            request.item.name
+        ) or self._is_many_sorted_handler(request.item.name):
+            return group
         reached = _reached_families(target, families)
         return (
             *group,
@@ -2627,9 +2764,7 @@ class _MetaPhase:
                 return None
             if earlier.item.name != request.item.name:
                 continue
-            if member in _recursive_group(
-                self._target_family(earlier, families), families
-            ):
+            if member in self._members(earlier, families):
                 return earlier
         return None
 
@@ -2729,11 +2864,7 @@ class _MetaPhase:
         derived = {
             member_name(member, _method(request.item.name))
             for request in self.requests
-            for member in (
-                _recursive_group(self._target_family(request, families), families)
-                if self._is_group_handler(request.item.name)
-                else (self._target_family(request, families),)
-            )
+            for member in self._members(request, families)
         }
         defined = {
             statement.name
@@ -3014,6 +3145,7 @@ def _deriving_requests(statements: Sequence[Statement]) -> tuple[_DerivingReques
                 _DerivingRequest(
                     item=item,
                     deduction=statement.name,
+                    sorts=tuple(sort.family for sort in statement.declared_sorts),
                     line=item.line,
                     col=item.col,
                     anchor=position,
@@ -3026,6 +3158,7 @@ def _deriving_requests(statements: Sequence[Statement]) -> tuple[_DerivingReques
                     item=item,
                     family=statement.family,
                     shown=statement.shown or None,
+                    sorts=statement.sorts,
                     line=item.line,
                     col=item.col,
                     anchor=position,

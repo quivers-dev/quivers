@@ -115,6 +115,15 @@ from quivers.dsl.ast_nodes import (
     SCALAR_FIELDS,
     TypeName,
     ViewDecl,
+    DeductionSort,
+    ITEM_SORT,
+    NatSlot,
+    DataSlot,
+    QiecFamilyConstructor,
+    QiecFamilyDecl,
+    QiecTypeKind,
+    SortDecl,
+    SortedAtom,
 )
 from quivers.dsl.ast_nodes.deduction_parts import WeightMode
 from quivers.dsl.ast_nodes.lexical import (
@@ -137,6 +146,7 @@ from quivers.dsl.deduction_data import (
     data_constructors,
     data_families,
     rule_variable_keys,
+    substituted_type,
 )
 from quivers.dsl.bound_folds import (
     fold_cases,
@@ -159,7 +169,7 @@ from quivers.dsl.deduction_structure import (
     structural_theories,
     structural_views,
 )
-from quivers.dsl.deduction_interface import vocabulary_refusal
+from quivers.dsl.deduction_interface import PROGRAM_MEMBERS, vocabulary_refusal
 from quivers.dsl.emit import _emit_object_expr
 from quivers.dsl.theories import TheoryValue
 from quivers.dsl.deduction_schemata import (
@@ -255,12 +265,16 @@ class _Composition:
         self.signatures = signatures
         self.lexicons = lexicons
         self.deductions = deductions
-        self.sorts = sorts
+        self.index_sorts = sorts
         self.atoms: dict[str, _Declared] = {}
         self.item_constructors: dict[
             str, tuple[DeductionItemConstructor, _Declared]
         ] = {}
         self.binders: dict[str, _Declared] = {}
+        # the declared sorts, and the atoms and constructors of each: an atom
+        # is a constructor with no slots
+        self.sorts: dict[str, _Declared] = {}
+        self.sorted: dict[str, tuple[DeductionItemConstructor, _Declared]] = {}
         self.rules: dict[str, tuple[SequentRule, _Declared]] = {}
         self.instantiations: list[tuple[RuleInstantiation, str]] = []
         self.entries: list[LexiconEntry] = []
@@ -274,7 +288,7 @@ class _Composition:
         self.semantics: tuple[SemanticsDecl, _Declared] | None = None
         self.features: dict[str, AtomFeatures] = {}
 
-    # -- atoms and rules --------------------------------------------------
+    # -- atoms and constructors -------------------------------------------
 
     def check_vocabulary(self, symbol: str, declared: _Declared) -> None:
         """Refuse a vocabulary symbol named as a reserved generated member.
@@ -299,6 +313,7 @@ class _Composition:
         """Add an atom, refusing a second declaration of its name."""
         self.check_vocabulary(atom, declared)
         self.check_constructor_name(atom, declared)
+        self.check_sorted_name(atom, declared)
         existing = self.atoms.get(atom) or self.binders.get(atom)
         if existing is None:
             self.atoms[atom] = declared
@@ -320,6 +335,7 @@ class _Composition:
         """Add a binder constructor, refusing a second declaration."""
         self.check_vocabulary(binder, declared)
         self.check_constructor_name(binder, declared)
+        self.check_sorted_name(binder, declared)
         existing = self.binders.get(binder) or self.atoms.get(binder)
         if existing is not None and existing.origin != declared.origin:
             raise CompositionError(
@@ -355,10 +371,306 @@ class _Composition:
         name = constructor.name
         self.check_vocabulary(name, declared)
         self.check_constructor_name(name, declared)
+        self.check_sorted_name(name, declared)
         other = self.atoms.get(name) or self.binders.get(name)
         if other is not None:
             self.constructor_conflict(name, other, declared)
-        self.item_constructors[name] = constructor, declared
+        constructor = self.sorted_slots(constructor, declared)
+        if constructor.result == ITEM_SORT:
+            self.item_constructors[name] = constructor, declared
+            return
+        self.check_sort(name, constructor.result, declared)
+        for position, slot in enumerate(constructor.slots, 1):
+            if isinstance(slot, NatSlot):
+                raise CompositionError(
+                    f"{self.description}: slot {position} of constructor {name!r} "
+                    f"of sort {constructor.result!r} is written `Nat`; a position "
+                    "is held by an item, so write `Int` for a number a term of "
+                    "another sort holds",
+                    declared.line,
+                    declared.col,
+                )
+        if constructor.options:
+            raise CompositionError(
+                f"{self.description}: constructor {name!r} of sort "
+                f"{constructor.result!r} takes no options; an item constructor "
+                "states how its slots tell terms apart",
+                declared.line,
+                declared.col,
+            )
+        self.sorted[name] = constructor, declared
+
+    # -- sorts ------------------------------------------------------------
+
+    def add_sort(self, sort: SortDecl, declared: _Declared) -> None:
+        """Add a declared sort, refusing a second declaration of its name.
+
+        Parameters
+        ----------
+        sort : SortDecl
+            The line of a ``sorts`` block.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If the sort is not of kind ``object`` or has options, or its name
+            is taken by a type the deduction provides or by another sort.
+        """
+        if sort.kind != "object":
+            raise CompositionError(
+                f"{self.description}: sort {sort.name!r} is of kind {sort.kind!r}; "
+                "a deduction declares sorts of terms, of kind 'object'",
+                declared.line,
+                declared.col,
+            )
+        if sort.extends is not None:
+            raise CompositionError(
+                f"{self.description}: deduction sort {sort.name!r} cannot extend a "
+                "syntax sort",
+                declared.line,
+                declared.col,
+            )
+        if sort.options:
+            raise CompositionError(
+                f"{self.description}: sort {sort.name!r} takes no options",
+                declared.line,
+                declared.col,
+            )
+        member = PROGRAM_MEMBERS.get(sort.name)
+        if member is not None and member.namespace == "type":
+            raise CompositionError(
+                f"{declared.description} declares the sort {sort.name!r}, which is "
+                f"the name of the {member.description} `{sort.name}` a deduction "
+                "provides; rename the sort",
+                declared.line,
+                declared.col,
+            )
+        existing = self.sorts.get(sort.name)
+        if existing is not None:
+            raise CompositionError(
+                f"{self.description}: sort {sort.name!r} is declared by "
+                f"{existing.description} (line {existing.line}) and by "
+                f"{declared.description} (line {declared.line}); declare it once, "
+                "in a deduction signature both extend",
+                declared.line,
+                declared.col,
+            )
+        self.sorts[sort.name] = declared
+
+    def add_sorted_atom(self, atom: SortedAtom, declared: _Declared) -> None:
+        """Add an atom of a declared sort, refusing a second of its name.
+
+        Parameters
+        ----------
+        atom : SortedAtom
+            The atom.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If the sort is not in scope or the name is taken.
+        """
+        if atom.sort == ITEM_SORT:
+            self.add_atom(atom.atom, declared)
+            return
+        plain = self.atoms.get(atom.atom) or self.binders.get(atom.atom)
+        if plain is not None:
+            raise CompositionError(
+                f"{self.description}: {atom.atom!r} is declared at sort "
+                f"{ITEM_SORT!r} by {plain.description} (line {plain.line}) and at "
+                f"sort {atom.sort!r} by {declared.description} (line "
+                f"{declared.line}); a symbol has one declaration and one sort",
+                declared.line,
+                declared.col,
+            )
+        self.add_item_constructor(
+            DeductionItemConstructor(
+                name=atom.atom,
+                slots=(),
+                line=declared.line,
+                col=declared.col,
+                result=atom.sort,
+            ),
+            declared,
+        )
+
+    def check_sorted_name(self, name: str, declared: _Declared) -> None:
+        """Refuse a symbol named like an atom or constructor of a sort.
+
+        Parameters
+        ----------
+        name : str
+            The symbol.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If a declared sort has a symbol of that name.
+        """
+        found = self.sorted.get(name)
+        if found is None:
+            return
+        constructor, existing = found
+        raise CompositionError(
+            f"{self.description}: {name!r} is declared at sort "
+            f"{constructor.result!r} by {existing.description} (line "
+            f"{existing.line}) and again by {declared.description} (line "
+            f"{declared.line}); a symbol has one declaration and one sort",
+            declared.line,
+            declared.col,
+        )
+
+    def visible_sorts(self, origin: str) -> tuple[str, ...]:
+        """The declared sorts in scope in one part, in declaration order.
+
+        Parameters
+        ----------
+        origin : str
+            The signature or deduction.
+
+        Returns
+        -------
+        tuple[str, ...]
+            A signature's own and included sorts; for the deduction being
+            composed, every sort of the composition.
+        """
+        closure = self.closures.get(origin)
+        return tuple(
+            sort
+            for sort, declared in self.sorts.items()
+            if closure is None or declared.origin in closure
+        )
+
+    def check_sort(self, name: str, sort: str, declared: _Declared) -> None:
+        """Refuse a symbol of a sort that is not in scope where it is declared.
+
+        Parameters
+        ----------
+        name : str
+            The symbol.
+        sort : str
+            The sort written.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If the part and those it extends declare no such sort.
+        """
+        visible = self.visible_sorts(declared.origin)
+        if sort not in visible:
+            raise CompositionError(
+                f"{self.description}: {name!r} is declared at sort {sort!r}, and "
+                f"the sorts of {declared.description} are "
+                + ", ".join((ITEM_SORT, *visible)),
+                declared.line,
+                declared.col,
+            )
+
+    def sorted_slots(
+        self, constructor: DeductionItemConstructor, declared: _Declared
+    ) -> DeductionItemConstructor:
+        """A constructor whose slots of a declared sort hold its family's terms.
+
+        Parameters
+        ----------
+        constructor : DeductionItemConstructor
+            The constructor as written.
+        declared : _Declared
+            Where it is declared, which fixes the sorts its slots may name.
+
+        Returns
+        -------
+        DeductionItemConstructor
+            The constructor, each slot that names a declared sort typed by the
+            sort's family.
+        """
+        families = {
+            sort: QiecTypeName(name=member_name(self.owner, sort))
+            for sort in self.visible_sorts(declared.origin)
+        }
+        if not families:
+            return constructor
+        return constructor.with_(
+            slots=tuple(
+                slot.with_(
+                    type=substituted_type(
+                        slot.type,
+                        families,
+                        {(bare.line, bare.col): bare.name for bare in slot.bare_names},
+                    ),
+                    bare_names=(),
+                )
+                if isinstance(slot, DataSlot)
+                else slot
+                for slot in constructor.slots
+            )
+        )
+
+    def sort_families(self) -> tuple[QiecFamilyDecl, ...]:
+        """The family of each declared sort, as the deduction declares it.
+
+        Returns
+        -------
+        tuple[QiecFamilyDecl, ...]
+            One family ``G.Mode`` per sort in declaration order. Its
+            constructors are the sort's atoms and declared constructors,
+            ``G.Star``, and a slot written ``Item`` is a field of the
+            deduction's own item family.
+        """
+        families: list[QiecFamilyDecl] = []
+        for sort, declared in self.sorts.items():
+            family = member_name(self.owner, sort)
+            families.append(
+                QiecFamilyDecl(
+                    name=family,
+                    result_kind=QiecTypeKind(),
+                    constructors=tuple(
+                        QiecFamilyConstructor(
+                            name=member_name(self.owner, name),
+                            arguments=tuple(
+                                slot.type
+                                if isinstance(slot, DataSlot)
+                                else QiecTypeName(
+                                    name=member_name(self.owner, ITEM_SORT)
+                                )
+                                for slot in constructor.slots
+                            ),
+                            result=QiecTypeName(name=family),
+                            line=placed.line,
+                            col=placed.col,
+                        )
+                        for name, (constructor, placed) in self.sorted.items()
+                        if constructor.result == sort
+                    ),
+                    line=declared.line,
+                    col=declared.col,
+                )
+            )
+        return tuple(families)
+
+    def data(self) -> DataFamilies:
+        """The families a data slot of the composition may name.
+
+        Returns
+        -------
+        DataFamilies
+            The program's families and those of the declared sorts, whose
+            fields may hold the deduction's items.
+        """
+        return self.families.with_(
+            families=(*self.families.families, *self.sort_families()),
+            item=member_name(self.owner, ITEM_SORT),
+        )
+
+    # -- rules ------------------------------------------------------------
 
     def add_rule(self, rule: SequentRule, declared: _Declared) -> None:
         """Add a rule or schema, refusing a second rule of its name."""
@@ -555,7 +867,7 @@ class _Composition:
         )
 
     def symbols(self) -> frozenset[str]:
-        """The atoms, binders and item constructors of the composition.
+        """The atoms, binders and constructors of the composition, of every sort.
 
         Returns
         -------
@@ -566,6 +878,7 @@ class _Composition:
             frozenset(self.atoms)
             | frozenset(self.binders)
             | frozenset(self.item_constructors)
+            | frozenset(self.sorted)
         )
 
     # -- signatures -------------------------------------------------------
@@ -631,10 +944,24 @@ class _Composition:
             return
         for inner in signature.extends:
             self.extend(inner, (*path, name))
+        self.closures[name] = frozenset({name}).union(
+            *(
+                self.closures[inner.name]
+                for inner in signature.extends
+                if inner.name not in self.views
+            )
+        )
         description = f"deduction signature {name}"
+        for sort in signature.sorts:
+            self.add_sort(sort, _Declared(name, description, sort.line, sort.col))
         for atom in signature.atoms:
             self.add_atom(
                 atom, _Declared(name, description, signature.line, signature.col)
+            )
+        for sorted_atom in signature.sorted_atoms:
+            self.add_sorted_atom(
+                sorted_atom,
+                _Declared(name, description, sorted_atom.line, sorted_atom.col),
             )
         for binder in signature.binders:
             self.add_binder(
@@ -651,13 +978,6 @@ class _Composition:
         self.opened.extend(signature.opened)
         self.assertions.extend(item.with_(origin=name) for item in signature.assertions)
         self.instantiations.extend((item, name) for item in signature.instantiations)
-        self.closures[name] = frozenset({name}).union(
-            *(
-                self.closures[inner.name]
-                for inner in signature.extends
-                if inner.name not in self.views
-            )
-        )
         self.included.append(name)
         self._check_heads(signature, name)
 
@@ -714,7 +1034,7 @@ class _Composition:
             and a selected law share a name.
         """
         structures: list[DeductionStructure] = []
-        symbols = (*self.atoms, *self.binders, *self.item_constructors)
+        symbols = (*self.atoms, *self.binders, *self.item_constructors, *self.sorted)
         for view, extension, owner in self.structural:
             # A signature is composed on its own first (`_check_signature`),
             # so its views' codomains are checked against its own closure.
@@ -783,6 +1103,7 @@ class _Composition:
             frozenset(self.atoms)
             | frozenset(self.binders)
             | frozenset(self.item_constructors)
+            | frozenset(self.sorted)
         )
 
     def constants(
@@ -818,7 +1139,7 @@ class _Composition:
         module = split_module(origin)[0]
         try:
             data = data_constructors(
-                self.families,
+                self.data(),
                 tuple(
                     constructor
                     for name, (constructor, _) in self.item_constructors.items()
@@ -847,6 +1168,7 @@ class _Composition:
                 *self.atoms.items(),
                 *self.binders.items(),
                 *((name, item[1]) for name, item in self.item_constructors.items()),
+                *((name, item[1]) for name, item in self.sorted.items()),
             )
             if declared.origin in closure
         )
@@ -877,7 +1199,7 @@ class _Composition:
         closure = self.closures.get(name, frozenset({name}))
         try:
             data = data_constructors(
-                self.families,
+                self.data(),
                 tuple(
                     constructor
                     for constructor, declared in self.item_constructors.values()
@@ -971,6 +1293,12 @@ class _Composition:
         description = f"lexicon module {name}"
         for atom in lexicon.atoms:
             self.add_atom(atom, _Declared(name, description, lexicon.line, lexicon.col))
+        self.closures[name] = self.closures[lexicon.signature] | {name}
+        for sorted_atom in lexicon.sorted_atoms:
+            self.add_sorted_atom(
+                sorted_atom,
+                _Declared(name, description, sorted_atom.line, sorted_atom.col),
+            )
         for entry in lexicon.entries:
             for atom in _category_atoms(entry):
                 if atom in allowed:
@@ -1048,7 +1376,7 @@ class _Composition:
                     self.constants(writer, declared, schema),
                     restrictions,
                     frozenset(self.constants(declared.origin, declared, schema)),
-                    self.sorts,
+                    self.index_sorts,
                 ):
                     produced.setdefault(schema.name, []).append(instance)
                     named[instance.name] = (
@@ -1974,7 +2302,7 @@ def _needs_composition(statement: Statement) -> bool:
     -------
     bool
         Whether it declares a part of a deduction, or a deduction that has
-        parts, a schema, a condition, or a view its rules read.
+        parts, sorts, a schema, a condition, or a view its rules read.
     """
     if isinstance(statement, DeductionSignatureDecl | LexiconDecl):
         return True
@@ -1983,6 +2311,7 @@ def _needs_composition(statement: Statement) -> bool:
             statement.extends
             or statement.lexicons
             or statement.instantiations
+            or statement.sorts
             or any(
                 is_schema(rule) or rule.guard is not None or rule.readable
                 for rule in statement.rules
@@ -2173,7 +2502,7 @@ def assemble_deductions(module: Module) -> Module:
         ):
             continue
         if isinstance(statement, DeductionDecl) and _needs_composition(statement):
-            statement = _compose(
+            statement, sort_families = _compose(
                 statement,
                 signatures,
                 lexicons,
@@ -2184,9 +2513,12 @@ def assemble_deductions(module: Module) -> Module:
                 families,
                 computations,
             )
+            statements.extend(sort_families)
             if any(rule.guard is not None or rule.readable for rule in statement.rules):
                 try:
-                    statement, kinds = rule_variable_keys(module.statements, statement)
+                    statement, kinds = rule_variable_keys(
+                        (*module.statements, *sort_families), statement
+                    )
                 except DataTypeError as error:
                     raise CompositionError(str(error), error.line, error.col) from error
                 statement, guards = _lower_inline_guards(statement, kinds, computations)
@@ -2302,7 +2634,11 @@ def _resolved_condition(
         The condition with its symbols spelled as members of the deduction.
     """
     symbols = frozenset(
-        (*deduction.atoms, *(item.name for item in deduction.item_constructors))
+        (
+            *deduction.atoms,
+            *(item.name for item in deduction.item_constructors),
+            *(symbol for sort in deduction.declared_sorts for symbol in sort.symbols),
+        )
     )
     values = {
         name: LetExprVar(name=member_name(deduction.name, name))
@@ -2795,8 +3131,11 @@ def _compose(
     domains: Callable[[ViewDecl], TheoryValue],
     families: DataFamilies,
     computations: frozenset[str],
-) -> DeductionDecl:
-    """Compose one deduction (see `compose_deductions`)."""
+) -> tuple[DeductionDecl, tuple[QiecFamilyDecl, ...]]:
+    """Compose one deduction and declare the families of its sorts.
+
+    See `compose_deductions`.
+    """
     composition = _Composition(
         deduction.name,
         f"deduction {deduction.name}",
@@ -2817,8 +3156,19 @@ def _compose(
     own = _Declared(
         deduction.name, f"deduction {deduction.name}", deduction.line, deduction.col
     )
+    for sort in deduction.sorts:
+        composition.add_sort(
+            sort, _Declared(deduction.name, own.description, sort.line, sort.col)
+        )
     for atom in deduction.atoms:
         composition.add_atom(atom, own)
+    for sorted_atom in deduction.sorted_atoms:
+        composition.add_sorted_atom(
+            sorted_atom,
+            _Declared(
+                deduction.name, own.description, sorted_atom.line, sorted_atom.col
+            ),
+        )
     for binder in deduction.binders:
         composition.add_binder(binder, own)
     for constructor in deduction.item_constructors:
@@ -2880,6 +3230,7 @@ def _compose(
             *composition.atoms.items(),
             *composition.binders.items(),
             *((name, item[1]) for name, item in composition.item_constructors.items()),
+            *((name, item[1]) for name, item in composition.sorted.items()),
         )
     )
     rule_origins = tuple(
@@ -2906,10 +3257,11 @@ def _compose(
                 for item in composition.included
                 if item in composition.closures[name]
             ),
+            sorts=composition.visible_sorts(name),
         )
         for name in composition.included
     )
-    return deduction.with_(
+    composed = deduction.with_(
         atoms=tuple(composition.atoms),
         item_constructors=tuple(
             item[0] for item in composition.item_constructors.values()
@@ -2931,7 +3283,23 @@ def _compose(
         structure=composition.structure(),
         opened=tuple(dict.fromkeys((*deduction.opened, *composition.opened))),
         assertions=(*composition.assertions, *deduction.assertions),
+        sorts=(),
+        sorted_atoms=(),
+        declared_sorts=tuple(
+            DeductionSort(
+                name=sort,
+                family=member_name(deduction.name, sort),
+                symbols=tuple(
+                    name
+                    for name, (constructor, _) in composition.sorted.items()
+                    if constructor.result == sort
+                ),
+                origin=declared.origin,
+            )
+            for sort, declared in composition.sorts.items()
+        ),
     )
+    return composed, composition.sort_families()
 
 
 def structural_summary(module: Module, name: str) -> tuple[str, ...]:

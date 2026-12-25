@@ -14,6 +14,8 @@ checking. [The semantics](../../semantics/composable-deductions.md) defines the 
 | --- | --- | --- |
 | `deduction signature S` | statement | atoms, binders, rules, schemata, and lexical declarations; no lexicon, no `refines`, and no header |
 | `constructor word : Int -> Item` | body line of a deduction or a signature | declare a constructor of the generated item family |
+| `sorts` with lines `Mode : object` | body block of a deduction or a signature | declare [sorts of terms](#sorts-of-terms) beside `Item` |
+| `atoms Star, Plain : Mode` | body line, also of a lexicon module | declare atoms of a sort |
 | `extends S, T[n <= 1]` | body line of a deduction or a signature | include the signatures, restricting `T`'s schema instances |
 | `lexicon L for S` | statement | lexical entries whose categories are atoms of `S` |
 | `lexicon L, M` | body line of a deduction | take the entries of the lexicon modules |
@@ -64,7 +66,7 @@ deduction CCG : Term -> Term [start=S, depth=6]
 `CCG` is the deduction whose atoms are those of its signatures, then of its lexicon modules, then
 its own; whose rules are those of its signatures, then its own; and whose lexicon is the entries
 of its lexicon modules in the order they are named, then its own inline entries. It keeps its own
-header: its options, its [semiring](semirings.md), and its `deriving` clause. A signature's body takes `atoms`,
+header: its options, its [semiring](semirings.md), and its `deriving` clause. A signature's body takes `sorts`, `atoms`,
 `constructor`, `binders`, `rule`, `rules`, and `extends` lines, and the lexical declarations of
 [Lexicons](lexical-entries.md): `categories`, `semantics`, `template`, `lexical rule`, and atoms with
 features. A deduction takes each of them from the signatures it extends, as it takes their rules. Put
@@ -682,6 +684,49 @@ logic variables.
 | a bound a schematic rule may leave open | `the scope of 'T' in 'r' is bounded by 'K', which a premise may bind to a term a schematic rule left open; ...` |
 | a scoped sort outside a rule | `the sort Logic.Term[k] bounds the free variables of a term, which only a binder of a deduction rule does` |
 | a number in a term slot | `` `A + 1` is a number, written where a value of Logic.Formula is expected `` |
+
+## Sorts of terms
+
+The terms of a deduction have one sort, `Item`, unless it declares others. Declare a sort when a part
+of an item is no item itself, as the mode of a slash in a modal categorial grammar is no category:
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+object Word : FinSet 4
+
+deduction signature Moded
+    sorts
+        Mode : object
+    atoms S, NP
+    atoms Star, Plain : Mode
+    constructor span : Nat, Nat, Item -> Item
+    constructor Fwd : Mode, Item, Item -> Item
+    rule apply : span(I, K, Fwd(M, X, Y)), span(K, J, Y) |- span(I, J, X)
+    rule compose : span(I, K, Fwd(Star, X, Y)), span(K, J, Fwd(Star, Y, Z)) |- span(I, J, Fwd(Star, X, Z))
+
+deduction Modal[W = std.semiring.LogProb] : Word -> Word [start=S, depth=4]
+    extends Moded
+    lexicon
+        "sees" : Fwd(Plain, S, NP) = S
+        "Kim" : NP = S
+```
+
+`Modal.Item` is the family of the deduction's items and `Modal.Mode` that of its modes, with the
+constructors `Modal.Star` and `Modal.Plain`. A line of the `sorts` block has the kind `object`. An
+`atoms` line declares atoms of the sort after its colon, and of `Item` without one. The slots and the
+result of a `constructor` can name a sort, thus `constructor Until : Item -> Mode` builds a mode from
+an item. A sort is read before a type of the same name.
+
+A name is read at the sort its slot declares, and refused at another. `Star` is the mode wherever a
+pattern writes it, never a variable, so `Fwd(S, X, Y)` and `span(I, J, Star)` are refused where they
+are written, in a rule and in a lexical category alike. A variable has the sort of the slots it
+fills, and a rule that puts one variable in slots of two sorts is refused.
+
+A deduction takes the sorts of the signatures it extends. Two declarations of one sort, like two of
+one atom, are refused with both places: declare it in a signature both extend. A position is held by
+an item, so a constructor of a declared sort writes `Int` for a number.
 
 ## Weighted chart goals
 
@@ -1904,6 +1949,12 @@ Each has its constructors (`CCGCore.at_int.span`) and the classes `S` derives; e
 includes its own instantiation and states its law along it, and extensions with one assignment
 share one family. A clause still names a core constructor through a part (`CCGCore.span`),
 whatever the instantiation.
+
+A signature with [declared sorts](#sorts-of-terms) has a family, an inclusion and a law for each:
+`S.Mode` beside `S.Item`, `G.include.S.Mode` beside `G.include.S`, and the property that
+`G.Mode.quote` restricts to `S.Mode.quote`. A deduction takes the target of each sort from the
+signatures it extends, so it states its own `Quote` when it has a sort none of them gives a target. Two
+signatures that give one sort different targets are refused.
 
 ## Classifying an extension
 

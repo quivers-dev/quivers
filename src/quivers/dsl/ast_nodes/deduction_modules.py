@@ -20,6 +20,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionItemConstructor,
     RuleAssertion,
     RuleInstantiation,
+    SortedAtom,
 )
 from quivers.dsl.ast_nodes.lexical import (
     AtomFeatures,
@@ -29,6 +30,7 @@ from quivers.dsl.ast_nodes.lexical import (
     SemanticsDecl,
 )
 from quivers.dsl.ast_nodes.qiec import DerivingClass
+from quivers.dsl.ast_nodes.structural import SortDecl
 
 
 class DeductionSignatureDecl(Statement):
@@ -75,6 +77,10 @@ class DeductionSignatureDecl(Statement):
         The atoms it declares with features.
     assertions
         Its static assertions, obligations of each deduction extending it.
+    sorts
+        The sorts of its ``sorts`` block.
+    sorted_atoms
+        The atoms it declares with a sort other than ``Item``.
     kind
         The discriminator; always ``"deduction_signature_decl"``.
     """
@@ -97,6 +103,8 @@ class DeductionSignatureDecl(Statement):
     lexical_rules: tuple[LexicalRuleDecl, ...] = ()
     features: tuple[AtomFeatures, ...] = ()
     assertions: tuple[RuleAssertion, ...] = ()
+    sorts: tuple[SortDecl, ...] = ()
+    sorted_atoms: tuple[SortedAtom, ...] = ()
     kind: Literal["deduction_signature_decl"] = "deduction_signature_decl"
 
 
@@ -111,6 +119,8 @@ class LexiconDecl(Statement):
         The deduction signature its categories are drawn from.
     atoms
         The logical-form constants it declares.
+    sorted_atoms
+        Those it declares with a sort of the signature other than ``Item``.
     entries
         Its entries.
     docs
@@ -126,6 +136,7 @@ class LexiconDecl(Statement):
     name: str
     signature: str
     atoms: tuple[str, ...] = ()
+    sorted_atoms: tuple[SortedAtom, ...] = ()
     entries: tuple[LexiconEntry, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0

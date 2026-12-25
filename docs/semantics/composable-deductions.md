@@ -46,6 +46,15 @@ An explicit item constructor fixes the arity and the types of its fields in
 the generated item family. Its declaration contributes even if every occurrence
 of the constructor is in a fact provided at run time.
 
+A deduction with declared sorts presents a many-sorted signature $(\{\mathrm{Item}\} \cup D, \Omega)$:
+$D$ is the set of its declared sorts, and each constructor in $\Omega$ has a sort for each field and
+for its result. The generated families are the carriers of the initial algebra, $G.s$ for each sort
+$s$, defined by simultaneous induction. A sort has an origin as a constructor
+does, so the colimit identifies sorts by origin and is refused when two origins share a name.
+Patterns are typed over the same signature: a rule assigns each of its variables one sort, and a
+constructor's name denotes that constructor at its own sort only. A deduction without declared sorts
+is the case $D = \varnothing$.
+
 A lexicon module $L$ is typed against a signature $S$: every atom of every category of an entry
 of $L$ is an atom whose origin is $S$ or a signature $S$ includes. A deduction takes $L$ only if
 it includes $S$. The entries of $L$ are then axioms over $S$'s language, and the atoms $L$
@@ -250,6 +259,12 @@ part, and since the composite identifies a constructor by its origin (section 2)
 reaching it, whether the part declaring it or a signature extending that part, names the same
 constructor. Thus the algebras are keyed by origin. If the component algebras leave a
 constructor uncovered, the copair is undefined and the checker rejects it.
+
+With declared sorts the target is a family $(T_s)$ with one type per sort, and the fold is the unique
+homomorphism of many-sorted algebras $\mathrm{fold}_{q,s} : G.s \to T_s$. The copair
+is taken over the constructors of all sorts, the inclusion $\iota_G$ has a component
+$\iota_{G,s} : S.s \to G.s$ for each sort of $S$, and the law below is one equation per sort. The
+equation of a sort with no closed term holds vacuously, and no property is generated for it.
 
 The core's fold is *natural* along the inclusion when
 

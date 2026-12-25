@@ -377,6 +377,24 @@ of a deduction back into a user term type is the typical use, as in the reifying
 deduction Grammar : Word -> Word [start=S, depth=6] deriving (Quote[C.Category via english])
 ```
 
+The terms of a deduction with [declared sorts](composable-deductions.md#sorts-of-terms) form a
+many-sorted algebra, and the quotation is its homomorphism into the one the morphism states. Thus
+`Quote` takes one target per sort, `Item`'s first and then the others' in declaration order:
+
+```text
+deduction signature Moded deriving (Quote[Category, Mode via quoting])
+```
+
+gives `G.Item.quote : G.Item -> Category` and `G.Mode.quote : G.Mode -> Mode` for a deduction `G`
+extending `Moded`. In a clause, a field of a sort stands for its reification in that sort's target.
+Another number of targets than sorts is refused with the sorts in order. `Include` takes its targets
+in the same way.
+
+`Fold` counts differently. It has a carrier per sort of the recursive group only, and a sort outside
+the group is carried by itself: when no mode is built from an item, `G.Item.fold[R]` passes each mode
+to its function unchanged. When some mode is, `Mode` is in the group, and the carrier of
+`G.Item.fold[R0, R1]` for each sort has the position of that sort's target in `Quote`.
+
 When one deduction extends another, its item family includes the core's. Deriving
 `Include[Ext.Item via inclusion]` on the core gives the inclusion as a fold, and the library's
 `quote_naturality` generator states that reification commutes with it:

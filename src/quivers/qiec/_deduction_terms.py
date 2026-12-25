@@ -192,8 +192,10 @@ class DeductionTerms:
         The item labels must be exactly the item family's constructors,
         each named for the deduction and holding integers, items and
         data. Each data type must be a family applied without indices,
-        every one of whose constructors at that type has a label, with
-        fields that are integers or data again.
+        every one of whose constructors at that type has a label. A field of
+        either holds an integer, a string or a term: an item or data. The
+        family of a declared sort may hold items, since its terms and the
+        items are built from each other.
 
         Parameters
         ----------
@@ -242,15 +244,14 @@ class DeductionTerms:
                         "qiec-foreign",
                     )
                 reached.setdefault(type_, set()).add(declaration.id)
-                allowed = {INT, STRING, *(self.types[other] for other in self.data)}
-            else:
-                if declaration.name != member_name(owner, label):
-                    raise KernelError(
-                        f"invalid deduction item constructor {label!r}", "qiec-foreign"
-                    )
-                allowed = {INT, STRING, self.item_type}
-                allowed.update(self.types[other] for other in self.data)
-            if any(field not in allowed for field in self.fields(label)):
+            elif declaration.name != member_name(owner, label):
+                raise KernelError(
+                    f"invalid deduction item constructor {label!r}", "qiec-foreign"
+                )
+            if any(
+                field not in (INT, STRING) and not self.is_term_type(field)
+                for field in self.fields(label)
+            ):
                 raise KernelError(
                     f"the deduction term {label!r} has a field of a type its "
                     "terms do not hold",

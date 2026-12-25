@@ -100,7 +100,11 @@ from quivers.dsl.parser.object_terms import (
     walk_judgment_decl,
     walk_syntax_equations,
 )
-from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
+from quivers.dsl.parser.options import (
+    _walk_option_block,
+    _walk_option_value,
+    _walk_sort_decl,
+)
 from quivers.dsl.parser.theories import THEORY_WALKERS
 from quivers.dsl.parser.semirings import (
     walk_deduction_semiring,
@@ -634,6 +638,8 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         codomain=_walk_type(t, cod_vid),
         options=options,
         atoms=lexical.atoms,
+        sorts=body.sorts,
+        sorted_atoms=body.sorted_atoms,
         item_constructors=body.item_constructors,
         binders=body.binders,
         rules=body.rules,
@@ -801,22 +807,6 @@ def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
         docs=_decl_docs(t, vid),
         line=line,
         col=col,
-    )
-
-
-def _walk_sort_decl(t: _Tree, vid: str) -> SortDecl:
-    name = _field_text(t, vid, "name")
-    kind_txt = _field_text(t, vid, "kind")
-    opt_vid = t.field(vid, "options")
-    options = _walk_option_block(t, opt_vid) if opt_vid else ()
-    ln, cl = t.line_col(vid)
-    return SortDecl(
-        name=name,
-        kind=kind_txt,  # type: ignore[arg-type]
-        extends=_field_text(t, vid, "extends") if t.field(vid, "extends") else None,
-        options=options,
-        line=ln,
-        col=cl,
     )
 
 
