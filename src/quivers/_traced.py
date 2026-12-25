@@ -102,6 +102,12 @@ class TraceRefused(Exception):
         self.reason = reason
 
 
+_EXTERNAL_GUARD = (
+    "the run reads tensor data after updating memory it did not make, "
+    "so another path could not be taken without that update"
+)
+
+
 class _GuardFailed(Exception):
     """A replay read a value from tensor data that differs from the trace's."""
 
@@ -2227,6 +2233,153 @@ _LAST_AXIS_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), (?:dim=)?-1\
 _UNARY_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+)\)")
 
 
+_BOUND_COMPARISON = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([avk][0-9]+), ([avk][0-9]+)\)")
+_BOOL_READ = re.compile(r"(g[0-9]+) = (k[0-9]+)\((v[0-9]+)\)")
+
+
+def _lower_host_intervals(recorder: _Recorder, roots: set[str]) -> None:
+    """Read an isolated interval test on one CPU entry directly.
+
+    Two adjacent comparisons, their conjunction and the read of that
+    conjunction can share a single read of the entry. Neither comparison
+    can move over a write. A later use of any of the tensors keeps the
+    original operations.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorded operations and their operands.
+    roots : set of str
+        Values that escape or control a branch.
+    """
+    if recorder.physical or not (recorder.guards or recorder.truths):
+        return
+    namespace = recorder.namespace
+    reads = {
+        match[3]: line
+        for line in recorder.lines
+        if (match := _BOOL_READ.fullmatch(line.code))
+        and namespace[match[2]] is torch.Tensor.__bool__
+    }
+    # The recorder packs larger groups of scalar truths as tensors.
+    scalar: set[str] = set()
+    if len(recorder.truths) <= 8 and all(host for _, _, host in recorder.truths):
+        scalar = {name for name, _, _ in recorder.truths} - recorder.uses
+        scalar.difference_update(_base(name) for name, _ in recorder.guards)
+    if not reads and not scalar:
+        return
+    uses = Counter(name for line in recorder.lines for name in line.uses)
+    tensors = {
+        recorder.names[id(value)]: value
+        for value in recorder.keep
+        if type(value) is torch.Tensor and id(value) in recorder.names
+    }
+    for index, line in enumerate(recorder.lines):
+        if index < 2 or line.effect or line.target is None:
+            continue
+        read = reads.get(line.target)
+        if read is None:
+            if line.target not in scalar or uses[line.target]:
+                continue
+        elif line.target in roots or uses[line.target] != 1:
+            continue
+        pair = _TENSOR_PAIR_CALL.fullmatch(line.code)
+        if pair is None or namespace[pair[2]] is not torch.logical_and:
+            continue
+        if any(name in roots or uses[name] != 1 for name in (pair[3], pair[4])):
+            continue
+        left, right = recorder.lines[index - 2 : index]
+        lo = _BOUND_COMPARISON.fullmatch(left.code)
+        hi = _BOUND_COMPARISON.fullmatch(right.code)
+        if (
+            left.effect
+            or right.effect
+            or lo is None
+            or hi is None
+            or lo[1] != pair[3]
+            or hi[1] != pair[4]
+            or lo[4] != hi[3]
+            or lo[4] not in tensors
+            or lo[3] not in namespace
+            or hi[4] not in namespace
+            or namespace[lo[2]] not in (torch.lt, torch.le)
+            or namespace[hi[2]] not in (torch.lt, torch.le)
+        ):
+            continue
+        value = tensors[lo[4]]
+        lower, upper = namespace[lo[3]], namespace[hi[4]]
+        if type(lower) is not torch.Tensor or type(upper) is not torch.Tensor:
+            continue
+        if any(
+            t.device.type != "cpu"
+            or t.layout != torch.strided
+            or t.numel() != 1
+            or t.dtype not in (torch.float32, torch.float64)
+            for t in (value, lower, upper)
+        ):
+            continue
+        check = _interval_reader(
+            value,
+            lower,
+            upper,
+            namespace[lo[2]] is torch.lt,
+            namespace[hi[2]] is torch.lt,
+        )
+        line.code = f"{pair[1]} = {recorder.constant(check)}({lo[4]})"
+        line.uses = left.uses | right.uses
+        if read is not None:
+            read.code = f"{read.target} = {recorder.constant(bool)}({pair[1]})"
+
+
+def _interval_reader(
+    value: torch.Tensor,
+    lower: torch.Tensor,
+    upper: torch.Tensor,
+    open_left: bool,
+    open_right: bool,
+) -> Callable[[torch.Tensor], bool | torch.Tensor]:
+    """Specialize scalar comparisons with the original promotion rules.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The entry whose dtype determines the comparison precision.
+    lower, upper : torch.Tensor
+        Bounds held by reference. A change to either restores tensor comparison.
+    open_left, open_right : bool
+        Whether each endpoint is excluded.
+
+    Returns
+    -------
+    Callable
+        The test of a single entry, retaining tensor calls under capture.
+    """
+    original_low, original_high = lower.item(), upper.item()
+    formats = (value.dtype, lower.dtype, upper.dtype)
+    ranks = (value.ndim, lower.ndim, upper.ndim)
+    low = lower.to(torch.result_type(lower, value)).item()
+    high = upper.to(torch.result_type(value, upper)).item()
+    strict_left = torch.lt if open_left else torch.le
+    strict_right = torch.lt if open_right else torch.le
+
+    def check(entry: torch.Tensor) -> bool | torch.Tensor:
+        if (
+            not torch._C._len_torch_dispatch_stack()
+            and not torch.overrides.has_torch_function((entry, lower, upper))
+            and (entry.dtype, lower.dtype, upper.dtype) == formats
+            and (entry.ndim, lower.ndim, upper.ndim) == ranks
+            and lower.item() == original_low
+            and upper.item() == original_high
+        ):
+            x = entry.item()
+            return (low < x if open_left else low <= x) and (
+                x < high if open_right else x <= high
+            )
+        return torch.logical_and(strict_left(lower, entry), strict_right(entry, upper))
+
+    return check
+
+
 def _host_finite(value: torch.Tensor) -> bool | torch.Tensor:
     """Read the finiteness of one host scalar, retaining nested tensor guards.
 
@@ -2703,6 +2856,7 @@ def trace(
     given = _memories(pytree.tree_leaves(result))
     constants = _memories(list(recorder.namespace.values()))
     exposed = _memories(inputs) | given | constants
+    _lower_host_intervals(recorder, roots)
     _lower_host_truths(recorder, roots)
     _fuse_squared_product_means(recorder, roots, exposed)
     lines = _sum_scalars_before_viewing(recorder, _live(recorder.lines, roots), roots)
@@ -2723,10 +2877,7 @@ def trace(
         if line.autograd or (line.writes is not None and line.writes in outside)
     ]
     if external and any(read > external[0] for read in recorder.read_at.values()):
-        return result, (
-            "the run reads tensor data after updating memory it did not make, "
-            "so another path could not be taken without that update"
-        )
+        return result, _EXTERNAL_GUARD
     held = {line.target for line in steady}
     body: list[tuple[str, int | None]] = []
     if steady:
@@ -3453,7 +3604,9 @@ class GraphCache:
         """
         entry = self._entry(owner, key)
         if isinstance(entry, str):
-            if self._aten_fallback:
+            # The ATen recorder also refuses writes to external memory.
+            # Retrying after recording would apply the update twice.
+            if self._aten_fallback and entry != _EXTERNAL_GUARD:
                 return self._refused.call(owner, key, fn, args, tensors)
             return fn(*args)
         graphs = [] if entry is None else entry
