@@ -17,15 +17,15 @@ position, determined by the codomain sort's kind:
   constructor of Σ or the reserved built-in ``"BoundVar"``.
 * **data**: the argument is a raw Python value (string, int,
   float, …) consumed by the encoder's per-data-sort embedder.
-* **index**: the argument is a non-negative integer denoting a
-  de-Bruijn index into the current scope context Γ.
+* **index**: the argument is a non-negative integer, the de-Bruijn
+  index of a variable among those of its sort in the scope context Γ.
 
 No ``Term("Data", …)`` or other wrappings are accepted at runtime;
 the canonical form is the only form.
 
 The reserved ``"BoundVar"`` op is the built-in de-Bruijn reference:
-``Term("BoundVar", (i,))`` at an object position reads the i-th
-in-scope variable's embedding from Γ.
+``Term("BoundVar", (S, i))`` at an object position of sort ``S`` reads
+the embedding of the i-th in-scope variable of that sort from Γ.
 
 Binding constructors thread a `Context` of in-scope variables: each
 entry records the variable's sort, its embedding, and the annotation
@@ -65,6 +65,7 @@ from .signature import (
     Signature,
     Term,
     TermArg,
+    variable_of,
 )
 
 
@@ -372,18 +373,10 @@ class Encoder(nn.Module):
         sig = self.signature
 
         if op == BOUND_VAR_OP:
-            if len(term.args) != 1 or not isinstance(term.args[0], int):
-                raise RuntimeError(
-                    f"encoder {self.name!r}: BoundVar must carry a single "
-                    f"non-negative integer argument, got {term.args!r}"
-                )
-            idx = term.args[0]
-            if idx < 0 or idx >= ctx.depth():
-                raise RuntimeError(
-                    f"encoder {self.name!r}: BoundVar({idx}) out of scope "
-                    f"(context depth {ctx.depth()})"
-                )
-            return ctx.var(idx)
+            try:
+                return ctx.var(*variable_of(term))
+            except (IndexError, ValueError) as error:
+                raise RuntimeError(f"encoder {self.name!r}: {error}") from error
 
         constructor = sig.constructors.get(op)
         if constructor is not None and constructor.binds_variables:
@@ -659,12 +652,10 @@ class Encoder(nn.Module):
                     f"encoder {self.name!r}: index-sorted arg at sort "
                     f"{sort!r} must be an int, got {type(arg).__name__}"
                 )
-            if arg < 0 or arg >= ctx.depth():
-                raise RuntimeError(
-                    f"encoder {self.name!r}: index {arg} out of scope "
-                    f"(context depth {ctx.depth()})"
-                )
-            return ctx.var(arg)
+            try:
+                return ctx.var(sort, arg)
+            except IndexError as error:
+                raise RuntimeError(f"encoder {self.name!r}: {error}") from error
         if kind == "object":
             if not isinstance(arg, Term):
                 raise TypeError(

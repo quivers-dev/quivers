@@ -9,16 +9,20 @@ term (case analysis on its constructors, the generated ``occurs`` and
 introduces, and ``eq`` for a hole the template uses twice), and one
 computation per sort tries the productions most specific first and falls
 back to the constructor application ``Op(...)``. Parentheses follow the
-precedence DAG exactly as the host printer's do, and a bound variable is
-named ``x`` followed by its de Bruijn level, so names are fresh by
-construction. Derived instances and every diagnostic that renders a value
+precedence DAG exactly as the host printer's do. A bound variable is named
+``x`` followed by the number of variables of every sort bound around it, so
+names are fresh by construction, and each printer takes the names in scope,
+one list per variable sort, innermost first, since a variable counts the
+binders of its own sort. A free variable is written ``#k``, after its sort
+when the signature binds several. Derived instances and every diagnostic that renders a value
 through its family's ``show`` then display the user's notation.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 
 import didactic.api as dx
 
@@ -46,6 +50,9 @@ _PAD = "    "
 _QUOTE_TEXT = "__notation_quote__"
 """A string the generated source spells for a quotation mark, which QVR
 string literals cannot contain; it is replaced after parsing."""
+
+_NAMES, _NIL, _CONS = "__NotationNames", "__NotationNil", "__NotationCons"
+"""The generated family of lists of names in scope and its constructors."""
 
 _QUOTE = f'"{_QUOTE_TEXT}"'
 
@@ -114,7 +121,7 @@ class _Generator:
     # -- source ----------------------------------------------------------
 
     def source(self) -> str:
-        parts = [self.parens(), self.name_function()]
+        parts = [self.names_family(), self.parens(), self.name_function()]
         for index, production in enumerate(self.productions):
             parts.append(self.attempt(index, production))
         for (syntax, sort), _ in self.sorts.items():
@@ -122,7 +129,8 @@ class _Generator:
             parts.append(
                 f"define {self.operation(syntax, sort, 'show')}"
                 f"(t : {self.family(syntax, sort)}) : String !{{}} =\n"
-                f"{_PAD}let s <- {self.show(syntax, sort)}(t, 0, 0)\n"
+                f"{_PAD}let s <- {self.show(syntax, sort)}"
+                f"({', '.join(['t', *self.empty(syntax), '0', '0'])})\n"
                 f"{_PAD}return s\n"
             )
         return "\n".join(parts)
@@ -174,13 +182,73 @@ class _Generator:
         return False
 
     @staticmethod
+    def names_family() -> str:
+        return (
+            f"family {_NAMES} : Type\n"
+            f"{_PAD}constructor {_NIL} : {_NAMES}\n"
+            f"{_PAD}constructor {_CONS} : String, {_NAMES} -> {_NAMES}\n"
+        )
+
+    @staticmethod
     def name_function() -> str:
         return (
-            "define __notation_variable(depth : Int, index : Int) : String !{} =\n"
-            f"{_PAD}if index < depth then\n"
-            f'{_PAD * 2}return "x" + string(depth - 1 - index)\n'
-            f"{_PAD}else\n"
-            f'{_PAD * 2}return "#" + string(index - depth)\n'
+            f"define __notation_variable(names : {_NAMES}, index : Int, "
+            "free : String) : String !{} =\n"
+            f"{_PAD}case names\n"
+            f"{_PAD * 2}{_NIL} =>\n"
+            f"{_PAD * 3}return free + string(index)\n"
+            f"{_PAD * 2}{_CONS}(name, rest) =>\n"
+            f"{_PAD * 3}if index == 0 then\n"
+            f"{_PAD * 4}return name\n"
+            f"{_PAD * 3}else\n"
+            f"{_PAD * 4}let found <- __notation_variable(rest, index - 1, free)\n"
+            f"{_PAD * 4}return found\n"
+        )
+
+    # -- the names in scope ----------------------------------------------
+
+    def spaces(self, syntax: str) -> tuple[str, ...]:
+        """The variable sorts of a signature, in a fixed order."""
+        return tuple(sorted(variable_sorts(self.table.syntax(syntax))))
+
+    def parameters(self, syntax: str) -> str:
+        """The parameters that hold the names in scope, declared."""
+        return "".join(
+            f"names_{index} : {_NAMES}, " for index in range(len(self.spaces(syntax)))
+        )
+
+    def empty(self, syntax: str) -> list[str]:
+        """The arguments of a printer outside every binder."""
+        return [_NIL for _ in self.spaces(syntax)]
+
+    def extended(self, syntax: str, bound: Sequence[tuple[str, str]]) -> list[str]:
+        """The names in scope under binders.
+
+        Parameters
+        ----------
+        syntax : str
+            The signature.
+        bound : Sequence[tuple[str, str]]
+            The name and sort of each binder, outermost first.
+
+        Returns
+        -------
+        list[str]
+            One name list per variable sort.
+        """
+        spaces = self.spaces(syntax)
+        lists = [f"names_{index}" for index in range(len(spaces))]
+        for name, sort in bound:
+            position = spaces.index(sort)
+            lists[position] = f"{_CONS}({name}, {lists[position]})"
+        return lists
+
+    def looked_up(self, syntax: str, sort: str, index: str, lists: list[str]) -> str:
+        """The call that names a variable of a sort."""
+        spaces = self.spaces(syntax)
+        free = "#" if len(spaces) == 1 else f"{sort}#"
+        return (
+            f"__notation_variable({lists[spaces.index(sort)]}, {index}, {_text(free)})"
         )
 
     # -- one production --------------------------------------------------
@@ -188,10 +256,11 @@ class _Generator:
     def attempt(self, index: int, production: Production) -> str:
         family = self.family(production.syntax, production.sort)
         header = (
-            f"define __notation_try_{index}(t : {family}, depth : Int, ctx : Int) "
+            f"define __notation_try_{index}(t : {family}, "
+            f"{self.parameters(production.syntax)}depth : Int, ctx : Int) "
             ": Bool * String !{} =\n"
         )
-        holes: dict[str, tuple[str, int]] = {}
+        holes: dict[str, tuple[str, tuple[str, ...]]] = {}
         binders: dict[str, int] = {}
         lines = self.match(
             production.template,
@@ -214,7 +283,7 @@ class _Generator:
         value: str,
         production: Production,
         stack: tuple[tuple[str, bool], ...],
-        holes: dict[str, tuple[str, int]],
+        holes: dict[str, tuple[str, tuple[str, ...]]],
         binders: dict[str, int],
         depth: int,
         then: _Continuation,
@@ -244,12 +313,22 @@ class _Generator:
             lines.extend(self.fail(depth + 2))
             return lines
         if isinstance(template, TemplateVariable):
-            position = next(
-                i
-                for i, (name, _) in enumerate(reversed(stack))
-                if name == template.name
-            )
             sort = self.variable_sort(production, template.name)
+            own = [
+                name
+                for name, _ in reversed(stack)
+                if self.variable_sort(production, name) == sort
+            ]
+            position = own.index(template.name)
+            if (
+                self.table.syntax(production.syntax).signature.sorts[sort].kind
+                == "index"
+            ):
+                lines = [f"{pad}if {value} == {position} then"]
+                lines.extend(then(depth + 1))
+                lines.append(f"{pad}else")
+                lines.extend(self.fail(depth + 1))
+                return lines
             index = self.local("index")
             lines = [
                 f"{pad}case {value}",
@@ -272,7 +351,7 @@ class _Generator:
         assert isinstance(template, TemplateHole)
         item = production.hole(template.name)
         if item.role == "data":
-            holes[template.name] = (value, 0)
+            holes[template.name] = (value, ())
             return then(depth)
         return self.operand(
             template.name, value, item.sort, production, stack, holes, depth, then
@@ -284,7 +363,7 @@ class _Generator:
         domain: tuple[str, ...],
         production: Production,
         stack: tuple[tuple[str, bool], ...],
-        holes: dict[str, tuple[str, int]],
+        holes: dict[str, tuple[str, tuple[str, ...]]],
         binders: dict[str, int],
         depth: int,
         then: _Continuation,
@@ -328,24 +407,25 @@ class _Generator:
         sort: str,
         production: Production,
         stack: tuple[tuple[str, bool], ...],
-        holes: dict[str, tuple[str, int]],
+        holes: dict[str, tuple[str, tuple[str, ...]]],
         depth: int,
         then: _Continuation,
     ) -> list[str]:
         pad = _PAD * depth
         lines: list[str] = []
         current = value
-        kept = 0
-        info = self.table.syntax(production.syntax)
+        inside: Counter[str] = Counter()
         for name, visible in reversed(stack):
-            if visible:
-                kept += 1
-                continue
             variable = self.variable_sort(production, name)
+            kept = inside[variable]
+            if visible:
+                inside[variable] += 1
+                continue
             occurs = self.local("occurs")
             lines.append(
                 f"{pad}let {occurs} <- "
-                f"{self.operation(production.syntax, sort, 'occurs')}({current}, {kept})"
+                f"{self.operation(production.syntax, sort, 'occurs', variable)}"
+                f"({current}, {kept})"
             )
             lines.append(f"{pad}if {occurs} then")
             lines.extend(self.fail(depth + 1))
@@ -353,18 +433,16 @@ class _Generator:
             depth += 1
             pad = _PAD * depth
             strengthened = self.local("strengthened")
-            dummy = f"{self.names(variable_name(production.syntax, variable))}(0)"
             lines.append(
                 f"{pad}let {strengthened} <- "
-                f"{self.operation(production.syntax, sort, 'subst', variable)}"
-                f"({current}, {kept}, {dummy})"
+                f"{self.operation(production.syntax, sort, 'shift', variable)}"
+                f"({current}, {kept}, 0 - 1)"
             )
             current = strengthened
-        del info
-        visible_count = sum(1 for _, seen in stack if seen)
+        visible_names = tuple(name for name, seen in stack if seen)
         previous = holes.get(hole)
         if previous is None:
-            holes[hole] = (current, visible_count)
+            holes[hole] = (current, visible_names)
             lines.extend(then(depth))
             return lines
         equal = self.local("equal")
@@ -388,7 +466,7 @@ class _Generator:
         self,
         index: int,
         production: Production,
-        holes: Mapping[str, tuple[str, int]],
+        holes: Mapping[str, tuple[str, tuple[str, ...]]],
         binders: Mapping[str, int],
         depth: int,
     ) -> list[str]:
@@ -425,9 +503,20 @@ class _Generator:
                 elif position == count - 1:
                     code = 2 * index + 2
                 printed = self.local("printed")
+                scope = self.extended(
+                    production.syntax,
+                    [
+                        (
+                            f'"x" + string(depth + {binders[name]})',
+                            self.variable_sort(production, name),
+                        )
+                        for name in visible
+                    ],
+                )
                 lines.append(
                     f"{pad}let {printed} <- {self.show(production.syntax, item.sort)}"
-                    f"({field}, depth + {visible}, {code})"
+                    f"({', '.join([field, *scope])}, "
+                    f"depth + {len(visible)}, {code})"
                 )
                 pieces.append(printed)
         text = " + ".join(pieces) if pieces else '""'
@@ -448,7 +537,8 @@ class _Generator:
     def printer(self, info: SyntaxInfo, sort: str) -> str:
         family = self.family(info.name, sort)
         header = (
-            f"define {self.show(info.name, sort)}(t : {family}, depth : Int, ctx : Int) "
+            f"define {self.show(info.name, sort)}(t : {family}, "
+            f"{self.parameters(info.name)}depth : Int, ctx : Int) "
             ": String !{} =\n"
         )
         ranked = sorted(
@@ -464,7 +554,8 @@ class _Generator:
         for index, _ in ranked:
             result = self.local("attempt")
             pad = _PAD * depth
-            lines.append(f"{pad}let {result} <- __notation_try_{index}(t, depth, ctx)")
+            passed = ", ".join(["t", *self.extended(info.name, ()), "depth", "ctx"])
+            lines.append(f"{pad}let {result} <- __notation_try_{index}({passed})")
             lines.append(f"{pad}if {result}[0] then")
             lines.append(f"{pad}{_PAD}return {result}[1]")
             lines.append(f"{pad}else")
@@ -482,7 +573,8 @@ class _Generator:
                 f"{pad}{_PAD}{self.names(variable_name(info.name, sort))}({index}) =>"
             )
             lines.append(
-                f"{pad}{_PAD * 2}let {name} <- __notation_variable(depth, {index})"
+                f"{pad}{_PAD * 2}let {name} <- "
+                f"{self.looked_up(info.name, sort, index, self.extended(info.name, ()))}"
             )
             lines.append(f"{pad}{_PAD * 2}return {name}")
         for constructor in info.signature.constructors_t:
@@ -503,6 +595,21 @@ class _Generator:
                 argument_sort = constructor.domain[position]
                 bound = constructor.bound_at(position)
                 declared = info.signature.sorts[argument_sort]
+                scope = self.extended(
+                    info.name,
+                    [
+                        (f'"x" + string(depth + {k})', variable.sort)
+                        for k, variable in enumerate(bound)
+                    ],
+                )
+                if declared.kind == "index" and argument_sort in self.spaces(info.name):
+                    printed = self.local("printed")
+                    lines.append(
+                        f"{inner}let {printed} <- "
+                        f"{self.looked_up(info.name, argument_sort, field, scope)}"
+                    )
+                    parts.append(printed)
+                    continue
                 if declared.kind != "object":
                     if declared.value_type != "String":
                         parts.append(f"string({field})")
@@ -512,7 +619,7 @@ class _Generator:
                 printed = self.local("printed")
                 lines.append(
                     f"{inner}let {printed} <- {self.show(info.name, argument_sort)}"
-                    f"({field}, depth + {len(bound)}, 0)"
+                    f"({', '.join([field, *scope])}, depth + {len(bound)}, 0)"
                 )
                 if bound:
                     names = ' + " " + '.join(

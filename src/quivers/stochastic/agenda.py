@@ -48,7 +48,7 @@ from quivers.core.laws import PLUS_IDEMPOTENT, PLUS_SELECTIVE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.host_values import host_weighted_items
-from quivers.qiec.rules import RulePresentation, UndefinedInstance
+from quivers.qiec.rules import RulePresentation
 from quivers.qiec.structural_laws import (
     PatternHole,
     StructuralQuotient,
@@ -448,11 +448,7 @@ def _match_computed(
             f"the computed position {pattern.key!r} reads a wildcard no "
             "earlier position binds"
         )
-    try:
-        computed = pattern.compute(bindings)
-    except UndefinedInstance:
-        return None
-    return bindings if computed == value else None
+    return bindings if pattern.compute(bindings) == value else None
 
 
 # ---------------------------------------------------------------------------
@@ -2831,12 +2827,7 @@ def _fire(
         bindings = completed
     if rule.side_condition is not None and not rule.side_condition(bindings):
         return
-    try:
-        conclusion_item = instantiate(rule.conclusion, bindings)
-    except UndefinedInstance:
-        # An instantiation of the conclusion names a parameter other than
-        # as a variable of its sort, so the rule has no instance here.
-        return
+    conclusion_item = instantiate(rule.conclusion, bindings)
     antecedents: list[Item] = []
     factors: list[torch.Tensor] = []
     complete = True

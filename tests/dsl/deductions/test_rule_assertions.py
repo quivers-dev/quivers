@@ -528,7 +528,7 @@ deduction G : Domain -> Domain
 def test_a_scope_and_an_instantiation_keep_their_variables() -> None:
     left, vacuous, nested, closed = _reflected(BINDING)[0]
     individual = "BindIndex(T, SortNamed(Logic.Individual))"
-    assert individual in left and "[RuleScoped(T, N)]" in left
+    assert individual in left and "[RuleScoped(T, N, Logic.Individual)]" in left
     assert "All, [RuleVariable(A, [RuleBound(0)])]" in left
     assert "RuleVariable(A, [RuleVariable(T, [])])" in left
     # a body that does not mention the scope's variable is told apart

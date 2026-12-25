@@ -194,7 +194,7 @@ from quivers.dsl._deduction_outcomes import (
     declare_outcome_key_computations,
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
-from quivers.structural.families import SignatureFamilies
+from quivers.structural.families import SignatureFamilies, VariableKey
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.patterns.unification import _StaticInference, unsolved
 from quivers.dsl._axis_elaboration import (
@@ -3276,10 +3276,10 @@ class _Elaborator(
             str, tuple[TypeConstructorRef, surface.QiecTypeName]
         ] = {}
         self._deductions_declared = False
-        # For each constructor whose fields bind variables, the variable
-        # constructors each field binds, read by binder patterns.
+        # For each constructor whose fields bind variables, what builds the
+        # variables each field binds, read by binder patterns.
         self.constructor_bindings: dict[
-            ConstructorId, tuple[tuple[ConstructorId, ...], ...]
+            ConstructorId, tuple[tuple[VariableKey, ...], ...]
         ] = {}
         # For each syntax constructor with a field a vocabulary closes, the
         # families that refuse a literal outside it where it is applied.

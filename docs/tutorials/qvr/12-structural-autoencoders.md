@@ -59,11 +59,11 @@ Build the term $\lambda x : \mathit{base}.\ \mathit{plus}\ x$ with the Python co
 term = make_term(
     "Lam",
     make_term("Base", "base"),
-    make_term("App", make_term("Const", "plus"), bound_var(0)),
+    make_term("App", make_term("Const", "plus"), bound_var("Term", 0)),
 )
 ```
 
-`bound_var(0)` is a [de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index): it refers to the nearest enclosing binder. While folding the term, the encoder checks each constructor, the number of its arguments, the scope of each bound variable, and the vocabulary of each data leaf.
+`bound_var("Term", 0)` is a [de Bruijn index](https://en.wikipedia.org/wiki/De_Bruijn_index): it refers to the nearest enclosing binder of a `Term` variable. While folding the term, the encoder checks each constructor, the number of its arguments, the scope of each bound variable, and the vocabulary of each data leaf.
 
 ## 3. Run the loss {#3-invoke-the-checked-loss}
 

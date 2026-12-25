@@ -135,7 +135,6 @@ from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.rules import (
     ComputedRuleWeight,
     Judgment,
-    UndefinedInstance,
     is_schematic,
     schematic_variables,
 )
@@ -766,11 +765,7 @@ def _deferred_premises(
                     f"the instantiation {check.key!r} reads {unbound[0]!r}, which "
                     "no premise binds"
                 )
-            try:
-                computed = check.compute(out)
-            except UndefinedInstance:
-                return None
-            if out[check.key] != computed:
+            if out[check.key] != check.compute(out):
                 return None
         return out
 

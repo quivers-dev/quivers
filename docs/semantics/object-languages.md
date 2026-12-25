@@ -79,10 +79,10 @@ exactly one solution.
 
 Terms are stored in [de Bruijn](https://en.wikipedia.org/wiki/De_Bruijn_index) form [@debruijn1972lambda]. Alpha-equivalent terms are thus
 the same value, and alpha-equality, hashing, and ordering are structural. Renaming and
-substitution are defined once for every signature by recursion on the binding arities, as in
-Autosubst [@stark2019autosubst], over one context in which the bound variables of every sort share
-one index space, where Autosubst 2 keeps one scope per sort of variables; the compiler generates them per sort as checked computations
-(`Σ.S.shift`, `Σ.S.subst.V`, `Σ.S.instantiate.V`, `Σ.S.occurs`), together with the structural
+substitution are defined once for every signature by recursion on the binding arities, with one
+index space for each sort of variables, as in Autosubst 2 [@stark2019autosubst]; the compiler
+generates them per sort as checked computations
+(`Σ.S.shift.V`, `Σ.S.subst.V`, `Σ.S.instantiate.V`, `Σ.S.occurs.V`), together with the structural
 `Σ.S.eq`, `Σ.S.ord`, and `Σ.S.hash`, and `Σ.S.show`, which prints with fresh names. Each generated
 operation agrees with its host counterpart in
 [`quivers.structural.binding`][quivers.structural.binding] on every term, which the test suite checks

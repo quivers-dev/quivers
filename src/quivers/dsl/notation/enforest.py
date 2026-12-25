@@ -711,6 +711,13 @@ class _Reader:
                     start = at + 1
                 if not info.is_object(argument_sort):
                     literal = inner.token(start)
+                    if (
+                        isinstance(literal, TokenName)
+                        and info.signature.sorts[argument_sort].kind == "index"
+                    ):
+                        named = ArgumentTerm(node=ParseName(token=literal))
+                        following.append((start + 1, (*args, named)))
+                        continue
                     if isinstance(literal, TokenLiteral):
                         following.append(
                             (start + 1, (*args, ArgumentLiteral(literal=literal)))

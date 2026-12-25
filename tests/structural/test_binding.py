@@ -41,6 +41,7 @@ from quivers.structural.signature import (
     Term,
     bound_var,
     substitute,
+    variable_of,
 )
 from tests.structural import calculus
 from tests.structural.calculus import SYSTEM_F, HandDeBruijn
@@ -114,20 +115,29 @@ def test_substitution_composes() -> None:
 def test_renamings_fuse() -> None:
     """Require two renamings to equal their composite."""
     for rng, context, term in _cases():
-        size = len(context)
-        first = [rng.randrange(0, size + 2) for _ in range(size)]
-        second = [rng.randrange(0, size + 3) for _ in range(size + 2)]
-        fused = [second[i] for i in first]
-        left = rename(rename(term, first, SYSTEM_F, shift=size + 2), second, SYSTEM_F)
-        right = rename(term, fused, SYSTEM_F, shift=size + 3)
-        assert left == right
+        sizes = {sort: context.count(sort) for sort in ("Term", "Type")}
+        first = {
+            sort: [rng.randrange(0, size + 2) for _ in range(size)]
+            for sort, size in sizes.items()
+        }
+        second = {
+            sort: [rng.randrange(0, size + 3) for _ in range(size + 2)]
+            for sort, size in sizes.items()
+        }
+        fused = {sort: [second[sort][i] for i in first[sort]] for sort in sizes}
+        between = {sort: size + 2 for sort, size in sizes.items()}
+        after = {sort: size + 3 for sort, size in sizes.items()}
+        left = rename(rename(term, first, SYSTEM_F, between), second, SYSTEM_F, after)
+        assert left == rename(term, fused, SYSTEM_F, after)
 
 
 def test_instantiating_a_weakened_term_gives_it_back() -> None:
     """Require ``(weaken t)[u] = t``: a variable that does not occur is dropped."""
     for rng, context, term in _cases():
-        value = calculus.random_term(rng, context, "Term", 2)
-        assert instantiate(weaken(term, 1, SYSTEM_F), (value,), SYSTEM_F) == term
+        for sort in ("Term", "Type"):
+            value = calculus.random_term(rng, context, sort, 2)
+            weakened = weaken(term, (sort,), SYSTEM_F)
+            assert instantiate(weakened, (value,), SYSTEM_F) == term
 
 
 def test_generic_substitution_matches_the_hand_written_one() -> None:
@@ -138,8 +148,11 @@ def test_generic_substitution_matches_the_hand_written_one() -> None:
         inner = context + (sort,)
         body = calculus.random_term(rng, inner, rng.choice(("Term", "Type")), DEPTH)
         value = calculus.random_term(rng, context, sort, 3)
-        assert instantiate(body, (value,), SYSTEM_F) == hand.subst(body, 0, value)
-        assert weaken(term, 2, SYSTEM_F) == hand.shift(term, 2)
+        assert instantiate(body, (value,), SYSTEM_F) == hand.subst(body, sort, 0, value)
+        assert weaken(term, (sort, sort), SYSTEM_F) == hand.shift(term, sort, 2)
+        assert weaken(term, ("Term", "Type"), SYSTEM_F) == hand.shift(
+            hand.shift(term, "Term", 1), "Type", 1
+        )
         assert free_variables(term, SYSTEM_F) == frozenset(hand.free(term))
 
 
@@ -153,13 +166,17 @@ def test_generic_substitution_avoids_capture() -> None:
     for rng, context, term in _cases():
         target = calculus.random_context(rng, rng.randrange(1, 4))
         sigma = calculus.random_substitution(rng, context, target, 3)
-        names = tuple(f"s{k}" for k in range(len(context)))
-        target_names = tuple(f"t{k}" for k in range(len(target)))
+        names = tuple((f"s{k}", sort) for k, sort in enumerate(context))
+        target_names = tuple((f"t{k}", sort) for k, sort in enumerate(target))
         mapping = {
-            names[-1 - i]: calculus.to_named(sigma.image(i), target_names)
-            for i in range(len(context))
+            name: calculus.to_named(
+                sigma.image(sort, context[position + 1 :].count(sort)), target_names
+            )
+            for position, (name, sort) in enumerate(names)
         }
-        named = calculus.to_named(term, names, clashes=target_names)
+        named = calculus.to_named(
+            term, names, clashes=tuple(name for name, _ in target_names)
+        )
         expected = calculus.from_named(
             calculus.named_substitute(named, mapping), target_names
         )
@@ -178,8 +195,8 @@ def test_index_positions_only_accept_renamings() -> None:
     term = Term(op="Ref", args=(0,))
     replacement = Term(op="Ref", args=(0,))
     with pytest.raises(SubstitutionError, match="index position of 'Ref'"):
-        substitute(term, Substitution(replacements=(replacement,)), signature)
-    assert substitute(term, Substitution.weakening(2), signature) == Term(
+        substitute(term, Substitution.instantiating(("V",), (replacement,)), signature)
+    assert substitute(term, Substitution.weakening(("V", "V")), signature) == Term(
         op="Ref", args=(2,)
     )
 
@@ -191,7 +208,7 @@ def test_named_round_trip_and_alpha_invariance() -> None:
     de Bruijn term, hash, and ordering key.
     """
     for rng, context, term in _cases():
-        names = tuple(f"f{k}" for k in range(len(context)))
+        names = tuple((f"f{k}", sort) for k, sort in enumerate(context))
         named = to_named(term, SYSTEM_F, names)
         assert from_named(named, SYSTEM_F, names) == term
         variant = _rename_binders(named, rng)
@@ -249,11 +266,17 @@ def test_printing_uses_fresh_names_that_avoid_capture() -> None:
             Term(op="Base", args=("a",)),
             Term(
                 op="Let",
-                args=(bound_var(0), Term(op="App", args=(bound_var(0), bound_var(2)))),
+                args=(
+                    bound_var("Term", 0),
+                    Term(op="App", args=(bound_var("Term", 0), bound_var("Term", 2))),
+                ),
             ),
         ),
     )
-    assert show(term, SYSTEM_F, ("x",)) == "Lam(Base('a'), x1. Let(x1, x2. App(x2, x)))"
+    assert (
+        show(term, SYSTEM_F, (("x", "Term"),))
+        == "Lam(Base('a'), x1. Let(x1, x2. App(x2, x)))"
+    )
 
 
 def test_hash_and_order_distinguish_different_terms() -> None:
@@ -277,9 +300,9 @@ def test_order_is_transitive() -> None:
 
 def test_hash_is_stable_across_processes() -> None:
     """Pin one digest so a change to the encoding is a visible break."""
-    term = Term(op="Lam", args=(Term(op="Base", args=("a",)), bound_var(0)))
+    term = Term(op="Lam", args=(Term(op="Base", args=("a",)), bound_var("Term", 0)))
     assert content_hash(term) == (
-        "e1f963f5192ad8b8c9a9de9a038daff9ac4193db154cbc3feb610775fd7ca21c"
+        "eeba3fb510835af6fda87aa19fec73782308150a65714e3b109585aa2a6035d9"
     )
 
 
@@ -293,11 +316,12 @@ def test_data_leaves_compare_by_type() -> None:
 
 def test_strengthening_drops_unused_variables_only() -> None:
     """Require strengthening to rename apart unused variables and refuse used ones."""
-    term = Term(op="App", args=(bound_var(0), bound_var(2)))
-    assert strengthen(term, frozenset({1}), SYSTEM_F) == Term(
-        op="App", args=(bound_var(0), bound_var(1))
+    term = Term(op="App", args=(bound_var("Term", 0), bound_var("Term", 2)))
+    assert strengthen(term, frozenset({("Term", 1)}), SYSTEM_F) == Term(
+        op="App", args=(bound_var("Term", 0), bound_var("Term", 1))
     )
-    assert strengthen(term, frozenset({0}), SYSTEM_F) is None
+    assert strengthen(term, frozenset({("Term", 0)}), SYSTEM_F) is None
+    assert strengthen(term, frozenset({("Type", 0)}), SYSTEM_F) == term
 
 
 class _Size:
@@ -333,14 +357,22 @@ def test_fold_respects_substitution() -> None:
     for rng, context, term in _cases():
         target = calculus.random_context(rng, rng.randrange(0, 3))
         sigma = calculus.random_substitution(rng, context, target, 2)
-        environment = tuple(rng.randrange(1, 5) for _ in target)
+        environment = tuple((sort, rng.randrange(1, 5)) for sort in target)
         images = tuple(
-            fold(sigma.image(len(context) - 1 - k), SYSTEM_F, _Size(), environment)
-            for k in range(len(context))
+            (
+                sort,
+                fold(
+                    sigma.image(sort, context[position + 1 :].count(sort)),
+                    SYSTEM_F,
+                    _Size(),
+                    environment,
+                ),
+            )
+            for position, sort in enumerate(context)
         )
         left = fold(substitute(term, sigma, SYSTEM_F), SYSTEM_F, _Size(), environment)
         assert left == fold(term, SYSTEM_F, _Size(), images)
-        assert rebuild(term, SYSTEM_F, len(context)) == term
+        assert rebuild(term, SYSTEM_F, context) == term
 
 
 def test_scoped_arguments_refuse_the_wrong_arity() -> None:
@@ -353,7 +385,7 @@ def test_scoped_arguments_refuse_the_wrong_arity() -> None:
                     return argument(1, 2, 3)
             return 0
 
-    term = Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var(0)))
+    term = Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var("Term", 0)))
     with pytest.raises(BindingError, match="takes 1 values, got 3"):
         fold(term, SYSTEM_F, Probe())
 
@@ -361,21 +393,30 @@ def test_scoped_arguments_refuse_the_wrong_arity() -> None:
 @pytest.mark.parametrize(
     ("term", "context", "message"),
     [
-        (bound_var(0), (), "variable 0 is out of scope"),
+        (bound_var("Term", 0), (), "variable 0 of sort 'Term' is out of scope"),
         (
-            Term(op="App", args=(bound_var(0), bound_var(0))),
+            Term(op="App", args=(bound_var("Term", 0), bound_var("Term", 0))),
             ("Type",),
-            "variable 0 has sort 'Type' where 'Term' is required",
+            "variable 0 of sort 'Term' is out of scope in a context with 0",
         ),
         (
-            Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var(1))),
-            (),
-            "variable 1 is out of scope",
+            Term(op="App", args=(bound_var("Type", 0), bound_var("Term", 0))),
+            ("Type", "Term"),
+            "sort 'Type' where 'Term' is required",
         ),
-        (Term(op="App", args=(bound_var(0),)), ("Term",), "takes 2 arguments, got 1"),
+        (
+            Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var("Term", 1))),
+            (),
+            "variable 1 of sort 'Term' is out of scope",
+        ),
+        (
+            Term(op="App", args=(bound_var("Term", 0),)),
+            ("Term",),
+            "takes 2 arguments, got 1",
+        ),
         (Term(op="Nope"), (), "'Nope' is not a constructor"),
         (
-            Term(op="Arr", args=(Term(op="Const", args=("a",)), bound_var(0))),
+            Term(op="Arr", args=(Term(op="Const", args=("a",)), bound_var("Type", 0))),
             ("Type",),
             "constructor 'Const' has sort 'Term' where 'Type' is required",
         ),
@@ -404,10 +445,12 @@ def test_from_named_refuses_wrong_binding_arity() -> None:
         op="Let", args=(NamedTerm(op="Const", args=("a",)), Name(name="z"))
     )
     with pytest.raises(BindingError, match="write them as names before a dot"):
-        from_named(bare, SYSTEM_F, ("z",))
+        from_named(bare, SYSTEM_F, (("z", "Term"),))
 
 
-def _naive_substitute(term: Term, sigma: Substitution, depth: int = 0) -> Term:
+def _naive_substitute(
+    term: Term, sigma: Substitution, passed: tuple[str, ...] = ()
+) -> Term:
     """Substitution that forgets to weaken replacements under binders.
 
     Parameters
@@ -416,8 +459,8 @@ def _naive_substitute(term: Term, sigma: Substitution, depth: int = 0) -> Term:
         The term.
     sigma : Substitution
         The substitution.
-    depth : int
-        The binders passed.
+    passed : tuple of str
+        The sorts of the binders passed.
 
     Returns
     -------
@@ -425,13 +468,13 @@ def _naive_substitute(term: Term, sigma: Substitution, depth: int = 0) -> Term:
         The result, capturing free variables of the replacements.
     """
     if term.op == "BoundVar":
-        index = term.args[0]
-        assert isinstance(index, int)
-        return term if index < depth else sigma.image(index - depth)
+        sort, index = variable_of(term)
+        depth = passed.count(sort)
+        return term if index < depth else sigma.image(sort, index - depth)
     constructor = SYSTEM_F.constructor(term.op)
     arguments = []
     for position, argument in enumerate(term.args):
-        inner = depth + len(constructor.bound_at(position))
+        inner = passed + tuple(v.sort for v in constructor.bound_at(position))
         arguments.append(
             _naive_substitute(argument, sigma, inner)
             if isinstance(argument, Term)

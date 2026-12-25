@@ -32,7 +32,7 @@ A theory body has, in any order:
 | --- | --- |
 | `include e [options]` | include the theory `e` (a name or a theory expression); its symbols and laws are the including theory's, with their origin kept |
 | `sorts A, B` | declare sorts |
-| `operations` | a block of operations `f : A, B -> C`; a constant is `c : -> C` |
+| `operations` | a block of operations `f : A, B -> C`; a constant is `c : C` |
 | `equations` | a block of equations `name : lhs = rhs` and rules `name : lhs ~> rhs` |
 
 Terms are written as in the equations of a [`syntax`](object-languages.md) declaration, and are

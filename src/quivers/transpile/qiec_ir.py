@@ -288,15 +288,18 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         The same pairs for string fields.
     int_fields
         The same pairs for integer fields. Other fields recurse at this sort.
+    variable_sorts
+        The names of the sorts of variables the terms hold. Each numbers
+        its variables on its own, and its position here is its space.
     binding_fields
-        Triples of a constructor, a recursive argument, and how many
-        variables the argument binds.
+        Quadruples of a constructor, a recursive argument, a space, and
+        how many variables of that space the argument binds.
     variable_constructors
-        The constructors whose terms are variables, each with one
-        natural-number field, its de Bruijn index.
+        Pairs of a constructor whose terms are variables and their space;
+        each has one natural-number field, its de Bruijn index.
     reference_fields
-        Pairs of a constructor and a natural-number field whose value
-        names a variable by its de Bruijn index.
+        Triples of a constructor, a natural-number field whose value names
+        a variable by its de Bruijn index, and the variable's space.
     kind
         The discriminator; always ``"user"``.
     """
@@ -307,8 +310,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     nat_fields: tuple[tuple[int, ...], ...] = ()
     text_fields: tuple[tuple[int, ...], ...] = ()
     int_fields: tuple[tuple[int, ...], ...] = ()
+    variable_sorts: tuple[str, ...] = ()
     binding_fields: tuple[tuple[int, ...], ...] = ()
-    variable_constructors: tuple[int, ...] = ()
+    variable_constructors: tuple[tuple[int, ...], ...] = ()
     reference_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
@@ -2542,6 +2546,7 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             nat_fields=value.nat_fields,
             text_fields=value.text_fields,
             int_fields=value.int_fields,
+            variable_sorts=value.variable_sorts,
             binding_fields=value.binding_fields,
             variable_constructors=value.variable_constructors,
             reference_fields=value.reference_fields,

@@ -176,8 +176,8 @@ syntax `Σ`, beside the operations of
 
 Matching compiles to nested case analysis on the left side. A repeated metavariable compares its
 occurrences with `Σ.s.eq`, and a metavariable that does not take the binders around it must not
-use them, which `Σ.s.occurs` checks, and is lowered out of them with `Σ.s.shift`. The right side
-instantiates a metavariable with `Σ.s.shift` and `Σ.s.subst.v`. The generated computations cover the
+use them, which `Σ.s.occurs.v` checks for the binders of each sort $v$, and is lowered out of them
+with `Σ.s.shift.v`. The right side instantiates a metavariable with `Σ.s.shift.v` and `Σ.s.subst.v`. The generated computations cover the
 rule sets whose left-side metavariables take all of the binders around them, innermost last, or none
 of them, over a syntax whose data sorts each hold one type of value, so that terms can be compared. A
 syntax whose rules fall outside this fragment declares none of these computations, and its theory is

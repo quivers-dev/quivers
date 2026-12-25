@@ -11400,25 +11400,22 @@ def _refuse_unfinished_forms(tree: _Tree, vid: str, file: str) -> None:
     Raises
     ------
     QiecDiagnosticError
-        If a syntax of the item extends another, or a scoped sort in it
-        carries more than one bound.
+        If a syntax of the item extends another.
     """
     pending = [vid]
     while pending:
         node = pending.pop()
         pending.extend(edge.tgt for edge in tree.children.get(node, ()))
-        kind = tree.kind(node)
-        extended = tree.fields(node, "extends") if kind == "syntax_decl" else []
-        bounds = tree.fields(node, "scope") if kind == "qiec_user_index_sort" else []
-        if not extended and len(bounds) < 2:
+        if tree.kind(node) != "syntax_decl":
+            continue
+        extended = tree.fields(node, "extends")
+        if not extended:
             continue
         name = tree.field(node, "name")
         assert name is not None
-        parts = ", ".join(tree.text(part) for part in extended or bounds)
+        parts = ", ".join(tree.text(part) for part in extended)
         raise unfinished_form(
-            f"syntax {tree.text(name)} extends {parts}"
-            if extended
-            else f"{tree.text(name)}[{parts}]",
+            f"syntax {tree.text(name)} extends {parts}",
             *tree.line_col(node),
             file=file,
         )

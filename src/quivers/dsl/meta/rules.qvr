@@ -21,13 +21,13 @@ family RuleTerm : Type
 #! variables it reads; a pattern read through a view, with the view's
 #! operation and the variable it is applied to; a variable the conclusion
 #! holds a computed value in, with the computation and the variables it
-#! reads; a variable whose free variables lie below a bound; a unit of a
-#! budget.
+#! reads; a variable whose free variables of a sort lie below a bound, with
+#! that sort last; a unit of a budget.
 family RuleCondition : Type
     constructor RuleGuard : String, Seq[String] -> RuleCondition
     constructor RuleViewed : String, String, RuleTerm -> RuleCondition
     constructor RuleComputed : String, String, Seq[String] -> RuleCondition
-    constructor RuleScoped : String, String -> RuleCondition
+    constructor RuleScoped : String, String, String -> RuleCondition
     constructor RuleSpends : String -> RuleCondition
 
 #! The weight of a rule's applications: one, the value of a computation, or

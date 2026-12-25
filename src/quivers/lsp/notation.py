@@ -225,7 +225,7 @@ def notation_hover(
     if quoted.sort and not _splices(quoted):
         table = program.table(found.active, file=file, line=0, col=0)
         printed = print_term(
-            core_term(quoted.core), table, quoted.syntax, quoted.sort, quoted.context
+            core_term(quoted.core), table, quoted.syntax, quoted.sort, quoted.bindings
         )
         lines.extend(["", f"Prints as `{printed}`"])
     return "\n".join(lines)

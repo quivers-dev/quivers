@@ -231,7 +231,8 @@ class RBinder(ResolvedPattern):
     names
         The names given to the bound variables, in binding order.
     variables
-        The keys of the alternatives that build each bound variable.
+        What builds each bound variable: the key of an alternative, or the
+        name of an index sort.
     body
         The pattern the field is matched against.
     line, col

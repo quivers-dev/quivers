@@ -1989,21 +1989,26 @@ class _PatternElaboration:
         """
         values: list[tuple[ValueBinding, Value, TypeExpr]] = []
         for binding in leaf.values:
+            value: Value
+            type_: TypeExpr
             if binding.variable is not None:
-                constructor = self.registry.constructor(
-                    _constructor_id(self, binding.variable)
-                )
-                family = self._family_by_id(constructor.family)
-                type_: TypeExpr = TypeApplication(
-                    constructor=family.type_constructor,
-                    arguments=tuple(constructor.result_indices),
-                )
-                value: Value = ConstructorValue(
-                    constructor=constructor.id,
-                    static_arguments=(),
-                    fields=(LiteralValue(value=binding.index, type=INT),),
-                    result_type=type_,
-                )
+                index = LiteralValue(value=binding.index, type=INT)
+                identity = _constructor_id(self, binding.variable)
+                if identity is None:
+                    value, type_ = index, INT
+                else:
+                    constructor = self.registry.constructor(identity)
+                    family = self._family_by_id(constructor.family)
+                    type_ = TypeApplication(
+                        constructor=family.type_constructor,
+                        arguments=tuple(constructor.result_indices),
+                    )
+                    value = ConstructorValue(
+                        constructor=constructor.id,
+                        static_arguments=(),
+                        fields=(index,),
+                        result_type=type_,
+                    )
             else:
                 value = env.values[binding.occurrence]
                 type_ = env.types[binding.occurrence]
@@ -3829,25 +3834,26 @@ def _root_uses(tree: DecisionTree) -> int:
     return uses
 
 
-def _constructor_id(elaborator: _Elaborator, key: str) -> ConstructorId:
-    """The constructor an alternative key names.
+def _constructor_id(elaborator: _Elaborator, key: str) -> ConstructorId | None:
+    """The constructor that builds a bound variable.
 
     Parameters
     ----------
     elaborator : _Elaborator
         The elaborator.
     key : str
-        The key, a constructor identity's text.
+        A constructor identity's text, or the name of an index sort.
 
     Returns
     -------
-    ConstructorId
-        The identity.
+    ConstructorId or None
+        The identity; ``None`` for an index sort, whose variables are plain
+        indices.
     """
     for identity in elaborator.registry.constructors:
         if str(identity) == key:
             return identity
-    raise KeyError(key)
+    return None
 
 
 def _fresh_indices(family: FamilyDecl, result: TypeExpr) -> Telescope:

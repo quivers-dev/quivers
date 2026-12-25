@@ -37,7 +37,7 @@ Each argument of a constructor is one of:
 
 The binding arity is per argument, so `Let` binds `x` in its second argument only. Bound variable
 names are display names: terms are stored with [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so alpha-equivalent terms are
-equal. A constructor with no arguments is written `C : -> S`. The `sorts` block gives each sort the
+equal. A constructor with no arguments is written `C : S`. The `sorts` block gives each sort the
 kind `object`, `data`, or `index`. A `data` sort may state the type of its values with
 `[type=Int]`, `[type=String]` or `[type=Real]`, and may close them with a vocabulary,
 `[vocab=["a", "b"]]`, or with both, `[type=Int, vocab=[0, 1, 2]]`. Without a stated type the
@@ -50,10 +50,9 @@ term.
 
 An argument of an `index` sort is a variable reference: its value is the de Bruijn index of a
 variable in scope whose sort is that index sort, bound by an argument such as `(h : Index).S`.
-Shifting renumbers it like any variable, and substitution renames it: replacing the variable it
-names by another variable gives it that variable's index. A term that is no variable cannot stand
-there, so a term whose index argument names a variable of an object sort is ill-sorted at it. A
-deduction gives an instantiation `P[t]` of such a body no instance. A plain number that no binder
+Shifting the variables of that sort renumbers it, and substitution for a variable of an object sort
+leaves it as written, since the two are numbered apart
+([Variables of several sorts](#variables-of-several-sorts)). A plain number that no binder
 renames, such as a position in a list, is an argument of a `data [type=Int]` sort: unlike an
 `index` argument it names no variable, so shifting, substitution and instantiation leave it as
 written.
@@ -149,10 +148,54 @@ define size(t : Lambda.Term) : Int !{} =
             return inner + 1
 ```
 
-A bound argument holds its body, whose variable `0` is the innermost bound variable. On the host,
+A bound argument holds its body, in which `Σ.S.var(0)` is the innermost bound variable of sort `S`.
+On the host,
 `Program.run` accepts and returns [`Term`][quivers.structural.signature.Term] values for these
 families, and `Program.syntaxes` maps each syntax to its
 [`Signature`][quivers.structural.signature.Signature].
+
+## Variables of several sorts
+
+The variables of each sort have indices of their own: `Σ.S.var(i)` is the `i`-th enclosing binder of
+sort `S`, counted from the innermost, and a binder of another sort does not count. A syntax whose
+binders all have one sort reads as if there were one numbering. In a syntax of proofs, where one
+constructor binds a term and another a hypothesis, the two are numbered apart, and `Hyp : index` is a
+sort of variables that only an argument names.
+
+<!-- compile: standalone -->
+```qvr
+syntax Proofs
+    sorts
+        Term : object
+        Proof : object
+        Hyp : index
+        Name : data
+    constructors
+        Con : Name -> Term
+        Use : Hyp -> Proof
+        At : Proof, Term -> Proof
+        ForAll : (x : Term).Proof -> Proof
+        Assume : (h : Hyp).Proof -> Proof
+
+test "each sort of variables has its own indices" =
+    let used = At(Use(0), Proofs.Term.var(0))
+    let either = ForAll(Assume(used))
+    let order = Assume(ForAll(used))
+    expect Proofs.Proof.show(either) == "ForAll(x0. Assume(h1. At(Use(h1), x0)))"
+    expect Proofs.Proof.show(order) == "Assume(h0. ForAll(x1. At(Use(h0), x1)))"
+
+test "an operation moves the variables of the sort it names" =
+    let open = At(Use(0), Proofs.Term.var(0))
+    expect Proofs.Proof.eq(Proofs.Proof.shift.Term(open, 0, 1), At(Use(0), Proofs.Term.var(1)))
+    expect Proofs.Proof.eq(Proofs.Proof.shift.Hyp(open, 0, 1), At(Use(1), Proofs.Term.var(0)))
+```
+
+In both proofs, `Use(0)` names the hypothesis and `Proofs.Term.var(0)` the term, whichever binder is
+inside the other. [Stark, Schäfer and Kaiser (2019)](https://doi.org/10.1145/3293880.3294101) number
+the variables of each sort apart in the same way.
+
+The host terms of [`quivers.structural.signature`][quivers.structural.signature] number variables the
+same way: `bound_var("Term", 0)` is `Proofs.Term.var(0)`, and a hypothesis is written by its number.
 
 ## Generated term operations
 
@@ -161,17 +204,17 @@ from the declaration:
 
 | Computation | Meaning |
 | --- | --- |
-| `Σ.S.shift(t, cutoff, amount)` | add `amount` to every free index of `t` at or above `cutoff` |
-| `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V`, a term of the context without the variable `index`, for that variable, weakening `value` past each binder it crosses and lowering the indices above `index` |
-| `Σ.S.instantiate.V(t, value)` | substitute for the innermost variable of a scope body |
-| `Σ.S.occurs(t, index)` | whether the variable `index` is free in `t` |
-| `Σ.S.clashes.V(t, index)` | whether the variable `index` is free in `t` other than as a variable of sort `V`, as a variable of another sort or at an index argument, so that substituting a term of `V` for it leaves an ill-sorted term; generated when a term of `S` can hold such an occurrence |
+| `Σ.S.shift.V(t, cutoff, amount)` | add `amount` to the index of every free variable of sort `V` in `t` at or above `cutoff` |
+| `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V`, a term of the context without that variable, for the variable `index` of sort `V`, weakening `value` past each binder it crosses and lowering the indices of sort `V` above `index` |
+| `Σ.S.instantiate.V(t, value)` | substitute for the innermost variable of sort `V` of a scope body |
+| `Σ.S.occurs.V(t, index)` | whether the variable `index` of sort `V` is free in `t` |
 | `Σ.S.eq(a, b)` | alpha-equality, which is structural equality on de Bruijn terms |
 | `Σ.S.ord(a, b)` | a total order agreeing with `eq`, as `-1`, `0`, or `1` |
 | `Σ.S.hash(t)` | a hash agreeing with `eq` |
 | `Σ.S.show(t)` | the term printed with fresh variable names |
 
-`eq`, `ord`, and `hash` are generated when every data sort of the syntax holds one type of value, and
+`shift.V` and `occurs.V` are generated for every sort `V` some constructor binds a variable of, and
+`subst.V` and `instantiate.V` for the object sorts among them. `eq`, `ord`, and `hash` are generated when every data sort of the syntax holds one type of value, and
 `show` when every data sort holds strings or integers. A constant meets each condition through its
 type: `eq` always, and `ord`, `hash` and `show` when the type has that instance. `Σ.Names` then holds the display names of the
 bound variables, so a sort of such a syntax is not named `Names`. Each operation agrees with its host counterpart in

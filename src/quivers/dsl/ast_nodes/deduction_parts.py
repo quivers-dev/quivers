@@ -187,16 +187,19 @@ class DeductionDataConstructor(dx.Model):
         ``"Nat"`` for the de Bruijn index of a variable, or the key of
         another data type of the same deduction.
     binds
-        For a constructor of a syntax, per field, the keys of the types of
-        the variables the field binds, outermost first; empty for a field
-        that binds none, and empty throughout for a declared family.
+        For a constructor of a syntax, per field, the variable sorts of the
+        variables the field binds, outermost first
+        (`DeductionDataType.variable_sorts`); empty for a field that binds
+        none, and empty throughout for a declared family.
     variable
         Whether its terms are the variables of its type: one ``Nat``
         field, a de Bruijn index.
     references
-        For a constructor of a syntax, the zero-based positions of its
-        ``Nat`` fields of an index sort, ascending: each names a variable
-        by its de Bruijn index, so shifting and substitution renumber it.
+        For a constructor of a syntax with a field of an index sort, per
+        field, that sort: the ``Nat`` field names a variable of the sort by
+        its de Bruijn index, so shifting and substitution renumber it;
+        empty for any other field, and empty throughout for a constructor
+        without such a field.
     vocabularies
         For a constructor of a syntax with a field of a data sort that
         declares a vocabulary, per field, the values the vocabulary admits;
@@ -208,7 +211,7 @@ class DeductionDataConstructor(dx.Model):
     fields: tuple[str, ...] = ()
     binds: tuple[tuple[str, ...], ...] = ()
     variable: bool = False
-    references: tuple[int, ...] = ()
+    references: tuple[str, ...] = ()
     vocabularies: tuple[tuple[int | str | float, ...], ...] = ()
 
 
@@ -232,12 +235,19 @@ class DeductionDataType(dx.Model):
     syntax
         Whether the type is an object sort of a term syntax, whose terms
         are de Bruijn terms that a rule may bind in scopes and instantiate.
+    variable_sorts
+        For an object sort of a syntax, every sort of the syntax some
+        argument binds a variable of, in the order the syntax declares
+        them: an object sort by its key, and an index sort by its name in
+        the syntax, ``Sig.S``. The variables of each are numbered on their
+        own.
     """
 
     key: str
     type: QiecTypeExpr
     constructors: tuple[DeductionDataConstructor, ...] = ()
     syntax: bool = False
+    variable_sorts: tuple[str, ...] = ()
 
     def variable(self) -> DeductionDataConstructor | None:
         """The type's variable constructor.

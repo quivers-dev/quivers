@@ -391,9 +391,9 @@ if TYPE_CHECKING:
         rename_hypotheses,
         required_structure,
         substitute_hypotheses,
+        names_bound_variables,
+        parameter_scope,
         term_derivation,
-        UndefinedInstance,
-        instances_defined,
     )
     from quivers.qiec.coverage import (
         BranchPattern,
@@ -904,6 +904,7 @@ if TYPE_CHECKING:
     )
     from quivers.qiec.kinds import (
         ArrowKind,
+        BinderDepths,
         ContextSort,
         EFFECT,
         EffectBinder,
@@ -1695,6 +1696,7 @@ __all__ = [
     "ConstructorDecl",
     "ConstructorId",
     "ConstructorValue",
+    "BinderDepths",
     "ContextSort",
     "ContinuationFrame",
     "CoreRuntimeProvider",
@@ -2186,8 +2188,6 @@ __all__ = [
     "hidden_member_name",
     "shown_names",
     "value_reading",
-    "UndefinedInstance",
-    "instances_defined",
     "parse_static_argument",
 ]
 __all__ += [
@@ -2637,6 +2637,8 @@ __all__ += [
     "rename_hypotheses",
     "required_structure",
     "substitute_hypotheses",
+    "names_bound_variables",
+    "parameter_scope",
     "term_derivation",
 ]
 __all__ += [

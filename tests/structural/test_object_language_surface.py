@@ -167,7 +167,8 @@ def test_type_directed_laws_need_a_typing_judgment() -> None:
     theory = loads(source).theories["Lambda"]
     succ = Term(op="Const", args=("succ",))
     assert theory.normalize(succ) == Term(
-        op="Lam", args=(Term(op="App", args=(succ, Term(op="BoundVar", args=(0,)))),)
+        op="Lam",
+        args=(Term(op="App", args=(succ, Term(op="BoundVar", args=("Term", 0)))),),
     )
 
 

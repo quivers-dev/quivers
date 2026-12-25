@@ -240,17 +240,17 @@ def test_a_body_metavariable_is_scoped_as_its_abstraction():
     variable one, the abstraction's free variable zero, and lowers the scope
     of a metavariable inside its value by that metavariable's own level."""
     binders = Binders(_schematic_search._binder_sort(_presentation()))
-    unifier = Unifier(binders, {7: 1, 9: 1}, _unallocated, _unreported)
-    assert unifier.scope(7, 1)
-    assert unifier.scopes[7] == 2
-    assert unifier.copy().unify(metavariable(7), _q((VAR, 1)), 1)
-    assert not unifier.copy().unify(metavariable(7), _q((VAR, 2)), 1)
+    unifier = Unifier(binders, {7: (1,), 9: (1,)}, _unallocated, _unreported)
+    assert unifier.scope(7, 0, 1)
+    assert unifier.scopes[7] == {0: 2}
+    assert unifier.copy().unify(metavariable(7), _q((VAR, 1)), (1,))
+    assert not unifier.copy().unify(metavariable(7), _q((VAR, 2)), (1,))
     inner = unifier.copy()
-    assert inner.unify(metavariable(7), _q(metavariable(8)), 1)
-    assert inner.scopes[8] == 1
+    assert inner.unify(metavariable(7), _q(metavariable(8)), (1,))
+    assert inner.scopes[8] == {0: 1}
     deeper = unifier.copy()
-    assert deeper.unify(metavariable(7), _q(metavariable(9)), 1)
-    assert deeper.scopes[9] == 2
+    assert deeper.unify(metavariable(7), _q(metavariable(9)), (1,))
+    assert deeper.scopes[9] == {0: 2}
 
 
 def test_the_host_scope_check_counts_the_binder():

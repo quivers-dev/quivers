@@ -3,7 +3,7 @@
 ``T : FO.Derivation[N, H]`` bounds the free variables of a term, one bound
 for each sort of variables it can hold, and ``syntax S extends A, B`` names
 the syntaxes a syntax takes its sorts and constructors from. Both parse,
-print and resolve, and both are refused where they are written.
+print and resolve.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import pytest
 from quivers.dsl import loads
 from quivers.dsl.ast_nodes import DeductionDecl, SyntaxDecl
 from quivers.dsl.ast_nodes.qiec import QiecIndexBinder, QiecUserIndexSort
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.parser import parse
@@ -68,15 +69,29 @@ def test_every_bound_of_a_scoped_sort_is_kept():
     assert module_to_source(parse(emitted)) == emitted
 
 
-def test_two_bounds_are_refused_at_the_sort():
-    with pytest.raises(QiecDiagnosticError) as raised:
+def test_a_bound_too_many_is_refused_at_the_sort():
+    """``Term`` is the one sort of variables a term of ``L`` holds."""
+    with pytest.raises(CompileError) as raised:
         loads(BOUNDS)
     error = raised.value
-    assert error.code == "qvr-unfinished-form"
-    assert error.message == (
-        "`L.Term[N, H]` is read by the grammar and has no meaning yet"
+    assert (
+        "rule 'pick' declares `T : L.Term[N, H]`, with 2 bounds, and a term of "
+        "'L.Term' can hold variables of 1 sort; write one bound for each, in this "
+        "order: L.Term"
+    ) in str(error)
+    assert (error.line, error.col) == (15, 4)
+
+
+def test_a_bound_for_each_sort_of_variables_loads():
+    typed = BOUNDS.replace(
+        "        Term : object\n", "        Type : object\n        Term : object\n"
     )
-    assert (error.line, error.column) == (15, 18)
+    loads(
+        typed.replace(
+            "(x : Term).Term -> Term\n",
+            "(a : Type).Term -> Term\n        Abs : Type, (x : Term).Term -> Term\n",
+        )
+    )
 
 
 def test_one_bound_still_loads():
@@ -174,20 +189,3 @@ def test_an_extension_in_an_unmatched_signature_is_refused():
     )
     assert (error.line, error.column) == (14, 4)
     loads(source.replace(" extends A, B", "").replace("Term, Type -> J", "J -> J"))
-
-
-def test_two_bounds_in_an_unmatched_signature_are_refused():
-    """A deduction a signature states keeps its rules unread until a module
-    matches it."""
-    before, _, deduction = BOUNDS.partition("deduction G[W = std.semiring.Boolean]")
-    item = "".join(f"    {line}\n" for line in f"deduction G{deduction}".splitlines())
-    source = f"{before}signature S\n{item}"
-    with pytest.raises(QiecDiagnosticError) as raised:
-        loads(source)
-    error = raised.value
-    assert error.code == "qvr-unfinished-form"
-    assert error.message == (
-        "`L.Term[N, H]` is read by the grammar and has no meaning yet"
-    )
-    assert (error.line, error.column) == (16, 22)
-    loads(source.replace("[N, H]] : start(N, H)", "[N]] : start(N, H)"))

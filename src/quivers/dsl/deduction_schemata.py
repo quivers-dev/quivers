@@ -76,7 +76,6 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.emit import _emit_object_expr
-from quivers.dsl.qiec_diagnostics import unfinished_form
 
 type SchemaValue = int | bool | str
 """A value of a schema parameter: a numeral, a Boolean, or an index value."""
@@ -130,7 +129,8 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     """The binders of a rule's telescope that declare scoped variables.
 
     A binder ``T : S[N]`` ranges over the terms of the sort ``S`` whose
-    free variables lie below the number ``N``, an infinite set that a
+    free variables lie below the number ``N``, one number for each sort of
+    variables such a term can hold, an infinite set that a
     variable bound by a premise picks from as the rule fires; it is a
     variable of the rule, never a parameter a ``rules`` line enumerates.
 
@@ -143,11 +143,6 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     -------
     tuple[QiecIndexBinder, ...]
         The binders whose sort carries a scope, in telescope order.
-
-    Raises
-    ------
-    QiecDiagnosticError
-        If a sort carries more than one bound.
     """
     found: list[QiecIndexBinder] = []
     for binder in rule.parameters:
@@ -156,10 +151,6 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
         sort = binder.sort
         if not isinstance(sort, QiecUserIndexSort) or not sort.scopes:
             continue
-        if len(sort.scopes) > 1:
-            raise unfinished_form(
-                f"{sort.name}[{', '.join(sort.scopes)}]", sort.line, sort.col
-            )
         found.append(binder)
     return tuple(found)
 

@@ -171,8 +171,8 @@ class ObjectScope(ObjectExpr):
 
     It is written where a constructor of a syntax binds variables in an
     argument, as in ``All(x. A[x])``, and names those variables in the
-    body, innermost last. Typing records the label of each bound
-    variable's variable constructor in ``variables``.
+    body, innermost last. Typing records the sort of each bound
+    variable, ``Sig.S``, in ``variables``.
     """
 
     names: tuple[str, ...]

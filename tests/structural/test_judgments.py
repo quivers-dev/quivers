@@ -93,12 +93,13 @@ def test_open_terms_read_their_context() -> None:
     context = ContextValue(entries=(from_term(base("o")), from_term(base("nat"))))
     succ = Term(op="Const", args=("succ",))
     term = Term(
-        op="Pair", args=(bound_var(1), Term(op="App", args=(succ, bound_var(0))))
+        op="Pair",
+        args=(bound_var("Term", 1), Term(op="App", args=(succ, bound_var("Term", 0)))),
     )
     (outputs,) = system.infer("Ty", context, term, None)
     assert _ground(outputs[0]) == Term(op="Prod", args=(base("o"), base("nat")))
     with pytest.raises(JudgmentFailure, match="variable 2 is outside a context of 2"):
-        system.infer("Ty", context, bound_var(2), None)
+        system.infer("Ty", context, bound_var("Term", 2), None)
 
 
 def test_mode_check_names_an_undetermined_output() -> None:

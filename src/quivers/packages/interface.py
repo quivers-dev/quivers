@@ -163,12 +163,16 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
             ["int", [index for index, field in enumerate(fields) if field == INT_SORT]]
         )
     if sort.binding_fields or sort.variable_constructors:
-        layout.append(list(sort.binds(name)))
-        layout.append(sort.is_variable(name))
+        layout.append([list(scope) for scope in sort.binds(name)])
+        layout.append(sort.variable_space(name))
     if sort.reference_fields:
         constructor = sort.constructors.index(name)
         layout.append(
-            [index for owner, index in sort.reference_fields if owner == constructor]
+            [
+                [index, space]
+                for owner, index, space in sort.reference_fields
+                if owner == constructor
+            ]
         )
     return tagged_digest("interface-index-constructor-shape", layout)
 

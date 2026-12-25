@@ -8,7 +8,7 @@ antiquotation the host value it splices. The ordinary elaborator then
 checks the result like hand-written code, so an antiquotation of the wrong
 type is refused where it is written. A spliced value that must be weakened
 past a binder its author cannot see is bound first with the generated
-``Sig.S.shift``; a pattern cannot weaken, so such a pattern is refused.
+``Sig.S.shift.V``; a pattern cannot weaken, so such a pattern is refused.
 """
 
 from __future__ import annotations
@@ -84,6 +84,7 @@ from quivers.dsl.notation.syntax_values import SyntaxValue
 from quivers.dsl.notation.tokens import read_quotation
 from quivers.dsl.parser.core import parse
 from quivers.qiec.names import member_name, split_module
+from quivers.structural.binding import Binding
 from quivers.structural.families import family_name, variable_name
 from quivers.structural.signature import Term
 
@@ -197,6 +198,8 @@ class Quoted(dx.Model):
         Its sort, empty for a bare antiquotation.
     context : tuple[str, ...]
         The names of its free variables, outermost first.
+    context_sorts : tuple[str, ...]
+        The sort of each, empty for a name it does not use.
     reading : Reading | None
         How it was read, for tooling.
     """
@@ -205,6 +208,7 @@ class Quoted(dx.Model):
     syntax: str = ""
     sort: str = ""
     context: tuple[str, ...] = ()
+    context_sorts: tuple[str, ...] = ()
     reading: Reading | None = None
 
     def term(self) -> Term:
@@ -216,6 +220,11 @@ class Quoted(dx.Model):
             The de Bruijn term.
         """
         return core_term(self.core)
+
+    @property
+    def bindings(self) -> tuple[Binding, ...]:
+        """The name and the sort of each free variable, outermost first."""
+        return tuple(zip(self.context, self.context_sorts, strict=True))
 
 
 def read_quoted(
@@ -277,6 +286,7 @@ def read_quoted(
             (info, sort)
             for info in table.syntaxes
             for sort in sorted(variable_sorts(info))
+            if info.is_object(sort)
         ]
         if isinstance(reading.node, ParseName):
             name = reading.node.token.text
@@ -297,9 +307,16 @@ def read_quoted(
                 col=quotation.col,
             )
         info, sort = candidates[0]
-    core = expand_reading(reading.node, table, info, sort, text.context, file=file)
+    core, sorts = expand_reading(
+        reading.node, table, info, sort, text.context, file=file
+    )
     return Quoted(
-        core=core, syntax=info.name, sort=sort, context=context, reading=reading
+        core=core,
+        syntax=info.name,
+        sort=sort,
+        context=context,
+        context_sorts=sorts,
+        reading=reading,
     )
 
 
@@ -489,9 +506,10 @@ class _Rewriter:
         quoted = read_quoted(quotation, self.program, active, expected, file=self.file)
 
         def hoist(antiquote: CoreAntiquote, value: LetExprNode) -> LetExprNode:
-            shift = member_name(family_name(antiquote.syntax, antiquote.sort), "shift")
+            family = family_name(antiquote.syntax, antiquote.sort)
             current = value
             for step in antiquote.shifts:
+                shift = member_name(family, "shift", step.sort)
                 self.counter += 1
                 name = f"__spliced_{self.counter}"
                 sink.append(
@@ -904,13 +922,13 @@ def render_core(core: CoreNode) -> str:
     -------
     str
         Its constructor tree, each variable written ``Sig.S.var(i)``, each
-        splice ``$x`` (or ``$(...)``), weakened by ``Sig.S.shift``.
+        splice ``$x`` (or ``$(...)``), weakened by ``Sig.S.shift.V`` for binders of sort ``V``.
     """
     if isinstance(core, CoreAntiquote):
         written = core.antiquote
         text = f"${written.name}" if written.name is not None else "$(...)"
         for step in core.shifts:
-            shift = member_name(family_name(core.syntax, core.sort), "shift")
+            shift = member_name(family_name(core.syntax, core.sort), "shift", step.sort)
             text = f"{_local_name(shift)}({text}, {step.cutoff}, {step.amount})"
         return text
     if isinstance(core, CoreVariable):

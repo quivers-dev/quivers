@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.structural.binding import BOUND_VAR
+from quivers.structural.binding import BOUND_VAR, Binding
 from quivers.structural.egraph import CostModel, SaturationError
 from quivers.structural.theories.judgments import (
     ContextValue,
@@ -40,6 +40,8 @@ from quivers.structural.patterns import (
     PatternApplication,
     PatternError,
     PatternVariable,
+    argument_index,
+    index_or_term,
     resolve,
 )
 from quivers.structural.rewriting import (
@@ -436,7 +438,7 @@ def _rule(
 def logical_form(
     node: surface.LetExprNode,
     signature: Signature,
-    scope: tuple[str, ...] = (),
+    scope: tuple[Binding, ...] = (),
 ) -> TermArg:
     """Read a lexical entry's logical form as a term of a signature.
 
@@ -446,8 +448,9 @@ def logical_form(
         The logical form.
     signature : Signature
         The signature.
-    scope : tuple of str
-        The bound variable names in scope, outermost first.
+    scope : tuple of tuple of str and str
+        The name and the sort of each bound variable in scope, outermost
+        first.
 
     Returns
     -------
@@ -466,8 +469,10 @@ def logical_form(
             raise JudgmentFailure("a logical form's number must be an integer")
         return int(node.value)
     if isinstance(node, surface.LetExprVar):
-        if node.name in scope:
-            return bound_var(scope[::-1].index(node.name))
+        for position in reversed(range(len(scope))):
+            if scope[position][0] == node.name:
+                sorts = tuple(sort for _, sort in scope)
+                return bound_var(sorts[position], argument_index(sorts, position))
         constructor = signature.constructors.get(node.name)
         if constructor is not None and not constructor.arity:
             return Term(op=node.name)
@@ -484,8 +489,8 @@ def logical_form(
         written = list(node.args)
         arguments: list[TermArg] = []
         for position in range(constructor.arity):
-            names: list[str] = []
-            for _ in constructor.bound_at(position):
+            names: list[Binding] = []
+            for variable in constructor.bound_at(position):
                 if not written or not isinstance(written[0], surface.LetExprVar):
                     raise JudgmentFailure(
                         f"{node.func!r} binds variables at argument {position + 1}; "
@@ -493,13 +498,15 @@ def logical_form(
                     )
                 head = written.pop(0)
                 assert isinstance(head, surface.LetExprVar)
-                names.append(head.name)
+                names.append((head.name, variable.sort))
             if not written:
                 raise JudgmentFailure(
                     f"{node.func!r} takes {constructor.arity} arguments"
                 )
             value = logical_form(written.pop(0), signature, scope + tuple(names))
-            arguments.append(value)
+            arguments.append(
+                index_or_term(value, constructor.domain[position], signature)
+            )
         if written:
             raise JudgmentFailure(f"{node.func!r} takes {constructor.arity} arguments")
         return Term(op=node.func, args=tuple(arguments))

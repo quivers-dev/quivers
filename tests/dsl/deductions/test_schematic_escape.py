@@ -18,25 +18,26 @@ import pytest
 from quivers.dsl import loads
 from quivers.qiec._schematic_search import Binders, Unifier, metavariable
 from quivers.qiec.entries import invoke_entry
-from quivers.qiec.kinds import UserIndexSort
+from quivers.qiec.kinds import Scope, UserIndexSort
 
 SORT = UserIndexSort(
     name="Term",
     constructors=("All", "Neg", "Pair", "var"),
     arities=(1, 1, 2, 1),
     nat_fields=((3, 0),),
-    binding_fields=((0, 0, 1),),
-    variable_constructors=(3,),
+    variable_sorts=("Term",),
+    variable_constructors=((3, 0),),
+    binding_fields=((0, 0, 0, 1),),
 )
 X, Y = metavariable(0), metavariable(1)
 
 
-def _unifier(levels: dict[int, int], given_up: list[None]) -> Unifier:
+def _unifier(levels: dict[int, Scope], given_up: list[None]) -> Unifier:
     """An empty unifier over two metavariables.
 
     Parameters
     ----------
-    levels : dict of int to int
+    levels : dict of int to Scope
         Their levels.
     given_up : list of None
         Extended each time the unifier gives a binding up.
@@ -58,31 +59,31 @@ def _unifier(levels: dict[int, int], given_up: list[None]) -> Unifier:
 def test_a_metavariable_in_a_bound_term_loses_the_variable_it_hides():
     """``X`` is outside ``All`` and ``Y`` inside: once ``X`` is ``Neg(Y)``,
     ``Y`` is not the bound variable, and each occurrence of it agrees."""
-    unifier = _unifier({1: 1}, [])
+    unifier = _unifier({1: (1,)}, [])
     assert unifier.unify(("All", X), ("All", ("Pair", Y, ("Neg", Y))))
-    assert not unifier.copy().unify(Y, ("var", 0), 1)
-    assert unifier.unify(Y, ("var", 3), 1)
+    assert not unifier.copy().unify(Y, ("var", 0), (1,))
+    assert unifier.unify(Y, ("var", 3), (1,))
     assert unifier.resolve(X) == ("Pair", ("var", 2), ("Neg", ("var", 2)))
 
 
 def test_a_pruned_metavariable_keeps_its_scope():
     """A scope on the metavariable bounds what stands in for it, counted
     without the variable it lost."""
-    unifier = _unifier({1: 1}, [])
-    assert unifier.scope(1, 2)
+    unifier = _unifier({1: (1,)}, [])
+    assert unifier.scope(1, 0, 2)
     assert unifier.unify(("All", X), ("All", ("Neg", Y)))
-    assert unifier.copy().unify(Y, ("var", 2), 1)
-    assert not unifier.copy().unify(Y, ("var", 3), 1)
+    assert unifier.copy().unify(Y, ("var", 2), (1,))
+    assert not unifier.copy().unify(Y, ("var", 3), (1,))
 
 
 def test_the_scope_of_the_bound_metavariable_reaches_the_pruned_one():
     """A scope on ``X`` bounds the free variables of its whole value, those
     of the metavariable that stands in for ``Y`` included."""
-    unifier = _unifier({1: 1}, [])
-    assert unifier.scope(0, 1)
+    unifier = _unifier({1: (1,)}, [])
+    assert unifier.scope(0, 0, 1)
     assert unifier.unify(("All", X), ("All", ("Neg", Y)))
-    assert unifier.copy().unify(Y, ("var", 1), 1)
-    assert not unifier.copy().unify(Y, ("var", 2), 1)
+    assert unifier.copy().unify(Y, ("var", 1), (1,))
+    assert not unifier.copy().unify(Y, ("var", 2), (1,))
 
 
 def test_a_metavariable_that_sees_a_kept_and_a_hidden_variable_is_reported():
@@ -90,7 +91,7 @@ def test_a_metavariable_that_sees_a_kept_and_a_hidden_variable_is_reported():
     which stays bound in ``X``'s value: no level describes that, so the
     unifier gives the binding up and says so."""
     given_up: list[None] = []
-    unifier = _unifier({1: 2}, given_up)
+    unifier = _unifier({1: (2,)}, given_up)
     assert not unifier.unify(("All", X), ("All", ("All", Y)))
     assert given_up
 

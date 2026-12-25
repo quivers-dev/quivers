@@ -553,10 +553,9 @@ proves the converse.
 
 A scoped sort need not have variables of its own: `Logic.Formula[N]` bounds
 the free variables of a formula, which are the variables of `Logic.Term` its
-terms hold, since the variables of every sort share one index space. A
-sort is scoped when it has a variable constructor or a constructor with a
-field of such a sort; a sort none of whose terms can hold a variable is
-refused. A variable the rule writes as the body of a scope, `x. M[x]` or
+terms hold. A scoped sort takes one bound for each sort whose variables its
+terms can hold, in the order the `sorts` block declares those sorts; a sort
+none of whose terms can hold a variable is refused. A variable the rule writes as the body of a scope, `x. M[x]` or
 `M[T]`, is scoped as the abstraction: `[M : Logic.Formula[N]]` holds when
 the free variables of `x. M[x]` lie below `N`, so those of the body lie
 below `N + 1`, with `x` counted. Every occurrence of a scoped variable
@@ -607,7 +606,53 @@ test "a packed abstraction is in scope" =
     expect infers(1, Pack(outer, c, Assumed(Pred("q", FO.Term.var(0)))), Exists(outer))
 ```
 
-In the body `q(var(1))`, index `0` is the packed variable and index `1` is
+A derivation that binds terms and hypotheses holds variables of both, which are
+numbered apart ([Variables of several sorts](object-languages.md#variables-of-several-sorts)),
+so its scope is a pair of bounds. Here `N` counts the terms introduced so far
+and `H` the hypotheses:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+syntax NK
+    sorts
+        Term : object
+        Proof : object
+        Hyp : index
+        Name : data
+    constructors
+        Con : Name -> Term
+        Use : Hyp, Term -> Proof
+        Gen : (x : Term).Proof -> Proof
+        Imp : (h : Hyp).Proof -> Proof
+        Both : Proof, Proof -> Proof
+
+deduction Scopes[W = std.semiring.Boolean] : Domain -> Domain
+    constructor world : Nat, Nat, NK.Proof -> Item
+    constructor candidate : NK.Proof -> Item
+    constructor closed : Nat, Nat, NK.Proof -> Item
+    rule in_scope[P : NK.Proof[N, H]] : world(N, H, Q), candidate(P) |- closed(N, H, P)
+
+define scoped(n : Int, h : Int, p : NK.Proof) : Bool !{} =
+    let facts = Scopes.weighted_cons(Scopes.world(n, h, p), true, Scopes.weighted_cons(Scopes.candidate(p), true, Scopes.weighted_nil))
+    let r <- Scopes.Certificate.search(facts, Scopes.closed(n, h, p), 100, 10000)
+    case r
+        Scopes.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "each bound counts the variables of its own sort" =
+    let open = Use(1, NK.Term.var(0))
+    expect scoped(1, 2, open)
+    expect not scoped(2, 1, open)
+    expect scoped(0, 2, Gen(open))
+    expect scoped(1, 1, Imp(open))
+```
+
+In the body `q(var(1))` of the first example, index `0` is the packed variable and index `1` is
 the free variable `0` outside it, so the abstraction is in scope at world
 `1` and not at world `0`.
 
@@ -624,6 +669,7 @@ logic variables.
 | a bound the rule does not use | `` rule 'r' declares `T : Logic.Term[K]`, and 'K' is no variable of its premises or its conclusion `` |
 | a scoped variable the rule does not use | `` rule 'r' declares `T : Logic.Term[N]`, and 'T' is no variable of its premises or its conclusion `` |
 | a bound that is not a number | `` rule 'r' declares `T : Logic.Term[A]`, and its patterns write 'A' where a value of Logic.Formula is expected; the bound is a natural number, which an item constructor's slot written `Nat` holds `` |
+| too few or too many bounds | `` rule 'r' declares `P : NK.Proof[N]`, with 1 bound, and a term of 'NK.Proof' can hold variables of 2 sorts; write one bound for each, in this order: NK.Term, NK.Hyp `` |
 | a sort without variables | `` rule 'r' declares `T : Logic.Formula[N]`, and 'Logic.Formula' is no sort of a syntax whose terms have variables; ... `` |
 | a bound no premise binds | `'r' scopes 'T' below 'K', which no premise binds; the bound is the number of parameters an item has introduced, ...` |
 | a bound a schematic rule may leave open | `the scope of 'T' in 'r' is bounded by 'K', which a premise may bind to a term a schematic rule left open; ...` |

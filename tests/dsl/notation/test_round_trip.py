@@ -114,7 +114,7 @@ def test_any_reading_prints_to_an_alpha_equivalent_text() -> None:
 def test_an_open_term_prints_with_its_context() -> None:
     quoted = quote(PROGRAM, ACTIVE, "f, a ⊢ f (λx. x a)")
     assert quoted.term() == T("App", V(1), T("Lam", T("App", V(0), V(1))))
-    text = print_term(quoted.term(), table(PROGRAM), "Lambda", "Term", quoted.context)
+    text = print_term(quoted.term(), table(PROGRAM), "Lambda", "Term", quoted.bindings)
     assert text == "f, a ⊢ f (λx. x a)"
 
 
