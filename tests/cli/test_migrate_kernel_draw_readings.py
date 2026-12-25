@@ -646,3 +646,52 @@ export walk
     data = {"sym": [0, 1], "pi": [0.2, 0.8], "emission": [[0.9, 0.1], [0.3, 0.7]]}
     run = model.run("walk", data=data, seed=0)
     assert run.log_joint is not None and torch.isfinite(run.log_joint)
+
+
+def test_a_handler_call_reads_the_observed_class_at_its_original_position() -> None:
+    """Only the argument that the program observes becomes a class element."""
+    source = b"""import std.weights as Weights
+
+object Trial : FinSet 1
+
+program respond(law : Real[Fin 2], response : Int) : Trial -> Trial
+    observe response <- Categorical(probs=law)
+    return response
+
+define weighed(law : Real[Fin 2], response : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        respond(law, response)
+
+define mass(response : Int) : Real !{} =
+    let run <- weighed([0.25, 0.75], response)
+    return exp(weight_value(run[1]))
+"""
+    migrated = hop.migrate(source)
+    assert b"respond(law, from_int[Fin 2](response))" in migrated
+    program = loads(migrated.decode())
+    for position, mass in enumerate((0.25, 0.75)):
+        assert float(program.run("mass", position).value) == pytest.approx(mass)
+
+
+def test_a_functor_body_calls_a_program_with_an_observed_class() -> None:
+    """A functor's program can be present only in the checking module."""
+    source = b"""import std.weights as Weights
+
+object Trial : FinSet 1
+
+signature Rule
+    define law(x : Real) : Real[Fin 2] !{}
+
+export module Apply(R : Rule)
+    export program respond(x : Real, response : Int) : Trial -> Trial
+        let law <- R.law(x)
+        observe response <- Categorical(probs=law)
+        return response
+
+    define weighed(x : Real, response : Int) : Int * LogWeight !{} =
+        handle score with Weights.weigh[Int] in
+            respond(x, response)
+"""
+    migrated = hop.migrate(source)
+    assert b"respond(x, from_int[Fin 2](response))" in migrated
+    loads(migrated.decode())

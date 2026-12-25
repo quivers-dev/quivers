@@ -81,7 +81,8 @@ from quivers.dsl.step_resolution import StepResolutionError
 from quivers.dsl.tensor_sites import TensorSite, tensor_sites
 from quivers.qiec.abstract_families import representative_name
 from quivers.qiec.axes import FAMILY_ITEM_AXIS_OBSERVER
-from quivers.qiec.types import IndexTerm, TypeExpr, render_static
+from quivers.qiec.checking import KernelError
+from quivers.qiec.types import INT, IndexTerm, TypeExpr, render_static
 from quivers.packages.lockfile import LockfileError
 from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.projects import sibling_directories
@@ -106,6 +107,23 @@ COMPILER_REFUSALS: tuple[type[Exception], ...] = (
 """The errors by which the target compiler refuses a program it loads,
 interprets, elaborates or checks: a program that raises one does not
 check, and the hop reports the compiler's message."""
+
+
+def _position_argument(error: BaseException) -> tuple[int, TypeExpr] | None:
+    """Read the position and required type of a rejected integer argument."""
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, KernelError):
+            if (
+                current.code == "qiec-call"
+                and current.argument is not None
+                and current.actual == INT
+                and current.expected is not None
+            ):
+                return current.argument[1], current.expected
+            return None
+        current = current.__cause__ or current.__context__
+    return None
 
 
 def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]:
@@ -668,6 +686,9 @@ class CheckedFile(ValueModel):
         Its 1-based line, or 0 when it is not located.
     failure_column : int
         Its 0-based character column, or 0 when it is not located.
+    position_argument : tuple[int, TypeExpr] or None
+        The zero-based argument and required type of a call rejected
+        for passing an integer, when the kernel identified one.
     fault : str or None
         The refusal of a file the compiler failed on with an error that is
         no refusal of a program (`compiler_fault`); such a check is never
@@ -694,6 +715,9 @@ class CheckedFile(ValueModel):
     failure_file: str | None = None
     failure_line: int = 0
     failure_column: int = 0
+    position_argument: tuple[int, TypeExpr] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
     fault: str | None = None
 
 
@@ -1247,6 +1271,7 @@ class MigrationUnit(ValueModel):
         failed_in: str | None = None
         failed_at = 0
         failed_column = 0
+        position_argument: tuple[int, TypeExpr] | None = None
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
         drawn: list[CodomainDraw] = []
@@ -1275,6 +1300,8 @@ class MigrationUnit(ValueModel):
         except COMPILER_REFUSALS as error:
             failure = str(error)
             code, failed_in, failed_at, failed_column = _diagnostic(error)
+            if code == "qiec-call" and failed_in and _same_file(failed_in, path):
+                position_argument = _position_argument(error)
         except MigrationError, HistoricalGrammarUnavailable:
             raise
         except Exception as error:
@@ -1391,6 +1418,7 @@ class MigrationUnit(ValueModel):
             failure_file=failed_in,
             failure_line=failed_at,
             failure_column=failed_column,
+            position_argument=position_argument,
         )
 
     def referent(self, path: str, offset: int) -> Referent | None:
