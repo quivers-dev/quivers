@@ -1143,3 +1143,41 @@ def test_deduction_input_uses_the_declared_lexicon() -> None:
     fit = next(p for p in record.programs if p.name == "fit")
     assert fit.runs, fit.reason
     assert "x" in fit.runs[0].inputs["sentence"]
+
+
+def test_index_maps_into_one_slice_can_use_the_zero_filling() -> None:
+    entry = _entry("""object Item : FinSet 1
+object Resp : FinSet 4
+object Class : FinSet 2
+program p : Resp -> Resp
+    let probs : Class <- sample HalfNormal(scale=1.0)
+    marginalize cls : Class <- Categorical(probs=probs) [over=Item]
+        observe r : Resp <- Normal(loc=0.0, scale=1.0) [via=idx]
+    return probs
+""")
+    assert program_inputs(entry, STYLES[0].with_(integers="zeros"))["idx"] == [0] * 4
+
+
+def test_class_data_of_a_chain_use_positions_in_the_enclosing_program() -> None:
+    child = _entry("""object Row : FinSet 4
+object Out : Int
+program p : Row -> Out
+    observe y : Row <- Categorical(probs=[0.25, 0.75])
+    let total = 1
+    return total
+""")
+    # As in a scan, only the generated row entry records the observation.
+    # The old release's enclosing entry has an Int vector as its datum.
+    parent = _entry("""object Row : FinSet 4
+object Out : Int
+program p : Row -> Out
+    observe y : Row <- Poisson(rate=1.0)
+    let total = sum(y)
+    return total
+""").with_(sites=())
+    assert program_inputs(parent, STYLES[0], entries=(child.with_(name="other.row"),))[
+        "y"
+    ] == [3, 1, 2, 5]
+    assert program_inputs(parent, STYLES[0], entries=(child.with_(name="p.row"),))[
+        "y"
+    ] == [1, 0, 1, 0]

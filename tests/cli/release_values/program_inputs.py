@@ -211,6 +211,7 @@ def program_inputs(
     entry: ProgramEntry,
     style: InputStyle,
     declarations: ModuleDeclarations | None = None,
+    entries: tuple[ProgramEntry, ...] = (),
 ) -> dict[str, InputData]:
     """Synthesize a value for each parameter of a program.
 
@@ -223,6 +224,9 @@ def program_inputs(
     declarations : ModuleDeclarations or None
         The declarations of its module, for a parameter whose axes are named
         by types.
+    entries : tuple[ProgramEntry, ...]
+        The module's entries. Generated chain cells carry the observation
+        sites whose data the enclosing program takes.
 
     Returns
     -------
@@ -242,9 +246,11 @@ def program_inputs(
     # The previous release used Int for the positions observed under
     # Categorical. Its checker accepted counts outside the class axis.
     # Generate positions for those observations under both releases.
+    children = (child for child in entries if child.name.startswith(entry.name + "."))
     positions = {
         site.name
-        for site in entry.sites
+        for program in (entry, *children)
+        for site in program.sites
         if site.kind == "observe" and site.family == "Categorical"
     }
     return {
@@ -291,7 +297,7 @@ def _parameter_input(
         If the parameter's type gives no value to synthesize.
     """
     try:
-        if parameter.role == "index_map":
+        if parameter.role == "index_map" and style.integers != "zeros":
             style = style.with_(integers="positions")
         style = style.with_(reals=style.fillings.get(parameter.name, style.reals))
         shaped = tensor_shape(parameter.type)
