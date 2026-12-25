@@ -8046,20 +8046,20 @@ class _ProgramsMixin:
         # The states are those the first state's distribution weighs: a
         # declared finite set's, or, over a static binder of the cell, as
         # many as the distribution's probabilities, read when a run starts.
-        state_space = (
-            self._objects.get(cell.state_object.name)
-            if isinstance(cell.state_object, TypeName)
-            else None
-        )
         binders = {
             parameter.name
             for parameter in static_program_parameters(cell_decl)
             if isinstance(parameter, QiecIndexBinder)
         }
-        if not isinstance(state_space, FinSet) and not (
-            isinstance(cell.state_object, TypeName)
+        # A nominal state can denote a family or record directly, without
+        # an object binding. Its resolved set fixes its cardinality.
+        state_space = (
+            None
+            if isinstance(cell.state_object, TypeName)
             and cell.state_object.name in binders
-        ):
+            else self._resolve_type(cell.state_object)
+        )
+        if isinstance(state_space, ValueSet):
             raise CompileError(
                 f"the marginalized chain over {cell.name!r} sums the states of "
                 f"an object that is neither a declared finite set nor a static "
@@ -8067,9 +8067,7 @@ class _ProgramsMixin:
                 step.line,
                 step.col,
             )
-        cardinality = (
-            int(state_space.cardinality) if isinstance(state_space, FinSet) else None
-        )
+        cardinality = state_space.size if state_space is not None else None
         entry_space, entry_width = self._chain_entry(chain, step)
         source_key: str
         if scan.sequence in bound_vars:
@@ -13047,14 +13045,17 @@ class _ProgramsMixin:
             def _index(env: dict) -> LetValue:
                 arr = arr_fn(env)
                 idx_tensors = [torch.as_tensor(fn(env)) for fn in idx_fns]
-                if isinstance(arr, tuple):
-                    # A tuple's component is selected by one static
-                    # position, as the checked program projects it.
-                    if len(idx_tensors) != 1 or idx_tensors[0].numel() != 1:
+                while isinstance(arr, tuple):
+                    # A record projection and an index of its tensor field
+                    # can lower to a single gather. Consume just the static
+                    # position of the field before reading its entries.
+                    if not idx_tensors or idx_tensors[0].numel() != 1:
                         raise CompileError(
                             "a tuple component is selected by one integer"
                         )
-                    return arr[int(idx_tensors[0].reshape(()).item())]
+                    arr = arr[int(idx_tensors.pop(0).reshape(()).item())]
+                    if not idx_tensors:
+                        return arr
                 if isinstance(arr, list):
                     # a collection of items with no tensor form holds one
                     # nested list per axis, read one integer at a time
