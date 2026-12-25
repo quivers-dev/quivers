@@ -665,6 +665,11 @@ A positional family argument in a program step is refused, even where only one p
 could match. A transpile target with native support for logits keeps the named parameter, and a
 target that takes only probabilities requires `Categorical(probs=softmax(scores))`.
 
+The `logits` of `Categorical`, `OneHotCategorical` and `Multinomial` satisfy the
+`category_logits` constraint. Each row must have a finite maximum. A log weight
+of $-\infty$ assigns probability zero to one category, so at least one category
+in each row must have finite log weight.
+
 A parameter whose [registry](../../api/qiec/families.md) constraint is `simplex`, the `probs` of
 `Categorical`, `Multinomial`, `OneHotCategorical` and `RelaxedOneHotCategorical`, takes a point of
 the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability): finite nonnegative

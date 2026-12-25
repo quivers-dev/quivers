@@ -134,7 +134,7 @@ def test_checked_source_fixed_and_dynamic_probabilities_reject_all_negative_weig
 
     static = """object Row : FinSet 2
 object Class : FinSet 3
-program model(y:Int[Fin Row]): Row -> Row
+program model(y:(Fin Class)[Fin Row]): Row -> Class
     observe y : Row <- Categorical(probs=[-1.0, -2.0, -3.0])
     return y
 export model
@@ -142,8 +142,8 @@ export model
     with pytest.raises(ValueError):
         Model(static).bind({"y": torch.tensor([0, 1])}).trace({})
     dynamic = static.replace(
-        "model(y:Int[Fin Row])",
-        "model(p:Real[Fin Class], y:Int[Fin Row])",
+        "model(y:(Fin Class)[Fin Row])",
+        "model(p:Real[Fin Class], y:(Fin Class)[Fin Row])",
     ).replace("probs=[-1.0, -2.0, -3.0]", "probs=p")
     with pytest.raises(ValueError, match="nonnegative"):
         Model(dynamic).bind(

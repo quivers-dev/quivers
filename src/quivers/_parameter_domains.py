@@ -75,6 +75,7 @@ IMPLIED_CONSTRAINTS: Mapping[str, tuple[constraints.Constraint, ...]] = (
             "unit_interval_half_open": (constraints.unit_interval,),
             "unit_interval_open_left": (constraints.unit_interval,),
             "simplex": (constraints.simplex,),
+            "category_logits": (constraints.real_vector,),
             "lower_cholesky": (constraints.lower_cholesky,),
             "positive_definite": (constraints.positive_definite,),
         }
@@ -99,6 +100,7 @@ DESCRIPTIONS: Mapping[str, str] = MappingProxyType(
         "nonnegative_integer": "a nonnegative integer",
         "boolean": "a Boolean",
         "simplex": "a point of the probability simplex",
+        "category_logits": "a vector with a finite maximum",
         "lower_cholesky": "a lower triangular matrix with a positive diagonal",
         "positive_definite": "a symmetric positive definite matrix",
         "complex_lower_cholesky": (
@@ -318,7 +320,7 @@ def demand_parameter(
         The parameter, for the diagnostic.
     constraint : str
         The set: a name of `NAMED_SUPPORTS` or `STRUCTURED_SETS`, or
-        ``"simplex"``.
+        ``"simplex"`` or ``"category_logits"``.
     precision : torch.dtype or None
         The floating dtype a simplex point was computed in, when a caller
         has since widened it; ``None`` reads the value's own dtype.
@@ -336,7 +338,16 @@ def demand_parameter(
     if constraint == "simplex":
         demand_simplex(value, family, parameter, precision)
         return
-    if constraint in STRUCTURED_SETS:
+    if constraint == "category_logits":
+        # A finite maximum allows impossible categories (-inf), but a NaN,
+        # positive infinity or a row with no finite log weight has no law.
+        if not value.ndim or value.shape[-1] == 0:
+            raise ParameterDomainError(
+                f"{family} {parameter} needs a nonempty trailing axis"
+            )
+        with torch.no_grad():
+            member = torch.isfinite(value.amax(-1))
+    elif constraint in STRUCTURED_SETS:
         with torch.no_grad():
             whole = (
                 value.to(torch.float64) if isinstance(value, RationalTensor) else value
