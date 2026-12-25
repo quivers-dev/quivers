@@ -1491,7 +1491,10 @@ class Pushforward(Measure):
         """
         from quivers.continuous._atoms import atom_reference
 
-        return atom_reference(self.base, self.bijector.inverse(value))
+        if self.event_shape:
+            return atom_reference(self.base, self.bijector.inverse(value))
+        x, _, valid = self.bijector._scalar_point(value, inverse=True)
+        return valid & atom_reference(self.base, x)
 
     def log_atom_mass(self, value: Tensor) -> Tensor:
         """Transport singleton masses without a density Jacobian.
@@ -1508,7 +1511,10 @@ class Pushforward(Measure):
         """
         from quivers.continuous._atoms import log_atom_mass
 
-        return log_atom_mass(self.base, self.bijector.inverse(value))
+        if self.event_shape:
+            return log_atom_mass(self.base, self.bijector.inverse(value))
+        x, _, valid = self.bijector._scalar_point(value, inverse=True)
+        return torch.where(valid, log_atom_mass(self.base, x), -torch.inf)
 
     def log_prob(self, value: Tensor) -> Tensor:
         """Raw log density or mass at the evaluation points.
@@ -1534,8 +1540,8 @@ class Pushforward(Measure):
             safe_log_prob,
         )
 
-        x = self.bijector.inverse(value)
         if self.event_shape:
+            x = self.bijector.inverse(value)
             if self._atomicity == "discrete":
                 return self.base.log_prob(x)
             if self._atomicity == "mixed":
@@ -1547,10 +1553,11 @@ class Pushforward(Measure):
             if dims:
                 determinant = determinant.sum(tuple(range(-dims, 0)))
             return self.base.log_prob(x) + determinant
+        x, log_det, valid = self.bijector._scalar_point(value, inverse=True)
         atomic = atom_reference(self.base, x)
-        base_lp = safe_log_prob(self.base, x, active=~atomic)
-        log_det = self.bijector.inverse_log_det_jacobian(value)
-        return torch.where(atomic, log_atom_mass(self.base, x), base_lp + log_det)
+        base_lp = safe_log_prob(self.base, x, active=valid & ~atomic)
+        score = torch.where(atomic, log_atom_mass(self.base, x), base_lp + log_det)
+        return torch.where(valid, score, -torch.inf)
 
     def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
         """Draws from the normalized law with leading sample dimensions.

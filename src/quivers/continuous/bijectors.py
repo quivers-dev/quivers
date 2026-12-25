@@ -69,6 +69,27 @@ def _extended_map(
         Mapped points, with the image limits beyond either domain boundary.
     """
     demand(~value.isnan(), lambda: ValueError("scalar interval bounds must not be NaN"))
+    safe, inside = _interior(value, bounds)
+    return torch.where(
+        inside, mapping(safe), torch.where(value <= bounds[0], image[0], image[1])
+    )
+
+
+def _interior(value: Tensor, bounds: tuple[float, float]) -> tuple[Tensor, Tensor]:
+    """Mask arguments before evaluating a map or its Jacobian.
+
+    Parameters
+    ----------
+    value : Tensor
+        Arguments to the map.
+    bounds : tuple[float, float]
+        The map's open domain.
+
+    Returns
+    -------
+    tuple[Tensor, Tensor]
+        Feasible arguments and the membership of the original points.
+    """
     low, high = bounds
     inside = (value > low) & (value < high) & torch.isfinite(value)
     anchor = (
@@ -80,8 +101,7 @@ def _extended_map(
         if math.isfinite(high)
         else 0.0
     )
-    mapped = mapping(torch.where(inside, value, anchor))
-    return torch.where(inside, mapped, torch.where(value <= low, image[0], image[1]))
+    return torch.where(inside, value, anchor), inside
 
 
 class Bijector(ABC):
@@ -274,6 +294,33 @@ class Bijector(ABC):
         }
         return type(self)(**parameters)
 
+    def _scalar_point(
+        self, point: Tensor, *, inverse: bool
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Score one scalar map within its declared domain.
+
+        Parameters
+        ----------
+        point : Tensor
+            Values at which to evaluate the map.
+        inverse : bool
+            Whether to apply the inverse.
+
+        Returns
+        -------
+        tuple[Tensor, Tensor, Tensor]
+            Transformed points, log absolute Jacobians and a mask identifying
+            which points belonged to the domain.
+        """
+        bounds = self._image_bounds if inverse else self._domain_bounds
+        if bounds is None:
+            inside = torch.ones_like(point, dtype=torch.bool)
+        else:
+            point, inside = _interior(point, bounds)
+        if inverse:
+            return self.inverse(point), self.inverse_log_det_jacobian(point), inside
+        return self.forward(point), self.forward_log_det_jacobian(point), inside
+
     def _interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
         """Pull back scalar bounds through a known increasing bijection.
 
@@ -421,6 +468,11 @@ class InverseBijector(Bijector):
             )
         )
 
+    def _scalar_point(
+        self, point: Tensor, *, inverse: bool
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        return self.base._scalar_point(point, inverse=not inverse)
+
     def _interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
         """Use the base forward map when pulling back its inverse.
 
@@ -542,6 +594,16 @@ class ComposeBijector(Bijector):
                 batch_shape, active, event_shape=event_shape, output_shape=output_shape
             ),
         )
+
+    def _scalar_point(
+        self, point: Tensor, *, inverse: bool
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        first, second = (
+            (self.outer, self.inner) if inverse else (self.inner, self.outer)
+        )
+        between, d1, valid1 = first._scalar_point(point, inverse=inverse)
+        result, d2, valid2 = second._scalar_point(between, inverse=inverse)
+        return result, d1 + d2, valid1 & valid2
 
     def _interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
         """Compose the same interval capability as the underlying scalar maps.

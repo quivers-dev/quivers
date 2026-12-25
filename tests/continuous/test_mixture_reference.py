@@ -7,7 +7,7 @@ import torch
 from torch.distributions import Beta, Binomial, Exponential, Normal
 
 from quivers.continuous._closed_probability import ClosedPoisson
-from quivers.continuous.bijectors import AffineBijector
+from quivers.continuous.bijectors import AffineBijector, LogBijector
 from quivers.continuous.measure import (
     Mixture,
     Normalize,
@@ -105,6 +105,16 @@ def test_bijective_transport_applies_no_jacobian_to_singleton_mass():
         - math.log(3)
     )
     assert continuous.item() == pytest.approx(expected)
+
+
+def test_an_invalid_inverse_does_not_manufacture_an_atom():
+    """Only 1 maps back to the point mass, even if the inverse masks with 1."""
+    law = Pushforward(PointMass(0.0), LogBijector().inv())
+    points = torch.tensor([-1.0, 0.0, 1.0], requires_grad=True)
+    expected = torch.tensor([-torch.inf, -torch.inf, 0.0])
+    assert law.atom_reference(points).tolist() == [False, False, True]
+    torch.testing.assert_close(law.log_atom_mass(points), expected)
+    torch.testing.assert_close(law.log_prob(points), expected)
 
 
 def test_restriction_and_normalization_retain_atom_reference():
