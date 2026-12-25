@@ -59,7 +59,7 @@ from quivers.transpile.lower import (
     _names_in_raw_arg,
     free_vars_in_let,
 )
-from quivers.transpile.plan import Lower
+from quivers.transpile.plan import Lower, target_name
 from tests._gallery import gallery_module, gallery_stems
 
 
@@ -139,7 +139,7 @@ def test_lower_roundtrip(stem: str) -> None:
             if isinstance(s, ProgramDecl) and s.name == program.name
         ),
     )
-    source_free = _source_free_names(expanded_program)
+    source_free = {target_name(n) for n in _source_free_names(expanded_program)}
     ir_bound = _ir_bound_names(ir)
     ir_input_names = {inp.name for inp in ir.inputs}
     missing = source_free - ir_bound - ir_input_names
@@ -153,7 +153,9 @@ def test_lower_roundtrip(stem: str) -> None:
     #
     # Parameter maps and inlined computation calls can add intermediate
     # deterministic bindings. Require each introduced binding to be read.
-    source_bound = _source_bound_names(expanded_program)
+    # Even a source binding synthesized for a return expression has a
+    # target spelling. For instance, return$value becomes return____value.
+    source_bound = {target_name(n) for n in _source_bound_names(expanded_program)}
     introduced = _introduced_deterministic_bindings(ir.body, source_bound)
     # The plan also binds an input check for its effect. Its result must be
     # unused, and the checked position must come from the program's inputs.
