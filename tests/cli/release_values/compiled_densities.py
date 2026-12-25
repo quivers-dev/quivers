@@ -325,7 +325,7 @@ class CompiledProgram:
             {name: value for name, value in given.items() if roles[name] not in inside},
             input=execution_input(self._entry, given),
         )
-        if isinstance(bound.program, MonadicProgram):
+        if isinstance(bound.program, MonadicProgram) and bound.program.steps_list_sites:
             set_learned(bound.program, learned)
         elif learned:
             raise NoDensity(f"{REFUSED}: its checked runtime takes no weights here")
@@ -363,7 +363,7 @@ class CompiledProgram:
             assert isinstance(value, torch.Tensor)
             drawn.setdefault(name, []).append(value)
         given: dict[str, HeldValue] = {}
-        if isinstance(bound.program, MonadicProgram):
+        if isinstance(bound.program, MonadicProgram) and bound.program.steps_list_sites:
             given.update(bound.tensor_data())
             repeated, runtime = scanned_sites(bound.program), COMPILED
         else:

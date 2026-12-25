@@ -1057,6 +1057,31 @@ def test_replay_conditions_on_each_program_site(tmp_path: Path, source: str) -> 
             assert not difference(run.log_joint, run.compiled, tolerance=1e-6)
 
 
+def test_a_checked_callee_scores_the_sites_of_its_run(tmp_path: Path) -> None:
+    source = """object In : Real 2
+object Out : Real 1
+program inner(x) : In -> Out
+    let y <- sample Normal(loc=W, scale=1.0)
+    return y
+program outer : In -> Out
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    let y <- inner(in) [W = w]
+    return y
+export outer
+"""
+    path = tmp_path / "calls.qvr"
+    path.write_text(source)
+    module = loads(source).qiec
+    assert module is not None
+    entry = next(item for item in module.entries if item.name == "outer")
+    record = ProgramReader(module, _LAWS, path, ["outer"]).fresh(entry, 60)
+    assert record.runs, record.reason
+    for run in record.runs:
+        assert run.runtime == "checked", run.uncompiled
+        assert len(run.draws) == 2
+        assert not difference(run.log_joint, run.compiled, tolerance=1e-12)
+
+
 def test_a_tensor_runtime_scores_the_draws_over_the_last_axis() -> None:
     path = compare_releases.CONTROLS / "v0.97.0" / "last_axis_parameters.qvr"
     module = loads(path.read_text()).qiec
