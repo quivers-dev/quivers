@@ -68,7 +68,11 @@ from quivers.effects.batching import (
     batching_obstacles,
     inner_names,
 )
-from quivers.effects.host_layout import ValueRanges, untensored_value
+from quivers.effects.host_layout import (
+    ValueRanges,
+    _host_declarations,
+    untensored_value,
+)
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
@@ -1800,9 +1804,63 @@ class JointPlans:
 #: past it the least recently scored layout is dropped.
 LAYOUTS_PER_PROGRAM = 16
 
-_PREPARED: weakref.WeakKeyDictionary[
-    MonadicProgram, dict[JointSignature, JointPlan | str]
-] = weakref.WeakKeyDictionary()
+
+class _ReplayLayout:
+    """The latest prepared graph layout, with no values held across calls."""
+
+    def __init__(
+        self, signature: JointSignature, tensors: tuple[torch.Tensor, ...]
+    ) -> None:
+        self.names = tuple(name for name, _ in signature[1])
+        layouts = (signature[0], *(layout for _, layout in signature[1]))
+        replay = tuple(map(replay_layout, tensors))
+        self.layouts = tuple(zip(layouts, replay, strict=True))
+        self.key = (torch.is_grad_enabled(), torch.get_default_dtype(), replay)
+
+    def arguments(
+        self, x: torch.Tensor, values: dict[str, torch.Tensor]
+    ) -> tuple[torch.Tensor, ...] | None:
+        """Return the live tensors when each still matches the graph layout."""
+        if (
+            tuple(values) != self.names
+            or torch.is_grad_enabled() != self.key[0]
+            or torch.get_default_dtype() != self.key[1]
+        ):
+            return None
+        tensors = (x, *values.values())
+        for value, layout in zip(tensors, self.layouts, strict=True):
+            (shape, dtype, device), (stride, requires_grad) = layout
+            if (
+                type(value) is not torch.Tensor
+                or value.layout != torch.strided
+                or value.shape != shape
+                or value.dtype != dtype
+                or value.device != device
+                or value.stride() != stride
+                or value.requires_grad != requires_grad
+            ):
+                return None
+        return tensors
+
+
+class _JointReplay(_ReplayLayout):
+    """A tensor layout already admitted by the program's host declarations."""
+
+    def __init__(self, plan: JointPlan, tensors: tuple[torch.Tensor, ...]) -> None:
+        super().__init__(plan.signature, tensors)
+        self.plan = plan
+        self.declarations = _host_declarations(plan._program)
+
+
+class _PreparedJointPlans(dict[JointSignature, JointPlan | str]):
+    """The most recent layout is checked directly before rebuilding a key."""
+
+    replay: _JointReplay | None = None
+
+
+_PREPARED: weakref.WeakKeyDictionary[MonadicProgram, _PreparedJointPlans] = (
+    weakref.WeakKeyDictionary()
+)
 """The plans the compiled evaluator prepared, by program and layout, with
 the reason a layout is scored on the reference machine in place of a plan."""
 
@@ -1918,9 +1976,11 @@ def _scoring_plan(
         return str(error).removeprefix("joint_signature: ")
     prepared = _PREPARED.get(program)
     if prepared is None:
-        prepared = {}
+        prepared = _PreparedJointPlans()
         _PREPARED[program] = prepared
     plan = prepared.pop(signature, None)
+    if prepared.replay is not None and prepared.replay.plan is not plan:
+        prepared.replay = None
     if plan is None:
         plan = prepare_joint(program, x, values)
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
@@ -2000,6 +2060,21 @@ class _CompiledEvaluator:
         fixed = fixed_site_values()
         if fixed is None:
             return REFERENCE_EVALUATOR.log_joint(program, x, values)
+        if not fixed and type(values) is dict and not evaluating():
+            prepared = _PREPARED.get(program)
+            replay = prepared.replay if prepared is not None else None
+            if (
+                replay is not None
+                and replay.declarations.describe(program)
+                and _program_obstacle(program) is None
+            ):
+                tensors = replay.arguments(x, values)
+                if tensors is not None:
+                    plan = replay.plan
+                    recheck_host_data(program, x, values, plan.ranges)
+                    return _JOINT_GRAPHS.call_flat(
+                        plan, (*replay.key, plan.state()), plan._flat_score, tensors
+                    )
         plan = _scoring_plan(program, x, values, fixed)
         if not isinstance(plan, JointPlan):
             return REFERENCE_EVALUATOR.log_joint(program, x, values)
@@ -2015,6 +2090,17 @@ class _CompiledEvaluator:
             tuple(map(replay_layout, tensors)),
             plan.state(),
         )
+        if (
+            not fixed
+            and type(values) is dict
+            and all(
+                type(value) is torch.Tensor and value.layout == torch.strided
+                for value in tensors
+            )
+        ):
+            prepared = _PREPARED.get(program)
+            if prepared is not None and next(reversed(prepared.values()), None) is plan:
+                prepared.replay = _JointReplay(plan, tensors)
         return _JOINT_GRAPHS.call_flat(plan, key, plan._flat_score, tensors)
 
 

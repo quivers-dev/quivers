@@ -206,6 +206,35 @@ def test_an_index_read_from_data_selects_entries() -> None:
     torch.testing.assert_close(_indexed(idx), expected, rtol=1e-13, atol=0.0)
 
 
+def test_a_warm_joint_rechecks_indices_and_reads_new_values() -> None:
+    """One layout sees changed indices, a new stride, and fresh gradients."""
+    model = loads(_INDEXED).morphism
+    assert isinstance(model, MonadicProgram)
+    run = torch.zeros(1, 1)
+    indices = torch.tensor([4, 0, 2, 2, 1])
+    data = {"x": _X, "idx": indices, "s": _S, "w": _W}
+    with torch.no_grad():
+        first = model.log_joint(run, data)
+        indices[0] = 0
+        changed = model.log_joint(run, data)
+        assert not torch.equal(first, changed)
+        indices[1] = -1
+        with pytest.raises(ValueError, match="index datum 'idx'"):
+            model.log_joint(run, data)
+        indices[1] = 4
+        torch.testing.assert_close(model.log_joint(run, data), first)
+    for x in (_X.clone(), _X.T.contiguous().T):
+        x.requires_grad_()
+        got = model.log_joint(run, {**data, "x": x}).sum()
+        expected = D.HalfNormal(torch.ones_like(_S)).log_prob(_S) + D.Normal(
+            x[1, indices].sum(), _S
+        ).log_prob(_W[0])
+        torch.testing.assert_close(got, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(got, x), torch.autograd.grad(expected, x)
+        )
+
+
 def test_an_out_of_range_index_in_a_table_is_refused() -> None:
     with pytest.raises(
         ValueError, match=r"index datum 'idx' must contain indices in \[0, 5\)"

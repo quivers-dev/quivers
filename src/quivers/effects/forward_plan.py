@@ -76,6 +76,7 @@ from quivers.effects.joint_plan import (
     _machine_obstacle,
     _parameter,
     _program_obstacle,
+    _ReplayLayout,
     _Sample,
     joint_signature,
     recheck_host_data,
@@ -1113,40 +1114,12 @@ def prepare_forward(
 LAYOUTS_PER_PROGRAM = 16
 
 
-class _SingleRunReplay:
-    """The latest prepared graph layout, with no values held across calls."""
+class _SingleRunReplay(_ReplayLayout):
+    """The latest forward layout and the plan it belongs to."""
 
     def __init__(self, plan: ForwardPlan, tensors: tuple[torch.Tensor, ...]) -> None:
+        super().__init__(plan.signature, tensors)
         self.plan = plan
-        layouts = (plan.signature[0], *(layout for _, layout in plan.signature[1]))
-        replay = tuple(map(replay_layout, tensors))
-        self.layouts = tuple(zip(layouts, replay, strict=True))
-        self.key = (torch.is_grad_enabled(), torch.get_default_dtype(), replay)
-
-    def arguments(
-        self, x: torch.Tensor, values: dict[str, torch.Tensor]
-    ) -> tuple[torch.Tensor, ...] | None:
-        """Return the live tensors when each still matches the graph layout."""
-        if (
-            tuple(values) != self.plan._names
-            or torch.is_grad_enabled() != self.key[0]
-            or torch.get_default_dtype() != self.key[1]
-        ):
-            return None
-        tensors = (x, *values.values())
-        for value, layout in zip(tensors, self.layouts, strict=True):
-            (shape, dtype, device), (stride, requires_grad) = layout
-            if (
-                type(value) is not torch.Tensor
-                or value.layout != torch.strided
-                or value.shape != shape
-                or value.dtype != dtype
-                or value.device != device
-                or value.stride() != stride
-                or value.requires_grad != requires_grad
-            ):
-                return None
-        return tensors
 
 
 def _shared_sample_layout(program: MonadicProgram) -> bool:

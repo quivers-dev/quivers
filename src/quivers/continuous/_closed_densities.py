@@ -56,6 +56,11 @@ def _normal(
     var = scale**2
     log_scale = scale.log()
     residual = value if loc is None else value - loc
+    # Put the sign on the scale-only term. For a real floating scale
+    # division rounds symmetrically under negation. A replay can thus
+    # fold a fixed denominator without negating each new squared residual.
+    if scale.is_floating_point() and residual.is_floating_point():
+        return residual**2 / (-2 * var) - log_scale - _LOG_SQRT_TWO_PI
     return -(residual**2) / (2 * var) - log_scale - _LOG_SQRT_TWO_PI
 
 

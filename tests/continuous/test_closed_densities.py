@@ -337,6 +337,28 @@ def test_declared_gradients_equal_log_prob_gradients() -> None:
             torch.testing.assert_close(left, right, rtol=1e-14, atol=1e-14)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_the_normal_quotient_preserves_values_and_gradients(dtype: torch.dtype) -> None:
+    """Negating a real scale term preserves the sign of each derivative."""
+    value = torch.tensor([-1.5, -0.0, 0.0, 0.3, 2.2], dtype=dtype, requires_grad=True)
+    loc = torch.zeros_like(value, requires_grad=True)
+    scale = torch.tensor([0.7, 2.0, 1.0, 0.2, 1.1], dtype=dtype, requires_grad=True)
+    declared = FAMILY_REGISTRY["Normal"].log_density
+    assert declared is not None
+    dist = _built("Normal", (loc, scale))
+    got = declared(dist, value, loc, scale)
+    expected = dist.log_prob(value)
+    assert torch.equal(got, expected)
+    leaves = value, loc, scale
+    for observed, reference in zip(
+        torch.autograd.grad(got.sum(), leaves),
+        torch.autograd.grad(expected.sum(), leaves),
+        strict=True,
+    ):
+        assert torch.equal(observed, reference)
+        assert torch.equal(torch.signbit(observed), torch.signbit(reference))
+
+
 def test_a_rewrite_equal_in_exact_arithmetic_is_rejected() -> None:
     def rewritten(
         value: torch.Tensor, loc: torch.Tensor, scale: torch.Tensor
