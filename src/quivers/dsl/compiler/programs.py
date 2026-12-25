@@ -12579,6 +12579,44 @@ class _ProgramsMixin:
                 builtin = _builtin_applied(
                     func_name, _TENSOR_BUILTINS[func_name], tuple(arg_fns)
                 )
+                # A positional call in a program can bypass the checked
+                # evaluator's LetValue rule. Reuse the same bounded transform
+                # here. Restrict the operand to a variable so the fallback
+                # never evaluates an expression twice.
+                if (
+                    func_name == "slice"
+                    and len(node.args) == 3
+                    and not any(node.arg_names)
+                    and isinstance(transform := node.args[0], LetExprCall)
+                    and transform.func == "rdft"
+                    and len(transform.args) == 1
+                    and not any(transform.arg_names)
+                    and isinstance(transform.args[0], LetExprVar)
+                    and isinstance(offset := node.args[1], LetExprLiteral)
+                    and offset.integral
+                    and isinstance(count := node.args[2], LetExprLiteral)
+                    and count.integral
+                ):
+                    from quivers.core import signal as _signal
+
+                    read = _ProgramsMixin._compile_let_expr(
+                        transform.args[0], globals_=globals_
+                    )
+                    start, length = int(offset.value), int(count.value)
+
+                    def _band(env: dict) -> LetValue:
+                        samples = read(env)
+                        if type(samples) is torch.Tensor and samples.ndim >= 2:
+                            width = samples.size(-1)
+                            if start >= 0 and 0 < length <= width // 2 + 1 - start:
+                                result = _signal._rdft_band(
+                                    samples, width, "backward", start, length
+                                )
+                                if result is not None:
+                                    return result
+                        return builtin(env)
+
+                    return _band
                 if (
                     func_name == "sum"
                     and len(node.args) == 1
