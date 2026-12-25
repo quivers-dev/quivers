@@ -748,7 +748,7 @@
         },
         {
           "name": "keyword.operator.arithmetic.qvr",
-          "match": "[+*/\\\\]"
+          "match": "[-+*/\\\\]"
         }
       ]
     },
