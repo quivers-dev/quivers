@@ -984,6 +984,9 @@ def test_a_type_without_a_synthesized_value_is_named() -> None:
 @pytest.mark.parametrize(
     "source",
     [
+        (
+            Path(__file__).parents[1] / "transpile/fixtures/axes/matrix_kronecker.qvr"
+        ).read_text(),
         """object Obs : Real 1
 morphism prior : Obs -> Obs [role=kernel] ~ Normal
 morphism likelihood : Obs -> Obs [role=kernel] ~ Normal
@@ -1207,3 +1210,76 @@ program survival[n:Nat,s:Nat,k:Nat](
         [1 / 3, 1 / 2, 1 / 6],
         [1 / 2, 1 / 6, 1 / 3],
     ]
+
+
+def test_latent_alias_compares_both_scores_before_and_after_the_width_fix(
+    tmp_path: Path,
+) -> None:
+    from tests.cli.release_values import alias_scores
+    from tests.cli.release_values.records import DrawRecord
+
+    source = """object Input:Real 2
+object Output:Real 1
+morphism net:Input->Output [weights=latent,prior_scale=0.5] ~ Normal
+define alias = net
+program model(x:Real[Fin 2]):Input->Output
+    let b <- sample alias(x)
+    return b
+export model
+"""
+    path = tmp_path / "model.qvr"
+    path.write_text(source)
+    module = loads(source).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, path, ["model"])
+
+    # v0.97.0, the first recorded run at the interval filling.
+    def tensor(value: float | list[float] | list[list[float]]) -> str:
+        return encode(torch.tensor(value, dtype=torch.float64), {})
+
+    draws = tuple(
+        DrawRecord(family="Normal", value=value)
+        for value in (
+            tensor(
+                [
+                    [0.4708577023403322, -0.6982890523505749],
+                    [-0.33985722403921054, 0.1852517837303299],
+                ]
+            ),
+            tensor([-0.5081744470940355, -0.036060011392535674]),
+            tensor([0.5541964872748568, -0.20609921527098818]),
+        )
+    )
+    old = RunRecord(
+        seed=0,
+        style="interval, counts, 3",
+        inputs={"input": "[0.375, 0.625]", "x": "[0.375, 0.625]"},
+        draws=draws,
+        value=draws[-1].value,
+        runtime="compiled",
+        log_joint=tensor(-5.791398477003052),
+        compiled=tensor(-6.469922515449061),
+    )
+    program = ProgramRecord(name="model", runs=(old,))
+    assert alias_scores.replay_inputs("other.qvr", program) == program
+    recorded = alias_scores.replay_inputs(alias_scores.FIXTURE, program)
+    result = reader.repeated(recorded, 60)
+    assert result.runs, result.reason
+    run = result.runs[0]
+    assert not run.failure
+    before = FileRecord(path=alias_scores.FIXTURE, programs=(program,))
+    after = before.with_(programs=(result,))
+    (finding,) = compare_file(before, after, None)
+    assert finding.detail.startswith("corrected latent alias width and density"), (
+        finding
+    )
+    assert not alias_scores.verified_alias(
+        old.with_(compiled=old.log_joint), run, 1e-12
+    )
+    assert not alias_scores.verified_alias(
+        old, run.with_(compiled=old.log_joint), 1e-12
+    )
+    assert not alias_scores.verified_alias(
+        old, run.with_(log_joint=old.log_joint), 1e-12
+    )
+    assert not alias_scores.verified_alias(old, run.with_(value=old.value), 1e-12)

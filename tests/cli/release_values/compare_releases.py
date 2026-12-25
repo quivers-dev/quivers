@@ -59,6 +59,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
+from tests.cli.release_values import alias_scores
 from tests.cli.release_values.compiled_densities import REFUSED
 from tests.cli.release_values.gp_scores import verified_gp
 from tests.cli.release_values.migrate_programs import (
@@ -828,6 +829,20 @@ def compare_file(
     for program in before.programs:
         other = repeated.get(program.name)
         outcome, detail = compare_program(program, other)
+        if (
+            before.path == alias_scores.FIXTURE
+            and program.name == "model"
+            and outcome == "differs"
+            and other is not None
+            and not other.reason
+            and program.runs
+            and len(program.runs) == len(other.runs)
+            and all(
+                alias_scores.verified_alias(old, new, TOLERANCE)
+                for old, new in zip(program.runs, other.runs, strict=True)
+            )
+        ):
+            detail = "corrected latent alias width and density: " + detail
         runs = other.runs if other is not None else ()
         yield Finding(
             path=before.path,
@@ -1060,7 +1075,11 @@ def compare(
     repeats = [
         FileRecord(
             path=record.path,
-            programs=tuple(item for item in record.programs if item.runs),
+            programs=tuple(
+                alias_scores.replay_inputs(record.path, item)
+                for item in record.programs
+                if item.runs
+            ),
         )
         for record in before.values()
         if not record.reason and (after_root / record.path).is_file()

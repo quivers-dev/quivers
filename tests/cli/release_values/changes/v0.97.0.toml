@@ -36,6 +36,20 @@ difference = "OneHotCategorical probs needs a nonempty trailing axis"
 reason = "This rendering test gives probs an implicit scalar type. The old machine expanded the scalar to a uniform vector. The checked family now requires a probability vector."
 row = "simplex_literals"
 
+[[change]]
+file = "embedded/tests/dsl/test_nested_latent_sampleables_line_185_2.qvr"
+program = "model"
+difference = "corrected latent alias width and density"
+reason = "The previous machine used both inputs as locations with unit scale. The corrected machine and compiler use the sampled weights and bias for one output. The comparison checks the released scores at both coordinates and the corrected scores at the first coordinate."
+changelog = "A draw through an alias of a learned kernel now uses the same weights and output shape as a draw through the kernel itself."
+
+[[change]]
+file = "tests/transpile/fixtures/axes/matrix_kronecker.qvr"
+program = "prog"
+difference = "corrected compiled log joint density"
+reason = "The previous compiler interpreted row and column as two separate observations. The checked machine scores one conditional distribution at the row-major table index."
+changelog = "Conditional distributions over finite product domains now read each row of coordinates as one row-major table index."
+
 [[uncompared]]
 file = "embedded/tests/cli/test_migrate_named_law_values_line_135_0.qvr"
 program = "native"
