@@ -12,20 +12,29 @@ from pathlib import Path
 from types import CodeType
 
 import pytest
+import torch
 
 import quivers
-from quivers.dsl import loads
+from quivers.dsl import loads, parse
+from quivers.dsl.ast_nodes import CallStep, QiecCallComputation
+from quivers.dsl.compiler._call_lowering import _Lowering
 from quivers.dsl.program_theory import _subcomputations
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec import (
     REAL,
     Call,
     Case,
     ComputationId,
+    DeductionOutcomeGrouping,
+    Local,
     NamedComputation,
     QiecModule,
+    Return,
+    RuntimeConstructor,
     StaticScopeId,
     Var,
     run_named,
+    run_program,
     validate_module,
 )
 from quivers.qiec._deduction_guards import (
@@ -37,8 +46,8 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec._random_site_graph import _check_scoped_graph
 from quivers.qiec.bernoulli_tensor_axis import _case_axis
 from quivers.qiec.case_default import expanded_module
-from quivers.qiec.content_hash import alpha_hash
 from quivers.qiec.checking import resumption_use
+from quivers.qiec.content_hash import alpha_hash
 from quivers.qiec.differentiation import JvpUnsupported
 from quivers.qiec.discharge import (
     _can_duplicate,
@@ -46,7 +55,9 @@ from quivers.qiec.discharge import (
     discharge_module,
 )
 from quivers.qiec.elimination import first_order_module, nodes, rewrite
+from quivers.qiec.evaluator import Indeterminate
 from quivers.qiec.evidence_passing import pass_evidence
+from quivers.qiec.execution import resume_run
 from quivers.qiec.hefty import HigherOrderElaboration, elaborate_higher_order
 from quivers.qiec.laws import FiniteLawUnsupported, _check_body
 from quivers.qiec.linearity import (
@@ -55,6 +66,10 @@ from quivers.qiec.linearity import (
     _shot_paths,
 )
 from quivers.qiec.module import _references, module_linearity
+from quivers.qiec.polynomial_laws import (
+    PolynomialLawUnsupported,
+    check_polynomial_law,
+)
 from quivers.qiec.rules import RuleError
 from quivers.qiec.serialization import dumps
 from quivers.qiec.serialization import loads as deserialize
@@ -63,7 +78,8 @@ from quivers.qiec.terms import CaseBranch, Computation, Mask
 from quivers.qiec.totality import TotalityError, prove_total
 from quivers.qiec.tunneling import tunnel_body
 from quivers.transpile._pure_calls import Callees, computation_value
-from quivers.transpile.qiec_ir import _lower_target_ir
+from quivers.transpile.qiec_ir import _convert, _lower_target_ir
+from tests.dsl.test_guarded_key_plan import _source as keyed_source
 
 SOURCES = Path(quivers.__file__).parent
 
@@ -74,6 +90,51 @@ family Colour : Type
     constructor Blue : Colour
     constructor Grey : Real -> Colour
 """
+
+_CHOICE = """
+define pick(c : Colour) : Real !{} =
+    case c
+        Red =>
+            return 1.0
+        Green =>
+            return 4.0
+        Blue =>
+            return 4.0
+        Grey(v) =>
+            return 4.0
+"""
+
+_HOLED = (
+    _COLOURS
+    + _CHOICE
+    + """
+define red() : Colour !{} =
+    return Red
+
+define green() : Colour !{} =
+    return Green
+
+define gap() : Real !{} =
+    let c = ?colour : Colour
+    pick(c)
+"""
+)
+
+_TONED = (
+    _COLOURS
+    + _CHOICE
+    + """
+define tone(v : Real) : Colour !{} =
+    if v > 0.0 then
+        return Red
+    else
+        return Blue
+
+define toned(v : Real) : Real !{} =
+    let c <- tone(v)
+    pick(c)
+"""
+)
 
 _PLAIN = (
     _COLOURS
@@ -1014,6 +1075,62 @@ def _identified(module: QiecModule) -> str:
     return str(all(alpha_hash(item) != alpha_hash(case) for item in changed))
 
 
+def _suspended(module: QiecModule) -> str:
+    """A match on a hole: the hole the run stops at, and each filling's value."""
+    values = []
+    for name in ("Red", "Green"):
+        run = run_named(module, "gap", ())
+        assert isinstance(run.value, Indeterminate)
+        needed = run.value.needed
+        assert needed is not None
+        filling = _named(module, name.lower()).body
+        assert isinstance(filling, Return)
+        filled = resume_run(run, {"colour": filling.value})
+        assert isinstance(filled.value, torch.Tensor)
+        values.append((needed.hole.name, filled.value.item()))
+    return str(values)
+
+
+def _stated(module: QiecModule) -> str:
+    """The value a match compiles to as a statement of a program."""
+    lowering = _Lowering(
+        Callees(discharge_module(module), module),
+        {},
+        set(),
+        "run",
+        CallStep(
+            name="value",
+            call=QiecCallComputation(callee="pick"),
+        ),
+        None,
+        {},
+        {},
+    )
+    pick = _named(module, "pick")
+    values = []
+    for name in ("red", "grey"):
+        call = _named(module, name).body
+        assert isinstance(call, Call)
+        values.append(
+            lowering.statement(
+                pick.body,
+                Local(name="value", type=REAL),
+                pick,
+                {pick.parameters[0]: call.arguments[0]},
+                "value",
+                ("pick",),
+            )
+        )
+    return str(values)
+
+
+def _polynomial(module: QiecModule) -> str:
+    """The refusal of a match in a polynomial law."""
+    with pytest.raises(PolynomialLawUnsupported) as refused:
+        check_polynomial_law(module, "toned", "toned")
+    return str(refused.value)
+
+
 type Probe = Callable[[QiecModule], str]
 
 PROBES: Mapping[str, tuple[str, Probe]] = {
@@ -1044,32 +1161,28 @@ PROBES: Mapping[str, tuple[str, Probe]] = {
     "finite-laws": (_PLAIN, _finite),
     "pure-calls": (_PLAIN, _pure),
     "target": (_PLAIN, _target),
+    "suspended": (_HOLED, _suspended),
+    "statement": (_PLAIN, _stated),
+    "polynomial-laws": (_TONED, _polynomial),
 }
 """What each probe reads of a module: a case with a default and its expansion agree."""
 
-READS_NO_BRANCH = "refuses every case, or reads its scrutinee only"
-NOT_EXERCISED: Mapping[tuple[str, str], str] = {
-    ("dsl/compiler/_call_lowering.py", "_Lowering.statement"): READS_NO_BRANCH,
-    ("qiec/evaluator.py", "Evaluator._inspected"): READS_NO_BRANCH,
-    (
-        "qiec/polynomial_laws.py",
-        "_Normalizer.check_source_term",
-    ): READS_NO_BRANCH,
-    ("transpile/qiec_ir.py", "_convert"): "is given the expansion",
-    (
-        "qiec/_typed_key_outcome_plan.py",
-        "_key_from_mapper",
-    ): "recognizes one mapper the chart builds, and declines any other",
-    (
-        "qiec/bernoulli_tensor_axis.py",
-        "_case_axis",
-    ): "recognizes two branches with a draw in each, and declines any other",
-    (
-        "qiec/bernoulli_tensor_axis.py",
-        "_check_tensor_terms",
-    ): "reads the case the recognizer above admits",
+TESTED_ALONE: Mapping[tuple[str, str], str] = {
+    ("transpile/qiec_ir.py", "_convert"): (
+        "test_the_target_representation_refuses_a_default"
+    ),
+    ("qiec/_typed_key_outcome_plan.py", "_key_from_mapper"): (
+        "test_a_key_mapper_with_a_default_is_read_without_the_plan"
+    ),
+    ("qiec/bernoulli_tensor_axis.py", "_case_axis"): (
+        "test_a_tensor_case_with_a_default_is_not_recognized"
+    ),
+    ("qiec/bernoulli_tensor_axis.py", "_check_tensor_terms"): (
+        "test_a_tensor_case_with_a_default_is_not_recognized"
+    ),
 }
-"""The functions no probe enters with a default, each with the reason."""
+"""The functions a default and its expansion need not agree in, since they
+recognize one form and refuse any other, each with the test of that."""
 
 
 @pytest.fixture(scope="module")
@@ -1077,8 +1190,7 @@ def modules() -> Mapping[str, tuple[QiecModule, QiecModule, QiecModule]]:
     """Each source as written, with defaults, and expanded again."""
     found = {}
     for source in {source for source, _ in PROBES.values()}:
-        module = loads(source).qiec
-        assert isinstance(module, QiecModule)
+        module = lower_qvr_to_qiec(parse(source))
         defaulted = _defaulted(module)
         found[source] = (module, defaulted, expanded_module(defaulted))
     return found
@@ -1176,9 +1288,79 @@ define chosen(s : Real, p : Real) : Bool !{random} =
     assert _case_axis(two, _named(two, "chosen")) is not None
 
 
+def test_the_target_representation_refuses_a_default(modules) -> None:
+    _, defaulted, expansion = modules[_PLAIN]
+    _convert(_named(expansion, "pick").body)
+    with pytest.raises(TypeError, match="as its expansion"):
+        _convert(_named(defaulted, "pick").body)
+
+
+def test_a_key_mapper_with_a_default_is_read_without_the_plan() -> None:
+    """The keyed query of a deduction gives the same masses either way."""
+    module = loads(keyed_source(True)).qiec
+    assert isinstance(module, QiecModule)
+    (grouping,) = (
+        handler.foreign
+        for handler in module.handlers
+        if isinstance(handler.foreign, DeductionOutcomeGrouping)
+    )
+
+    def rule(_original: object, node: object) -> object:
+        """State the end of the raw rows as the mapper's default."""
+        if not isinstance(node, Case) or not node.branches:
+            return node
+        ends = [item for item in node.branches if item.constructor in raw_ends]
+        if not ends or len(node.branches) != 2:
+            return node
+        rest = tuple(item for item in node.branches if item is not ends[0])
+        return node.with_(branches=rest, otherwise=ends[0].body)
+
+    raw_ends = {
+        item.id
+        for item in module.constructors
+        if not item.fields and item.name.startswith("Forms") and "utcome" in item.name
+    }
+    defaulted = module.with_(
+        computations=tuple(
+            item.with_(body=rewrite(item.body, rule)) for item in module.computations
+        )
+    )
+    validate_module(defaulted)
+    found = []
+    for item in (module, defaulted):
+        run = run_program(
+            item,
+            "raw",
+            data={"sentence": ("x", "y")},
+            sites={},
+            parameters={
+                f"Forms.lex.{position}": torch.tensor(value, dtype=torch.float64)
+                for position, value in enumerate((-0.33, -0.91, -0.4))
+            },
+        )
+        masses = {}
+        row = run.value
+        while isinstance(row, RuntimeConstructor) and row.fields:
+            meaning, weight, row = row.fields
+            assert isinstance(meaning, RuntimeConstructor)
+            assert isinstance(weight, torch.Tensor)
+            masses[meaning.constructor] = weight.item()
+        planned = any(
+            event.event == "deduction.grouped_outcomes.plan"
+            for event in run.result.trace
+        )
+        found.append((masses, planned))
+    assert grouping is not None
+    assert found[0][1] and not found[1][1]
+    assert found[0][0].keys() == found[1][0].keys() and len(found[0][0]) == 2
+    for key, mass in found[0][0].items():
+        assert found[1][0][key] == pytest.approx(mass, abs=1e-12)
+
+
 def test_a_probe_enters_every_function_that_tests_for_a_case(modules) -> None:
     readers = _case_readers()
-    assert NOT_EXERCISED.keys() <= readers
+    assert TESTED_ALONE.keys() <= readers
+    assert all(callable(globals()[test]) for test in TESTED_ALONE.values())
     names = {(file, name.rsplit(".", 1)[-1]): (file, name) for file, name in readers}
     entered: set[tuple[str, str]] = set()
     held: dict[int, tuple[QiecModel, bool]] = {}
@@ -1223,4 +1405,4 @@ def test_a_probe_enters_every_function_that_tests_for_a_case(modules) -> None:
     finally:
         sys.monitoring.set_events(tool, sys.monitoring.events.NO_EVENTS)
         sys.monitoring.free_tool_id(tool)
-    assert sorted(readers - entered) == sorted(NOT_EXERCISED)
+    assert sorted(readers - entered) == sorted(TESTED_ALONE)

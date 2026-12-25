@@ -2967,6 +2967,11 @@ def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
             scope=_id(value.scope),
         )
     if isinstance(value, tm.Case):
+        if value.otherwise is not None:
+            raise TypeError(
+                "a case with a default reaches the target representation as "
+                "its expansion"
+            )
         return IRQiecCase(
             scrutinee=cast(IRQiecValue, _convert(value.scrutinee)),
             motive=cast(IRQiecCaseMotive, _convert(value.motive)),
