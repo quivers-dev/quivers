@@ -83,6 +83,54 @@ def test_mutually_recursive_families_are_generated_and_shrunk() -> None:
     assert "it has no finite value" in endless.message
 
 
+_GROWING = """family Nest[A : Type] : Type
+    constructor Stop : A -> Nest[A]
+    constructor Grow : Nest[A * A] -> Nest[A]
+
+define sound(x : Nest[Int]) : Bool !{} =
+    return true
+
+property "a nested value" forall (x : Nest[Int]) =
+    expect sound(x)
+"""
+
+
+def test_a_family_that_holds_larger_instances_of_itself_is_refused() -> None:
+    """An instance that holds a strictly larger instance of its own family.
+
+    The predicate is on instances: some chain of constructor fields leads
+    from an instance to one of the same family whose type arguments are
+    larger. A family may be recursive without meeting it, as ``Turning`` is.
+    Mutation caught: the larger instance passed over.
+    """
+    checked = check_module(interpret_source(_GROWING).module, "main.qvr")
+    (test,) = checked.parsed.tests
+    result = run_test(checked, test)
+    assert result.status == "error"
+    assert "family 'Nest' holds a larger instance of itself" in result.message
+    assert "declare Nest__arbitrary" in result.message
+
+
+_TURNING = """family Turning[A : Type, B : Type] : Type
+    constructor Halt : A -> Turning[A, B]
+    constructor Turn : Turning[B, A] -> Turning[A, B]
+
+define sound(x : Turning[Int, Bool]) : Bool !{} =
+    return true
+
+property "a turning value" forall (x : Turning[Int, Bool]) =
+    expect sound(x)
+"""
+
+
+def test_a_family_that_exchanges_its_arguments_is_generated() -> None:
+    """Mutation caught: refusal of any other instance of the same family."""
+    checked = check_module(interpret_source(_TURNING).module, "main.qvr")
+    (test,) = checked.parsed.tests
+    result = run_test(checked, test)
+    assert result.status == "passed", result.message
+
+
 _GROUP = """family Tree : Type
     constructor Leaf : Int -> Tree
     constructor Node : Forest -> Tree
