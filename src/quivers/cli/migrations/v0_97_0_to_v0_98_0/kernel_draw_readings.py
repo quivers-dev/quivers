@@ -561,7 +561,10 @@ def _bindings(
             )
 
     for item in checked.element_parameters:
-        if not item.line:
+        # A composite scan's generated step binds private names such as
+        # h$x_t at the apply site. Only the original cell and the caller
+        # have source binders to rewrite.
+        if not item.line or "$" in item.name:
             continue
         program = _declared_at(view, item)
         add(

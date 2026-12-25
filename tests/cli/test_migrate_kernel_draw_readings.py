@@ -603,3 +603,19 @@ export walk
         sites={"w": 0.0},
     )
     assert run.log_joint is not None and torch.isfinite(run.log_joint)
+
+
+def test_a_composite_scan_has_no_source_parameter_at_the_apply_site() -> None:
+    source = b"""object Token : FinSet 5
+object Embedded : Real 3
+object Hidden : Real 4
+morphism tok_embed : Token -> Embedded [role=embed]
+morphism cell : Embedded * Hidden -> Hidden [role=function, param_source=mlp(8), output=tanh]
+define backbone = tok_embed >> scan(cell)
+program lm : Token -> Hidden
+    let h <- apply backbone
+    return h
+export lm
+"""
+    assert hop.migrate(source) == source
+    assert loads(source.decode()).qiec is not None
