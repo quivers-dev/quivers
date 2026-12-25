@@ -205,6 +205,46 @@ def test_no_instance_at_items_is_declared_that_nothing_calls() -> None:
     assert "K.Item.hash" not in names
 
 
+KNOWN = """meta define answer(d : Desc, instances : Seq[String], method : String) : Seq[SynDecl] !{} =
+    case d
+        Desc(family, parameters, _, _) =>
+            let name <- instance_name(family, method)
+            let items <- instance_name("K.Item", method)
+            let present <- seq_contains(instances, items)
+            let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
+            let declaration : SynDecl = DeclComputation(name, parameters, SeqCons(Param("x", t), SeqNil), TypeName("Bool"), RowClosed(SeqNil), CompReturn(ValueBool(present)))
+            return SeqCons(declaration, SeqNil)
+
+meta define Known(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{} =
+    answer(d, instances, "known")
+
+meta define KnownAs(d : Desc, instances : Seq[String], t : SynType) : Seq[SynDecl] !{} =
+    answer(d, instances, "known_as")
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("clause", "known"),
+    [("", "not "), ("deriving (KnownAs[Int]) for K.Item\n\n", "")],
+    ids=["by-the-family", "by-a-clause"],
+)
+def test_a_class_with_static_arguments_has_an_instance_at_items_by_a_clause_alone(
+    clause: str, known: str
+) -> None:
+    """A class without arguments has an instance at the items a field holds.
+    ``KnownAs[Int]`` and ``KnownAs[Bool]`` would be two instances of one
+    name, so a clause that names the items states which. Mutation caught:
+    the instance at the items taken from the arguments of a family's clause."""
+    frame = FRAME.replace("Type\n", "Type deriving (Known, KnownAs[Int])\n", 1)
+    text = CORE + DEDUCTION + KNOWN + frame + clause
+    text += f"""test "known" =
+    expect Frame.known(Here)
+    expect {known}Frame.known_as(Here)
+"""
+    assert _outcomes(text, {}) == {"known": "passed"}
+
+
 def test_an_instance_at_items_is_refused_with_the_clause_that_needs_it() -> None:
     """An item holds a value whose family has no equality."""
     prefix = (
