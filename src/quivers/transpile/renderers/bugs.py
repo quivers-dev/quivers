@@ -68,7 +68,6 @@ from quivers.transpile.renderers._base import (
     RendererBase,
     SchemaFragment,
     RenderContext,
-    assert_no_dangling_refs,
     assert_no_dropped_param_map,
     reorder_negbin_args,
     reorder_weibull_args,
@@ -425,7 +424,6 @@ class BUGSRenderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         self._reject_list_args(ir)
         refuse_computed_observations(ir, "bugs")

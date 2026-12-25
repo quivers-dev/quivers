@@ -95,7 +95,6 @@ from quivers.transpile.renderers._base import (
     SchemaFragment,
     RenderContext,
     assert_no_dropped_param_map,
-    assert_no_dangling_refs,
     logit_weighted,
 )
 from quivers.transpile.renderers._qiec import (
@@ -196,7 +195,6 @@ class PyMCRenderer(RendererBase):
         panproto.Schema
             The target program, in the target grammar's theory.
         """
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()

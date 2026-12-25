@@ -39,6 +39,7 @@ from quivers.transpile.ir import (
 from quivers.transpile.plan import Lower, _TargetPreparation
 from quivers.transpile.qiec_ir import IRQiecConstructorValue
 from quivers.transpile.renderers._base import _ProgramReturnLayout
+from quivers.transpile.renderers._names import refuse_undeclared_names
 from quivers.transpile.renderers._ranks import refuse_unbatched_kernel_calls
 from quivers.transpile.renderers import (
     BUGSRenderer,
@@ -265,6 +266,7 @@ def _render_target(
     renderer_cls, grammar, _ = _RENDERERS[target]
     if ir.module is None:
         raise UnsupportedConstruct(f"qvr-{target}", ["program:target-plan-required"])
+    refuse_undeclared_names(ir, target)
     refuse_unbatched_kernel_calls(ir, target)
     renderer = renderer_cls()
     artifact = bytes(parser_registry().emit_pretty(grammar, renderer.render(ir)))

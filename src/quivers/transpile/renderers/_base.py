@@ -41,7 +41,6 @@ from quivers.transpile.ir import (
     IRArgMatrix,
     IRArgNumber,
     IRArgRef,
-    IRCall,
     IRDataInput,
     IRDeterministic,
     IRExpr,
@@ -1284,74 +1283,6 @@ def mixture_component_count(target: str, weights: IRArg, declared: Plate | None)
 # ---------------------------------------------------------------------------
 
 
-def assert_no_dangling_refs(ir: IRProgram) -> None:
-    """Raise if the IR contains an `IRArgRef` whose name is not bound
-    by a declaration, a previous step, or an input."""
-    declared: set[str] = {inp.name for inp in ir.inputs}
-    # ``__row_var__`` is the sentinel Lower writes into observe arg
-    # threads to mark "the renderer's per-row loop variable; name
-    # bound at render time". Each renderer substitutes the sentinel
-    # for its actual loop variable (Stan ``n``, BUGS ``n``, NumPyro's
-    # implicit plate index, ...). It is a structural marker, not a
-    # true free name, so it does not count as dangling.
-    declared.add("__row_var__")
-    _walk_for_refs(ir.body, declared, ir.name)
-
-
-def _walk_for_refs(
-    body: tuple[IRNode, ...], declared: set[str], program_name: str
-) -> None:
-    for node in body:
-        if isinstance(node, (IRSample, IRObserve, IRMarginalize)):
-            for arg in node.args:
-                _check_arg_refs(arg, declared, program_name)
-        if isinstance(node, (IRSample, IRObserve, IRDeterministic, IRCall)):
-            declared.add(node.name)
-        elif isinstance(node, IRMarginalize):
-            declared.add(node.latent)
-            _walk_for_refs(node.scope, declared, program_name)
-        elif isinstance(node, IRScore):
-            declared.add(node.name)
-
-
-def _check_arg_refs(arg: IRArg, declared: set[str], program_name: str) -> None:
-    if isinstance(arg, IRArgRef):
-        if arg.name not in declared:
-            raise UnsupportedConstruct(
-                "qvr-renderer",
-                [
-                    f"program:{program_name}: arg references "
-                    f"undeclared name {arg.name!r}"
-                ],
-            )
-        for idx in arg.indices:
-            _check_arg_refs(idx, declared, program_name)
-        return
-    if isinstance(arg, IRArgBroadcast):
-        _check_arg_refs(arg.value, declared, program_name)
-        return
-    if isinstance(arg, IRArgList):
-        for e in arg.elements:
-            _check_arg_refs(e, declared, program_name)
-        return
-    if isinstance(arg, IRArgMatrix):
-        for row in arg.rows:
-            for e in row.elements:
-                _check_arg_refs(e, declared, program_name)
-        return
-    if isinstance(arg, IRArgFamilyRef):
-        if arg.name not in declared:
-            # Family-ref names resolve via the morphism table, not
-            # the bound-name set; renderers tolerate this and
-            # consult ctx.morphisms during emission.
-            return
-    if isinstance(arg, IRArgKernel):
-        _check_arg_refs(arg.length_scale, declared, program_name)
-        _check_arg_refs(arg.amplitude, declared, program_name)
-        _check_arg_refs(arg.inputs, declared, program_name)
-        return
-
-
 def _static_extent(plate: Plate) -> int | None:
     """Number of elements `plate` declares, or None when any axis is
     dynamic.
@@ -1575,7 +1506,6 @@ __all__ = [
     "Renderer",
     "RendererBase",
     "SchemaFragment",
-    "assert_no_dangling_refs",
     "assert_no_dropped_param_map",
     "assert_no_lists",
     "ir_uses_family",

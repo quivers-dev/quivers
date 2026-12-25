@@ -1658,21 +1658,13 @@ def _render_program_kind(backend: str, tail: str, explained: bool) -> str:
             f"rendering requires a target plan for {backend}. "
             "Lower the program with target planning enabled."
         )
-    if reason == "undeclared-arg":
+    if reason == "undeclared-name":
         name, _, site = rest.partition(":")
         return (
-            f"an argument in program `{name}` names `{site}`, which "
-            f"the program never binds and never takes as an input, so "
-            f"{backend} would emit a reference to a free variable and "
-            f"score a different measure. Bind it with a `sample`, an "
-            f"`observe`, or a `let`, or take it as a program input."
-        )
-    if reason == "undeclared-kernel-input":
-        name, _, site = rest.partition(":")
-        return (
-            f"the Gaussian-process kernel in program `{name}` reads "
-            f"its input from `{site}`, which the program never binds "
-            f"and never takes as an input. Bind it, or take it as a "
+            f"program `{name}` reads `{site}`, which the program never "
+            f"binds before the read and never takes as an input, so "
+            f"{backend} would emit a reference to a free variable. Bind it "
+            f"with a `sample`, an `observe`, or a `let`, or take it as a "
             f"program input."
         )
     if reason == "model-bind":

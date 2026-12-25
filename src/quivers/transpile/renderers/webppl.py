@@ -78,7 +78,6 @@ from quivers.transpile.renderers._base import (
     _ProgramReturnLayout,
     SchemaFragment,
     RenderContext,
-    assert_no_dangling_refs,
     assert_no_dropped_param_map,
     logit_weighted,
     mixture_component_count,
@@ -266,7 +265,6 @@ class WebPPLRenderer(RendererBase):
             The target program, in the target grammar's theory.
         """
         self._program_return_layout = None
-        assert_no_dangling_refs(ir)
         assert_no_dropped_param_map(ir, self.target)
         proto = self.target_protocol()
         sb = proto.schema()

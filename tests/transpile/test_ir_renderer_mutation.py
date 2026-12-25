@@ -14,13 +14,14 @@ backend equivalence is tested separately.
 
 from __future__ import annotations
 
-from importlib import import_module
+from collections.abc import Callable
 
+import panproto
 import pytest
 
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from quivers.transpile._pipeline import EmitPretty
+from quivers.transpile._entry import _RENDERERS, _emit_target, _prepare_target
 from quivers.transpile.ir import (
     IRArgNumber,
     IRDataInput,
@@ -29,7 +30,6 @@ from quivers.transpile.ir import (
     IRSample,
     Plate,
 )
-from quivers.transpile.plan import Lower
 
 
 _FIXTURE_SOURCES: dict[str, str] = {
@@ -56,37 +56,26 @@ export bayes_linear_regression
 }
 
 
-# Backends with target_protocol bindings present. Mutation tests
-# don't need Docker (they compare emitted bytes), so every backend
-# is in scope. WebPPL gallery quirks are excluded per-fixture only
-# when they would `UnsupportedConstruct` on the unmutated baseline.
-_BACKENDS: tuple[str, ...] = (
-    "stan",
-    "numpyro",
-    "pyro",
-    "pymc",
-    "edward2",
-    "turing",
-    "gen",
-    "webppl",
-)
+_BACKENDS: tuple[str, ...] = tuple(_RENDERERS)
+"""Every target; a comparison of emitted bytes needs no target installed."""
 
 
-def _baseline_emit(fixture_source: str, backend: str) -> bytes | None:
-    """Transpile `fixture_source` to `backend`; return the emitted
-    bytes, or `None` if the cell is a known unsupported combination
-    (in which case the mutation test is vacuous and skipped via
-    `pytest.xfail`).
+def _plan(fixture_source: str, backend: str) -> IRProgram:
+    """The plan `transpile` renders for a fixture.
+
+    Parameters
+    ----------
+    fixture_source : str
+        The fixture's QVR source.
+    backend : str
+        The target.
+
+    Returns
+    -------
+    IRProgram
+        The target's plan.
     """
-    module = parse(fixture_source)
-    try:
-        return transpile(module, target=backend)
-    except UnsupportedConstruct:
-        return None
-
-
-def _lower(fixture_source: str) -> IRProgram:
-    return Lower().forward(parse(fixture_source))
+    return _prepare_target(parse(fixture_source), backend)
 
 
 def _mutate_swap_beta_args(ir: IRProgram) -> IRProgram:
@@ -196,12 +185,9 @@ def _mutate_drop_observe(ir: IRProgram) -> IRProgram:
 
 def _mutate_drop_sample(ir: IRProgram) -> IRProgram:
     """Remove the LAST [`IRSample`][quivers.transpile.ir.IRSample]. The
-    dropped sample's name may be referenced by a later `let` /
-    `observe` / `return`; in that case the renderer either raises
-    [`UnsupportedConstruct`][quivers.transpile.UnsupportedConstruct]
-    (because an arg references an undeclared name) or emits source
-    that still differs from the baseline by the missing sample call
-    site. Either outcome counts as `the mutation was observed`."""
+    dropped name may be read by a later `let`, `observe` or `return`; the
+    plan then reads a name it does not declare, which every target
+    refuses."""
     body = list(ir.body)
     for i in range(len(body) - 1, -1, -1):
         if isinstance(body[i], IRSample):
@@ -272,7 +258,7 @@ def _mutate_flip_plate_dims(ir: IRProgram) -> IRProgram:
     return ir.with_(inputs=new_inputs, body=tuple(new_body))
 
 
-_MUTATIONS: dict[str, object] = {
+_MUTATIONS: dict[str, Callable[[IRProgram], IRProgram]] = {
     "swap_beta_args": _mutate_swap_beta_args,
     "normal_to_cauchy": _mutate_normal_to_cauchy,
     "drop_observe": _mutate_drop_observe,
@@ -280,92 +266,213 @@ _MUTATIONS: dict[str, object] = {
     "flip_plate_dims": _mutate_flip_plate_dims,
 }
 
+_UNDECLARED: dict[tuple[str, str], list[str]] = {
+    ("drop_sample", "beta_bernoulli"): ["program:undeclared-name:beta_bernoulli:theta"],
+    ("drop_sample", "bayes_linear_regression"): [
+        "program:undeclared-name:bayes_linear_regression:b"
+    ],
+}
+"""The kinds every target refuses a mutated plan under, by mutation and fixture."""
 
-#: ``(mutation_name, fixture_name)`` pairs where the mutator's
-#: selector criterion cannot match any node in the fixture's lowered
-#: IR (so the mutation is a structural no-op for that fixture). The
-#: value is a fixture-specific reason printed in the `pytest.xfail`
-#: call, replacing the generic `no matching IR node found` message
-#: that buries the actual cause.
-_MUTATION_INAPPLICABLE: dict[tuple[str, str], str] = {}
+_TARGET_REFUSALS: dict[tuple[str, str, str], list[str]] = {
+    ("normal_to_cauchy", "beta_bernoulli", "church"): [
+        "family:Kumaraswamy:no-church-target"
+    ],
+    ("normal_to_cauchy", "beta_bernoulli", "bugs"): [
+        "family:Kumaraswamy:no-free-density-term: the density is elementary in "
+        "`log` and `pow`, but adding a written-out density to the joint needs a "
+        "free log-density term the language has no statement for"
+    ],
+}
+"""The kinds one target alone refuses a mutated plan under.
+
+These two targets have no Kumaraswamy law. A mutation in neither table
+leaves a plan the target renders."""
 
 
-def _render(ir: IRProgram, backend: str) -> bytes | None:
-    """Run the renderer for `backend` against an arbitrary
-    [`IRProgram`][quivers.transpile.ir.IRProgram]. Returns the
-    emitted bytes or `None` on `UnsupportedConstruct` (the mutation
-    produces a shape the backend refuses, which counts as 'the
-    mutation was observed')."""
-    mod = _import_renderer_module(backend)
-    renderer_cls = next(
-        cls
-        for name, cls in vars(mod).items()
-        if name.endswith("Renderer") and isinstance(cls, type)
+def _outcome(fixture_name: str, backend: str, mutation_name: str) -> list[str]:
+    """Check that a target observes a mutation of a fixture's plan.
+
+    The mutated plan is the one `transpile` renders, and goes through the
+    same function, so the two sets of bytes differ in the mutation alone.
+
+    Parameters
+    ----------
+    fixture_name : str
+        The fixture.
+    backend : str
+        The target.
+    mutation_name : str
+        The mutation.
+
+    Returns
+    -------
+    list[str]
+        The kinds the target refuses the mutated plan under, empty when it
+        renders the plan to other bytes.
+
+    Raises
+    ------
+    AssertionError
+        If the mutation leaves the plan as it is, or the target's bytes.
+    """
+    source = _FIXTURE_SOURCES[fixture_name]
+    plan = _plan(source, backend)
+    baseline = _emit_target(plan, backend)
+    mutated = _MUTATIONS[mutation_name](plan)
+    assert mutated is not plan, (
+        f"mutation {mutation_name!r} matches no node of {fixture_name!r}"
     )
-    renderer = renderer_cls()
     try:
-        schema = renderer.render(ir)
-    except UnsupportedConstruct:
-        return None
-    grammar = renderer.target_protocol().name
-    return EmitPretty(grammar).forward(schema)
+        emitted = _emit_target(mutated, backend)
+    except UnsupportedConstruct as refused:
+        return refused.kinds
+    assert emitted != baseline, (
+        f"{backend} drops the field {mutation_name!r} changes in "
+        f"{fixture_name!r}:\n{baseline.decode()}"
+    )
+    return []
 
 
-def _import_renderer_module(backend: str):
-    """Import the per-backend renderer module by name. Wrapped in a
-    helper to keep the dynamic import isolated from the call site
-    (and to keep the `from importlib import import_module` cost
-    paid once per pytest collection rather than per test)."""
-    return import_module(f"quivers.transpile.renderers.{backend}")
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_a_target_is_rendered_by_the_class_its_module_defines(backend: str) -> None:
+    """The renderer under test is the target's own, and no import of its module.
+
+    Parameters
+    ----------
+    backend : str
+        The target.
+    """
+    renderer = _RENDERERS[backend][0]
+    assert renderer.__module__ == f"quivers.transpile.renderers.{backend}"
+
+
+@pytest.mark.parametrize("fixture_name", sorted(_FIXTURE_SOURCES))
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_the_unmutated_plan_is_what_transpile_emits(
+    fixture_name: str, backend: str
+) -> None:
+    """The baseline a mutation is compared with is `transpile`'s own output.
+
+    Parameters
+    ----------
+    fixture_name : str
+        The fixture.
+    backend : str
+        The target.
+    """
+    source = _FIXTURE_SOURCES[fixture_name]
+    assert _emit_target(_plan(source, backend), backend) == transpile(
+        parse(source), target=backend
+    )
 
 
 @pytest.mark.parametrize("fixture_name", sorted(_FIXTURE_SOURCES))
 @pytest.mark.parametrize("backend", _BACKENDS)
 @pytest.mark.parametrize("mutation_name", sorted(_MUTATIONS))
-def test_mutation_changes_emit(
+def test_a_mutated_plan_is_refused_or_changes_the_program(
     fixture_name: str, backend: str, mutation_name: str
 ) -> None:
-    """For each (fixture, backend, mutation) triple, assert the
-    mutated IR's emit either:
+    """A target reads every field a mutation changes.
 
-    * raises `UnsupportedConstruct` (the renderer refused the new
-      shape), OR
-    * differs in bytes from the unmutated baseline.
-
-    A mutated emit that's byte-identical to the baseline means the
-    renderer silently dropped the mutated field; that's a contract
-    violation.
+    Parameters
+    ----------
+    fixture_name : str
+        The fixture.
+    backend : str
+        The target.
+    mutation_name : str
+        The mutation.
     """
-    src = _FIXTURE_SOURCES[fixture_name]
-    baseline_bytes = _baseline_emit(src, backend)
-    if baseline_bytes is None:
-        pytest.xfail(
-            f"{backend} cannot transpile baseline {fixture_name!r}; "
-            f"mutation test vacuous"
-        )
+    refused = _outcome(fixture_name, backend, mutation_name)
+    expected = {
+        **{
+            (*key, target): kinds
+            for key, kinds in _UNDECLARED.items()
+            for target in _BACKENDS
+        },
+        **_TARGET_REFUSALS,
+    }
+    assert refused == expected.get((mutation_name, fixture_name, backend), [])
 
-    ir_baseline = _lower(src)
-    mutator = _MUTATIONS[mutation_name]
-    ir_mutated = mutator(ir_baseline)
-    if ir_mutated is ir_baseline:
-        reason = _MUTATION_INAPPLICABLE.get(
-            (mutation_name, fixture_name),
-            f"mutation {mutation_name!r} selector matched no node in {fixture_name!r}",
-        )
-        pytest.xfail(reason)
 
-    try:
-        mutated_bytes = _render(ir_mutated, backend)
-    except UnsupportedConstruct:
-        mutated_bytes = None
+@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize(
+    "mutation_name", ["drop_observe", "flip_plate_dims", "swap_beta_args"]
+)
+def test_a_renderer_that_ignores_a_mutation_is_caught(
+    backend: str, mutation_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check fails for a target whose renderer renders the unmutated plan.
 
-    if mutated_bytes is None:
-        return  # Renderer refused the mutated shape; mutation was observed.
+    Parameters
+    ----------
+    backend : str
+        The target.
+    mutation_name : str
+        A mutation every target renders.
+    monkeypatch : pytest.MonkeyPatch
+        Installs the broken renderer.
+    """
+    renderer, *registered = _RENDERERS[backend]
+    unmutated = _plan(_FIXTURE_SOURCES["beta_bernoulli"], backend)
 
-    if mutated_bytes == baseline_bytes:
-        pytest.fail(
-            f"{backend} renderer silently dropped the mutated field "
-            f"(mutation={mutation_name!r}, fixture={fixture_name!r}); "
-            f"both the baseline and the mutated IR produced identical "
-            f"emit bytes:\n{baseline_bytes.decode('utf-8', errors='replace')}"
-        )
+    class Deaf(renderer):
+        """The target's renderer, reading the unmutated plan whatever it is given."""
+
+        def render(self, ir: IRProgram) -> panproto.Schema:
+            """Render the unmutated plan.
+
+            Parameters
+            ----------
+            ir : IRProgram
+                The plan given, unread.
+
+            Returns
+            -------
+            panproto.Schema
+                The unmutated plan's program.
+            """
+            return super().render(unmutated)
+
+    monkeypatch.setitem(_RENDERERS, backend, (Deaf, *registered))
+    with pytest.raises(AssertionError, match=f"{backend} drops the field"):
+        _outcome("beta_bernoulli", backend, mutation_name)
+
+
+@pytest.mark.parametrize(
+    ("source", "name"),
+    [
+        (
+            "let mu = theta + 1.0\n    observe y : Obs <- Normal(loc=mu, scale=1.0)",
+            "theta",
+        ),
+        ("observe y : Obs <- Normal(loc=0.0, scale=1.0)", "theta"),
+    ],
+    ids=["let", "return"],
+)
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_every_read_of_an_undeclared_name_is_refused(
+    source: str, name: str, backend: str
+) -> None:
+    """A name read by a let or by the return alone is refused as an argument's is.
+
+    Parameters
+    ----------
+    source : str
+        The steps after the draw the mutation drops.
+    name : str
+        The name they, or the return, read.
+    backend : str
+        The target.
+    """
+    plan = _plan(
+        "object Obs : FinSet 30\nobject Values : Real 1\n\n"
+        "program reads : Obs -> Values\n"
+        "    let theta <- sample Normal(loc=0.0, scale=1.0)\n"
+        f"    {source}\n    return theta\n\nexport reads\n",
+        backend,
+    )
+    with pytest.raises(UnsupportedConstruct) as refused:
+        _emit_target(_mutate_drop_sample(plan), backend)
+    assert refused.value.kinds == [f"program:undeclared-name:reads:{name}"]
