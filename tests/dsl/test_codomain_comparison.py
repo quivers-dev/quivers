@@ -106,10 +106,10 @@ def test_a_value_of_the_codomain_is_returned(
 
 
 def test_class_codes_are_not_real_coordinates() -> None:
-    """Integer class codes at `Real 1` are refused, naming both types."""
+    """Finite class codes at `Real 1` are refused, naming both types."""
     message = _refusal(_program("object Val : Real 1\n", "Val", _CLASS_CODES))
     assert message == (
-        "program 'p' returns 'z' of type Int[Fin 4] at its codomain `Val` "
+        "program 'p' returns 'z' of type (Fin 3)[Fin 4] at its codomain `Val` "
         "(`Real[Fin 1]`), whose values are single numbers (`Real`, or "
         "`Real[Fin 1]`, over any plates); return such a value, or declare the "
         "codomain as an object of the returned values"
@@ -215,7 +215,7 @@ def test_each_factor_is_compared_with_its_own_name() -> None:
         )
     )
     assert message.startswith(
-        "program 'p' returns 'z' of type Int at its codomain `Val`"
+        "program 'p' returns 'z' of type Fin 3 at its codomain `Val`"
     )
 
 
@@ -388,7 +388,7 @@ def test_one_product_value_gives_each_factor_its_component() -> None:
     loads(_HEAD + _PAIR + main.format("Val * Class"))
     message = _refusal(_HEAD + _PAIR + main.format("Class * Val"))
     assert message.startswith(
-        "program 'main' returns component 1 of 'y' of type Int at its codomain `Val`"
+        "program 'main' returns component 1 of 'y' of type Fin 3 at its codomain `Val`"
     )
 
 

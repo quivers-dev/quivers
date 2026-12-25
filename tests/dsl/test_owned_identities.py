@@ -432,7 +432,7 @@ program change : Step -> Val
     let rate <- sample Gamma(concentration=2.0, rate=1.0)
     let prior = factor k : Tau in 1.0 / 4.0
     marginalize tau : Tau <- Categorical(probs=prior) [reduction=logsumexp]
-        let after = factor t : Step in real(min(max(t - tau, 0), 1))
+        let after = factor t : Step in real(min(max(t - int(tau), 0), 1))
         let mean = 1.0 + after * rate
         observe y : Step <- Poisson(rate=mean)
     return rate
