@@ -1330,6 +1330,19 @@ program totals[m : Nat, n : Nat](a : Real[Fin m], b : Real[Fin n]) : Input -> Ou
     assert float(decode(after.value)) == 5
 
 
+def test_named_parameters_recover_their_checked_tensor_shape() -> None:
+    path = Path("docs/examples/qiec/shared-proof-encoder.qvr")
+    module = loads(path.read_text()).qiec
+    assert module is not None
+    reader = ProgramReader(module, _LAWS, path, ["assess_encoded"], ["x", "y"])
+    old = reader.fresh(module.entries[0], 60)
+    assert old.runs, old.reason
+    first = old.runs[0]
+    assert first.inputs["sentence"] == '["x", "y"]'
+    assert first.tensors["encoder.response"] == "[0.375, 0.625, 0.25, 0.8125]"
+    assert compare_program(old, reader.repeated(old, 60))[0] == "agrees"
+
+
 def test_deduction_input_uses_the_declared_lexicon() -> None:
     path = Path("docs/examples/qiec/packed-boolean-proof-outcomes.qvr")
     job = read_programs.Job(

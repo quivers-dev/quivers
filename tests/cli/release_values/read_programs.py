@@ -26,6 +26,7 @@ from quivers.dsl import load, parse
 from quivers.dsl.ast_nodes import DeductionDecl, ProgramDecl, QiecComputationDecl
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.qiec.axis_data import ModuleDeclarations
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.content_hash import module_hashes
 from quivers.qiec.distributions import (
     DistributionBackend,
@@ -38,7 +39,8 @@ from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import PositionDependentControl
 from quivers.qiec.program_runtime import sample_program
 from quivers.qiec.programs import ProgramEntry
-from quivers.qiec.terms import ParameterName
+from quivers.qiec.terms import LiteralValue, ParameterName, Perform
+from quivers.qiec.types import REAL
 from tests.cli.release_values.compiled_densities import (
     GENERATED,
     REFUSED,
@@ -51,10 +53,12 @@ from tests.cli.release_values.law_domains import Laws, family_laws, outside_doma
 from tests.cli.release_values.program_inputs import (
     STYLES,
     InputError,
+    InputStyle,
     program_inputs,
     program_plans,
     program_statics,
     scan_extents,
+    type_input,
 )
 from tests.cli.release_values.records import (
     Decoded,
@@ -393,6 +397,31 @@ class ProgramReader:
             for constructor in module.constructors
         }
 
+    def _tensor_parameters(self, style: InputStyle) -> dict[str, str]:
+        """Fill named Param requests for real tensors with fixed shapes."""
+        tensors: dict[str, str] = {}
+        for node in nodes(self._module.computations):
+            if not isinstance(node, Perform):
+                continue
+            request = node.request
+            if request.effect.name != "Param" or len(request.arguments) != 1:
+                continue
+            (arg,) = request.arguments
+            shape = tensor_shape(request.result_type)
+            if (
+                isinstance(arg, LiteralValue)
+                and isinstance(arg.value, str)
+                and shape is not None
+                and shape[0] == REAL
+                and shape[1]
+            ):
+                try:
+                    held = type_input(request.result_type, style, {})
+                except InputError:
+                    continue
+                tensors[arg.value] = encode(held, {})
+        return tensors
+
     def fresh(self, entry: ProgramEntry, seconds: int) -> ProgramRecord:
         """Run a program on synthesized inputs.
 
@@ -447,6 +476,18 @@ class ProgramReader:
                         inputs=inputs,
                     )
                     runs = [self.run(entry, template, repeat=False)]
+                    # A missing learned weight defaults to zero. If the
+                    # program indexes that scalar, recover the shape from
+                    # the checked request and record the whole tensor.
+                    if (
+                        "gather selects from a scalar" in runs[0].failure
+                        and not entry.telescope
+                        and all(site.kind == "observe" for site in entry.sites)
+                    ):
+                        tensors = self._tensor_parameters(style)
+                        if tensors:
+                            template = template.with_(tensors=tensors)
+                            runs = [self.run(entry, template, repeat=False)]
                     if runs[0].failure:
                         reason = runs[0].failure
                         continue
@@ -598,12 +639,18 @@ class ProgramReader:
         try:
             with sites.capture(bool(self._module.declared_families)):
                 data = {name: host_data(decode(v)) for name, v in run.inputs.items()}
-                if run.log_weights:
+                if run.log_weights or run.tensors:
                     done = sample_program(
                         self._module,
                         entry.name,
                         data=data,
-                        parameters=run.log_weights,
+                        parameters={
+                            **run.log_weights,
+                            **{
+                                k: torch.tensor(json.loads(v))
+                                for k, v in run.tensors.items()
+                            },
+                        },
                         distributions=backend,
                         observer=sites,
                     )
