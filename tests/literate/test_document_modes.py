@@ -149,3 +149,13 @@ def test_a_package_file_whose_body_does_not_check_is_refused(tmp_path: Path) -> 
     (unit,) = _units(tmp_path, text)
     with pytest.raises(DocumentError, match=r"main\.qvr\]:1[12]:"):
         compile_unit(unit)
+
+
+@pytest.mark.parametrize("mode", ["qiec", "qiec-cumulative", "file loop.qvr"])
+def test_a_document_refuses_a_cycle_in_a_statement(tmp_path: Path, mode: str) -> None:
+    """Even a valid QIEC computation cannot excuse an invalid deduction."""
+    (unit,) = _units(
+        tmp_path, f"<!-- compile: {mode} -->\n```qvr\n{_LOOP}\n{_FINE}```\n"
+    )
+    with pytest.raises(DocumentError, match="form a cycle"):
+        compile_unit(unit)
