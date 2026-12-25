@@ -439,7 +439,10 @@ export p
     value, gradient = potential.value_and_grad(torch.tensor([-1000.0]))
     assert torch.isneginf(value)
     torch.testing.assert_close(gradient, torch.zeros(1), rtol=0, atol=0)
-    with pytest.raises(ValueError, match="violates positive"):
+    with pytest.raises(
+        ValueError,
+        match="at site 'y', ProposalNormal scale must be a finite positive real number",
+    ):
         potential.check_initial(torch.tensor([-1000.0]))
 
     enabled = False
