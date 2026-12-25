@@ -56,6 +56,8 @@ class Observation(ValueModel):
         Finite axis of the rows.
     event : str or None
         Event axis of a vector response (``over =``), or None.
+    support : str or None
+        Object naming the classes of a finite response.
     weights : str or None
         Binding of the row weights, or None.
     event_options : tuple[str, ...]
@@ -78,6 +80,7 @@ class Observation(ValueModel):
     values: tuple[str | int | float, ...]
     plate: str = "Resp"
     event: str | None = None
+    support: str | None = None
     weights: str | None = None
     event_options: tuple[str, ...] = ()
     event_columns: tuple[str, ...] = ()
@@ -259,6 +262,9 @@ class Observation(ValueModel):
             site=names.get(self.site, self.site),
             kernel=(kernels or {}).get(self.kernel, self.kernel),
             plate=axes.get(self.plate, self.plate),
+            support=None
+            if self.support is None
+            else axes.get(self.support, self.support),
             event=None if self.event is None else axes.get(self.event, self.event),
             values=tuple(named(value) for value in self.values),
             weights=None

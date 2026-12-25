@@ -402,7 +402,7 @@ class Observe(KernelPart):
             stated.values,
             event=stated.event,
             catalog=host.response_laws,
-        ).with_(factorized=stated.factorized)
+        ).with_(factorized=stated.factorized, support=stated.support)
         if stated.log_location is not None:
             # The kernel takes the linear predictor on the log scale.
             observed = observed.with_arguments(
