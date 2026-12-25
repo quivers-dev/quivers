@@ -240,6 +240,7 @@ def test_files_that_import_each_other_stay_in_one_batch(tmp_path: Path) -> None:
     ]
     assert [len(batch) for batch in packed(units, 3)] == [3, 2]
     assert [len(batch) for batch in packed(units, 1)] == [1, 2, 2]
+    assert [len(batch) for batch in packed(units, 2)] == [1, 2, 2]
 
 
 @pytest.mark.parametrize(
