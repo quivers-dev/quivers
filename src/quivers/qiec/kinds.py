@@ -377,7 +377,13 @@ class UserIndexSort(QiecModel):
 
     @property
     def empty_scope(self) -> BinderDepths:
-        """The scope outside every binder: no variable of any space."""
+        """The scope outside every binder.
+
+        Returns
+        -------
+        BinderDepths
+            A depth of zero for each variable sort.
+        """
         return (0,) * len(self.variable_sorts)
 
     def binds(self, name: str) -> tuple[BinderDepths, ...]:

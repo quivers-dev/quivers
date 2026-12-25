@@ -1935,6 +1935,10 @@ class SchematicSearch:
             The term with each variable replaced by its value, a sum
             evaluated.
 
+        Raises
+        ------
+        ValueError
+            If the body of an instantiation is not a rule variable.
         """
         if depth is None:
             depth = self.binders.root
