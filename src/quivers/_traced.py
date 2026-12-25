@@ -102,12 +102,6 @@ class TraceRefused(Exception):
         self.reason = reason
 
 
-_EXTERNAL_GUARD = (
-    "the run reads tensor data after updating memory it did not make, "
-    "so another path could not be taken without that update"
-)
-
-
 class _GuardFailed(Exception):
     """A replay read a value from tensor data that differs from the trace's."""
 
@@ -2877,7 +2871,10 @@ def trace(
         if line.autograd or (line.writes is not None and line.writes in outside)
     ]
     if external and any(read > external[0] for read in recorder.read_at.values()):
-        return result, _EXTERNAL_GUARD
+        return result, (
+            "the run reads tensor data after updating memory it did not make, "
+            "so another path could not be taken without that update"
+        )
     held = {line.target for line in steady}
     body: list[tuple[str, int | None]] = []
     if steady:
@@ -3604,9 +3601,7 @@ class GraphCache:
         """
         entry = self._entry(owner, key)
         if isinstance(entry, str):
-            # The ATen recorder also refuses writes to external memory.
-            # Retrying after recording would apply the update twice.
-            if self._aten_fallback and entry != _EXTERNAL_GUARD:
+            if self._aten_fallback:
                 return self._refused.call(owner, key, fn, args, tensors)
             return fn(*args)
         graphs = [] if entry is None else entry
