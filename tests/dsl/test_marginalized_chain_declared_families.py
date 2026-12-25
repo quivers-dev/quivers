@@ -62,7 +62,8 @@ distribution Evidence(state : Int) : Real[Fin 2]
 
 program switch_step(row, z_prev) : Row * State -> State
     marginalize z : State <- Categorical(probs=transition[z_prev])
-        observe row <- Evidence(state=z)
+        let position = int(z)
+        observe row <- Evidence(state=position)
     return z
 
 define chain = scan(switch_step, init=start)
@@ -157,6 +158,7 @@ distribution Emit(state : Int, centers : Real[Fin 2], spread : Real) [spread=pos
 
 program step(u, z_prev) : Cov * State -> State
     marginalize z : State <- Categorical(probs=transition[z_prev])
+        let position = int(z)
         observe y <- EMISSION
     return z
 
@@ -169,7 +171,7 @@ program model(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], centers : Re
 
 export model
 """
-DECLARED = "Emit(state=z, centers=centers, spread=0.5)"
+DECLARED = "Emit(state=position, centers=centers, spread=0.5)"
 BUILT_IN = "Normal(loc=centers[z], scale=0.5)"
 START = torch.tensor([0.4, 0.6], dtype=_F64)
 MOVES = torch.tensor([[0.7, 0.3], [0.25, 0.75]], dtype=_F64)
@@ -244,9 +246,10 @@ distribution Emit(state : Int, centers : Real[Fin 2], spread : Real) [spread=pos
         let u = (y - centers[state]) / spread
         return -0.5 * u * u - log(spread) - 0.9189385332046727
 
-program model(centers : Real[Fin 2], prior : Real[Fin 2]) : Row -> Row
+program model(centers : Real[Fin 2], prior : Real[Fin 2]) : Row -> State
     let z <- sample Categorical(probs=prior)
-    observe y <- Emit(state=z, centers=centers, spread=0.5)
+    let position = int(z)
+    observe y <- Emit(state=position, centers=centers, spread=0.5)
     return z
 
 export model
@@ -265,7 +268,8 @@ object Values : Real 1
 
 program model(centers : Real[Fin 2], prior : Real[Fin 2]) : Row -> Values
     marginalize z : State <- Categorical(probs=prior)
-        observe y <- Emit(state=z, centers=centers, spread=0.5)
+        let position = int(z)
+        observe y <- Emit(state=position, centers=centers, spread=0.5)
     let w <- sample Normal(loc=0.0, scale=1.0)
     return w
 
