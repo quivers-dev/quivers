@@ -47,7 +47,7 @@ from types import MappingProxyType
 
 import didactic.api as dx
 
-from quivers._values import HeldValue
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.identifiers import ComputationId, ConstructorId
 from quivers.qiec.module import NamedComputation
@@ -131,7 +131,7 @@ class _Related(dx.Model):
     bounds: frozenset[Bound]
 
 
-class _Built(dx.Model):
+class _Built(ValueModel):
     """A constructor application whose fields are known abstractly.
 
     Parameters
@@ -142,11 +142,11 @@ class _Built(dx.Model):
         The abstract value of each field.
     """
 
-    constructor: ConstructorId = dx.field(opaque=True)
-    fields: tuple[_Abstract, ...] = dx.field(opaque=True)
+    constructor: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    fields: tuple[_Abstract, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-class _Tuple(dx.Model):
+class _Tuple(ValueModel):
     """A tuple whose items are known abstractly.
 
     Parameters
@@ -155,10 +155,10 @@ class _Tuple(dx.Model):
         The abstract value of each item.
     """
 
-    items: tuple[_Abstract, ...] = dx.field(opaque=True)
+    items: tuple[_Abstract, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-class _Injected(dx.Model):
+class _Injected(ValueModel):
     """An element of a positional sum whose summand is known.
 
     Parameters
@@ -170,7 +170,7 @@ class _Injected(dx.Model):
     """
 
     position: int
-    payload: _Abstract = dx.field(opaque=True)
+    payload: _Abstract = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 type _Abstract = _Unrelated | _Related | _Built | _Tuple | _Injected
@@ -178,7 +178,7 @@ type _Abstract = _Unrelated | _Related | _Built | _Tuple | _Injected
 _UNRELATED = _Unrelated()
 
 
-class SizeChange(dx.Model):
+class SizeChange(ValueModel):
     """The size-change graph of a sequence of calls.
 
     Parameters
@@ -195,8 +195,8 @@ class SizeChange(dx.Model):
         target last, for the refusal.
     """
 
-    source: ComputationId = dx.field(opaque=True)
-    target: ComputationId = dx.field(opaque=True)
+    source: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    target: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     edges: frozenset[Edge]
     path: tuple[str, ...]
 

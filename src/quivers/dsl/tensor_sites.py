@@ -34,7 +34,7 @@ from typing import Literal, Protocol
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.axes import (
     LetAxisBinder,
@@ -64,7 +64,7 @@ SiteForm = Literal["type", "tabulation", "weight"]
 indices."""
 
 
-class TensorSite(dx.Model):
+class TensorSite(ValueModel):
     """One written list of tensor axes, and the axes it denotes.
 
     Parameters

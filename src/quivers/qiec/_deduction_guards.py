@@ -38,7 +38,7 @@ from types import MappingProxyType
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE, HeldValue
+from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec._ground_values import MalformedTerm
 from quivers.qiec.axes import constructor_field_types, product_components
@@ -1295,7 +1295,7 @@ def _guard_in_scope(
     )
 
 
-class GuardScope(dx.Model):
+class GuardScope(ValueModel):
     """What a deduction's guards may read: its terms and the module's families.
 
     Parameters

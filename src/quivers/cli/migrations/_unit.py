@@ -32,7 +32,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.dsl._axis_elaboration import (
@@ -349,7 +349,7 @@ class Referent(dx.Model):
     name: str
 
 
-class LocatedObservation(dx.Model):
+class LocatedObservation(ValueModel):
     """A reshaping call or a selection the compiler elaborated in a file.
 
     Parameters
@@ -368,11 +368,11 @@ class LocatedObservation(dx.Model):
     line: int
     column: int
     observation: KernelCallObservation | SelectionObservation = dx.field(
-        opaque=True, extras=OPAQUE_BY_IDENTITY
+        opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
-class LocatedTabulation(dx.Model):
+class LocatedTabulation(ValueModel):
     """A tabulation the compiler elaborated in a file, and its value's axes.
 
     Parameters
@@ -391,7 +391,7 @@ class LocatedTabulation(dx.Model):
     line: int
     column: int
     binders: int
-    dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 class LocatedCodomain(dx.Model):
@@ -552,7 +552,7 @@ class FamilyItem(dx.Model):
     line: int = 0
 
 
-class CheckedFile(dx.Model):
+class CheckedFile(ValueModel):
     """What the target compiler finds when it checks one file of a unit.
 
     Parameters
@@ -598,10 +598,10 @@ class CheckedFile(dx.Model):
     """
 
     observations: tuple[LocatedObservation, ...] = dx.field(
-        opaque=True, extras=OPAQUE_BY_IDENTITY
+        opaque=True, extras=OPAQUE_BY_VALUE
     )
     tabulations: tuple[LocatedTabulation, ...] = dx.field(
-        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     codomains: tuple[LocatedCodomain, ...] = ()
     class_draws: tuple[LocatedClassDraw, ...] = ()
@@ -1515,7 +1515,7 @@ def _host_workspace(path: str) -> Workspace | None:
     return Workspace(directory) if directory is not None else None
 
 
-class FileContext(dx.Model):
+class FileContext(ValueModel):
     """What a feature's unit collector knows about the file it migrates.
 
     Parameters

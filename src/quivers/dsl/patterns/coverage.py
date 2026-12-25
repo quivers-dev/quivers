@@ -96,7 +96,7 @@ class Redundancy(dx.Model):
     alternative: tuple[int, ...] = ()
 
 
-class CoverageReport(dx.Model):
+class CoverageReport(ValueModel):
     """The outcome of checking a match.
 
     Parameters

@@ -33,7 +33,12 @@ from quivers._family_schemas import (
     family_parameterizations,
     _select_parameterization,
 )
-from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
+from quivers._values import (
+    OPAQUE_BY_IDENTITY,
+    OPAQUE_BY_VALUE,
+    HeldValue,
+    ValueModel,
+)
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.static_arguments import StaticIndexError, static_as_index
@@ -791,7 +796,7 @@ def written_callees(body: surface.QiecComputation) -> frozenset[str]:
     return frozenset(found)
 
 
-class _GuardClosure(dx.Model):
+class _GuardClosure(ValueModel):
     """The guards of a module's deductions and the computations they reach.
 
     Parameters
@@ -806,7 +811,9 @@ class _GuardClosure(dx.Model):
 
     guards: frozenset[str]
     reached: frozenset[str]
-    declarations: dict[str, surface.QiecComputationDecl] = dx.field(opaque=True)
+    declarations: dict[str, surface.QiecComputationDecl] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 def written_type_names(module: surface.Module) -> frozenset[str]:
