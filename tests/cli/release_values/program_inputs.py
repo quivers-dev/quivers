@@ -1,7 +1,7 @@
 """Synthesized inputs for a checked program.
 
 A program is run at two releases on one set of inputs, so the inputs are read
-off its parameters' types alone. The module uses only
+off its parameters' types and its observation sites. The module uses only
 names that every release it is run under defines.
 
 A type does not say which values a program accepts: a scale is positive, a row
@@ -236,8 +236,23 @@ def program_inputs(
         for name, given in program_statics(entry, style).items()
         if given.isdecimal()
     }
+    # The previous release used Int for the positions observed under
+    # Categorical. Its checker accepted counts outside the class axis.
+    # Generate positions for those observations under both releases.
+    positions = {
+        site.name
+        for site in entry.sites
+        if site.kind == "observe" and site.family == "Categorical"
+    }
     return {
-        parameter.name: _parameter_input(parameter, style, lengths, declarations)
+        parameter.name: _parameter_input(
+            parameter,
+            style.with_(integers="positions")
+            if parameter.name in positions and style.integers == "counts"
+            else style,
+            lengths,
+            declarations,
+        )
         for parameter in entry.parameters
     }
 

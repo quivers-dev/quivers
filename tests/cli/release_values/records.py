@@ -167,6 +167,8 @@ class FileRecord(dx.Model):
         that nothing can be said of it.
     seconds
         The time the file took.
+    generated
+        Checked content hashes of computations the source does not declare.
     row
         The migration's row that refuses the file, or empty.
     """
@@ -177,6 +179,7 @@ class FileRecord(dx.Model):
     unfinished: bool = False
     seconds: float = 0.0
     row: str = ""
+    generated: dict[str, str] = dx.field(default_factory=dict)
 
 
 def encode[T](value: T, constructors: Mapping[str, str]) -> str:

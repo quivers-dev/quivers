@@ -21,10 +21,12 @@ from types import FrameType
 import didactic.api as dx
 import torch
 
+from quivers._positions import evaluating
 from quivers.dsl import load, parse
-from quivers.dsl.ast_nodes import ProgramDecl
+from quivers.dsl.ast_nodes import ProgramDecl, QiecComputationDecl
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.qiec.axis_data import ModuleDeclarations
+from quivers.qiec.content_hash import module_hashes
 from quivers.qiec.distributions import (
     DistributionBackend,
     RuntimeDistribution,
@@ -32,6 +34,7 @@ from quivers.qiec.distributions import (
 )
 from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.module import QiecModule
+from quivers.qiec.numbers import PositionDependentControl
 from quivers.qiec.programs import ProgramEntry
 from tests.cli.release_values.compiled_densities import (
     GENERATED,
@@ -108,6 +111,14 @@ class DrawMismatch(ValueError):
     """A program that asks for other draws than the recorded ones."""
 
 
+def _require_single_position(distribution: RuntimeDistribution) -> None:
+    """Match the reference backend before consuming or recording a draw."""
+    if evaluating():
+        raise PositionDependentControl(
+            f"a draw of {distribution.family} under the reference backend"
+        )
+
+
 class RecordingBackend:
     """A distribution backend that keeps every value it draws.
 
@@ -179,6 +190,7 @@ class RecordingBackend:
         UnwrittenValue
             If the draw is no tensor, which no record carries.
         """
+        _require_single_position(distribution)
         self._hold(distribution)
         drawn = self._inner.sample(distribution, rng)
         if not isinstance(drawn, torch.Tensor):
@@ -274,6 +286,7 @@ class RepeatingBackend(RecordingBackend):
             If the program draws more values than were recorded, or draws
             from another family.
         """
+        _require_single_position(distribution)
         place = len(self.draws)
         if place >= len(self._given):
             raise DrawMismatch(f"it draws more than the {place} recorded values")
@@ -611,11 +624,11 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
         with time_limit(job.seconds):
             path = Path(job.root) / file.path
             module = load(path).qiec
-            declared = [
-                statement.name
-                for statement in parse(read_module_text(path), str(path)).statements
-                if isinstance(statement, ProgramDecl)
-            ]
+            statements = parse(read_module_text(path), str(path)).statements
+            declared = [s.name for s in statements if isinstance(s, ProgramDecl)]
+            written = set(declared) | {
+                s.name for s in statements if isinstance(s, QiecComputationDecl)
+            }
         if module is None:
             reason = "its file has no checked module"
             programs = [ProgramRecord(name=name, reason=reason) for name in declared]
@@ -624,6 +637,27 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
         return FileRecord(path=file.path, reason=str(error), unfinished=True)
     except Exception as error:  # noqa: BLE001 - every refusal is reported
         return FileRecord(path=file.path, reason=failure_text(error))
+    generated = {
+        item.name
+        for item in module.computations
+        if item.name.rpartition(":")[2] not in written
+    }
+    hashes: dict[str, str] = {}
+    if generated:
+        # A hash failure must not be mistaken for a refused source.
+        try:
+            with time_limit(job.seconds):
+                hashes = {
+                    item.name: item.hash
+                    for item in module_hashes(module).declarations
+                    if item.kind == "computation" and item.name in generated
+                }
+        except (OutOfTime, Exception) as error:  # noqa: BLE001
+            return FileRecord(
+                path=file.path,
+                reason=f"hashing generated computations: {error}",
+                unfinished=True,
+            )
     reader = ProgramReader(module, job.laws, path, declared)
     if job.repeat:
         programs = [reader.repeated(record, job.seconds) for record in file.programs]
@@ -635,7 +669,7 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
             for name in declared
             if name not in runnable
         ]
-    return FileRecord(path=file.path, programs=tuple(programs))
+    return FileRecord(path=file.path, programs=tuple(programs), generated=hashes)
 
 
 def main(arguments: Sequence[str]) -> int:
@@ -651,6 +685,9 @@ def main(arguments: Sequence[str]) -> int:
     int
         Zero.
     """
+    # The reference machine uses doubles. Keep literal parameters and
+    # implicit tensor construction at the same precision in each reader.
+    torch.set_default_dtype(torch.float64)
     job = Job.model_validate_json(Path(arguments[0]).read_text())
     with Path(job.output).open("a") as output:
         for file in job.files:

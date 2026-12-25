@@ -946,7 +946,7 @@ def runtimes_disagree(runs: Iterable[RunRecord]) -> str:
     for run in runs:
         if run.failure or not run.runtime:
             continue
-        found = difference(run.log_joint, run.compiled, tolerance=TOLERANCE)
+        found = difference(run.compiled, run.log_joint, tolerance=TOLERANCE)
         if found:
             found = found.replace("the value", f"the {run.runtime} log joint density")
             return f"{found} on the machine (inputs {run.style}; seed {run.seed})"
@@ -1053,6 +1053,25 @@ def compare(
         batches=batches,
         laws=laws,
     )
+    # These hashes include dependencies. They compare checked structure,
+    # independently of which computations admit a run on generated data.
+    with (work / "members.txt").open("w") as members:
+        for path, record in sorted(before.items()):
+            counterpart = after.get(path)
+            if record.reason or counterpart is None or counterpart.reason:
+                print(f"unavailable: {path}", file=members)
+                continue
+            old, new = record.generated, counterpart.generated
+            for name in sorted(old.keys() | new.keys()):
+                if name not in new:
+                    result = "removed"
+                elif name not in old:
+                    result = "added"
+                elif old[name] == new[name]:
+                    result = "unchanged"
+                else:
+                    result = "changed"
+                print(f"{result}: {path} {name}", file=members)
     reasons = refused or {}
     return [
         finding
