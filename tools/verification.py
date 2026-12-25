@@ -23,6 +23,7 @@ the same way without exchanging anything.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import os
@@ -53,6 +54,12 @@ LONG_GROUP = 60.0
 
 TOOL_USE = re.compile(r"\brequires?_(?:tool|scheme)\b|\b_webppl\b")
 """How a test file says it needs an external language tool."""
+
+UNSEEN_MARKERS = (
+    "not checked: a marker that a conftest.py, or a helper in another module, "
+    "gives a test; the job that collects such a test refuses it"
+)
+"""What `check` says it does not see, since it reads test files alone."""
 
 type Table = dict[str, str | int | bool | list[str]]
 """One table of the declaration."""
@@ -949,7 +956,78 @@ def check(suite: Suite) -> list[str]:
                 part.gate or part is next(b for b in suite.buckets if b.may_hold(path))
             )
         ]
+    for path in suite.test_files:
+        for nodeid, markers in marked_tests(suite, path):
+            try:
+                suite.owner(nodeid, markers)
+            except UnclaimedTest as error:
+                problems.append(str(error))
     return problems
+
+
+def marked_tests(suite: Suite, path: str) -> list[tuple[str, frozenset[str]]]:
+    """The tests of a file whose source marks them with a gate's marker.
+
+    The file is read, not collected, so a marker that another module or a
+    `conftest.py` gives a test is not among them.
+
+    Parameters
+    ----------
+    suite : Suite
+        The suite.
+    path : str
+        The test file.
+
+    Returns
+    -------
+    list[tuple[str, frozenset[str]]]
+        Each test function, without parameters, that a gate's marker is written
+        for: in one of its decorators, where it may mark some cases alone, or
+        in a decorator or `pytestmark` of its class or its file; with those
+        markers.
+    """
+    source = (ROOT / path).read_text(encoding="utf-8")
+    if not any(f"mark.{marker}" in source for marker in suite.markers):
+        return []
+
+    def written(nodes: Iterable[ast.AST]) -> frozenset[str]:
+        return suite.markers & {
+            node.attr
+            for root in nodes
+            for node in ast.walk(root)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr == "mark"
+        }
+
+    found: list[tuple[str, frozenset[str]]] = []
+
+    def visit(body: Sequence[ast.stmt], prefix: str, inherited: frozenset[str]) -> None:
+        here = inherited | written(
+            statement
+            for statement in body
+            if isinstance(statement, ast.Assign | ast.AnnAssign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "pytestmark"
+                for target in (
+                    statement.targets
+                    if isinstance(statement, ast.Assign)
+                    else (statement.target,)
+                )
+            )
+        )
+        for statement in body:
+            if isinstance(statement, ast.ClassDef):
+                if statement.name.startswith("Test"):
+                    markers = here | written(statement.decorator_list)
+                    visit(statement.body, f"{prefix}::{statement.name}", markers)
+            elif isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+                markers = here | written(statement.decorator_list)
+                if statement.name.startswith("test") and markers:
+                    found.append((f"{prefix}::{statement.name}", markers))
+
+    visit(ast.parse(source).body, path, frozenset())
+    return found
 
 
 def recorded_entry_exists(suite: Suite, part: str, entry: str) -> bool:
@@ -1064,8 +1142,11 @@ def coverage(
     Returns
     -------
     list[str]
-        Each problem found: a job without a report, a test file nothing
-        collected, a test two jobs place differently, a test that did not run
+        Each problem found. The jobs that ran nothing come first, each with
+        the number of its files and tests, which are not listed again; then
+        the jobs that collected no test of a file they were given, or fewer of
+        it than another job did, each on one line. Then a
+        job without a report, a test file nothing collected, a test two jobs place differently, a test that did not run
         once in the job owning it, a test that ran elsewhere, a skip for no
         declared reason, and a file opened outside a gate's closure.
     """
@@ -1086,12 +1167,47 @@ def coverage(
                     f"{nodeid} is placed in {owners[nodeid]!r} and {owner!r}"
                 )
 
+    idle = {job for job in jobs if not by_job.get(job, {}).get("ran")}
+    idle_files: set[str] = set()
+    silent: list[str] = []
+    for job in sorted(idle):
+        files = suite.files_of(*find_job(suite, job))
+        owned = sum(owner == job for owner in owners.values())
+        if files and (owned or not by_job.get(job, {}).get("owners")):
+            idle_files.update(files)
+            silent.append(
+                f"job {job!r} ran nothing: it holds {len(files)} test file(s), and "
+                f"other jobs collected {owned} of its tests"
+            )
+
+    held: dict[str, set[str]] = {}
+    for nodeid in owners:
+        held.setdefault(test_file(nodeid), set()).add(nodeid)
+    for job, report in by_job.items():
+        if job in idle and not report["owners"]:
+            continue
+        seen: dict[str, int] = {}
+        for nodeid in report["owners"]:
+            seen[test_file(nodeid)] = seen.get(test_file(nodeid), 0) + 1
+        short = [
+            f"{path} ({seen.get(path, 0)} of {len(held.get(path, ()))})"
+            for path in report["files"]
+            if seen.get(path, 0) < max(1, len(held.get(path, ())))
+        ]
+        if short:
+            silent.append(
+                f"job {job!r} collected too few tests in {len(short)} of its "
+                f"{len(report['files'])} test file(s): {', '.join(short[:5])}"
+                + (", ..." if len(short) > 5 else "")
+            )
+    problems[:0] = silent
+
     planned = {find_job(suite, job)[0].name for job in jobs}
     collected = {test_file(nodeid) for nodeid in owners}
     empty = {path for report in by_job.values() for path in report["files"]}
     for path in suite.test_files:
         holders = {part.name for part in suite.parts.values() if part.may_hold(path)}
-        if path not in collected | empty and holders & planned:
+        if path not in collected | empty | idle_files and holders & planned:
             problems.append(f"no job collected {path}")
 
     runs: dict[str, list[str]] = {}
@@ -1099,10 +1215,9 @@ def coverage(
         for nodeid in report["ran"]:
             runs.setdefault(nodeid, []).append(job)
     for nodeid, owner in owners.items():
-        if owner in jobs and runs.get(nodeid, []) != [owner]:
-            problems.append(
-                f"{nodeid} belongs to {owner!r} and ran in {runs.get(nodeid, [])}"
-            )
+        ran = runs.get(nodeid, [])
+        if owner in jobs and ran != [owner] and (ran or owner not in idle):
+            problems.append(f"{nodeid} belongs to {owner!r} and ran in {ran}")
     problems += [
         f"{nodeid} ran in {ran} and no job collected it"
         for nodeid, ran in runs.items()
@@ -1300,6 +1415,7 @@ def main(arguments: Sequence[str]) -> int:
         case ["run", name, *further]:
             return run(Suite.load(), name, further)
         case ["check"]:
+            print(UNSEEN_MARKERS)
             return _fail(check(Suite.load()))
         case ["coverage", directory, jobs]:
             return _fail(coverage(Suite.load(), _reports(directory), json.loads(jobs)))
