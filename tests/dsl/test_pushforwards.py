@@ -366,3 +366,21 @@ def test_a_bijection_that_changes_the_event_shape_compiles_at_its_image() -> Non
     )
     reference = run_program(lowered, "score", data={"y": y}, sites={})
     assert float(reference.log_joint) == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "point", [(0.375, 0.625, 0.25), (0.1, 0.2, 0.3), (0.0, 0.5, 0.5)]
+)
+def test_stick_breaking_has_no_density_off_the_open_simplex(point) -> None:
+    """An impossible observation must not add an infinite Jacobian to -inf."""
+    y = torch.tensor(point, dtype=torch.float64, requires_grad=True)
+    compiled = Model(SIMPLEX, entry="score").bind({"y": y}).trace({})
+    assert compiled.log_joint is not None
+    assert compiled.log_joint.item() == -math.inf
+    (grad,) = torch.autograd.grad(compiled.log_joint.sum(), y)
+    assert torch.equal(grad, torch.zeros_like(y))
+    lowered = lower_flat_to_qiec(
+        interpret_source(SIMPLEX), module_name="s", file_path="s.qvr"
+    )
+    reference = run_program(lowered, "score", data={"y": y.detach()}, sites={})
+    assert float(reference.log_joint) == -math.inf

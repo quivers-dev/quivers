@@ -181,6 +181,27 @@ def _off_simplex(
     )
 
 
+def open_simplex(value: torch.Tensor) -> torch.Tensor:
+    """Check whether each row can be scored in simplex coordinates.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Observation vectors along the last axis.
+
+    Returns
+    -------
+    torch.Tensor
+        One Boolean per vector. Log ratios and stick breaking require
+        strictly positive coordinates inside the simplex.
+    """
+    return (
+        torch.isfinite(value).all(-1)
+        & (value > 0).all(-1)
+        & torch.distributions.constraints.simplex.check(value)
+    )
+
+
 def demand_simplex(
     value: torch.Tensor,
     family: str,

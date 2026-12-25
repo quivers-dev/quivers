@@ -39,6 +39,7 @@ from collections.abc import Mapping
 from typing import ClassVar
 
 from quivers._positions import demand
+from quivers._simplex import open_simplex
 import torch
 from torch import Tensor
 
@@ -294,10 +295,10 @@ class Bijector(ABC):
         }
         return type(self)(**parameters)
 
-    def _scalar_point(
-        self, point: Tensor, *, inverse: bool
+    def _score_point(
+        self, point: Tensor, *, inverse: bool, event_rank: int = 0
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Score one scalar map within its declared domain.
+        """Score a map within its declared domain, reducing intrinsic axes.
 
         Parameters
         ----------
@@ -305,6 +306,8 @@ class Bijector(ABC):
             Values at which to evaluate the map.
         inverse : bool
             Whether to apply the inverse.
+        event_rank : int
+            Number of trailing axes that make up one event.
 
         Returns
         -------
@@ -313,13 +316,35 @@ class Bijector(ABC):
             which points belonged to the domain.
         """
         bounds = self._image_bounds if inverse else self._domain_bounds
-        if bounds is None:
-            inside = torch.ones_like(point, dtype=torch.bool)
-        else:
+        contract = self.contract
+        if (
+            contract
+            and (contract.codomain if inverse else contract.domain) == "simplex"
+        ):
+            inside = open_simplex(point)
+            point = torch.where(inside[..., None], point, 1.0 / point.shape[-1])
+        elif bounds is not None:
             point, inside = _interior(point, bounds)
+        else:
+            inside = None
         if inverse:
-            return self.inverse(point), self.inverse_log_det_jacobian(point), inside
-        return self.forward(point), self.forward_log_det_jacobian(point), inside
+            mapped, determinant = (
+                self.inverse(point),
+                self.inverse_log_det_jacobian(point),
+            )
+        else:
+            mapped, determinant = (
+                self.forward(point),
+                self.forward_log_det_jacobian(point),
+            )
+        if inside is None:
+            inside = torch.ones_like(determinant, dtype=torch.bool)
+        dims = event_rank - self.jacobian_event_dim
+        if dims > 0:
+            axes = tuple(range(-dims, 0))
+            determinant = determinant.sum(axes)
+            inside = inside.all(axes)
+        return mapped, determinant, inside
 
     def _interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
         """Pull back scalar bounds through a known increasing bijection.
@@ -468,10 +493,10 @@ class InverseBijector(Bijector):
             )
         )
 
-    def _scalar_point(
-        self, point: Tensor, *, inverse: bool
+    def _score_point(
+        self, point: Tensor, *, inverse: bool, event_rank: int = 0
     ) -> tuple[Tensor, Tensor, Tensor]:
-        return self.base._scalar_point(point, inverse=not inverse)
+        return self.base._score_point(point, inverse=not inverse, event_rank=event_rank)
 
     def _interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
         """Use the base forward map when pulling back its inverse.
@@ -595,14 +620,18 @@ class ComposeBijector(Bijector):
             ),
         )
 
-    def _scalar_point(
-        self, point: Tensor, *, inverse: bool
+    def _score_point(
+        self, point: Tensor, *, inverse: bool, event_rank: int = 0
     ) -> tuple[Tensor, Tensor, Tensor]:
         first, second = (
             (self.outer, self.inner) if inverse else (self.inner, self.outer)
         )
-        between, d1, valid1 = first._scalar_point(point, inverse=inverse)
-        result, d2, valid2 = second._scalar_point(between, inverse=inverse)
+        between, d1, valid1 = first._score_point(
+            point, inverse=inverse, event_rank=event_rank
+        )
+        result, d2, valid2 = second._score_point(
+            between, inverse=inverse, event_rank=event_rank
+        )
         return result, d1 + d2, valid1 & valid2
 
     def _interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
@@ -1020,19 +1049,18 @@ class StickBreakingBijector(Bijector):
             torch.arange(K_minus_1, 0, -1, dtype=y.dtype, device=y.device)
         )
         cumulative = y[..., :K_minus_1].cumsum(dim=-1)
-        first = y[..., :1]
-        denom_rest = (1.0 - cumulative[..., :-1]).clamp_min(torch.finfo(y.dtype).tiny)
-        rest = y[..., 1:K_minus_1] / denom_rest
-        z = torch.cat([first, rest], dim=-1)
-        return (
-            torch.logit(
-                z.clamp(
-                    torch.finfo(y.dtype).tiny,
-                    1.0 - torch.finfo(y.dtype).tiny,
-                )
-            )
-            + offsets
+        # Log odds are log(taken) - log(remaining). The partial sum can
+        # round to one even when the remaining coordinates are positive.
+        # Recover their mass directly there, retaining the derivative in
+        # the simplex chart whose last coordinate is redundant.
+        remaining = 1.0 - cumulative
+        tail = y[..., 1:].flip(-1).cumsum(-1).flip(-1)
+        remaining = torch.where(
+            remaining > 0,
+            remaining,
+            tail.detach() + (remaining - remaining.detach()),
         )
+        return y[..., :-1].log() - remaining.log() + offsets
 
     def forward_log_det_jacobian(self, x: Tensor) -> Tensor:
         K_minus_1 = x.shape[-1]

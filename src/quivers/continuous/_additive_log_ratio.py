@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from quivers._positions import demand
+from quivers._simplex import open_simplex
 import torch
 from torch import Tensor
 from torch.distributions import Distribution, MultivariateNormal, constraints
@@ -191,11 +192,7 @@ class AdditiveLogRatioNormal(Distribution):
             torch.broadcast_shapes(value.shape[:-1], self.batch_shape)
             + self.event_shape
         )
-        valid = (
-            torch.isfinite(value).all(-1)
-            & (value > 0).all(-1)
-            & constraints.simplex.check(value)
-        )
+        valid = open_simplex(value)
         safe = torch.where(
             valid[..., None], value, torch.full_like(value, 1 / value.shape[-1])
         )
