@@ -1083,13 +1083,22 @@ def _low_order_ar_terms(
     quadratic = whitened.square().sum(-1)
     log_det = 2.0 * torch.diagonal(factor, dim1=-2, dim2=-1).log().sum(-1)
     if n > order:
-        prediction = value[..., order - 1 : -1] * ar[..., 0, None]
+        # Fuse each lag's multiply and subtract. Whiten before squaring
+        # so a large innovation and scale need not fit after squaring.
+        innovation = torch.addcmul(
+            value[..., order:], value[..., order - 1 : -1], ar[..., 0, None], value=-1
+        )
         if order == 2:
-            prediction = prediction + value[..., :-2] * ar[..., 1, None]
-        variance = scale.square()
-        innovation = value[..., order:] - prediction
-        quadratic = quadratic + (innovation.square() / variance[..., None]).sum(-1)
-        log_det = log_det + (n - order) * variance.log()
+            innovation = torch.addcmul(
+                innovation, value[..., :-2], ar[..., 1, None], value=-1
+            )
+        standardized = innovation / scale[..., None]
+        if standardized.numel() == standardized.shape[-1]:
+            series = standardized.reshape(-1)
+            quadratic = quadratic + torch.dot(series, series)
+        else:
+            quadratic = quadratic + torch.linalg.vecdot(standardized, standardized)
+        log_det = log_det + (n - order) * (2.0 * scale.log())
     return log_det.expand_as(quadratic).unsqueeze(-1), quadratic.unsqueeze(-1)
 
 
