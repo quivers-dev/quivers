@@ -259,6 +259,10 @@ class _Line:
         the call is an exact identity on it (see `_identity_operand`).
     drawn : bool
         Whether its effect is a draw from a generator.
+    row : bool
+        Whether its call views a scalar as one row, shape ``(1,)``.
+    graded : bool
+        Whether its one tensor result carries a gradient.
     """
 
     __slots__ = (
@@ -272,6 +276,8 @@ class _Line:
         "autograd",
         "identity",
         "drawn",
+        "row",
+        "graded",
     )
 
     def __init__(
@@ -287,6 +293,8 @@ class _Line:
         self.autograd = False
         self.identity: str | None = None
         self.drawn = False
+        self.row = False
+        self.graded = False
 
 
 def _base(name: str) -> str:
@@ -1195,6 +1203,8 @@ class _Recorder(TorchFunctionMode):
                         operand = _identity_operand(func, args, kwargs, result, self)
                         if operand is not None:
                             self.lines[-1].identity = self.names[id(operand)]
+                        self.lines[-1].row = _views_scalar(func, args, kwargs, result)
+                        self.lines[-1].graded = result.requires_grad
             elif effect:
                 code = self.call_text(func, args, kwargs)
                 self.lines.append(_Line(None, code, self.uses, True))
@@ -1868,6 +1878,7 @@ def _recording(recorder: _Recorder, physical: bool) -> Iterator[None]:
                 kind.check = original  # type: ignore[method-assign]
 
 
+_SUMS = frozenset({"add", "__add__"})
 _SUBTRACTIONS = frozenset({"sub", "__sub__", "subtract"})
 _PRODUCTS = frozenset({"mul", "__mul__", "__rmul__", "multiply"})
 _QUOTIENTS = frozenset({"div", "__truediv__", "divide", "true_divide"})
@@ -1889,6 +1900,61 @@ _VIEWS = frozenset(
         "alias",
     }
 )
+
+
+def _operator_name(func: object) -> str:
+    """The name of a torch operator, whichever overload it is.
+
+    Parameters
+    ----------
+    func : object
+        The operator.
+
+    Returns
+    -------
+    str
+        Its name, empty for a callable without one.
+    """
+    if isinstance(func, OpOverload):
+        return func.overloadpacket.__name__
+    return getattr(func, "__name__", "")
+
+
+def _views_scalar(
+    func: Callable[..., object],
+    args: Sequence[object],
+    kwargs: Mapping[str, object],
+    result: torch.Tensor,
+) -> bool:
+    """Whether a call views a scalar as one row.
+
+    Parameters
+    ----------
+    func : Callable[..., object]
+        The call.
+    args : Sequence[object]
+        Its arguments.
+    kwargs : Mapping[str, object]
+        Its keyword arguments; any disqualifies it.
+    result : torch.Tensor
+        What it returned.
+
+    Returns
+    -------
+    bool
+        Whether the operand has no axes and the result is its memory
+        with one axis of extent one.
+    """
+    if kwargs or len(args) != 2 or _operator_name(func) not in _VIEWS:
+        return False
+    operand = args[0]
+    with torch._C.DisableTorchFunction():
+        return (
+            isinstance(operand, torch.Tensor)
+            and operand.dim() == 0
+            and result.shape == (1,)
+            and _memory(operand) == _memory(result)
+        )
 
 
 def _neutral(value: object, unit: float, recorder: _Recorder) -> bool:
@@ -1957,11 +2023,7 @@ def _identity_operand(
     torch.Tensor | None
         The operand, or ``None``.
     """
-    name = (
-        func.overloadpacket.__name__
-        if isinstance(func, OpOverload)
-        else getattr(func, "__name__", "")
-    )
+    name = _operator_name(func)
     operand: object = None
     mapped_draw = recorder.physical and bool(recorder.generators)
     if (name in _VIEWS or (mapped_draw and name == "detach")) and args:
@@ -2239,6 +2301,74 @@ def _fuse_squared_product_means(
         reduction.uses = {pair[3], pair[4]}
 
 
+_VIEW_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), (.+)\)")
+
+
+def _sum_scalars_before_viewing(
+    recorder: _Recorder, lines: Sequence[_Line], roots: set[str]
+) -> list[_Line]:
+    """Add scalars and view the sum as a row, not the row views of each.
+
+    A row of one entry plus another is the row of the entries' sum, value
+    and derivative alike. A sum of views read nowhere else thus needs one
+    view, of the last sum. The rewrite keeps to a sum that carries a
+    gradient, whose result may be a view without changing which updates
+    of it autograd allows.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder, whose namespace gives each call's operator.
+    lines : Sequence[_Line]
+        The live lines, in order; the lines of sums are rewritten.
+    roots : set[str]
+        Names read by the result or a guard.
+
+    Returns
+    -------
+    list[_Line]
+        The lines, without the views no line reads.
+    """
+    if recorder.physical:
+        return list(lines)
+    written = {line.writes for line in lines if line.writes is not None}
+    uses = Counter(name for line in lines for name in line.uses)
+    # Each row of one entry: the scalar's source, the names it reads, the
+    # call that views it, and its line.
+    rows: dict[str, tuple[str, set[str], tuple[str, str], _Line]] = {}
+    dropped: set[int] = set()
+    for line in lines:
+        target = line.target
+        if target is None or line.effect or line.memories & written:
+            continue
+        view = _VIEW_CALL.fullmatch(line.code) if line.row else None
+        if view is not None:
+            rows[target] = (view[3], line.uses, (view[2], view[4]), line)
+            continue
+        pair = _TENSOR_PAIR_CALL.fullmatch(line.code)
+        if (
+            pair is None
+            or not line.graded
+            or _operator_name(recorder.namespace[pair[2]]) not in _SUMS
+            or pair[3] == pair[4]
+        ):
+            continue
+        left, right = rows.get(pair[3]), rows.get(pair[4])
+        if (
+            left is None
+            or right is None
+            or any(uses[name] != 1 or name in roots for name in (pair[3], pair[4]))
+        ):
+            continue
+        total = f"{pair[2]}({left[0]}, {right[0]})"
+        viewer, layout = left[2]
+        line.code = f"{target} = {viewer}({total}, {layout})"
+        line.uses = left[1] | right[1]
+        dropped |= {id(left[3]), id(right[3])}
+        rows[target] = (total, line.uses, left[2], line)
+    return [line for line in lines if id(line) not in dropped]
+
+
 class TracedGraph:
     """A function compiled, for one key, to the torch calls of one run.
 
@@ -2476,7 +2606,7 @@ def trace(
     constants = _memories(list(recorder.namespace.values()))
     exposed = _memories(inputs) | given | constants
     _fuse_squared_product_means(recorder, roots, exposed)
-    lines = _live(recorder.lines, roots)
+    lines = _sum_scalars_before_viewing(recorder, _live(recorder.lines, roots), roots)
     steady, rest = _steady(
         lines,
         inputs,
