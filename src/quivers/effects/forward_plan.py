@@ -805,7 +805,24 @@ class ForwardPlan:
             The return value, sites, let bindings, their given densities,
             and the flags for their carried run axes.
         """
-        output, sites, densities = self._mapped(x, values, per_run, repeats)
+        return self._assemble_mapped(self._mapped(x, values, per_run, repeats), fold)
+
+    def _assemble_mapped(self, result: ForwardValues, fold: bool) -> MappedValues:
+        """Separate sites and bindings and apply the caller's run-axis policy.
+
+        Parameters
+        ----------
+        result : ForwardValues
+            The return value, named values and densities from one mapped call.
+        fold : bool
+            Whether to fold a singleton run axis into the leading dimension.
+
+        Returns
+        -------
+        MappedValues
+            The output, sites, bindings, densities and run-axis flags.
+        """
+        output, sites, densities = result
         axis = self._ran_axis
 
         carried = {
@@ -1157,7 +1174,7 @@ class _SharedRunReplay(_SingleRunReplay):
         x: torch.Tensor,
         values: dict[str, torch.Tensor],
         repeats: int,
-    ) -> ForwardOutput | None:
+    ) -> ForwardValues | None:
         """Replay the mapped graph if its layout and host declarations still match."""
         program = self.plan._program
         if (
@@ -1172,7 +1189,7 @@ class _SharedRunReplay(_SingleRunReplay):
             return None
         return _GRAPHS.call_flat(
             self.plan, self.graph_key, self.mapped, tensors, physical=True
-        )[0]
+        )
 
 
 class _PreparedForwardPlans(dict[JointSignature, ForwardPlan | str]):
@@ -1341,18 +1358,10 @@ def sample_program(
             return output
     elif x.dim():
         count = math.prod(int(extent) for extent in sample_shape)
-        shared = _prepared_layouts(program).mapped if runs == 1 else None
-        replayed = shared.draw(x, values, count) if shared is not None else None
-        if replayed is None:
-            layout = _mapped_layout(program, x, values)
-            if not isinstance(layout, str):
-                plan, per_run = layout
-                output, _, _ = plan._mapped(
-                    x, values, per_run, count, cache_shared=True
-                )
-                replayed = plan._fold_output(output, runs > 1)
-        if replayed is not None:
-            output = replayed
+        result = _mapped_call(program, x, values, count)
+        if not isinstance(result, str):
+            plan, drawn = result
+            output = plan._fold_output(drawn[0], runs > 1)
             lead = (*sample_shape, runs) if runs > 1 else tuple(sample_shape)
             if isinstance(output, torch.Tensor):
                 return output.reshape(*lead, *output.shape[1:])
@@ -1404,11 +1413,53 @@ def forward_runs(
     RefusedRunError
         If a check of its values refuses a run.
     """
+    result = _mapped_call(program, x, values, repeats)
+    if isinstance(result, str):
+        return result
+    plan, drawn = result
+    return plan._assemble_mapped(drawn, fold)
+
+
+def _mapped_call(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    repeats: int,
+) -> tuple[ForwardPlan, ForwardValues] | str:
+    """Reuse the same guarded draw for sampling and full forward traces.
+
+    Only the contract-checked path may remember a classification. Callers
+    passing explicit flags to run_mapped still control each invocation.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program whose layout determines the replay.
+    x : torch.Tensor
+        Input rows for one call.
+    values : Mapping[str, torch.Tensor]
+        The current observations and host data.
+    repeats : int
+        Number of independent calls.
+
+    Returns
+    -------
+    tuple[ForwardPlan, ForwardValues] or str
+        The plan and its unassembled output, or the reason for falling back.
+    """
+    prepared = _prepared_layouts(program)
+    if prepared.mapped is not None and type(values) is dict:
+        replay = prepared.mapped
+        result = replay.draw(x, values, repeats)
+        if result is not None:
+            return replay.plan, result
     layout = _mapped_layout(program, x, values)
     if isinstance(layout, str):
         return layout
     plan, per_run = layout
-    return plan.run_mapped(x, values, per_run, repeats, fold)
+    return plan, plan._mapped(
+        x, values, per_run, repeats, cache_shared=type(values) is dict
+    )
 
 
 def _mapped_layout(

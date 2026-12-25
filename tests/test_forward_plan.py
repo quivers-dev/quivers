@@ -411,6 +411,33 @@ def test_shared_draw_replays_new_data_and_rechecks_layout(
             assert calls == expected_calls
 
 
+def test_sampling_and_full_traces_share_a_guarded_draw(regression, monkeypatch):
+    """Keep bindings and site values on replay in either folding mode."""
+    program, x, data = regression
+    count = 6
+    with torch.no_grad(), torch.random.fork_rng(devices=[]):
+        program.rsample(x, sample_shape=torch.Size([count]), observations=data)
+        plan = compiled_forward(program, x, data)
+        assert isinstance(plan, ForwardPlan)
+        given = {"design": -data["design"]}
+
+        def unexpected(*args):
+            pytest.fail("the shared layout should already be prepared")
+
+        monkeypatch.setattr(forward_plan, "_mapped_layout", unexpected)
+        for fold in (False, True):
+            torch.manual_seed(239)
+            expected = plan.run_mapped(x, given, {"design": False}, count, fold)
+            state = torch.get_rng_state()
+            torch.manual_seed(239)
+            actual = forward_plan.forward_runs(program, x, given, count, fold=fold)
+            assert not isinstance(actual, str)
+            assert actual[-1] == expected[-1]
+            for got, want in zip(actual[:-1], expected[:-1], strict=True):
+                assert _same(got, want)
+            assert torch.equal(torch.get_rng_state(), state)
+
+
 def test_explicit_per_run_flags_do_not_install_a_shared_replay(
     regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
 ) -> None:
