@@ -10,7 +10,7 @@ from quivers.cli.migrations import v0_97_0_to_v0_98_0 as following
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import Edit, Feature
 from quivers.cli.migrations._unit import FileContext
-from quivers.incremental.migration_gate import GateHop, default_hops
+from quivers.incremental.migration_gate import GateHop, chain_hops, default_hops
 
 _RELEASE = (release.SOURCE_REVISION, release.TARGET_REVISION)
 _NEXT = (following.SOURCE_REVISION, following.TARGET_REVISION)
@@ -79,7 +79,7 @@ _SEMANTIC = Feature(
 
 def _hops(features: dict[tuple[str, str], tuple[Feature, ...]]) -> list[GateHop]:
     return list(
-        default_hops(
+        chain_hops(
             chain=_CHAIN,
             migrators={_OLDER: MIGRATORS[_OLDER]},
             semantic={_FEATURED: "the hop changes meaning"},

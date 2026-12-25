@@ -15,8 +15,7 @@ migrates such a file from that revision to ``HEAD`` and requires the result to
 have the core hashes of the file itself. A hop that rewrites a construct it
 should have left alone, renames inconsistently, or changes a constant fails,
 even when every parse gate passes. Each feature of a hop built from features
-([`FEATURE_HOPS`][quivers.cli.migrations.FEATURE_HOPS]) is checked alone as
-well, so a failure names the feature responsible.
+is checked alone as well, so a failure names the feature responsible.
 """
 
 from __future__ import annotations
@@ -307,9 +306,41 @@ def default_hops(
     chain: Sequence[str] = CHAIN,
     migrators: Mapping[tuple[str, str], Callable[[bytes], bytes]] = MIGRATORS,
     semantic: Mapping[tuple[str, str], str] = SEMANTIC_HOPS,
-    features: Mapping[tuple[str, str], Sequence[Feature]] = FEATURE_HOPS,
 ) -> tuple[GateHop, ...]:
     """The steps the gate checks for a migration chain.
+
+    Parameters
+    ----------
+    chain : Sequence[str]
+        The revisions, oldest first, ``HEAD`` last.
+    migrators : Mapping[tuple[str, str], Callable[[bytes], bytes]]
+        The hop of each adjacent pair.
+    semantic : Mapping[tuple[str, str], str]
+        The hops that declare they may change meaning.
+
+    Returns
+    -------
+    tuple[GateHop, ...]
+        One step per hop, migrating from the hop's source revision to
+        ``HEAD``, and one step per feature of each feature-built hop. A
+        feature-built hop on the way applies only its syntactic features, so
+        a feature that may change meaning does not hide every older hop; a
+        hop declared semantic that is not built from features ends the way,
+        and every older step is declared semantic for its reason.
+    """
+    return chain_hops(
+        chain=chain, migrators=migrators, semantic=semantic, features=FEATURE_HOPS
+    )
+
+
+def chain_hops(
+    *,
+    chain: Sequence[str],
+    migrators: Mapping[tuple[str, str], Callable[[bytes], bytes]],
+    semantic: Mapping[tuple[str, str], str],
+    features: Mapping[tuple[str, str], Sequence[Feature]],
+) -> tuple[GateHop, ...]:
+    """The steps of a migration chain whose feature-built hops are given.
 
     Parameters
     ----------
@@ -325,12 +356,7 @@ def default_hops(
     Returns
     -------
     tuple[GateHop, ...]
-        One step per hop, migrating from the hop's source revision to
-        ``HEAD``, and one step per feature of each feature-built hop. A
-        feature-built hop on the way applies only its syntactic features, so
-        a feature that may change meaning does not hide every older hop; a
-        hop declared semantic that is not built from features ends the way,
-        and every older step is declared semantic for its reason.
+        The steps `default_hops` describes.
     """
     pairs = list(zip(chain, chain[1:]))
     hops: list[GateHop] = []
