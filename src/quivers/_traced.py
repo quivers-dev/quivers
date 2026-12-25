@@ -102,12 +102,6 @@ class TraceRefused(Exception):
         self.reason = reason
 
 
-_EXTERNAL_GUARD = (
-    "the run reads tensor data after updating memory it did not make, "
-    "so another path could not be taken without that update"
-)
-
-
 class _GuardFailed(Exception):
     """A replay read a value from tensor data that differs from the trace's."""
 
@@ -2318,6 +2312,12 @@ def _lower_host_intervals(recorder: _Recorder, roots: set[str]) -> None:
             for t in (value, lower, upper)
         ):
             continue
+        # A rank-zero entry may itself round to the dtype of a bound.
+        # Keep the tensor comparisons whenever reading it would skip that cast.
+        if value.dtype == torch.float64 and any(
+            torch.result_type(value, bound) == torch.float32 for bound in (lower, upper)
+        ):
+            continue
         check = _interval_reader(
             value,
             lower,
@@ -2356,7 +2356,7 @@ def _interval_reader(
     """
     original_low, original_high = lower.item(), upper.item()
     formats = (value.dtype, lower.dtype, upper.dtype)
-    ranks = (value.ndim, lower.ndim, upper.ndim)
+    shapes = (value.shape, lower.shape, upper.shape)
     low = lower.to(torch.result_type(lower, value)).item()
     high = upper.to(torch.result_type(value, upper)).item()
     strict_left = torch.lt if open_left else torch.le
@@ -2367,7 +2367,7 @@ def _interval_reader(
             not torch._C._len_torch_dispatch_stack()
             and not torch.overrides.has_torch_function((entry, lower, upper))
             and (entry.dtype, lower.dtype, upper.dtype) == formats
-            and (entry.ndim, lower.ndim, upper.ndim) == ranks
+            and (entry.shape, lower.shape, upper.shape) == shapes
             and lower.item() == original_low
             and upper.item() == original_high
         ):
@@ -2877,7 +2877,10 @@ def trace(
         if line.autograd or (line.writes is not None and line.writes in outside)
     ]
     if external and any(read > external[0] for read in recorder.read_at.values()):
-        return result, _EXTERNAL_GUARD
+        return result, (
+            "the run reads tensor data after updating memory it did not make, "
+            "so another path could not be taken without that update"
+        )
     held = {line.target for line in steady}
     body: list[tuple[str, int | None]] = []
     if steady:
@@ -3604,9 +3607,7 @@ class GraphCache:
         """
         entry = self._entry(owner, key)
         if isinstance(entry, str):
-            # The ATen recorder also refuses writes to external memory.
-            # Retrying after recording would apply the update twice.
-            if self._aten_fallback and entry != _EXTERNAL_GUARD:
+            if self._aten_fallback:
                 return self._refused.call(owner, key, fn, args, tensors)
             return fn(*args)
         graphs = [] if entry is None else entry
