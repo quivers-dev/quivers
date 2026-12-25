@@ -204,27 +204,6 @@ class MetaExpansion(ValueModel):
     )
     assertions: tuple[StaticAssertion, ...] = ()
 
-    def builtin_instances(self) -> frozenset[str]:
-        """The class instances at builtin types the library generated.
-
-        A builtin type is declared by no module, and neither is an instance
-        the meta-phase library supplies at one. A module's own generator may
-        write a declaration of the same form, which that module declares.
-
-        Returns
-        -------
-        frozenset[str]
-            The names of the instances, such as ``String.eq``.
-        """
-        library = meta_library().computations
-        return frozenset(
-            item.name
-            for item in self.generated
-            if item.provenance.generator in library
-            and (parts := split_member(item.name)) is not None
-            and parts[0] in VALUE_TYPES
-        )
-
     def locate(self, error: QiecDiagnosticError) -> QiecDiagnosticError:
         """Name the generator of a generated declaration a diagnostic is in.
 
@@ -764,6 +743,7 @@ class _MetaPhase:
         statements: list[Statement] = []
         tests: list[TestDecl] = list(self.source.tests)
         seen: dict[str, GeneratedDeclaration] = {}
+        library = meta_library().computations
         for position, statement in enumerate(self.source.statements):
             if isinstance(statement, DeductionDecl):
                 statements.append(statement.with_(deriving=(), assertions=()))
@@ -789,6 +769,12 @@ class _MetaPhase:
                         col=item.provenance.site_col,
                     )
                 seen[item.name] = item
+                if (
+                    isinstance(item.statement, QiecComputationDecl)
+                    and item.provenance.generator in library
+                    and _at_a_builtin_type(item.name)
+                ):
+                    item = item.with_(statement=item.statement.with_(of_prelude=True))
                 generated.append(item)
                 if isinstance(item.statement, TestDecl):
                     tests.append(item.statement)
@@ -3577,6 +3563,23 @@ def _encode_derivation(
         },
         sort_keys=True,
     ).encode("utf-8")
+
+
+def _at_a_builtin_type(name: str) -> bool:
+    """Whether a name is a class member's at a type no module declares.
+
+    Parameters
+    ----------
+    name : str
+        A generated declaration's flat name.
+
+    Returns
+    -------
+    bool
+        True for ``String.eq``, false for ``Shape.eq``.
+    """
+    parts = split_member(name)
+    return parts is not None and parts[0] in VALUE_TYPES
 
 
 def _decode_derivation(

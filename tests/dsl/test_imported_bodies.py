@@ -21,16 +21,22 @@ from quivers.dsl.ast_nodes.qiec import QiecComputationDecl, QiecEffectInstanceDe
 from quivers.dsl.loading import check_flat_program
 from quivers.dsl.modules import MappingLoader, interpret, load_source_graph
 from quivers.dsl.parser import parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import _Elaborator
 from quivers.incremental import engine as engine_module
 from quivers.incremental.bodies import BODIES_NAMESPACE, StoredBodies
 from quivers.incremental.store import ArtifactStore
 from quivers.qiec import KernelError
-from quivers.qiec._recheck_reads import RecheckReads, RecordingRegistry
+from quivers.qiec._recheck_reads import (
+    REFUSED_REUSES,
+    RecheckReads,
+    RecordingRegistry,
+)
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
 from quivers.qiec.serialization import dumps
 from quivers.qiec.kinds import Telescope
+from quivers.testing import run_module
 
 BASE = """export object Hue : {red, green, blue}
 
@@ -153,7 +159,6 @@ def _key(root: str, *extra: Statement, checking: str = "strict") -> str:
     found = imported_bodies.ImportedBodies(
         flat.module.imported,
         (*flat.module.statements, *extra),
-        frozenset({"String.eq"}),
         root="alpha",
         file="alpha.qvr",
         context={"checking": checking},
@@ -180,8 +185,175 @@ def test_what_imported_code_may_see_is_in_its_key(name: str, line: int) -> None:
     assert _key(ALPHA, _instance(name, line)) != _key(ALPHA)
 
 
-def test_an_instance_the_library_generates_is_in_no_key() -> None:
-    assert _key(ALPHA, _instance("String.eq", 1)) == _key(ALPHA)
+def test_an_instance_of_the_prelude_is_in_no_key() -> None:
+    (declared,) = parse(
+        "define eq(a : String, b : String) : Bool !{} =\n    return true\n"
+    ).statements
+    assert isinstance(declared, QiecComputationDecl)
+    instance = declared.with_(name="String.eq", of_prelude=True)
+    assert _key(ALPHA, instance) == _key(ALPHA)
+    assert _key(ALPHA, instance.with_(of_prelude=False)) != _key(ALPHA)
+
+
+NAMED = """export family Label : Type deriving (Eq)
+    constructor Named : String -> Label
+"""
+
+TEXTS = """export define alike(a : String, b : String) : Bool !{} =
+    String.eq(a, b)
+"""
+
+LABELLED = """import lib.named as N
+
+export define itself() : Bool !{} =
+    N.Label.eq(N.Named("one"), N.Named("one"))
+
+test "a label is itself" =
+    expect itself()
+"""
+
+SCORED = """import std.weights as weights
+
+object Trial : FinSet 1
+
+object Values : Real 1
+
+program observed(y : Real) : Trial -> Values
+    observe y <- Normal(loc=0.0, scale=1.0)
+    return y
+
+export define weighed(y : Real) : Real * LogWeight !{} =
+    handle score with weights.weigh in
+        observed(y)
+"""
+
+SIZED = """meta define constant(name : String, value : Int) : SynDecl !{} =
+    return DeclComputation(name, SeqNil, SeqNil, TypeName("Int"), RowClosed(SeqNil), CompReturn(ValueInt(value)))
+
+$constant("Int.size", 64)
+
+export define twice() : Int !{} =
+    let size <- Int.size()
+    return size + size
+"""
+
+
+def _pages(directory: Path) -> tuple[Path, Path]:
+    """Two modules, each importing one whose instance calls ``String.eq``."""
+    (directory / "lib").mkdir()
+    (directory / "lib" / "named.qvr").write_text(NAMED)
+    first, second = directory / "first.qvr", directory / "second.qvr"
+    first.write_text(LABELLED)
+    second.write_text(LABELLED + '\ndefine other : String !{} =\n    return "o"\n')
+    return first, second
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_modules_run_in_one_process_in_either_order(
+    order: tuple[int, int], tmp_path: Path, held: _Recorded
+) -> None:
+    pages = _pages(tmp_path)
+    for index in order:
+        report = run_module(pages[index])
+        assert report.error == ""
+        assert [result.status for result in report.results] == ["passed"]
+    assert held.lowered.count("lib.named:Label.eq") == 1
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_modules_run_in_processes_that_share_a_cache(
+    order: tuple[int, int],
+    tmp_path: Path,
+    store: ArtifactStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pages = _pages(tmp_path)
+    times = 0
+    for index in order:
+        holder, lowered = _stored(store, monkeypatch)
+        with imported_bodies.using_held_bodies(holder):
+            assert run_module(pages[index]).error == ""
+        times += lowered.count("lib.named:Label.eq")
+    assert times == 1
+
+
+def _core_with(root: str, text: str) -> QiecModule:
+    """The core of a program that may import the small libraries."""
+    loader = MappingLoader(
+        {
+            "lib.named": NAMED,
+            "lib.scored": SCORED,
+            "lib.sized": SIZED,
+            "lib.texts": TEXTS,
+        }
+    )
+    graph = load_source_graph(
+        text, label=f"{root}.qvr", module_path=root, loader=loader
+    )
+    core = check_flat_program(
+        interpret(graph), module_name=root, file_path=f"{root}.qvr"
+    ).core
+    assert core is not None
+    return core
+
+
+@pytest.mark.parametrize("order", [("alpha", "beta"), ("beta", "alpha")])
+@pytest.mark.parametrize(
+    ("text", "body"),
+    [
+        ("import lib.scored\n", "lib.scored:weighed"),
+        ("import lib.sized\n", "lib.sized:twice"),
+    ],
+    ids=["effect instance", "generated computation"],
+)
+@pytest.mark.parametrize("stored", [False, True], ids=["process", "store"])
+def test_a_body_that_refers_to_what_the_root_owns_is_lowered_by_each_root(
+    text: str,
+    body: str,
+    order: tuple[str, str],
+    stored: bool,
+    held: _Recorded,
+    store: ArtifactStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for root in (*order, *order):
+        holder, lowered = (
+            _stored(store, monkeypatch) if stored else (held, held.lowered)
+        )
+        lowered.clear()
+        with imported_bodies.using_held_bodies(holder):
+            core = _core_with(root, text)
+        assert body in lowered
+        with imported_bodies.using_held_bodies(imported_bodies.ProcessBodies()):
+            assert dumps(_core_with(root, text)) == dumps(core)
+
+
+def test_a_body_refers_to_declarations_of_every_kind(held: _Recorded) -> None:
+    _core_with("alpha", "import lib.scored\nimport lib.texts\nimport lib.named\n")
+    bodies = {name: body for kept in held.kept for name, body in kept.items()}
+    kinds = {
+        type(identity).__name__
+        for name in ("lib.scored:weighed", "lib.texts:alike", "lib.named:Label.eq")
+        for identity in bodies[name].references
+    }
+    assert {
+        "ComputationId",
+        "ConstructorId",
+        "EffectInstanceId",
+        "TypeId",
+        "HandlerId",
+    } <= kinds
+
+
+def test_a_body_is_not_taken_by_a_program_without_an_instance_it_calls(
+    held: _Recorded,
+) -> None:
+    has = "import lib.texts\nimport lib.named\n"
+    for root in ("alpha", "beta"):
+        _core_with(root, has)
+        assert held.lowered.count("lib.texts:alike") == 1
+    with pytest.raises(QiecDiagnosticError, match="String.eq"):
+        _core_with("gamma", "import lib.texts\n")
 
 
 def test_the_way_a_program_is_checked_is_in_its_keys() -> None:
@@ -513,6 +685,7 @@ def _tampered(
         area.computation.with_(body=scale.computation.body),
         area.families,
         {**area.addresses, **scale.addresses} if addressed else {},
+        area.references,
     )
     monkeypatch.setattr(imported_bodies, "decode_bodies", lambda _: {**bodies, **new})
     for key, held in entries.items():
@@ -531,6 +704,8 @@ def test_the_kernel_refuses_a_stored_body_of_another_type(
         pytest.raises(KernelError),
     ):
         _check("alpha", ALPHA)
+    assert REFUSED_REUSES == ["lib.shapes:area"]
+    REFUSED_REUSES.clear()
 
 
 def test_a_stored_body_without_its_positions_is_made_again(

@@ -4,7 +4,16 @@ The lowering of an imported computation reads its own declaration, the
 declarations of its module, and those of the modules that module can reach.
 Its key digests all of them, so a program in which they are the same takes
 the body lowered for another. An edit to what any of those modules says
-changes the key. The digests leave source positions out: a held body names
+changes the key.
+
+The key says what the declarations are, and not which identity each has here.
+An identity may derive from the root module: that of a class instance at a
+builtin type which the root's own generator writes does, and that of the
+``score`` instance a program observes under. So a held body lists the identity
+of every declaration it refers to, whatever its kind, and only a program that
+declares them all takes the body. A program that does not lowers its own.
+
+The digests leave source positions out: a held body names
 the syntax nodes its positions come from, and takes the positions those
 nodes have in the program that uses it.
 """
@@ -12,7 +21,7 @@ nodes have in the program that uses it.
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import cached_property
@@ -23,6 +32,7 @@ import didactic.api as dx
 
 from quivers._values import HeldValue
 from quivers.dsl.ast_nodes import ExportDecl, Statement
+from quivers.dsl.ast_nodes.qiec import QiecComputationDecl
 from quivers.dsl.ast_nodes.module import ImportedCode, ImportedModule
 from quivers.dsl.meta.provenance import (
     POSITION_FIELDS,
@@ -30,10 +40,10 @@ from quivers.dsl.meta.provenance import (
     canonical_syntax,
 )
 from quivers.qiec._models import QiecModel
-from quivers.qiec._recheck_reads import carry_reads
+from quivers.qiec._recheck_reads import carry_reads, mark_reused
 from quivers.qiec.content_hash import CoreJson, tagged_digest
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.identifiers import SourceOrigin
+from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import MEMBER_SEPARATOR, split_module
 from quivers.qiec.serialization import (
@@ -188,6 +198,9 @@ class LoweredBody:
     addresses : Mapping[Position, tuple[Address, ...]]
         For each source position in the computation, the nodes of the
         modules' syntax that are written there.
+    references : frozenset[StableId]
+        The identity of every declaration of the program the body refers to,
+        apart from the families generated with it.
     """
 
     def __init__(
@@ -195,10 +208,12 @@ class LoweredBody:
         computation: NamedComputation,
         families: tuple[GeneratedFamily, ...],
         addresses: Mapping[Position, tuple[Address, ...]],
+        references: frozenset[StableId],
     ) -> None:
         self.computation = computation
         self.families = families
         self.addresses = dict(addresses)
+        self.references = references
 
     @classmethod
     def lowered(
@@ -206,6 +221,7 @@ class LoweredBody:
         computation: NamedComputation,
         families: tuple[GeneratedFamily, ...],
         place: Place,
+        declares: Callable[[StableId], bool],
     ) -> LoweredBody | None:
         """The body a program has just lowered, for others to use.
 
@@ -217,6 +233,8 @@ class LoweredBody:
             The families its lowering generated.
         place : Place
             Where the program holds the modules.
+        declares : Callable[[StableId], bool]
+            Whether the program declares an identity.
 
         Returns
         -------
@@ -225,12 +243,21 @@ class LoweredBody:
             modules' syntax, as in an instance the meta phase writes at the
             root's request.
         """
-        addresses = {
-            position: place.addresses(position) for position in _positions(computation)
-        }
+        positions, named = _read(computation)
+        addresses = {position: place.addresses(position) for position in positions}
         if not all(addresses.values()):
             return None
-        return cls(computation, families, addresses)
+        generated = {
+            id_
+            for family, constructors in families
+            for id_ in (
+                family.id,
+                family.type_constructor.id,
+                *(item.id for item in constructors),
+            )
+        }
+        references = frozenset(filter(declares, named - generated))
+        return cls(computation, families, addresses, references)
 
     def at(self, place: Place) -> NamedComputation | None:
         """The computation as a program that holds the modules lowers it.
@@ -257,11 +284,12 @@ class LoweredBody:
         moved = _Relocation(place.root, place.file, there).computation(self.computation)
         if moved is not self.computation:
             carry_reads(self.computation, moved)
+        mark_reused(moved)
         return moved
 
 
-def _positions(body: NamedComputation) -> set[Position]:
-    """The source positions the origins in a body name.
+def _read(body: NamedComputation) -> tuple[set[Position], set[StableId]]:
+    """The source positions and the identities a body names.
 
     Parameters
     ----------
@@ -270,10 +298,12 @@ def _positions(body: NamedComputation) -> set[Position]:
 
     Returns
     -------
-    set[Position]
-        The positions, without origins that name no line.
+    tuple[set[Position], set[StableId]]
+        The positions, without origins that name no line, and the
+        identities.
     """
     positions: set[Position] = set()
+    named: set[StableId] = set()
     seen: set[int] = set()
     pending: list[HeldValue] = [body]
     while pending:
@@ -283,10 +313,12 @@ def _positions(body: NamedComputation) -> set[Position]:
         elif isinstance(value, SourceOrigin):
             if value.line:
                 positions.add((value.line, value.column))
+        elif isinstance(value, StableId):
+            named.add(value)
         elif isinstance(value, QiecModel) and id(value) not in seen:
             seen.add(id(value))
             pending.extend(getattr(value, name) for name in type(value).__field_specs__)
-    return positions
+    return positions, named
 
 
 class _Relocation:
@@ -414,10 +446,6 @@ class ImportedBodies:
         The program's modules, or None for a program without imports.
     statements : Iterable[Statement]
         The program's statements once the meta phase has run.
-    builtin_instances : frozenset[str]
-        The instances at builtin types the meta-phase library generated. One
-        is spliced in with whichever module needs it first and is the same
-        declaration in every program, so it enters no digest.
     root : str
         The root's module name.
     file : str
@@ -430,7 +458,6 @@ class ImportedBodies:
         self,
         imported: ImportedCode | None,
         statements: Iterable[Statement],
-        builtin_instances: frozenset[str],
         *,
         root: str,
         file: str,
@@ -446,9 +473,10 @@ class ImportedBodies:
         beside: list[CoreJson] = []
         if modules:
             for statement in statements:
-                names = _names(statement)
-                if names and builtin_instances.issuperset(names):
+                if isinstance(statement, QiecComputationDecl) and statement.of_prelude:
+                    # spliced in with whichever module needs it first
                     continue
+                names = _names(statement)
                 line = getattr(statement, "line", 0)
                 owner = self._holding(line)
                 if owner is not None:
@@ -774,7 +802,12 @@ def encode_bodies(bodies: ModuleBodies) -> bytes:
             ],
             "terms": to_shared_data(
                 tuple(
-                    (bodies[name].computation, bodies[name].families) for name in names
+                    (
+                        bodies[name].computation,
+                        bodies[name].families,
+                        tuple(sorted(bodies[name].references, key=str)),
+                    )
+                    for name in names
                 )
             ),
         },
@@ -788,6 +821,7 @@ def encode_bodies(bodies: ModuleBodies) -> bytes:
             read.computation != body.computation
             or read.families != body.families
             or read.addresses != body.addresses
+            or read.references != body.references
         ):
             raise SerializationError(
                 f"the body of {name!r} changed during its stored serialization"
@@ -821,7 +855,7 @@ def decode_bodies(payload: bytes) -> dict[str, LoweredBody]:
         if not isinstance(terms, tuple):
             raise SerializationError("the stored bodies are not a table")
         found: dict[str, LoweredBody] = {}
-        for name, positions, (computation, families) in zip(
+        for name, positions, (computation, families, references) in zip(
             data["names"], data["positions"], terms, strict=True
         ):
             if (
@@ -838,8 +872,9 @@ def decode_bodies(payload: bytes) -> dict[str, LoweredBody]:
                     )
                     for line, column, nodes in positions
                 },
+                frozenset(references),
             )
-            if not _positions(computation) <= body.addresses.keys():
+            if not _read(computation)[0] <= body.addresses.keys():
                 raise SerializationError(f"{name!r} is stored without its positions")
             found[name] = body
         return found

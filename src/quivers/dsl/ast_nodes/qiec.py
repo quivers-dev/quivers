@@ -2130,6 +2130,12 @@ class QiecComputationDecl(Statement):
         each with its position among all parameters. Static interpretation
         specializes the computation at every module argument and removes
         them, so no compiled computation has one.
+    of_prelude
+        Whether the meta-phase library generated the computation as a class
+        instance at a builtin type, such as ``String.eq``. No module declares
+        a builtin type, so none declares the instance: it belongs to the
+        prelude, whichever program it is generated in and however often that
+        program is expanded. No source form sets it.
     """
 
     name: str
@@ -2144,6 +2150,7 @@ class QiecComputationDecl(Statement):
     kind: Literal["computation_decl"] = "computation_decl"
     locals: tuple[QiecComputationDecl, ...] = ()
     module_parameters: tuple[QiecModuleBinder, ...] = ()
+    of_prelude: bool = False
 
 
 class QiecDistributionDecl(Statement):

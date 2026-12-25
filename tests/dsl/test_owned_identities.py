@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from quivers.cli import main
+from quivers.cli.migrations import CHAIN
 from quivers.dsl.loading import check_flat_program, load, loads
+from quivers.dsl.meta.phase import expand_meta
 from quivers.dsl.modules import interpret
 from quivers.dsl.modules.sources import load_file_graph, load_source_graph
 from quivers.dsl.program_elaboration import (
@@ -15,6 +18,7 @@ from quivers.dsl.program_elaboration import (
     ENUMERATE_TABLE_HANDLER,
     MARGINAL_HANDLERS,
 )
+from quivers.dsl.qiec_lowering import _Elaborator
 from quivers.qiec import QiecModule
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -22,7 +26,8 @@ from quivers.qiec.identifiers import (
     FamilyId,
     SiteId,
 )
-from quivers.qiec.names import declaration_of, split_module, within_module
+from quivers.testing import check_module, load_module, run_module
+from quivers.qiec.names import PRELUDE, declaration_of, split_module, within_module
 
 LIBRARY = """effect Ask
     ask : Real
@@ -338,6 +343,79 @@ def test_a_builtin_type_s_instance_belongs_to_no_module() -> None:
     second = _computation_identities(_DERIVING, "second")
     assert first["String.eq"] == second["String.eq"]
     assert first["Tag.eq"] != second["Tag.eq"]
+
+
+def _by_loads(path: Path) -> None:
+    loads(path.read_text(), file_path=path)
+
+
+def _by_the_runner(path: Path) -> None:
+    assert run_module(path).error == ""
+
+
+def _by_check_module(path: Path) -> None:
+    check_module(load_module(path), str(path))
+
+
+def _by_the_command(path: Path) -> None:
+    assert main(["check", str(path)]) == 0
+
+
+def _by_expanding_first(path: Path) -> None:
+    flat = interpret(load_source_graph(path.read_text(), label=str(path)))
+    module = flat.module
+    for _ in range(3):
+        module = expand_meta(module, module_name=path.stem, file_path=str(path)).module
+    check_flat_program(
+        flat.with_(module=module), module_name=path.stem, file_path=str(path)
+    )
+
+
+def _by_migration(path: Path) -> None:
+    assert main(["migrate", "--from", CHAIN[-2], "--dry-run", str(path)]) == 0
+
+
+def _by_a_second_process(path: Path) -> None:
+    for _ in range(2):
+        _by_the_command(path)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        _by_loads,
+        _by_the_runner,
+        _by_check_module,
+        _by_the_command,
+        _by_expanding_first,
+        _by_migration,
+        _by_a_second_process,
+    ],
+)
+def test_every_route_gives_a_builtin_type_s_instance_the_prelude_s_identity(
+    route: Callable[[Path], None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: set[tuple[str, ComputationId]] = set()
+    identity = _Elaborator._computation_id
+
+    def recorded(self: _Elaborator, name: str) -> ComputationId:
+        found = identity(self, name)
+        given.add((name, found))
+        return found
+
+    monkeypatch.setattr(_Elaborator, "_computation_id", recorded)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("QVR_CACHE_DIR", str(tmp_path / "cache"))
+    for name in ("first", "second"):
+        path = tmp_path / f"{name}.qvr"
+        path.write_text(_DERIVING + f"\ndefine {name} : Int !{{}} =\n    return 1\n")
+        route(path)
+    assert {id_ for name, id_ in given if name == "String.eq"} == {
+        ComputationId.derive(PRELUDE, "computation", "String.eq")
+    }
+    assert ComputationId.derive(PRELUDE, "computation", "Tag.eq") not in {
+        id_ for _, id_ in given
+    }
 
 
 def test_what_a_module_s_own_generator_declares_belongs_to_the_module() -> None:

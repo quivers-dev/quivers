@@ -19,7 +19,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, get_args
 import weakref
 
-from quivers.qiec._recheck_reads import RecordingRegistry, rechecked_alike
+from quivers.qiec._recheck_reads import (
+    RecordingRegistry,
+    rechecked_alike,
+    reuse_witnessed,
+)
 from quivers.qiec.checking import (
     HOLE_OBSERVER,
     ComputationSignature,
@@ -1647,90 +1651,93 @@ def _recheck_bodies(
             source_protocol=module.source_protocol,
         )
     for computation in module.computations:
-        # A term guard's captured families are checked as families of the
-        # module, each under its own telescope; the computation's own scope
-        # covers its signature and body.
-        _validate_named_static_scope(
-            (computation.parameters, computation.type, computation.body),
-            computation.telescope,
-        )
-        registry.validate_computation_type(computation.type)
-        _validate_effect_instances(
-            computation.type.effects,
-            instance_interfaces,
-            subject=f"declared row of computation {computation.name!r}",
-            module=module.module,
-            source_protocol=module.source_protocol,
-        )
-        _validate_effect_instances(
-            computation.body,
-            instance_interfaces,
-            subject=f"body of computation {computation.name!r}",
-            module=module.module,
-            source_protocol=module.source_protocol,
-        )
-        for parameter in computation.parameters:
-            registry.validate_type(parameter.type)
-        check_tunneling(
-            computation.type,
-            computation.parameters,
-            computation.body,
-            subject=f"computation {computation.name!r}",
-        )
-        holed = bool(holes_in(computation.body))
-        if holed:
-
-            def observe(
-                hole: HoleValue, context: CheckContext, owner: str = computation.name
-            ) -> None:
-                """Record one hole the recheck met.
-
-                Parameters
-                ----------
-                hole : HoleValue
-                    The hole.
-                context : CheckContext
-                    The context it is checked in.
-                owner : str
-                    The computation it is in.
-                """
-                observations.append((owner, hole, context))
-
-            token = HOLE_OBSERVER.set(observe)
-            try:
-                actual = _infer_named_body(computation, registry)
-            finally:
-                HOLE_OBSERVER.reset(token)
-        elif rechecked_alike(computation, registry):
-            continue
-        else:
-            recording.restart()
-            actual = _infer_named_body(computation, recording.registry)
-        expected = computation.type
-        description = "type"
-        if isinstance(computation, _WeakenedComputation):
-            expected = expected.with_(effects=computation.body_effects)
-            description = "body type"
-            conforms = actual == expected
-        else:
-            conforms = computation_type_conforms(actual, expected)
-        if not conforms:
-            raise KernelError(
-                phrase(
-                    f"computation {computation.name!r} has type ",
-                    mention_static(actual.result),
-                    " ",
-                    mention_row(actual.effects, registry.instance_names),
-                    f", not declared {description} ",
-                    mention_static(expected.result),
-                    " ",
-                    mention_row(expected.effects, registry.instance_names),
-                ),
-                expected=expected.result,
-                actual=actual.result,
+        with reuse_witnessed(computation.name, computation):
+            # A term guard's captured families are checked as families of the
+            # module, each under its own telescope; the computation's own scope
+            # covers its signature and body.
+            _validate_named_static_scope(
+                (computation.parameters, computation.type, computation.body),
+                computation.telescope,
             )
-        if not holed:
-            recording.keep(computation)
+            registry.validate_computation_type(computation.type)
+            _validate_effect_instances(
+                computation.type.effects,
+                instance_interfaces,
+                subject=f"declared row of computation {computation.name!r}",
+                module=module.module,
+                source_protocol=module.source_protocol,
+            )
+            _validate_effect_instances(
+                computation.body,
+                instance_interfaces,
+                subject=f"body of computation {computation.name!r}",
+                module=module.module,
+                source_protocol=module.source_protocol,
+            )
+            for parameter in computation.parameters:
+                registry.validate_type(parameter.type)
+            check_tunneling(
+                computation.type,
+                computation.parameters,
+                computation.body,
+                subject=f"computation {computation.name!r}",
+            )
+            holed = bool(holes_in(computation.body))
+            if holed:
+
+                def observe(
+                    hole: HoleValue,
+                    context: CheckContext,
+                    owner: str = computation.name,
+                ) -> None:
+                    """Record one hole the recheck met.
+
+                    Parameters
+                    ----------
+                    hole : HoleValue
+                        The hole.
+                    context : CheckContext
+                        The context it is checked in.
+                    owner : str
+                        The computation it is in.
+                    """
+                    observations.append((owner, hole, context))
+
+                token = HOLE_OBSERVER.set(observe)
+                try:
+                    actual = _infer_named_body(computation, registry)
+                finally:
+                    HOLE_OBSERVER.reset(token)
+            elif rechecked_alike(computation, registry):
+                continue
+            else:
+                recording.restart()
+                actual = _infer_named_body(computation, recording.registry)
+            expected = computation.type
+            description = "type"
+            if isinstance(computation, _WeakenedComputation):
+                expected = expected.with_(effects=computation.body_effects)
+                description = "body type"
+                conforms = actual == expected
+            else:
+                conforms = computation_type_conforms(actual, expected)
+            if not conforms:
+                raise KernelError(
+                    phrase(
+                        f"computation {computation.name!r} has type ",
+                        mention_static(actual.result),
+                        " ",
+                        mention_row(actual.effects, registry.instance_names),
+                        f", not declared {description} ",
+                        mention_static(expected.result),
+                        " ",
+                        mention_row(expected.effects, registry.instance_names),
+                    ),
+                    expected=expected.result,
+                    actual=actual.result,
+                )
+            if not holed:
+                recording.keep(computation)
     return tuple(observations)
 
 

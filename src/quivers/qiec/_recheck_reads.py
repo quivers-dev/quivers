@@ -10,10 +10,11 @@ same body rechecks it only when one of those declarations differs there.
 from __future__ import annotations
 
 from collections.abc import Hashable, ItemsView, Iterator, KeysView, ValuesView
+from contextlib import contextmanager
 from typing import overload
 
 from quivers.qiec._models import QiecModel
-from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.identifiers import TypeId
 from quivers.qiec.types import TypeConstructorRef
 
@@ -360,4 +361,58 @@ def carry_reads(rechecked: QiecModel, moved: QiecModel) -> None:
         moved.__dict__[_KEPT] = reads
 
 
-__all__ = ["RecheckReads", "RecordingRegistry", "carry_reads", "rechecked_alike"]
+_REUSED = "_quivers_reused"
+"""The instance entry of a body one program takes from another."""
+
+REFUSED_REUSES: list[str] = []
+"""The names of the reused bodies a recheck refused in this process.
+
+A body is reused only where all it refers to is the same, so a refusal means
+that what it is held under does not say everything it depends on.
+"""
+
+
+def mark_reused(computation: QiecModel) -> None:
+    """Record that a body was lowered for another program.
+
+    Parameters
+    ----------
+    computation : QiecModel
+        The body, as this program holds it.
+    """
+    computation.__dict__[_REUSED] = True
+
+
+@contextmanager
+def reuse_witnessed(name: str, computation: QiecModel) -> Iterator[None]:
+    """Record a refusal within the block when the body is a reused one.
+
+    Parameters
+    ----------
+    name : str
+        The computation's name.
+    computation : QiecModel
+        Its body, which the block rechecks.
+
+    Yields
+    ------
+    None
+        Control. A refusal goes on to the caller.
+    """
+    try:
+        yield
+    except KernelError:
+        if computation.__dict__.get(_REUSED):
+            REFUSED_REUSES.append(name)
+        raise
+
+
+__all__ = [
+    "REFUSED_REUSES",
+    "RecheckReads",
+    "RecordingRegistry",
+    "carry_reads",
+    "mark_reused",
+    "rechecked_alike",
+    "reuse_witnessed",
+]
