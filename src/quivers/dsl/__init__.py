@@ -37,6 +37,10 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.plated_programs import (
+        PlatedDrawError,
+        expand_plated_draws,
+    )
     from quivers.dsl.deduction_symbols import (
         ABSTRACT_OWNER,
         DeductionSymbol,
@@ -88,6 +92,9 @@ if TYPE_CHECKING:
     from quivers.dsl.let_expr_traversal import (
         free_let_callees,
         free_let_names,
+        call_binding_name,
+        pattern_bound_names,
+        positional_application,
         let_expr_children,
         map_let_expr,
         substitute_let_expr,
@@ -122,6 +129,7 @@ if TYPE_CHECKING:
         slot_sorts,
         open_atoms,
         slot_classes,
+        sort_tables,
     )
     from quivers.dsl.deduction_schemata import (
         SHARED_OPTION,
@@ -131,6 +139,8 @@ if TYPE_CHECKING:
         canonical_rule,
         constraint_location,
         constraint_names,
+        condition_names,
+        spines,
         evaluate_condition,
         family_parameter_key,
         index_values,
@@ -183,6 +193,8 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "PlatedDrawError",
+    "expand_plated_draws",
     "ABSTRACT_OWNER",
     "DeductionSymbol",
     "DeductionSymbols",
@@ -245,6 +257,9 @@ __all__ = [
     "family_parameterizations",
     "free_let_callees",
     "free_let_names",
+    "call_binding_name",
+    "pattern_bound_names",
+    "positional_application",
     "has_qiec_surface",
     "let_expr_children",
     "load",
@@ -264,6 +279,7 @@ __all__ = [
     "written_names",
     "open_atoms",
     "slot_classes",
+    "sort_tables",
     "FACT_FOLD",
     "MemberFunctionType",
     "MemberNamespace",
@@ -318,6 +334,8 @@ __all__ += [
     "compose_deductions",
     "constraint_location",
     "constraint_names",
+    "condition_names",
+    "spines",
     "evaluate_condition",
     "extension_notes",
     "family_parameter_key",

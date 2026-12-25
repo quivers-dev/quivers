@@ -11,3 +11,7 @@ This is how [a later draw reads a value from an earlier one](../../reference/qvr
 Both types can also be constructed directly in Python.
 
 ::: quivers.continuous.inline
+
+::: quivers.continuous.inline.ParameterDomain
+
+::: quivers.continuous.supports

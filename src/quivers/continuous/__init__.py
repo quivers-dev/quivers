@@ -91,9 +91,12 @@ from quivers.continuous.spaces import *  # noqa: F403
 from quivers.continuous.unit_subsets import *  # noqa: F403
 
 if TYPE_CHECKING:
+    from quivers.continuous.supports import stated_support
     from quivers.continuous.inline import (
         FixedDistribution,
         MixedInlineDistribution,
+        ParameterCondition,
+        ParameterDomain,
         get_inline_param_names,
         get_inline_parameterizations,
         make_fixed_bernoulli,
@@ -254,8 +257,11 @@ __all__ += param_transforms.__all__
 __all__ += program_steps.__all__
 __all__ += programs.__all__
 __all__ += [
+    "stated_support",
     "FixedDistribution",
     "MixedInlineDistribution",
+    "ParameterCondition",
+    "ParameterDomain",
     "get_inline_param_names",
     "get_inline_parameterizations",
     "make_fixed_bernoulli",

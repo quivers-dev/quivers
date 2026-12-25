@@ -5893,6 +5893,8 @@ __all__ = [
     "OPERATOR_FAMILIES",
     "FixedDistribution",
     "MixedInlineDistribution",
+    "ParameterCondition",
+    "ParameterDomain",
     "get_inline_param_names",
     "get_inline_parameterizations",
     "make_fixed_bernoulli",
