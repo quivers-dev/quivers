@@ -681,6 +681,10 @@ def test_the_simplex_diagnostic_points_at_the_written_vector(
         (_scored, "Normal(loc=0.0, scale=-1.0)", "-1.0", "not -1.0"),
         (_kernel, "Normal(loc=0.0, scale=-1.0)", "scale", "not -1.0"),
         (_drawn, "Bernoulli(probs=1.5)", "probs", "from zero to one, not 1.5"),
+        (_drawn, "Bernoulli(probs=-0.5)", "probs", "from zero to one, not -0.5"),
+        (_drawn, "Binomial(total_count=2, probs=1.5)", "probs", "not 1.5"),
+        (_drawn, "NegativeBinomial(total_count=2.0, probs=1.5)", "probs", "not 1.5"),
+        (_drawn, "Poisson(rate=-1.0)", "rate", "not -1.0"),
         (_drawn, "Dirichlet(concentration=0.0) [over=K]", "conc", "not 0.0"),
         (
             _drawn,
