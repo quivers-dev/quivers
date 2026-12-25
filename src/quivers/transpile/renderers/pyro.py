@@ -661,7 +661,7 @@ class PyroRenderer(RendererBase):
         positional = dist_args.positional
         # The Cholesky-LKJ families take the correlation-matrix
         # dimension as a mandatory leading positional argument
-        # (`LKJCorrCholesky(d, eta)`, `LKJ(d, eta)`); it is carried on
+        # (`LKJCorrCholesky(d, eta)`); it is carried on
         # the sample's event axis, not in the QVR init clause.
         if family in _PYRO_LEADING_DIM_FAMILIES:
             positional = (
@@ -1273,7 +1273,7 @@ class PyroRenderer(RendererBase):
         """Emit the correlation-matrix dimension for a Cholesky-LKJ
         family, read off the sample's first event axis.
 
-        Pyro's `LKJCorrCholesky` / `LKJ` require the matrix dimension
+        Pyro's `LKJCorrCholesky` requires the matrix dimension
         `d` as the leading positional argument; the QVR init clause
         supplies only the concentration, so the dimension is recovered
         from the sample site's event axis (e.g. `sample chol : Dim`
@@ -1728,13 +1728,12 @@ def _shape_from_axis_indices(
 
 #: The Cholesky-LKJ families whose Pyro distribution class takes the
 #: correlation-matrix dimension `d` as a mandatory leading positional
-#: argument (`LKJCorrCholesky(d, eta)`, `LKJ(d, eta)`). The QVR init
+#: argument (`LKJCorrCholesky(d, eta)`). The QVR init
 #: clause carries only the concentration, so the renderer prepends the
 #: dimension read off the sample's first event axis.
 _PYRO_LEADING_DIM_FAMILIES = frozenset(
     {
         "LKJCholesky",
-        "LKJCorrelationFactor",
     }
 )
 

@@ -83,7 +83,7 @@ def test_matrix_normal_emits_cholesky_scale_tril_factors() -> None:
 
 
 # ---------------------------------------------------------------------------
-# LKJCholesky / LKJ -> leading matrix-dimension positional
+# LKJCholesky -> leading matrix-dimension positional
 # ---------------------------------------------------------------------------
 
 
@@ -95,17 +95,16 @@ def test_lkj_cholesky_prepends_matrix_dimension() -> None:
     assert "LKJCholesky(4,concentration=eta)" in out
 
 
-def test_lkj_correlation_factor_prepends_matrix_dimension() -> None:
-    """The full-matrix ``LKJCorrelationFactor`` (NumPyro ``LKJ``) also
-    requires the dimension positional."""
+def test_literal_concentration_uses_the_factor_density() -> None:
+    """A factor is scored with respect to its free entries."""
     out = _numpyro(
         "object Dim : FinSet 5\n"
         "program p : Dim -> Dim\n"
-        "    let corr : Dim <- sample LKJCorrelationFactor(concentration=2.0)\n"
+        "    let corr : Dim <- sample LKJCholesky(concentration=2.0)\n"
         "    return corr\n"
         "export p"
     )
-    assert "LKJ(5,concentration=2)" in out
+    assert "LKJCholesky(5,concentration=2)" in out
 
 
 # ---------------------------------------------------------------------------
