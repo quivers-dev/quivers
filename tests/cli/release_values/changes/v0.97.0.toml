@@ -29,6 +29,13 @@ reason = "The Gaussian draws used as probabilities on seeds 0, 1 and 2 all excee
 row = "parameter_sets"
 
 [[change]]
+file = "embedded/tests/dsl/test_program_elaboration_line_1789_21.qvr"
+program = "rnn_cell"
+difference = "corrected compiled log joint density"
+reason = "On seed 2 the cell draws 0.9999999982578776. The old compiled density scored it at 0.9999999. Both machines score the original draw."
+changelog = "A conditional `LogitNormal` now scores each draw at its value in the open unit interval. The compiled density previously clipped values within `1e-7` of either endpoint."
+
+[[change]]
 file = "embedded/tests/cli/test_migrate_scan_bindings_line_105_1.qvr"
 program = "prog"
 difference = "corrected compiled log joint density"

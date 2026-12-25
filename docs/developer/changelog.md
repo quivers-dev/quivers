@@ -50,6 +50,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - Scalar and vector pushforwards give observations outside their image zero density. Stick breaking retains a positive final coordinate even when the preceding coordinates sum to one in floating point.
 - A categorical logit of negative infinity gives the corresponding class zero probability. Each row must contain at least one finite logit. The reference machine retains finite log probabilities even when exponentiation would underflow.
 - In a grouped `marginalize` block, the tensor compiler now normalizes each observation’s distribution before summing over classes. For instance, in 0.97.0 each `HalfNormal` observation contributed the log density of a normal distribution at each class, omitting a term of `log(2)`.
+- A conditional `LogitNormal` now scores each draw at its value in the open unit interval. The compiled density previously clipped values within `1e-7` of either endpoint.
 - Kumaraswamy log densities retain precision near zero and one in the reference machine and in compiled programs.
 - Edward2 uses `CholeskyLKJ` to score the factor. Its previous score omitted the Jacobian of the change of variables. The WebPPL density includes the normalizing term that varies with concentration.
 - An index passed to a generated model is checked against its finite type. For shared PyMC data the check runs when the model is evaluated. WebPPL draws from half-normal, half-Cauchy and half-Student distributions have nonnegative support.

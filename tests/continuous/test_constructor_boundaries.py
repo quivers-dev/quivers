@@ -219,6 +219,33 @@ def test_raw_logitnormal_preserves_open_support_and_does_not_clip_the_density(na
         _raw_distribution_value("LogitNormal", dict(zip(names, (zero, zero))))
 
 
+def test_conditional_logitnormal_scores_the_draw_and_its_derivative_in_both_tails():
+    """A recurrent cell can draw values between 1 - 1e-7 and 1."""
+    from quivers.continuous.families import ConditionalLogitNormal
+    from quivers.continuous.param_source import IdentitySource
+    from quivers.continuous.spaces import Euclidean
+
+    cell = ConditionalLogitNormal(
+        Euclidean(name="input", dim=4),
+        Euclidean(name="state", dim=2),
+        param_source=IdentitySource(4),
+    )
+    raw = torch.tensor([[0.2, -0.3, 0.8, 1.5]], dtype=torch.float64, requires_grad=True)
+    value = raw.new_tensor([[1e-10, 0.9999999982578776]], requires_grad=True)
+    actual = cell.log_prob(raw, value)
+    loc, log_scale = raw.chunk(2, dim=-1)
+    z = value.log() - (-value).log1p()
+    density = torch.distributions.Normal(loc, log_scale.exp()).log_prob(z)
+    expected = (density - value.log() - (-value).log1p()).sum(dim=-1)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), (raw, value)),
+        torch.autograd.grad(expected.sum(), (raw, value)),
+    )
+    for edge in (0.0, 1.0):
+        assert torch.isneginf(cell.log_prob(raw, value.new_tensor([[edge, 0.5]]))).all()
+
+
 def test_logitnormal_batch_selection_preserves_the_unclipped_density():
     means = torch.tensor([-0.2, 0.3], dtype=torch.float64, requires_grad=True)
     distribution = _raw_distribution_value("LogitNormal", {"loc": means, "scale": 1.0})
