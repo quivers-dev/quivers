@@ -91,6 +91,13 @@ difference = "corrected compiled log joint density"
 reason = "The old tensor plan applied inverse stick breaking to a vector outside the simplex. Both machine scores and the corrected compiled score give negative infinity."
 changelog = "Scalar and vector pushforwards give observations outside their image zero density."
 
+[[change]]
+file = "embedded/tests/dsl/test_pushforwards_line_30_0.qvr"
+program = "chain"
+difference = "corrected compiled log joint density"
+reason = "The old tensor plan evaluated the inverse chain of exponential and affine maps at its excluded lower endpoint. It gave NaN where both machine scores and the corrected compiled score give negative infinity."
+changelog = "Scalar and vector pushforwards give observations outside their image zero density."
+
 [[uncompared]]
 file = "embedded/tests/transpile/fixtures/_generate_families_line_475_29.qvr"
 program = ""
@@ -426,3 +433,15 @@ file = "docs/examples/source/finite_state_dirichlet_allocation.qvr"
 program = "step_b"
 cause = "it is no entry point"
 reason = "The second cell runs at fsda.path_b_chain_row with parameters bound by fsda."
+
+[[uncompared]]
+file = "embedded/tests/dsl/test_marginalized_chain_static_states_line_365_2.qvr"
+program = ""
+cause = "the scan passes 'logits' with extent Saccade at axis 0, but the cell 'step_cell' reads it by 'k', an index of 'Fin 1'"
+reason = "The hidden scan in outer indexes the logits by Saccade, while stepped_chain declares a singleton Position. The programmer must choose the indexing domain."
+
+[[uncompared]]
+file = "embedded/tests/test_marginal_unit_scores_line_532_4.qvr"
+program = "cell"
+cause = "it is no entry point"
+reason = "The comparison runs prog.path_chain_row and prog with the cell's parameters bound."
