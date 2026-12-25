@@ -616,10 +616,15 @@ def _declared_at(view: SchemaView, item: LocatedElementParameter) -> str:
             continue
         names = [view.text(name) for name in view.fields(vertex.id, "params")]
         header = view.field(vertex.id, "name")
+        # A scan binds the lowercased domain name implicitly if the
+        # program omits the parameter list. The elaborator reports that
+        # binding at the program's own declaration.
         if (
-            item.name in names
-            and header is not None
+            header is not None
             and line_column(view.source, view.span(header)[0])[0] == item.line
+            and (
+                item.name in names or (not names and view.text(header) == item.program)
+            )
         ):
             return vertex.id
     raise MigrationError(

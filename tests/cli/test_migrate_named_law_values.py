@@ -72,8 +72,10 @@ def test_migrated_law_values_have_the_verified_v3_encoding(name):
     generated handler, which its declaring module gives; for an index of a
     draw argument, held as the expression a `let` holds; and for an
     observed mixture, a measure whose mass the step divides out.
-    The v2 digests still
-    identify the original outputs of the pinned predecessor checker.
+    The v0.98.0 check also accounts for the finite classes and explicit
+    integer positions of the HMM and LDA, and the structural path of the
+    observation in the Gaussian mixture. The v2 digests still identify
+    the original outputs of the pinned predecessor checker.
     """
     case = _PREDECESSOR_CASES[name]
     migrated = compose_migration("v0.71.0", "HEAD")(case["source"].encode())
