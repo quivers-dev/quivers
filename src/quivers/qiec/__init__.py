@@ -11,6 +11,45 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.qiec.totality import (
+        TotalityError,
+        prove_total,
+    )
+    from quivers.qiec.index_sort_types import (
+        index_sort_type,
+        static_element,
+    )
+    from quivers.qiec.types import (
+        fin_extent,
+        fin_type,
+        sum_summands,
+        sum_type,
+    )
+    from quivers.qiec.structural_laws import (
+        UnitIncoherence,
+    )
+    from quivers.qiec.invariants import (
+        InternalInvariantError,
+    )
+    from quivers.qiec.phrases import (
+        AxisMention,
+        DimensionMention,
+        Mention,
+        NameMention,
+        Phrase,
+        RowMention,
+        SizeMention,
+        StaticMention,
+        TypeMention,
+        mention_axis,
+        mention_dimension,
+        mention_name,
+        mention_row,
+        mention_size,
+        mention_static,
+        mention_type,
+        phrase,
+    )
     from quivers._values import HeldValue
     from quivers.qiec._deduction_witness import deduction_certificate_value
     from quivers.qiec.builtins import (
@@ -694,7 +733,7 @@ if TYPE_CHECKING:
         eliminate_finite,
         eliminate_finite_source,
     )
-    from quivers.qiec.erasure import erase_axes, is_axis_erased
+    from quivers.qiec.erasure import erase_axes
     from quivers.qiec.effects import (
         ArgumentDef,
         ComputationType,
@@ -1578,6 +1617,33 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "TotalityError",
+    "prove_total",
+    "index_sort_type",
+    "static_element",
+    "fin_extent",
+    "fin_type",
+    "sum_summands",
+    "sum_type",
+    "UnitIncoherence",
+    "InternalInvariantError",
+    "AxisMention",
+    "DimensionMention",
+    "Mention",
+    "NameMention",
+    "Phrase",
+    "RowMention",
+    "SizeMention",
+    "StaticMention",
+    "TypeMention",
+    "mention_axis",
+    "mention_dimension",
+    "mention_name",
+    "mention_row",
+    "mention_size",
+    "mention_static",
+    "mention_type",
+    "phrase",
     "computation_runtime",
     "computation_statics",
     "HeldValue",
@@ -2743,7 +2809,6 @@ __all__ += [
     "element_at",
     "element_ordinal",
     "erase_axes",
-    "is_axis_erased",
     "family_of",
     "int_apart",
     "closed_axis",

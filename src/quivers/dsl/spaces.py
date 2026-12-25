@@ -51,8 +51,10 @@ SpaceName: TypeAlias = Literal[
     "LowerTriangular",
     "Diagonal",
 ]
+"""The name of a sized space constructor, as an object declaration writes it."""
 
 CoordinateType: TypeAlias = Literal["Real", "Complex"]
+"""The value type of a coordinate space's coordinates."""
 
 VALUE_TYPES: Mapping[str, TypeApplication] = MappingProxyType(
     {
@@ -182,12 +184,9 @@ def coordinate_width(name: str, sizes: tuple[int, ...]) -> int | None:
 
 
 __all__ = [
-    "VALUE_TYPES",
     "SPACES",
     "SPACE_NAMES",
     "CoordinateType",
     "SpaceName",
     "SpaceSpec",
-    "coordinate_width",
-    "space_spec",
 ]

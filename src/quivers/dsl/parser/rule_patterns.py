@@ -71,3 +71,6 @@ def walk_rule_pattern(t: _Tree, vid: str) -> ObjectExpr:
             col=col,
         )
     return _walk_type(t, vid)
+
+
+__all__ = ["walk_rule_pattern"]

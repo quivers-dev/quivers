@@ -37,6 +37,16 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.let_expr_traversal import (
+        SelfTraversingExpression,
+    )
+    from quivers.dsl.spaces import (
+        CoordinateType,
+        SPACES,
+        SPACE_NAMES,
+        SpaceName,
+        SpaceSpec,
+    )
     from quivers.dsl.ast_nodes import Module
     from quivers.dsl.compiler import Compiler, CompileError
     from quivers.dsl.constraints import Violation, check_constraints
@@ -145,6 +155,12 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "SelfTraversingExpression",
+    "CoordinateType",
+    "SPACES",
+    "SPACE_NAMES",
+    "SpaceName",
+    "SpaceSpec",
     "DISTRIBUTION_FAMILIES",
     "FAMILY_ALIASES",
     "PARAMETER_ALIASES",

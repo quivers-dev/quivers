@@ -850,3 +850,6 @@ def _prove_decreasing(
                 f"({' -> '.join(graph.path)}): no argument along it is a part of "
                 "the value its caller was given"
             )
+
+
+__all__ = ["TotalityError", "prove_total"]
