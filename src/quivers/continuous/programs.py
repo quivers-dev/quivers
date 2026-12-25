@@ -101,11 +101,11 @@ type HostDatum = (
 
 type GivenValue = (
     HostDatum
-    | RuntimeConstructor
-    | RuntimeRecord
-    | RuntimeVariant
-    | RuntimeInjection
-    | FiniteSampleable
+    | evaluator.RuntimeConstructor
+    | evaluator.RuntimeRecord
+    | evaluator.RuntimeVariant
+    | evaluator.RuntimeInjection
+    | structured_sampleables.FiniteSampleable
 )
 """A value a run is given by name: a host datum; a value of the core as the
 machine holds it, such as a typed point at a finite structured site; or a
@@ -444,17 +444,13 @@ _EVALUATOR: ProgramEvaluator | None = None
 
 if TYPE_CHECKING:
     from quivers.effects import joint_plan
-    from quivers.qiec.evaluator import (
-        RuntimeConstructor,
-        RuntimeInjection,
-        RuntimeRecord,
-        RuntimeVariant,
-    )
-    from quivers.qiec.structured_sampleables import FiniteSampleable
+    from quivers.qiec import evaluator, structured_sampleables
     from quivers.qiec.checking import KernelRegistry
     from quivers.qiec.module import NamedComputation
 else:
     joint_plan = lazy_module("quivers.effects.joint_plan")
+    evaluator = lazy_module("quivers.qiec.evaluator")
+    structured_sampleables = lazy_module("quivers.qiec.structured_sampleables")
 
 
 def install_evaluator(evaluator: ProgramEvaluator) -> None:
