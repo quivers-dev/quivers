@@ -87,7 +87,7 @@ def _apart(left: str, right: str, positions: tuple[int, int] = (0, 1)) -> str:
     )
 
 
-CONCRETE_APART = _apart("main.Attempts:Input", "main.UntilSuccess:Input")
+CONCRETE_APART = _apart("Attempts.Input", "UntilSuccess.Input")
 GENERIC_APART = _apart("main.Run#K:Input", "main.Run#T:Input")
 
 # ``early`` is declared first and reaches ``inverted``, declared after
@@ -138,7 +138,7 @@ def test_the_earliest_refused_declaration_is_reported() -> None:
     assert error.code == "qiec-relation-declaration"
     assert error.line == _line(ORDERED, "relation early")
     assert error.message == "cascade step 'early': " + _apart(
-        "main.Attempts:Input", "main.UntilSuccess:Input", (1, 1)
+        "Attempts.Input", "UntilSuccess.Input", (1, 1)
     )
 
 
