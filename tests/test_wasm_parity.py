@@ -41,6 +41,39 @@ def test_build_retries_transient_responses_only(monkeypatch):
     assert get.call_count == 3
 
 
+def test_expired_program_leaves_the_browser_callback_running(monkeypatch):
+    from types import FunctionType, SimpleNamespace
+
+    from tests.cli.release_values import read_programs
+
+    clock = SimpleNamespace(now=0)
+    completed = []
+
+    def callback():
+        clock.now = 2
+        completed.append("callback")
+
+    # Model reentry while Python is waiting for the worker to wake it.
+    wake = FunctionType(
+        callback.__code__, {"__name__": "pyjs.webloop"}, closure=callback.__closure__
+    )
+    monitor = sys.monitoring
+    tools = [monitor.get_tool(i) for i in range(6)]
+    worker = SimpleNamespace(
+        platform="emscripten", monitoring=monitor, _getframe=sys._getframe
+    )
+    monkeypatch.setattr(read_programs, "sys", worker)
+    monkeypatch.setattr(
+        read_programs, "time", SimpleNamespace(monotonic=lambda: clock.now)
+    )
+    with pytest.raises(read_programs.OutOfTime, match="exceeded 1 seconds"):
+        with read_programs.time_limit(1):
+            wake()
+            completed.append("program")
+    assert completed == ["callback"]
+    assert tools == [monitor.get_tool(i) for i in range(6)]
+
+
 def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
     nodes = [f"tests/test_a.py::test_a[{i}]" for i in range(1801)]
     other = ["tests/test_b.py::test_b"]

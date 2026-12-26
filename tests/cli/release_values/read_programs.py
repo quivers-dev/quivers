@@ -348,14 +348,25 @@ def time_limit(seconds: int) -> Iterator[None]:
         # the deadline, including the return from a blocking extension call.
         monitor = sys.monitoring
         tool = next(i for i in range(6) if monitor.get_tool(i) is None)
+        # The frame entering this context is above contextlib.__enter__.
+        # While a blocking call yields to JavaScript, the same interpreter
+        # may service a separate pyjs callback. Raising there would strand
+        # the suspended program and its caller.
+        owner = sys._getframe(2)
         deadline = time.monotonic() + seconds
         expired = False
 
         def check_time(_code: object, _line: int) -> None:
             nonlocal expired
-            if not expired and time.monotonic() >= deadline:
-                expired = True
-                stop(0, None)
+            if expired or time.monotonic() < deadline:
+                return
+            frame: FrameType | None = sys._getframe(1)
+            while frame is not owner:
+                if frame is None or frame.f_globals.get("__name__") == "pyjs.webloop":
+                    return
+                frame = frame.f_back
+            expired = True
+            stop(0, None)
 
         monitor.use_tool_id(tool, "release comparison")
         try:
