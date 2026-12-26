@@ -144,10 +144,14 @@ from quivers.qiec.kinds import (
 from quivers.qiec.distributions import DistributionBackend
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.goals import HoleGoal, check_filling, hole_goals
+from quivers.qiec.erasure import is_axis_erased
 from quivers.qiec.holes import holes_in
 from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
+    _named_laws,
+    _recheck_bodies,
+    _value_functions,
     declaration_registry,
     validate_module,
 )
@@ -170,6 +174,7 @@ from quivers.qiec.terms import (
     Call,
     Computation,
     Local,
+    Return,
     Value,
     Var,
 )
@@ -2398,6 +2403,128 @@ def run_named(
                 runtime="core",
                 trace=entry.trace,
             )
+    return _run_selected(
+        module,
+        selected,
+        arguments,
+        static_arguments=static_arguments,
+        config=config,
+        observer=observer,
+        record_trace=record_trace,
+        fuel=fuel,
+        numbers=numbers,
+        distributions=distributions,
+        reusable=reusable,
+    )
+
+
+def _check_expression(module: QiecModule, term: NamedComputation) -> bool:
+    """Check a single value expression against a module's declarations.
+
+    A return without nested computations cannot install handlers or
+    change the module's call graph. Check the new body in the original
+    registry, including the checks on scope, types and tunneling. The
+    registry never gains a declaration for the expression. A term that
+    needs a new declaration or another type system takes the ordinary
+    whole-module path.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The original module.
+    term : NamedComputation
+        The expression with its free locals as parameters.
+
+    Returns
+    -------
+    bool
+        True if the body checks independently. Otherwise the caller must
+        check the extended module, which also reports any diagnostic.
+    """
+    if (
+        type(term) is not NamedComputation
+        or not isinstance(term.body, Return)
+        or term.telescope
+        or term.predicates
+        or term.type.effects.entries
+        or term.type.effects.tail is not None
+        or module.checking
+        or _value_functions(term.body)
+        or _named_laws(term.body)
+        or holes_in(term.body)
+        or any(
+            old.name == term.name or old.id == term.id for old in module.computations
+        )
+    ):
+        return False
+    try:
+        registry = _registry_of(module)
+        fragment = QiecModule(
+            module=module.module,
+            source_protocol=module.source_protocol,
+            effects=module.effects,
+            instances=module.instances,
+            computations=(term,),
+        )
+        if registry.axis_erased and not is_axis_erased(fragment):
+            return False
+        _recheck_bodies(fragment, registry)
+    except KernelError, ValueError:
+        return False
+    return True
+
+
+def _run_selected(
+    module: QiecModule,
+    selected: NamedComputation,
+    arguments: tuple[object, ...],
+    *,
+    static_arguments: tuple[StaticArgument, ...] = (),
+    config: RuntimeConfiguration,
+    observer: TraceObserver | None = None,
+    record_trace: bool = False,
+    fuel: int | None = None,
+    numbers: NumberDomain | None = None,
+    distributions: DistributionBackend | None = None,
+    reusable: bool = False,
+) -> ExecutionResult:
+    """Run one declaration or an independently checked expression.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module whose registry checks the body.
+    selected : NamedComputation
+        A member of the module or a value accepted by ``_check_expression``.
+    arguments : tuple of object
+        Host arguments in declaration order.
+    static_arguments : tuple of StaticArgument
+        The instantiation of the telescope.
+    config : RuntimeConfiguration
+        The providers to attach.
+    observer : TraceObserver or None
+        The observer of live trace events.
+    record_trace : bool
+        Whether to retain the events.
+    fuel : int or None
+        The machine step budget.
+    numbers : NumberDomain or None
+        The number domain for this invocation.
+    distributions : DistributionBackend or None
+        The optional sampling and scoring backend.
+    reusable : bool
+        Whether the named entry can keep a trace for replay.
+
+    Returns
+    -------
+    ExecutionResult
+        The checked result, with the trace if requested.
+
+    Raises
+    ------
+    ExecutionFailure
+        For a failure to convert, validate or execute, as in ``run_named``.
+    """
     recorder = ExecutionTraceRecorder()
     traced = record_trace or observer is not None
     sequence = 0

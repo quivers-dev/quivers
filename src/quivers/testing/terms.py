@@ -70,6 +70,9 @@ from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor, RuntimeRe
 from quivers.core.exact import InexactOperation, RationalTensor, decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
+    RuntimeConfiguration,
+    _check_expression,
+    _run_selected,
     parse_static_argument,
     parse_static_arguments,
 )
@@ -972,10 +975,13 @@ class TermEvaluator:
                     line,
                     col,
                 )
-            cached = (
-                self.module.with_(computations=(*self.module.computations, named)),
-                named,
-            )
+            # Keep a checked first-order value beside the module. It
+            # adds no calls and has no handlers to attach. Other forms
+            # still run as declarations in a checked extension.
+            owner = self.module
+            if not _check_expression(owner, named):
+                owner = owner.with_(computations=(*owner.computations, named))
+            cached = (owner, named)
             self._elaborations[key] = cached
         extended, named = cached
         arguments = tuple(
@@ -983,14 +989,24 @@ class TermEvaluator:
             for local in named.parameters
         )
         try:
-            result, _ = run_drawing(
-                extended,
-                named.name,
-                arguments,
-                record_trace=False,
-                fuel=self.settings.fuel,
-                numbers=self.settings.numbers,
-            )
+            if extended is self.module:
+                result = _run_selected(
+                    extended,
+                    named,
+                    arguments,
+                    config=RuntimeConfiguration(),
+                    fuel=self.settings.fuel,
+                    numbers=self.settings.numbers,
+                )
+            else:
+                result, _ = run_drawing(
+                    extended,
+                    named.name,
+                    arguments,
+                    record_trace=False,
+                    fuel=self.settings.fuel,
+                    numbers=self.settings.numbers,
+                )
         except ExecutionFailure as failure:
             raise TermError(
                 f"{form} failed: {failure.diagnostic.message}", line, col
