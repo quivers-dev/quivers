@@ -103,7 +103,11 @@ def _parser_module(request):
             with tempfile.TemporaryDirectory() as tmp:
                 library = Path(tmp) / "qvr.so"
                 build["_compile_shared_lib_to"](
-                    source, library, compiler="emcc", flags=build["_EMSCRIPTEN_FLAGS"]
+                    source,
+                    library,
+                    compiler="emcc",
+                    flags=build["_EMSCRIPTEN_FLAGS"],
+                    wasm=True,
                 )
                 return base64.b64encode(library.read_bytes()).decode("ascii")
     raise ValueError("Source does not match a checked parser snapshot")

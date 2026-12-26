@@ -141,11 +141,15 @@ def test_bundle_binds_both_parser_generations_to_the_target(
         (source / "src").mkdir(parents=True)
         (source / "src/parser.c").write_text(source.name)
 
+    _as_process(monkeypatch, machine="arm64", system="darwin", archflags="-arch arm64")
+    binary = b"\0asm\x01\0\0\0"
+
     def compile_parser(command, *, cwd, check):
+        assert "-arch" not in command
         assert check and command[0] == "emcc" and "-sSIDE_MODULE=1" in command
         output = Path(command[command.index("-o") + 1])
         assert cwd == output.parent
-        output.write_bytes(output.name.encode())
+        output.write_bytes(binary)
 
     monkeypatch.setattr(grammar_build.subprocess, "run", compile_parser)
     out = tmp_path / "out"
@@ -172,6 +176,16 @@ def test_bundle_binds_both_parser_generations_to_the_target(
         (source / "src/parser.c").write_text("changed")
         with pytest.raises(ValueError, match="grammar_sha256"):
             grammar_build._validate_native_manifest(source, library, manifest)
+
+    binary = _mach_o("arm64")
+    with pytest.raises(OSError, match="not a WebAssembly module"):
+        grammar_build._compile_shared_lib_to(
+            grammar,
+            current / "bad.so",
+            compiler="emcc",
+            flags=("-sSIDE_MODULE=1",),
+            wasm=True,
+        )
 
 
 _GRAMMAR = Path(__file__).resolve().parents[2] / "grammars" / "qvr"
@@ -397,7 +411,7 @@ def test_a_compiler_that_targets_another_architecture_is_refused(
 
     monkeypatch.setattr(grammar_build.subprocess, "run", compile_for_rosetta)
     with pytest.raises(OSError, match="built for x86_64, but this process needs arm64"):
-        grammar_build._compile_shared_lib_to(_GRAMMAR, output)
+        grammar_build._compile_shared_lib_to(_GRAMMAR, output, compiler="clang")
 
 
 def test_a_cached_library_for_another_architecture_is_refused(

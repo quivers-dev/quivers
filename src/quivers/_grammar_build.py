@@ -97,7 +97,12 @@ def _compiler() -> str:
 
 
 def _compile_command(
-    compiler: str, source_dir: Path, sources: list[Path], output: Path
+    compiler: str,
+    source_dir: Path,
+    sources: list[Path],
+    output: Path,
+    *,
+    wasm: bool = False,
 ) -> list[str]:
     if sys.platform == "win32" and Path(compiler).name.lower() in {"cl", "cl.exe"}:
         return [
@@ -114,7 +119,7 @@ def _compile_command(
     flags = [
         *shlex.split(os.environ.get("CPPFLAGS", "")),
         *shlex.split(os.environ.get("CFLAGS", "")),
-        *_architecture_flags(),
+        *([] if wasm else _architecture_flags()),
         "-O2",
         "-shared",
     ]
@@ -291,6 +296,7 @@ def _compile_shared_lib_to(
     *,
     compiler: str | None = None,
     flags: tuple[str, ...] = (),
+    wasm: bool = False,
 ) -> None:
     """Compile the generated parser into exactly ``output``."""
 
@@ -298,12 +304,18 @@ def _compile_shared_lib_to(
     sources = [source for source in source_files if source.suffix == ".c"]
     output.parent.mkdir(parents=True, exist_ok=True)
     command = _compile_command(
-        compiler or _compiler(), grammar_dir / "src", sources, output
+        compiler or _compiler(), grammar_dir / "src", sources, output, wasm=wasm
     )
     subprocess.run([*command, *flags], cwd=output.parent, check=True)
     if not output.is_file():
         raise FileNotFoundError(f"QVR parser compiler did not produce {output}")
-    _require_target_architectures(output)
+    if wasm:
+        # An Emscripten side module targets the worker even on a Mac.
+        with output.open("rb") as library:
+            if library.read(8) != b"\0asm\x01\0\0\0":
+                raise OSError(f"{output} is not a WebAssembly module")
+    else:
+        _require_target_architectures(output)
 
 
 def _native_manifest_data(grammar_dir: Path, library: Path) -> dict[str, Any]:
@@ -336,7 +348,13 @@ def _bundle_parsers(
     ) -> None:
         library = output / f"{stem}{extension}"
         manifest = output / manifest_name
-        _compile_shared_lib_to(source, library, compiler=compiler, flags=flags)
+        _compile_shared_lib_to(
+            source,
+            library,
+            compiler=compiler,
+            flags=flags,
+            wasm=platform == "emscripten-wasm32",
+        )
         payload = _native_manifest_data(source, library)
         if platform is not None:
             payload["platform"] = platform
