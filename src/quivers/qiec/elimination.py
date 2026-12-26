@@ -1131,14 +1131,19 @@ def _decides_layout(root: object, layout: FiniteLayout) -> frozenset[str]:
     names: set[str] = set()
     for application in open_applications(root):
         variables = _declared_names(application)
+        # Distinct occurrences can name the same extent (Fin n + Fin n).
+        # Only declaration variables admit a substitution by name.
+        extents = dict.fromkeys(
+            node.name
+            for node in nodes(application)
+            if isinstance(node, IndexVariable)
+            and node.sort == NAT
+            and node.identity is None
+            and node.size_of is None
+        )
         smallest = StaticSubstitution(
             types=tuple((name, UNIT) for name in variables),
-            # a size depends on an index only through the extent of a Fin
-            indices=tuple(
-                (node.name, IndexLiteral(value=1, sort=NAT))
-                for node in nodes(application)
-                if isinstance(node, IndexVariable) and node.sort == NAT
-            ),
+            indices=tuple((name, IndexLiteral(value=1, sort=NAT)) for name in extents),
         )
         if layout.size(substitute_type(application, smallest)) is not None:
             names |= variables

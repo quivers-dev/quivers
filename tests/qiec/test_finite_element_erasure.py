@@ -440,3 +440,21 @@ def test_arithmetic_on_known_integers_is_settled(
         term if value is None else LiteralValue(value=value, type=signature.result)
     )
     assert settled(term) == expected
+
+
+def test_repeated_extent_in_a_finite_sum_has_one_layout_binding() -> None:
+    """The two copies of n in the sum denote the same static parameter."""
+    source = """
+define right[n : Nat](i : Fin n) : Int !{} =
+    let s : Fin n + Fin n = inj[1](i)
+    return int(s)
+
+define ordinal(k : Int) : Int !{} =
+    let two <- right[2](from_int[Fin 2](k))
+    let five <- right[5](from_int[Fin 5](k))
+    return two * 10 + five
+"""
+    checked = Compiler(parse(source)).qiec_module
+    assert checked is not None
+    first = first_order_module(checked)
+    assert _run(first, "ordinal", torch.tensor(1)) == 36
