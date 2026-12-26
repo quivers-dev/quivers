@@ -10,6 +10,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - The compiler now accepts records and variants as type arguments to indexed families. The omission prevented Clocks and Spatial from loading in the Time Series workspace.
 - When a call to `shift` or `occurs` omits the variable sort, the diagnostic identifies the available sorts.
+- A deduction signature can derive a quotation when an extension introduces the first constructor of a sort. The generated inclusion and fold now check in this case.
+- Inlining a computation in a rule conclusion preserves the caller’s bindings when the two computations use the same local name.
 
 ### Migration
 
