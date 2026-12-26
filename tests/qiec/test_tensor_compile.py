@@ -615,7 +615,13 @@ define checked(x : Real[Fin 2]) : Real[Fin 2] !{} =
 
 @pytest.mark.parametrize(
     ("rows", "width", "block", "expand"),
-    [(16, 64, 16, True), (64, 256, 64, False), (65, 8, 64, False)],
+    [
+        (1, 512, 64, False),
+        (2, 512, 64, True),
+        (16, 64, 16, True),
+        (64, 256, 64, False),
+        (65, 8, 64, False),
+    ],
 )
 def test_materialized_input_adjoint_bound(rows, width, block, expand):
     expr = _tensor_compile._Expr

@@ -1126,7 +1126,10 @@ def _emit(
             elif (
                 len(b.shape) == 3
                 and len(a.shape) == 2
-                and a.shape[0] <= b.shape[2]
+                # With one row, keep the matrix-vector lowering of
+                # matmul. Expanding the row across banks creates one
+                # extra bank of adjoints for every vector projection.
+                and 1 < a.shape[0] <= b.shape[2]
                 and b.shape[0] * a.shape[0] * a.shape[1] <= 8192
             ):
                 key = (a, b.shape[0])
