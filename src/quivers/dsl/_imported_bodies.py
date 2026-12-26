@@ -2,9 +2,10 @@
 
 The lowering of an imported computation reads its own declaration, the
 declarations of its module, and those of the modules that module can reach.
-Its key digests all of them, so a program in which they are the same takes
-the body lowered for another. An edit to what any of those modules says
-changes the key.
+A named call refers to a computation by its signature and identity. The
+owner's key includes its bodies. Importers depend on the declarations of
+those computations, including their effect rows, and on all other syntax.
+The check for a reusable body excludes foreign source positions.
 
 The key says what the declarations are, and not which identity each has here.
 An identity may derive from the root module: that of a class instance at a
@@ -133,11 +134,20 @@ class Place:
         The root's file, which every origin records.
     modules : Mapping[str, ModuleSyntax]
         The modules as the program holds them, by module path.
+    owner : str or None
+        When set, record only positions within this module. A new body
+        reaching into another module cannot be held under an interface key.
     """
 
     def __init__(
-        self, root: str, file: str, modules: Mapping[str, ModuleSyntax]
+        self,
+        root: str,
+        file: str,
+        modules: Mapping[str, ModuleSyntax],
+        *,
+        owner: str | None = None,
     ) -> None:
+        self._owner = owner
         self.root = root
         self.file = file
         self._modules = dict(modules)
@@ -159,6 +169,7 @@ class Place:
         return tuple(
             (name, first, last)
             for name, module in self._modules.items()
+            if self._owner is None or name == self._owner
             for first, last in module.runs.get(position, ())
         )
 
@@ -483,13 +494,31 @@ class ImportedBodies:
                     own[owner].append(statement)
                 elif not line or not _is_the_roots_own(statement, names):
                     beside.append(canonical_syntax(statement))
-        self._own = {
-            name: tagged_digest(
-                "module-statements",
-                {"statements": [canonical_syntax(item) for item in items]},
+        self._own: dict[str, str] = {}
+        self._interface: dict[str, str] = {}
+        for name, items in own.items():
+            whole: list[CoreJson] = []
+            interface: list[CoreJson] = []
+            for item in items:
+                text = canonical_syntax(item)
+                whole.append(text)
+                if isinstance(item, QiecComputationDecl):
+                    # A call is nominal. Keep all fields which can affect its
+                    # type, including future additions to the declaration.
+                    interface.append(
+                        {
+                            key: canonical_syntax(getattr(item, key))
+                            for key in type(item).__field_specs__
+                            if key not in POSITION_FIELDS
+                            and key not in ("body", "locals")
+                        }
+                    )
+                else:
+                    interface.append(text)
+            self._own[name] = tagged_digest("module-statements", {"statements": whole})
+            self._interface[name] = tagged_digest(
+                "module-interface", {"statements": interface}
             )
-            for name, items in own.items()
-        }
         self._syntax = {name: ModuleSyntax(tuple(items)) for name, items in own.items()}
         self._context: dict[str, CoreJson] = {**context, "beside": beside}
 
@@ -534,9 +563,16 @@ class ImportedBodies:
         if owner is None or closure is None:
             return None
         if owner not in self._places:
-            reach = (owner, *self._modules[owner].imports)
+            # An edit can move every later node of an imported file. A
+            # body carrying any of those positions must be lowered afresh.
             self._places[owner] = Place(
-                self._root, self._file, {item: self._syntax[item] for item in reach}
+                self._root,
+                self._file,
+                {
+                    item: self._syntax[item]
+                    for item in (owner, *self._modules[owner].imports)
+                },
+                owner=owner,
             )
         return closure, self._places[owner]
 
@@ -575,8 +611,8 @@ class ImportedBodies:
         Returns
         -------
         str or None
-            The digest of its statements and of those of every module it
-            reaches; None when it reaches a hole.
+            The digest of its statements and the interfaces of its dependencies.
+            None when it reaches a hole.
         """
         if name not in self._closures:
             reach = (name, *self._modules[name].imports)
@@ -585,7 +621,10 @@ class ImportedBodies:
                     "module-closure",
                     {
                         **self._context,
-                        "modules": [[item, self._own[item]] for item in reach],
+                        "owner": [name, self._own[name]],
+                        "interfaces": [
+                            [item, self._interface[item]] for item in reach[1:]
+                        ],
                     },
                 )
                 if all(item in self._own for item in reach)
