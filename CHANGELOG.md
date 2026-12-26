@@ -8,6 +8,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- Declared distributions can take record parameters, including through an abstract module parameter. The same static sizes can be written at a distribution value and at an observation.
+- Weighted lexical proof and outcome queries preserve data sorts in categories and logical forms, including the modes of slashes.
+- Reindexing the axis of a tensor of records preserves each record.
+- An exported definition can call a generic computation at a closed instance of an open deduction signature. The compiler checks the cases against the signature once, including the required final case.
 - The compiler now accepts records and variants as type arguments to indexed families. The omission prevented Clocks and Spatial from loading in the Time Series workspace.
 - When a call to `shift` or `occurs` omits the variable sort, the diagnostic identifies the available sorts.
 - A deduction signature can derive a quotation when an extension introduces the first constructor of a sort. The generated inclusion and fold now check in this case.
@@ -18,14 +22,25 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A deduction can quote a lexical span even when no rule mentions that span. Quoted constructor names now resolve through arguments captured by local functions.
 - Deduction closure now rejects negative variable indices in scoped rule inputs, including inputs that do not occur in the conclusion.
 
+### Added
+
+- A relation can take static sizes, index states by fixed-length vectors and use arithmetic or pure calls in its guards.
+- A fold can consume a constructor with hidden field types or a row of proofs indexed by the deduction's sort.
+- An unrestricted handler clause can resume for each element of a list. The checker distinguishes a closure's captured resources from other bindings in scope.
+- The axis reduction `median` computes the middle order statistic or the average of the middle pair exactly on rational inputs.
+- A declared clock on `extended_positive` can assign probability to never finishing. The generated checks include the atom at infinity.
+- A program can end in a case analysis or a binding that matches a record or constructor. An unhandled abort gives a replayed trace zero density.
+- A distribution value can carry a batch of parameters through a module interface. An observation can score the batch in one operation.
+
 ### Changed
 
+- Record computations reuse guards evaluated at dispatch and avoid normalizing a row twice when applying a gain.
 - `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, and integer counts over Boolean and integer CPU metadata. A compiled decoder can use these counts to reject an out-of-order write before updating its cache.
 - Pattern compilation reuses each decision tree’s decoded nodes and each family’s constructor descriptions when checking and lowering matches.
 
 ### Migration
 
-- The 0.98.0 and 0.99.0 parsers use the same grammar. The migration between them preserves the source text.
+- The 0.99.0 parser accepts additional relation schemas and program patterns. Migration validates the source with both parsers and preserves its spelling.
 
 ## [0.98.0] - 2026-12-25
 
