@@ -274,6 +274,33 @@ def test_single_run_interval_replay_rechecks_interior_entries(bad: float) -> Non
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_short_series_replays_a_boolean_finiteness_guard(dtype: torch.dtype) -> None:
+    """Changing a finite sum reuses the graph even when the entries require grad."""
+    cache = GraphCache()
+
+    def check(values: torch.Tensor) -> torch.Tensor:
+        demand_parameter(values, "law", "loc", "real")
+        return values.clone()
+
+    series = torch.ones(20, dtype=dtype, requires_grad=True)
+    for number in (1.0, 0.5, torch.finfo(dtype).max, 2.0):
+        with torch.no_grad():
+            series.fill_(number)
+        actual = cache.call_flat(check, (), check, (series,))
+        assert torch.equal(actual, series)
+        (gradient,) = torch.autograd.grad(actual.sum(), series)
+        assert torch.equal(gradient, torch.ones_like(series))
+        if number == 0.5:
+            graphs = cache._graphs[check][()]
+            assert isinstance(graphs, list) and len(graphs) == 1
+    for invalid in (torch.nan, torch.inf, -torch.inf):
+        with torch.no_grad():
+            series[8] = invalid
+        with pytest.raises(ValueError, match="loc"):
+            cache.call_flat(check, (), check, (series,))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_a_finite_batch_can_overflow_its_sum(dtype: torch.dtype) -> None:
     """An overflow requires an exact check even when replaying a different batch."""
     cache = GraphCache()

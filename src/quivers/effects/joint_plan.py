@@ -1818,7 +1818,7 @@ class _ReplayLayout:
         self.key = (torch.is_grad_enabled(), torch.get_default_dtype(), replay)
 
     def arguments(
-        self, x: torch.Tensor, values: dict[str, torch.Tensor]
+        self, x: torch.Tensor, values: Mapping[str, object]
     ) -> tuple[torch.Tensor, ...] | None:
         """Return the live tensors when each still matches the graph layout."""
         if (
@@ -1840,7 +1840,7 @@ class _ReplayLayout:
                 or value.requires_grad != requires_grad
             ):
                 return None
-        return tensors
+        return cast(tuple[torch.Tensor, ...], tensors)
 
 
 class _JointReplay(_ReplayLayout):
