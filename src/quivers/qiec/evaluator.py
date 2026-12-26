@@ -4959,6 +4959,11 @@ class Evaluator:
                 _tensor_operand(self._value(value.value, environment), value.operator),
             )
         if isinstance(value, TensorKernel):
+            kernel = kernel_spec(value.kernel)
+            if kernel.identity:
+                # The checked axis changes type only. Keep the representation
+                # of its entries, including tuples of records.
+                return self._determinate(self._value(value.arguments[0], environment))
             return _kernel_value(
                 value,
                 tuple(
@@ -4970,7 +4975,7 @@ class Evaluator:
                         capture_all_tensors=spec.capture_all_tensors,
                     )
                     for spec, argument in zip(
-                        kernel_spec(value.kernel).operands,
+                        kernel.operands,
                         value.arguments,
                         strict=False,
                     )

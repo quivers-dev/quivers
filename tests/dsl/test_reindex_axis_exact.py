@@ -82,3 +82,23 @@ def test_the_exact_machine_keeps_every_entry_in_order(entry: str) -> None:
     assert isinstance(floating, torch.Tensor)
     assert _entries(exact) == [Fraction(x) for x in expected]
     assert _entries(floating) == [Fraction(x) for x in expected]
+
+
+@pytest.mark.parametrize(
+    "numbers", [NumberDomain.exact(), NumberDomain(real="float64")]
+)
+def test_reindex_keeps_the_order_of_a_join_of_records(numbers: NumberDomain) -> None:
+    """A history is a tensor of records on both machines."""
+    source = """\
+record Transition {elapsed : Real, event : Int}
+
+define history() : Real[Fin 3] !{} =
+    let first : Transition[Fin 2] = [{elapsed = 0.5, event = 3}, {elapsed = 0.25, event = 1}]
+    let last : Transition[Fin 1] = [{elapsed = 0.125, event = 2}]
+    let path = reindex_axis[Fin 3](concat(first, last))
+    return for k : Fin 3. path[k].elapsed + real(path[k].event)
+"""
+    module = Compiler(parse(source)).qiec_module
+    result = run_named(module, "history", (), numbers=numbers).value
+    assert isinstance(result, RationalTensor | torch.Tensor)
+    assert _entries(result) == [Fraction(7, 2), Fraction(5, 4), Fraction(17, 8)]
