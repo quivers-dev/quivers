@@ -710,6 +710,19 @@ class SyntaxIdentities:
                 for item in file.names.nested_declarations
                 if item.region == region.vid
             )
+            if region.kind == "signature" and not any(
+                item.name == name for item in declarations
+            ):
+                # An include brings an item into scope without repeating its
+                # declaration. Resolve it in the same scope the checker used.
+                _, system = self._graph_of()
+                member = system.signature(module).item(name)
+                if (
+                    member is not None
+                    and member.origin is not None
+                    and member.origin != module
+                ):
+                    return self._statements(member.origin, name)
             containers = region.statements
         else:
             raise InterfaceError(
