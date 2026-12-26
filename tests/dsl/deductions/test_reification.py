@@ -125,3 +125,41 @@ def test_an_extension_without_its_own_morphism_inherits_the_core_fold() -> None:
     inherited = SOURCE.replace(" deriving (Quote[Category via words_quote])", "")
     with pytest.raises(QiecDiagnosticError, match="constructor Grammar.the"):
         expand_meta(parse(inherited), module_name="law", file_path="law.qvr")
+
+
+def test_extension_first_inhabits_a_core_sort() -> None:
+    """Only the extension can form a forward category with a mark."""
+    source = """
+object Token : FinSet 1
+
+family Mode : Type deriving (Eq)
+    constructor Named : Mode
+
+family Category : Type deriving (Eq)
+    constructor Atom : Category
+    constructor Forward : Mode, Category -> Category
+
+meta define base : Morph !{} =
+    let s = MorphClause("Marked.S", ValueCall("Atom", SeqNil))
+    let f = MorphClause("Marked.Fwd", ValueCall("Forward", SeqCons(ValueVar("arg0"), SeqCons(ValueVar("arg1"), SeqNil))))
+    return Morph(SeqCons(s, SeqCons(f, SeqNil)))
+
+deduction signature Marked deriving (Quote[Category, Mode via base])
+    sorts
+        Mark : object
+    atoms S
+    constructor Fwd : Mark, Item -> Item
+
+meta define names : Morph !{} =
+    return Morph(SeqCons(MorphClause("Concrete.Star", ValueCall("Named", SeqNil)), SeqNil))
+
+deduction Concrete : Token -> Token deriving (Quote[Category, Mode via names])
+    extends Marked
+    atoms Star : Mark
+"""
+    assert _laws(source) == [
+        (
+            "quote of Marked.Item is natural along its inclusion into Concrete.Item",
+            "passed",
+        )
+    ]

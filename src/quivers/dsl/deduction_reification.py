@@ -92,11 +92,15 @@ from quivers.dsl.ast_nodes import (
     NatSlot,
     LetExprCall,
     LetExprNode,
+    LetExprVar,
     LexiconCategoryFixed,
     MetaDecl,
     Module,
     ObjectExpr,
+    QiecCaseComputation,
     QiecComputationDecl,
+    QiecEffectRow,
+    QiecValueParameter,
     QiecFamilyConstructor,
     QiecFamilyDecl,
     QiecStaticArgument,
@@ -1031,6 +1035,28 @@ def _inclusion(
     """
     spelling = _Spelling()
     name = _include_name(deduction, core, sort)
+    symbols = _core_constructors(core, deduction, sort)
+    if not symbols:
+        # No source spelling exists for a case with zero arms. Its result
+        # type is the extension's sort, which may now have constructors.
+        return QiecComputationDecl(
+            name=name,
+            parameters=(
+                QiecValueParameter(
+                    name="x", type_expr=QiecTypeName(name=member_name(prefix, sort))
+                ),
+            ),
+            result_type=QiecTypeName(name=member_name(deduction.name, sort)),
+            effects=QiecEffectRow(),
+            body=QiecCaseComputation(
+                scrutinee=LetExprVar(name="x"),
+                branches=(),
+                line=deduction.line,
+                col=deduction.col,
+            ),
+            line=deduction.line,
+            col=deduction.col,
+        )
     source_family = spelling(member_name(prefix, sort))
     target_family = spelling(member_name(deduction.name, sort))
     images_of = {"item": spelling(_include_name(deduction, core))} | {
@@ -1043,7 +1069,7 @@ def _inclusion(
         f"define __include(x : {source_family}) : {target_family} !{{}} =",
         "    case x",
     ]
-    for symbol in _core_constructors(core, deduction, sort):
+    for symbol in symbols:
         fields = sorts.get(symbol, ())
         source = spelling(member_name(prefix, symbol))
         target = spelling(member_name(deduction.name, symbol))
