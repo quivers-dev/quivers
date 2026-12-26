@@ -865,11 +865,41 @@ def _walk_relation_term(t: _Tree, vid: str) -> QiecRelationTerm:
         return QiecRelationTerm(form="integer", value=int(t.text(vid)))
     if kind == "string":
         return QiecRelationTerm(form="symbol", name=_relation_string(t, vid))
-    if kind == "relation_offset":
-        offset = int(_field_text(t, vid, "offset"))
-        sign = -1 if _field_text(t, vid, "operator") == "-" else 1
+    if kind == "relation_term_group":
+        return _walk_relation_term(t, _required_field(t, vid, "term"))
+    if kind in ("relation_offset", "relation_product"):
+        a, b = ("base", "offset") if kind == "relation_offset" else ("left", "right")
+        operator = _field_text(t, vid, "operator")
+        left = _walk_relation_term(t, _required_field(t, vid, a))
+        right = _walk_relation_term(t, _required_field(t, vid, b))
+        if (
+            kind == "relation_offset"
+            and left.form == "name"
+            and not left.value
+            and right.form == "integer"
+        ):
+            return left.with_(value=-right.value if operator == "-" else right.value)
+        return QiecRelationTerm(form="binary", name=operator, arguments=(left, right))
+    if kind == "relation_call":
         return QiecRelationTerm(
-            form="name", name=_field_text(t, vid, "base"), value=sign * offset
+            form="call",
+            name=_field_text(t, vid, "function"),
+            arguments=tuple(
+                _walk_relation_term(t, child) for child in t.fields(vid, "arguments")
+            ),
+        )
+    if kind == "relation_vector":
+        return QiecRelationTerm(
+            form="vector",
+            arguments=tuple(
+                _walk_relation_term(t, child) for child in t.fields(vid, "elements")
+            ),
+        )
+    if kind == "relation_component":
+        return QiecRelationTerm(
+            form="component",
+            name=_field_text(t, vid, "vector"),
+            arguments=(_walk_relation_term(t, _required_field(t, vid, "index")),),
         )
     if kind == "relation_label":
         named = [
@@ -943,9 +973,19 @@ def _walk_relation_binder(t: _Tree, vid: str) -> QiecRelationBinder:
     line, col = t.line_col(vid)
     domain = _required_field(t, vid, "domain")
     if t.kind(domain) == "relation_range":
+        low = _field_text(t, domain, "low")
+        high = _field_text(t, domain, "high")
         value = QiecRelationDomain(
-            low=int(_field_text(t, domain, "low")),
-            high=int(_field_text(t, domain, "high")),
+            low=int(low) if low.isdecimal() else 0,
+            high=int(high) if high.isdecimal() else 0,
+            lower=None if low.isdecimal() else low,
+            upper=None if high.isdecimal() else high,
+        )
+    elif t.kind(domain) == "relation_vector_domain":
+        width = _field_text(t, domain, "extent")
+        value = QiecRelationDomain(
+            object=_field_text(t, domain, "alphabet"),
+            width=int(width) if width.isdecimal() else width,
         )
     else:
         value = QiecRelationDomain(object=t.text(domain))
@@ -1061,6 +1101,28 @@ def _walk_relation_tape(t: _Tree, vid: str) -> QiecRelationTape:
 def _walk_relation_decl(
     t: _Tree, vid: str, docs: tuple[str, ...], line: int, col: int
 ) -> QiecRelationDecl:
+    template = t.field(vid, "template")
+    if template is not None:
+        return QiecRelationDecl(
+            name=_field_text(t, vid, "name"),
+            algebra="markov",
+            template=t.text(template),
+            actuals=tuple(
+                int(t.text(child)) if t.kind(child) == "integer" else t.text(child)
+                for child in t.fields(vid, "actuals")
+            ),
+            docs=docs,
+            line=line,
+            col=col,
+        )
+    parameters = []
+    for child in t.fields(vid, "parameters"):
+        name = _field_text(t, child, "name")
+        if _field_text(t, child, "sort") != "Nat" or name in parameters:
+            raise ParseError(
+                f"line {t.line_col(child)[0]}: relation parameters must be distinct Nat binders, got {name!r}"
+            )
+        parameters.append(name)
     tapes: list[QiecRelationTape] = []
     body: list[QiecRelationItem] = []
     for child in t.fields(vid, "entries"):
@@ -1074,6 +1136,7 @@ def _walk_relation_decl(
     return QiecRelationDecl(
         name=_field_text(t, vid, "name"),
         algebra=cast(Literal["markov", "logprob"], _field_text(t, vid, "algebra")),
+        parameters=tuple(parameters),
         n_states=None if states is None else int(t.text(states)),
         tapes=tuple(tapes),
         body=tuple(body),
