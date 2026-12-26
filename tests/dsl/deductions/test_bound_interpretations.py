@@ -711,3 +711,104 @@ def test_the_run_time_program_has_the_instances_alone() -> None:
         "Longer": [*shared, "grow", "fact"],
     }
     assert flat.module.bounds == ()
+
+
+def test_bound_certificate_fields_follow_the_telescope_of_each_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check the private slots against two public certificate families.
+
+    The first premise of join introduces Y before X. The second premise
+    introduces M after both, and the conclusion reuses X and Y in reverse
+    order. The extension adds a rule, so it can have more nodes than the
+    bound. Its extra node must not become a case of the generic proof.
+    """
+    from quivers.dsl import _deduction_interpretations as interpretations, loads
+    from quivers.dsl.compiler._deduction_presentation import deduction_presentation
+    from quivers.qiec.types import INT, IndexBinder, TypeApplication
+
+    source = """import std.semiring
+
+object Domain : FinSet 1
+
+deduction signature Core
+    atoms a, b, seed, pair, target
+    constructor tag : Nat, Item -> Item
+    rule zero : |- seed(a)
+    rule one : seed(X) |- pair(X, b)
+    rule join : pair(Y, X), tag(M, X) |- target(X, Y)
+
+deduction Base[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core
+
+deduction Extra[W = std.semiring.Boolean] : Domain -> Domain
+    extends Core
+    rule another : |- tag(1, b)
+
+module Count(K : Deduction[W = std.semiring.Boolean] extends Core)
+    export interpret count : K -> Int
+        axiom fact = nil
+        rule zero = nil
+        rule one = identity
+        rule join = combine
+        rule another = nil
+
+    define nil() : Int !{} =
+        return 0
+
+    define identity(n : Int) : Int !{} =
+        return n
+
+    define combine(x : K.Item, y : K.Item, m : Int, l : Int, r : Int) : Int !{} =
+        return l + m + r
+
+define unknown(module K : Deduction[W = std.semiring.Boolean] extends Core, p : K.Certificate) : Bool !{} =
+    case p
+        _ =>
+            return true
+
+module P = Count(Base)
+module Q = Count(Extra)
+"""
+    original = interpretations.bound_slots
+    seen = []
+
+    def capture(elaborator, bound):
+        slots, certificate = original(elaborator, bound)
+        presentation = deduction_presentation(
+            bound.declaration, defer_guards=True
+        ).presentation
+        assert [
+            [b.name for b in r.telescope if isinstance(b, IndexBinder)]
+            for r in presentation.rules
+        ] == [[], ["X"], ["Y", "X", "M"]]
+        seen.append(slots)
+        return slots, certificate
+
+    monkeypatch.setattr(interpretations, "bound_slots", capture)
+    module = loads(source).qiec
+    assert module is not None
+    (slots,) = seen
+    assert slots.extensible
+    assert [node.name for node in slots.nodes] == [
+        "Certificate.fact",
+        "Certificate.rule.zero",
+        "Certificate.rule.one",
+        "Certificate.rule.join",
+    ]
+    constructors = {c.name: c for c in module.constructors}
+    assert "Extra.Certificate.rule.another" in constructors
+    assert "Base.Certificate.rule.another" not in constructors
+    for node in slots.nodes:
+        for name in ("Base", "Extra"):
+            concrete = constructors[f"{name}.{node.name}"]
+            assert [f.name for f in node.fields] == [f.name for f in concrete.fields]
+            for abstract, actual in zip(node.fields, concrete.fields, strict=True):
+                if abstract.type == INT:
+                    assert actual.type == INT
+                else:
+                    assert isinstance(abstract.type, TypeApplication)
+                    assert isinstance(actual.type, TypeApplication)
+                    sort = abstract.type.constructor.name.removeprefix("main.Count#K:")
+                    assert sort in {"Item", "Certificate"}
+                    assert actual.type.constructor.name == f"{name}.{sort}"
