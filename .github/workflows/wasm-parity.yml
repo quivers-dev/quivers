@@ -130,6 +130,8 @@ jobs:
             tests/test_runtime_dependencies.py \
             tests/qiec/test_wasm.py::test_realized_functor_preserves_written_axes \
             tests/qiec/test_wasm.py::test_checked_axis_round_trip \
+            tests/qiec/test_wasm.py::test_prefix_axes_slices_and_product_gradients \
+            'tests/qiec/test_case_defaults.py::test_a_default_and_its_expansion_agree[wasm]' \
             tests/qiec/test_tensor_compile.py::test_a_position_projection_compiles_only_where_its_check_holds \
             tests/dsl/test_written_axis_order.py::test_the_instance_computation_compiles_to_a_tensor_function \
             tests/dsl/test_reused_plan_host_data.py \

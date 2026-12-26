@@ -207,6 +207,10 @@ class Machine:
                 )
                 offset += width
             code += f"(if (i32.eq (i32.load (i32.load {ptr})) (i32.const {tag})) (then {unpack} {jump(self.term(branch.body, local, ty))}))"
+        if isinstance(c, t.Case) and c.otherwise is not None:
+            # The checked default binds no constructor fields. All missing
+            # constructors can jump to one copy in the original environment.
+            return code + jump(self.term(c.otherwise, env, ty))
         return code + "(return (i32.const 14))"
 
     def reserve(self, n: int) -> int:

@@ -411,10 +411,10 @@ await assert.rejects(instantiate(bytes),/disagree/)
 
 def test_prefix_axes_slices_and_product_gradients():
     p = loads("""
-define prepare(ids : Int[Fin 3,Fin 2], x : Real[Fin 3,Fin 2]) : {mask : Bool[Fin 3,Fin 3], rows : Real[Fin 3,Fin 2], indices : Int[Fin 3]} !{} =
+define prepare(ids : Int[Fin 3,Fin 2], x : Real[Fin 3,Fin 2]) : {mask : Bool[Fin 3,Fin 3], rows : Real[Fin 2 + Fin 1,Fin 2], indices : Int[Fin 3]} !{} =
     let all = for i : Fin 3. true
     let segment = for i : Fin 3. 0
-    let index = for i : Fin 3. i
+    let index = for i : Fin 3. int(i)
     let valid = for j : Fin 3. ids[j,0] != 0
     let mask = for i : Fin 3, j : Fin 3. all[i] && valid[j] && segment[i] == segment[j] && index[j] <= index[i]
     let first = slice(x, 0, 1, axis=0)
