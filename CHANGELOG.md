@@ -39,6 +39,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Changed
 
+- `qvr lock` and `qvr build` reuse signed checks of unchanged dependency modules across packages and checkouts that share a cache and its signing key. They still verify sources and pins on each run.
+- A change to an imported computation's body preserves the cached lowering of callers that depend only on its declaration.
 - The test runner checks pure expressions in the existing module registry when their bindings permit it. It also remembers when a module still needs its axis annotations.
 - Record computations reuse guards evaluated at dispatch and avoid normalizing a row twice when applying a gain.
 - `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, and integer counts over Boolean and integer CPU metadata. A compiled decoder can use these counts to reject an out-of-order write before updating its cache.

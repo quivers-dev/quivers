@@ -188,11 +188,15 @@ generated as the JSON of their statements, so reading an entry decodes data and 
 store checks each entry's digest on every read, and an entry that does not decode is removed and
 lowered again. `--no-cache` keeps lowerings for the command only.
 
-The body of each computation of an imported module is lowered once for every program that imports the
-module, whichever file or package the program is in, and is kept in the project cache too. The key is
-the text of the module and of every module it can reach, without line and column positions, the
-instances the program supplies at builtin types, the way it is checked, and the engine identity. An
-edit to a module thus lowers its bodies again, and those of the modules that reach it, and no others.
+Suppose `shapes` imports `units` and calls `units.scale`. Editing the body of `scale` causes the
+compiler to lower the computations in `units` again. If the call in `shapes` depends only on the
+declaration of `scale`, the compiler can reuse its caller. Changing the type of `scale` invalidates
+that caller as well.
+
+The cache key includes the module's own declarations, the interfaces of the modules it reaches,
+the instances at builtin types, the checking options and the engine identity. An interface retains
+each computation's header and all other declarations in full. Line and column numbers do not enter
+the key. A body whose source positions cannot be recovered in its own module is lowered again.
 The stored form is data, and the kernel rechecks a body read from the cache before a program uses it.
 The importing program's own code, a functor application, a module that reaches a hole, and an
 instance written because the importing program asked for it are lowered by each program.
