@@ -270,3 +270,39 @@ export define heads() : Real !{} =
     assert "constraint" in _refused(
         source.replace("[support=", "[p=positive, support=")
     )
+
+
+def test_distribution_declared_in_a_functor_over_a_record() -> None:
+    """The functor refers to its parameter's type in the distribution header."""
+    source = """object Trial : FinSet 1
+signature Rating
+    family Params : Type
+    define bias(p : Params) : Real !{}
+
+module RatingImpl : Rating
+    export family Params : Type = {prob : Real}
+    export define bias(p : Params) : Real !{} =
+        return p.prob
+
+module Rated(R : Rating)
+    export distribution Flip(p : R.Params) [support=nonnegative_integer] : Int
+        define log_density(y : Int) : Real !{} =
+            let b <- R.bias(p)
+            return log(select(y == 1, b, select(y == 0, 1.0 - b, 0.0)))
+
+module Instance = Rated(RatingImpl)
+
+program scored(y : Int) : Trial -> Trial
+    observe y <- Instance.Flip(p={prob = 0.25})
+    return y
+export scored
+"""
+    observed = loads(source).run("scored", data={"y": 1})
+    assert observed.log_joint is not None
+    assert float(observed.log_joint) == pytest.approx(math.log(0.25))
+
+
+def test_record_distribution_cannot_be_omitted() -> None:
+    """The module must implement the distribution its signature names."""
+    missing = RECORD_LAW.split("    export distribution Flip")[0]
+    assert "Flip" in _refused(missing)
