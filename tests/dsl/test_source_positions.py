@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from time import process_time
+import sys
+import time
 
 import pytest
 
@@ -57,18 +58,20 @@ def test_every_offset_of_the_library_has_the_counted_position() -> None:
 
 def test_the_cost_of_positions_grows_with_the_source_not_its_square() -> None:
     schema = _registry().lens("qvr").parse(b"")
+    # Emscripten's process clock returns zero in a browser worker.
+    clock = time.perf_counter if sys.platform == "emscripten" else time.process_time
 
     def seconds(lines: int) -> float:
         source = b"object A : FinSet 3 # comment\n" * lines
         best = float("inf")
         for _ in range(3):
-            began = process_time()
+            began = clock()
             tree = ParseTree(schema, source)
             for byte in range(0, len(source), 30):
                 tree.line_col_at(byte)
-            best = min(best, process_time() - began)
+            best = min(best, clock() - began)
         return best
 
     # four times the source: four times the work, or sixteen if each
     # position reads everything before it
-    assert seconds(16_000) < 8 * seconds(4_000)
+    assert 0 < seconds(16_000) < 8 * seconds(4_000)
