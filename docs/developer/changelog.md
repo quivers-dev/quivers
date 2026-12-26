@@ -13,9 +13,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A deduction signature can derive a quotation when an extension introduces the first constructor of a sort. The generated inclusion and fold now check in this case.
 - Inlining a computation in a rule conclusion preserves the caller’s bindings when the two computations use the same local name.
 - The compiler now handles a repeated extent in a finite type such as `Fin n + Fin n`. It previously tried to bind `n` twice when choosing the representation of a value.
+- An integer position in `Fin n` has the same representation at every extent. Compiling a guarded call to `argmin` now preserves the empty-input branch.
+- Package interface checks follow an inherited item back to the signature that declares it.
 
 ### Changed
 
+- `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, including guards on decoder positions.
 - Pattern compilation reuses each decision tree’s decoded nodes and each family’s constructor descriptions when checking and lowering matches.
 
 ### Migration
