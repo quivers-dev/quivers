@@ -3465,14 +3465,33 @@ class _Elaborator(
         # A signature's sort families are ordinary families: a user family's
         # constructor may take a field of a sort, so they are declared first.
         self._declare_structural_declarations()
-        self._declare_constructors()
-        self._validate_indexed_language()
+        # Some constructor telescopes range over a sort the deduction
+        # declares, such as the term sort of a proof row. Its family header
+        # is available now, but the fields need the actual indexed proof
+        # family and its sorts. Keep the ordinary declaration order otherwise.
+        deferred = self._declare_constructors()
+        if not deferred:
+            self._validate_indexed_language()
         self._declare_program_instances()
         self._build_registry()
         term_guards = self._uses_deduction_term_guards()
         if not term_guards:
             self._declare_deduction_guard_operations()
         self._declare_deduction_declarations(defer_guards=term_guards)
+        if deferred:
+            for declaration, keys in deferred:
+                self._declare_family_constructors(declaration)
+                constructors = self._family_constructors[declaration.name]
+                for key, (_, constructor) in zip(keys, constructors, strict=True):
+                    if key in self.constructors:
+                        self._fail(
+                            declaration,
+                            f"duplicate constructor {key!r}",
+                            code="qiec-duplicate",
+                        )
+                    self.constructors[key] = constructor
+            self._validate_indexed_language()
+            self._build_registry()
         self._check_forward_types()
         self._declare_structural_signatures()
 
@@ -3826,7 +3845,9 @@ class _Elaborator(
                 constructors=constructor_ids,
             )
 
-    def _declare_constructors(self) -> None:
+    def _declare_constructors(
+        self,
+    ) -> tuple[tuple[surface.QiecFamilyDecl, tuple[str, ...]], ...]:
         """Lower every constructor against the family that declares it.
 
         A family's constructors are lowered when a tensor axis first ranges
@@ -3836,6 +3857,12 @@ class _Elaborator(
         first constructor of a name is known by it, a later one by its
         family's name and its own.
 
+        Returns
+        -------
+        tuple of pairs
+            Families whose constructors need a deduction's index sort
+            and the constructor names reserved in source order.
+
         Raises
         ------
         QiecDiagnosticError
@@ -3844,14 +3871,43 @@ class _Elaborator(
         declarations = cast(
             tuple[surface.QiecFamilyDecl, ...], self._items(surface.QiecFamilyDecl)
         )
+        deductions = tuple(
+            item.name + MEMBER_SEPARATOR
+            for item in self.source.syntax.statements
+            if isinstance(item, surface.DeductionDecl)
+        )
+        postponed: set[str] = set()
         for declaration in declarations:
-            self._declare_family_constructors(declaration)
+            if deductions and any(
+                isinstance(binder, surface.QiecIndexBinder)
+                and isinstance(binder.sort, surface.QiecUserIndexSort)
+                and binder.sort.name not in self.index_sorts
+                and binder.sort.name.startswith(deductions)
+                for constructor in declaration.constructors
+                for binder in constructor.binders
+            ):
+                postponed.add(declaration.name)
+            else:
+                self._declare_family_constructors(declaration)
+        reserved: set[str] = set()
+        deferred = []
         for declaration in declarations:
-            for name, constructor in self._family_constructors[declaration.name]:
-                key = name
-                if key in self.constructors:
-                    key = f"{declaration.name}.{name}"
-                self.constructors[key] = constructor
+            late = declaration.name in postponed
+            keys = []
+            for position, authored in enumerate(declaration.constructors):
+                key = authored.name
+                if key in self.constructors or key in reserved:
+                    key = f"{declaration.name}.{key}"
+                if late:
+                    keys.append(key)
+                    reserved.add(key)
+                else:
+                    self.constructors[key] = self._family_constructors[
+                        declaration.name
+                    ][position][1]
+            if late:
+                deferred.append((declaration, tuple(keys)))
+        return tuple(deferred)
 
     def _declare_family_constructors(self, declaration: surface.QiecFamilyDecl) -> None:
         """Lower one family's constructors, once.
