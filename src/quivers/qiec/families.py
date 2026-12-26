@@ -41,7 +41,14 @@ from quivers.qiec.chain_messages import (
 )
 from quivers.qiec.identifiers import DistributionId
 from quivers.qiec.terms import LiteralData
-from quivers.qiec.types import BOOL, COMPLEX, INT, REAL, TypeApplication, TypeExpr
+from quivers.qiec.types import (
+    BOOL,
+    COMPLEX,
+    INT,
+    REAL,
+    TypeApplication,
+    TypeExpr,
+)
 from quivers.qiec.family_shapes import (
     FamilyShapeSignature,
     legacy_family_shape_signature,
@@ -75,10 +82,10 @@ COMPLEX_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
 
 
 STRUCTURAL_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
-    {"sampleable", "bijection", "numeric"}
+    {"sampleable", "bijection", "numeric", "structured"}
 )
 """The constraints of a compositional family's parameters, which take a law,
-a bijection, or an atom's value, and so state no element type."""
+a bijection, an atom's value or a record, and so state no scalar element type."""
 
 
 def constraint_element(constraint: ParameterConstraint) -> TypeApplication:
@@ -189,6 +196,9 @@ class FamilyParameter(dx.Model):
         trailing axis of extent 1. A ``GP``'s ``inputs`` are one row of
         features per location, and a vector of locations is the one-feature
         case.
+    structured_type
+        The complete type of a record or abstract argument to a declared family.
+        A record is shared over the plate, including any tensors it contains.
     """
 
     name: str
@@ -197,6 +207,9 @@ class FamilyParameter(dx.Model):
     event_dims: tuple[int | None, ...] = ()
     scalar_broadcast: bool = True
     unit_trailing_axis: bool = False
+    structured_type: TypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @dx.model_validator()
     def _validate_parameter(self) -> None:
@@ -209,6 +222,10 @@ class FamilyParameter(dx.Model):
         TypeError
             If scalar_broadcast or unit_trailing_axis is not Boolean.
         """
+        if (self.constraint == "structured") != (self.structured_type is not None):
+            raise ValueError("a structured parameter must specify its declared type")
+        if self.structured_type is not None and self.rank:
+            raise ValueError("a structured parameter has no intrinsic axes")
         if type(self.rank) is not int or self.rank < 0:
             raise ValueError("family parameter rank must be a nonnegative integer")
         if type(self.scalar_broadcast) is not bool:

@@ -6321,6 +6321,43 @@ class _Elaborator(
                     path,
                     statics=authored.static_arguments,
                 )
+            if not candidates and self._binds_statics(authored.constructor):
+                family = self.distribution_families[authored.constructor]
+                binders = family.effective_shape_signature.telescope
+                if len(authored.static_arguments) != len(binders):
+                    self._fail(
+                        authored,
+                        f"distribution {family.name!r} takes {len(binders)} static arguments",
+                        code="qiec-distribution",
+                    )
+                sizes = tuple(
+                    self._lower_index(
+                        arg
+                        if isinstance(arg, surface.QiecIndexLiteral)
+                        else self._type_syntax_as_index(arg),
+                        binder.sort,
+                        scope,
+                        static_bindings,
+                    )
+                    for arg, binder in zip(
+                        authored.static_arguments, binders, strict=True
+                    )
+                )
+                return self._lower_family_application(
+                    surface.LetExprCall(
+                        func=authored.constructor,
+                        args=authored.fields,
+                        arg_names=authored.field_names,
+                        line=authored.line,
+                        col=authored.col,
+                    ),
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    expected,
+                    sizes=sizes,
+                )
             if not candidates:
                 self._fail(
                     authored,
@@ -8311,6 +8348,7 @@ class _Elaborator(
         path: tuple[str | int, ...],
         expected: TypeExpr | None = None,
         reserved_batch_ndims: int | None = None,
+        sizes: tuple[IndexTerm, ...] = (),
     ) -> DistributionValue:
         """Lower ``Family(args...)`` to a distribution construction.
 
@@ -8334,6 +8372,8 @@ class _Elaborator(
             it supplies the event shape of a family no parameter fixes.
         reserved_batch_ndims : int or None
             Intrinsic base batch axes retained by an enclosing Independent.
+        sizes : tuple[IndexTerm, ...]
+            Static sizes written at a declared family application.
 
         Returns
         -------
@@ -8381,7 +8421,7 @@ class _Elaborator(
                 continue
             numeric = (
                 parameter.constraint
-                not in ("boolean", "sampleable", "bijection", "numeric")
+                not in ("boolean", "sampleable", "bijection", "numeric", "structured")
                 and "integer" not in parameter.constraint
             )
             if (
@@ -8507,6 +8547,7 @@ class _Elaborator(
             name=record.name,
             arguments=tuple(arguments),
             result_type=expected or sampleable_type(record.element),
+            static_arguments=sizes,
             origin=self._origin(authored, path, "distribution"),
             plate=PlateShape(
                 batch=tuple(

@@ -24,6 +24,7 @@ from quivers.dsl.ast_nodes import (
     Statement,
 )
 from quivers.dsl.ast_nodes._shared import OptionName
+from quivers.qiec.abstract_families import hides_constructors
 from quivers.qiec.bijectors import BijectorContract, find_bijector
 from quivers.qiec.declared_bijectors import declared_bijector_entry
 from quivers.qiec.declared_families import (
@@ -253,6 +254,11 @@ def declare_laws(elaborator: _Elaborator) -> None:
                     ),
                     value_type,
                     options.get("support"),
+                    abstract=frozenset(
+                        family.type_constructor
+                        for family in elaborator.families.values()
+                        if hides_constructors(family)
+                    ),
                 )
                 elaborator.declared_families.append(
                     DeclaredFamily(
@@ -355,6 +361,11 @@ def _match_contract(elaborator: _Elaborator, spec: DistributionSpec) -> None:
             ),
             elaborator._lower_type(spec.result_type, telescope),
             options.get("support"),
+            abstract=frozenset(
+                family.type_constructor
+                for family in elaborator.families.values()
+                if hides_constructors(family)
+            ),
         )
     except (TypeError, ValueError, dx.ValidationError) as error:
         elaborator._fail(spec, str(error), code="qiec-declared-law")

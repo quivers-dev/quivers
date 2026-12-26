@@ -79,6 +79,8 @@ from quivers.qiec.coverage import (
     solve_equations,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
+from quivers.qiec.declared_families import DeclaredFamily
+from quivers.qiec.families import FamilyParameter
 from quivers.qiec.effects import (
     ComputationType,
     HandlerDef,
@@ -3009,6 +3011,35 @@ class _Eraser:
             return type_.with_(arguments=arguments)
         return type_
 
+    def law(self, family: DeclaredFamily) -> DeclaredFamily:
+        """Erase a declaration and its contract with the member bodies.
+
+        Parameters
+        ----------
+        family
+            The declaration before record erasure.
+
+        Returns
+        -------
+        DeclaredFamily
+            A structured parameter retains the type of the erased value,
+            even when one field collapses to a scalar.
+        """
+        if not any(p.structured_type is not None for p in family.contract.parameters):
+            return family
+        types = self.term(family.parameter_types)
+        parameters = tuple(
+            FamilyParameter(
+                name=p.name, constraint=p.constraint, rank=p.rank, structured_type=t
+            )
+            if p.structured_type is not None
+            else p
+            for p, t in zip(family.contract.parameters, types, strict=True)
+        )
+        return family.with_(
+            parameter_types=types, contract=family.contract.with_(parameters=parameters)
+        )
+
     def term[T](self, term: T) -> T:
         """Erase every type and row operation in a term or declaration.
 
@@ -3576,6 +3607,7 @@ def eliminate(
         handlers=handlers,
         computations=computations,
         entries=tuple(eraser.term(item) for item in module.entries),
+        declared_families=tuple(eraser.law(item) for item in module.declared_families),
         abstract=module.abstract_among(computations, copies),
     )
     first_order = _weakened(draft, original)

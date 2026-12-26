@@ -1257,6 +1257,22 @@ def validate_declared_laws(module: QiecModule) -> None:
             "qiec-declared-law",
         )
     for family in module.declared_families:
+        if len(family.contract.parameters) != len(family.parameter_types):
+            raise KernelError(
+                f"distribution {family.name!r} has the wrong number of parameter types",
+                "qiec-declared-law",
+            )
+        for parameter, declared in zip(
+            family.contract.parameters, family.parameter_types, strict=True
+        ):
+            if (
+                parameter.structured_type is not None
+                or isinstance(declared, RecordType)
+            ) and parameter.structured_type != declared:
+                raise KernelError(
+                    f"parameter {parameter.name!r} of {family.name!r} disagrees with its declared type",
+                    "qiec-declared-law",
+                )
         roles = [member.role for member in family.members]
         unknown = sorted(set(roles) - set(FAMILY_MEMBER_ROLES))
         missing = sorted(REQUIRED_FAMILY_MEMBERS - set(roles))

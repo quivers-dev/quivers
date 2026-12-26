@@ -217,3 +217,56 @@ def test_a_member_with_a_body_is_not_a_header() -> None:
     """A block states headers or bodies, and does not mix them."""
     with pytest.raises(ParseError):
         parse(SIGNATURE + DENSITY.replace("        define", "        define", 1))
+
+
+RECORD_LAW = """object Trial : FinSet 1
+
+signature Law
+    family Params : Type
+    distribution Flip(p : Params) [support=nonnegative_integer] : Int
+
+module Coin : Law
+    export family Params : Type = {bias : Real}
+    export distribution Flip(p : Params) [support=nonnegative_integer] : Int
+        define log_density(y : Int) : Real !{} =
+            return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
+
+module Use(L : Law)
+    export program observed(y : Int, p : L.Params) : Trial -> Trial
+        observe y <- L.Flip(p=p)
+        return y
+
+module Applied = Use(Coin)
+
+program scored(y : Int) : Trial -> Trial
+    let r <- Applied.observed(y, {bias = 0.25})
+    return r
+
+export scored
+"""
+
+
+def test_a_distribution_item_accepts_a_record_family() -> None:
+    """Observe through a signature, including erasure of the one-field record."""
+    observed = loads(RECORD_LAW).run("scored", data={"y": 1})
+    assert observed.log_joint is not None
+    assert float(observed.log_joint) == pytest.approx(math.log(0.25))
+
+
+def test_a_declared_law_checks_record_fields_and_static_arguments() -> None:
+    """A first-class application has the same telescope as an observation."""
+    source = """record Coin {bias : Real}
+
+distribution Flip[n : Nat](p : Coin) [support=nonnegative_integer] : Int
+    define log_density(y : Int) : Real !{} =
+        return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
+
+export define heads() : Real !{} =
+    return exp(weight_value(log_prob(Flip[2](p={bias = 0.25}), 1)))
+"""
+    assert loads(source).run("heads").value == pytest.approx(0.25)
+    assert "bias" in _refused(source.replace("bias = 0.25", "flag = true"))
+    assert "static argument" in _refused(source.replace("Flip[2]", "Flip[2, 3]"))
+    assert "constraint" in _refused(
+        source.replace("[support=", "[p=positive, support=")
+    )

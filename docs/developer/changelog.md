@@ -8,6 +8,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- Declared distributions can take record parameters, including through an abstract module parameter. The same static sizes can be written at a distribution value and at an observation.
 - Weighted lexical proof and outcome queries preserve data sorts in categories and logical forms, including the modes of slashes.
 - Reindexing the axis of a tensor of records preserves each record.
 - An exported definition can call a generic computation at a closed instance of an open deduction signature. The compiler checks the cases against the signature once, including the required final case.
@@ -22,6 +23,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Changed
 
 - `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, including guards on decoder positions.
+- Record computations reuse guards evaluated at dispatch and avoid normalizing a row twice when applying a gain.
 - Pattern compilation reuses each decision tree’s decoded nodes and each family’s constructor descriptions when checking and lowering matches.
 
 ### Migration

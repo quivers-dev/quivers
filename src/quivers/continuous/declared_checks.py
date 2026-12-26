@@ -47,7 +47,13 @@ from quivers.continuous.declared_laws import (
 )
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declared_bijectors import DeclaredBijection
-from quivers.qiec.module import QiecModule
+from quivers.qiec.evaluator import RuntimeRecord
+from quivers.qiec.host_values import typed_host_value
+from quivers.qiec.module import QiecModule, declaration_registry
+from quivers.qiec.numbers import NumberDomain
+from quivers.qiec.substitution import StaticSubstitution, substitute_type
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import IndexLiteral, RecordType
 from quivers.qiec.types import BOOL, INT, REAL, TypeExpr, render_static
 from quivers.special import gauss_legendre
 
@@ -228,7 +234,7 @@ def _declared_arguments(
 def check_declared_family(
     module: QiecModule,
     name: str,
-    arguments: Mapping[str, float | torch.Tensor],
+    arguments: Mapping[str, float | torch.Tensor | Mapping[str, object]],
     *,
     event_shape: tuple[int, ...] = (),
     static_arguments: tuple[int, ...] = (),
@@ -244,9 +250,9 @@ def check_declared_family(
         The checked module declaring the family.
     name : str
         The family.
-    arguments : Mapping[str, float or torch.Tensor]
-        One point of its parameters, each a number or tensor of its
-        parameter's declared element type.
+    arguments : Mapping[str, float or torch.Tensor or Mapping]
+        One point of its parameters. Pass a record as a mapping from
+        field names to values of the declared types.
     event_shape : tuple[int, ...]
         The extents of one value.
     static_arguments : tuple[int, ...]
@@ -282,12 +288,41 @@ def check_declared_family(
     )
     if family is None:
         raise KeyError(f"the module declares no distribution {name!r}")
+    names = family.contract.parameter_names
+    if set(arguments) != set(names):
+        raise ValueError(
+            f"{name!r} takes the parameters {', '.join(names)}, not {', '.join(arguments)}"
+        )
+    typed: dict[str, torch.Tensor | RuntimeRecord] = {}
+    for key, declared in zip(names, family.parameter_types, strict=True):
+        argument = arguments[key]
+        if isinstance(declared, RecordType):
+            sizes = family.contract.effective_shape_signature.written_indices(
+                tuple(IndexLiteral(value=n, sort=NAT) for n in static_arguments)
+            )
+            type_ = substitute_type(
+                declared,
+                StaticSubstitution(types=(), indices=tuple(sizes.items()), effects=()),
+            )
+            record = typed_host_value(
+                declaration_registry(module),
+                type_,
+                argument,
+                f"$.{key}",
+                NumberDomain(),
+            )
+            assert isinstance(record, RuntimeRecord)
+            typed[key] = record
+        else:
+            if isinstance(argument, Mapping):
+                raise ValueError(
+                    f"parameter {key!r} of {name!r} does not take a record"
+                )
+            typed.update(
+                _declared_arguments(name, (key,), (declared,), {key: argument})
+            )
     law = DeclaredLawFactory(module, family).at_event(
-        _declared_arguments(
-            name, family.contract.parameter_names, family.parameter_types, arguments
-        ),
-        event_shape,
-        static_arguments,
+        typed, event_shape, static_arguments
     )
     sample: torch.Tensor | None = None
     if law.has_member("sample"):

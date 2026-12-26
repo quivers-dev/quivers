@@ -446,3 +446,19 @@ def test_a_branching_family_with_a_wrong_branch_fails_its_check() -> None:
     # is 0.9 and the distribution function at the kink is 0.4, a distance of
     # 0.1 from the draws, half of which lie below it.
     assert _failed(report) == {"normalization", "sampler"}
+
+
+def test_check_a_law_at_a_record_parameter() -> None:
+    """Decode the point at the same record type the member consumes."""
+    source = """record Coin {bias : Real}
+
+distribution Flip(p : Coin) [support=nonnegative_integer] : Int
+    define log_density(y : Int) : Real !{} =
+        return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
+
+"""
+    module = _module(source)
+    report = check_declared_family(module, "Flip", {"p": {"bias": 0.25}})
+    assert not _failed(report)
+    with pytest.raises(ValueError, match="bias"):
+        check_declared_family(module, "Flip", {"p": {"wrong": 0.25}})
