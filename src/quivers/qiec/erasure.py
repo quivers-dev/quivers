@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Callable, Iterator, Mapping
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import didactic.api as dx
 
@@ -1634,7 +1634,7 @@ def _erased_module(module: QiecModule, elements: bool = True) -> QiecModule:
     """
     key = (id(module), elements)
     entry = _ERASED.get(key)
-    if entry is not None and entry[0]() is module:
+    if entry is not None and entry[0]() is module and entry[1] is not False:
         return module if entry[1] is None else entry[1]
     layout = (
         module_layout(module)
@@ -1675,7 +1675,12 @@ def is_axis_erased(module: QiecModule) -> bool:
         return entry[1] is None
     try:
         _FixedPoint(module_layout(module)).erase(module)
-    except _Unerased, TypeError:
+    except _Unerased:
+        # Repeated checks of the same immutable module need no further
+        # traversal. Only an explicit request for erasure builds the result.
+        _ERASED[key] = (weakref.ref(module, _forgetter(_ERASED, key)), False)
+        return False
+    except TypeError:
         return False
     _ERASED[key] = (weakref.ref(module, _forgetter(_ERASED, key)), None)
     return True
@@ -1715,12 +1720,15 @@ def _forgetter[K, V](
     return forget
 
 
-_ERASED: dict[tuple[int, bool], tuple[weakref.ref[QiecModule], QiecModule | None]] = {}
+_ERASED: dict[
+    tuple[int, bool], tuple[weakref.ref[QiecModule], QiecModule | None | Literal[False]]
+] = {}
 """The erasure of each live module already erased, keyed by its identity.
 
 Two equal modules are distinct objects whose readers may compare what they
 are given by identity, so an erasure is never shared between them. ``None``
-records a module erasure leaves unchanged.
+records a module erasure leaves unchanged. ``False`` records that erasure
+would change the module but has not yet been requested.
 """
 
 
