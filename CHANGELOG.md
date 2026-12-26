@@ -18,7 +18,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Changed
 
-- `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, including guards on decoder positions.
+- `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, and integer counts over Boolean and integer CPU metadata. A compiled decoder can use these counts to reject an out-of-order write before updating its cache.
 - Pattern compilation reuses each decision tree’s decoded nodes and each family’s constructor descriptions when checking and lowering matches.
 
 ### Migration

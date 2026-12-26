@@ -239,3 +239,116 @@ define slot(x : Real[Fin 3]) : {slot:Int} !{} =
         torch.testing.assert_close(mask(x).field("y"), expected)
     with pytest.raises(TensorCompileError, match="host integer choice"):
         p.compile_tensor("slot")
+
+
+def test_record_entry_with_local_function():
+    p = loads("""
+family Pair : Type = {a : Real[Fin 2], b : Real[Fin 2]}
+define sum_pair(p : Pair, x : Real[Fin 2]) : Real[Fin 2] !{} =
+    plus(x, p.a)
+where
+    define plus(u : Real[Fin 2], v : Real[Fin 2]) : Real[Fin 2] !{} =
+        return u + v
+""")
+    a = torch.randn(2, requires_grad=True)
+    x = torch.randn(2, requires_grad=True)
+    y = p.compile_tensor("sum_pair")({"a": a, "b": -a}, x)
+    assert isinstance(y, torch.Tensor)
+    torch.testing.assert_close(y, x + a)
+    for grad in torch.autograd.grad(y.sum(), (a, x)):
+        torch.testing.assert_close(grad, torch.ones_like(x))
+
+
+def test_local_function_preserves_nested_and_singleton_labels():
+    p = loads("""
+family Box : Type = {rows : Real[Fin 2]}
+define pair(p : Box, x : Real[Fin 2]) : {second : Box, first : Real[Fin 2]} !{} =
+    let total <- plus(x, p.rows)
+    return {second={rows=total}, first=p.rows}
+where
+    define plus(u : Real[Fin 2], v : Real[Fin 2]) : Real[Fin 2] !{} =
+        return u + v
+""")
+    a = torch.randn(2)
+    x = torch.randn(2)
+    result = p.compile_tensor("pair")({"rows": a}, x)
+    assert isinstance(result, RuntimeRecord)
+    second = result.field("second")
+    assert isinstance(second, RuntimeRecord)
+    torch.testing.assert_close(result.field("first"), a)
+    torch.testing.assert_close(second.field("rows"), a + x)
+
+
+def test_count_discrete_metadata_before_branching():
+    p = loads("""
+define check(x : Real[Fin 3], valid : Bool[Fin 3], segments : Int[Fin 3], positions : Int[Fin 3], segment : Int, position : Int, active : Bool) : {y : Real[Fin 3], accepted : Bool} !{} =
+    let later = sum(for i : Fin 3. select(valid[i] && segments[i] == segment && positions[i] >= position, 1, 0))
+    if not active || later == 0 then
+        return {y=x, accepted=true}
+    else
+        return {y=-x, accepted=false}
+
+define unsafe(x : Real[Fin 3]) : {y : Real[Fin 3]} !{} =
+    let n = sum(for i : Fin 3. select(x[i] > 0.0, 1, 0))
+    if n == 0 then
+        return {y=x}
+    else
+        return {y=-x}
+""")
+    check = p.compile_tensor("check")
+    x = torch.randn(3, dtype=torch.float64, requires_grad=True)
+    inputs = (
+        x,
+        torch.tensor([True, True, False]),
+        torch.tensor([0, 1, 0]),
+        torch.tensor([3, 5, 6]),
+    )
+    for position, active in ((3, True), (2, True), (4, True), (2, False)):
+        actual = check(*inputs, 0, position, active)
+        expected = p.run("check", *inputs, 0, position, active).value
+        assert isinstance(actual, RuntimeRecord)
+        assert isinstance(expected, RuntimeRecord)
+        assert actual.field("accepted") is bool(expected.field("accepted"))
+        torch.testing.assert_close(actual.field("y"), expected.field("y"))
+        y = actual.field("y")
+        assert isinstance(y, torch.Tensor)
+        (grad,) = torch.autograd.grad(y.sum(), x)
+        torch.testing.assert_close(
+            grad, torch.full_like(x, 1 if actual.field("accepted") else -1)
+        )
+    with pytest.raises(TensorCompileError):
+        p.compile_tensor("unsafe")
+    with pytest.raises(TensorCompileError, match="CPU inputs"):
+        check(*(item.to("meta") for item in inputs), 0, 4, True)
+
+
+def test_captured_argument_used_by_only_one_local_function():
+    p = loads("""
+family X : Type = Real[Fin 2]
+family Params : Type = {left : X, right : X}
+
+define residual(step : X * X -> X !{}, plus : X * X -> X !{}, p : X, x : X) : X !{} =
+    let y <- step(p, x)
+    plus(x, y)
+
+define layer(p : Params, x : X, mask : X) : X !{} =
+    let y <- residual(headed, combine, p.left, x)
+    residual(feed, combine, p.right, y)
+where
+    define headed(h : X, inputs : X) : X !{} =
+        return h * inputs * mask
+    define combine(a : X, b : X) : X !{} =
+        return a + b
+    define feed(ffn : X, inputs : X) : X !{} =
+        return ffn * inputs
+""")
+    a, b, x, mask = (torch.randn(2, requires_grad=True) for _ in range(4))
+    y = p.compile_tensor("layer")({"left": a, "right": b}, x, mask)
+    assert isinstance(y, torch.Tensor)
+    h = x + a * x * mask
+    expected = h + b * h
+    torch.testing.assert_close(y, expected)
+    args = (a, b, x, mask)
+    torch.testing.assert_close(
+        torch.autograd.grad(y.sum(), args), torch.autograd.grad(expected.sum(), args)
+    )

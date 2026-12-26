@@ -724,7 +724,13 @@ class _Lower:
                 self.functions[c.callee], c.static_arguments
             )
             used = free_locals(body)
-            if any(p not in used for p in ps):
+            # Lifted functions in the same group can share a captured
+            # environment. Reading an unused local is total. Keep refusing
+            # an unused expression whose evaluation could fail.
+            if any(
+                p not in used and not (isinstance(v, Var) and v.local in env)
+                for p, v in zip(ps, c.arguments, strict=True)
+            ):
                 raise TensorCompileError("unused call argument")
             actual = {
                 p: self.value(v, env) for p, v in zip(ps, c.arguments, strict=True)
@@ -1246,13 +1252,14 @@ def compile_tensor(
     origin = function.origin
     location = f"{origin.file or origin.module}:{origin.line or 1}: {name}"
     try:
-        if isinstance(function.type.result, RecordType) or any(
+        product = isinstance(function.type.result, RecordType) or any(
             isinstance(p.type, RecordType) for p in ps
-        ):
-            from quivers.qiec._tensor_records import prepare_record
-
-            return prepare_record(module, ps, body, location)
+        )
         try:
+            if product:
+                from quivers.qiec._tensor_records import prepare_record
+
+                return prepare_record(module, ps, body, location)
             return _prepare(module, ps, body, reference=False)
         except _SpecializeFunctions:
             # Reuse closure conversion and specialization, including the
@@ -1264,10 +1271,24 @@ def compile_tensor(
             except EliminationError as exc:
                 raise TensorCompileError(f"cannot specialize this call: {exc}") from exc
             entry = next((c for c in lowered.computations if c.id == function.id), None)
-            if entry is None or entry.type != function.type:
+            if entry is None or (not product and entry.type != function.type):
                 raise TensorCompileError("specialization changed the entry type")
             arguments, direct = _instantiate_computation(entry, static)
             try:
+                if product:
+                    from quivers.qiec._tensor_records import prepare_record
+                    from quivers.qiec.substitution import (
+                        instantiate_telescope,
+                        substitute_type,
+                    )
+
+                    result = substitute_type(
+                        function.type.result,
+                        instantiate_telescope(function.telescope, static),
+                    )
+                    return prepare_record(
+                        lowered, ps, direct, location, erased=(arguments, result)
+                    )
                 return _prepare(lowered, arguments, direct, reference=False)
             except TensorCompileError as exc:
                 raise TensorCompileError(

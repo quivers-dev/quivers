@@ -351,9 +351,14 @@ value. A compiled call keeps this cursor on the host. A call through
 either a Python integer or a scalar CPU tensor of the corresponding type.
 
 In a record computation the compiler can specialize up to two successive
-decisions on host metadata along each execution path. It declines to
-read a tensor to choose a branch. A launch thus need not synchronize an
-accelerator to decide which continuation to run.
+decisions on host metadata along each execution path. On the CPU a
+decision can also count positions in Boolean or integer metadata. For
+instance, a decoder can count cached positions in the current segment
+at or beyond the position of a proposed write.
+
+A call that needs such a count requires CPU inputs. The compiler rejects
+accelerator inputs to that call before reading any values. It also
+rejects branch decisions that depend on floating-point tensor values.
 
 Unsupported computations raise `ValueError` during preparation. Use
 [`Program.run`][quivers.program.Program.run] for effect handlers, traces,
