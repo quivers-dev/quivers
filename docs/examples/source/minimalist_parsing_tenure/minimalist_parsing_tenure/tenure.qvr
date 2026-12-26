@@ -1,6 +1,5 @@
 import minimalist_parsing_tenure.grammar as G
 import grammar.derivation as V
-import mg.chains as M
 import mg.derivations as T
 import mg.memory as S
 import std.data as D
@@ -40,7 +39,7 @@ define visit_of(step : T.ProofStep, visits : D.List[S.Visit]) : D.Option[S.Visit
 
 # The parser's visit to the leaf pronounced at a token, if the proof converges.
 define token_visit(token : Int) : D.Option[S.Visit] !{} =
-    let rules <- M.standard()
+    let rules <- G.rules()
     let entries <- G.lexicon()
     let proof <- G.proof()
     let located <- S.locate(rules, entries, "c", proof)
