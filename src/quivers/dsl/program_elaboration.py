@@ -134,6 +134,7 @@ from quivers.dsl.ast_nodes import (
     TypeOfValues,
 )
 from quivers.qiec.axes import axis_dimension, dimension_size, product_components
+from quivers.dsl.ast_nodes.declarations import RETURNED_VALUE
 from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.kernel_application import (
     kernel_result_type,
@@ -141,6 +142,7 @@ from quivers.qiec.kernel_application import (
     normalize_options,
 )
 from quivers.qiec.canonical import (
+    ABORT,
     LOG_WEIGHT,
     sampleable_type,
     sampled_element,
@@ -5726,6 +5728,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state.tables.update(_gathered_tables(declaration.draws))
         state.table_events.update(self._table_event_ranks(declaration, state.tables))
         self._elaborate_steps(declaration.draws, scope, state)
+        terminal = declaration.return_computation
+        if terminal is not None:
+            context = scope.context()
+            computation = self._lower_computation(
+                terminal,
+                (*state.static_binders, *state.extents.values()),
+                context,
+                ("programs", declaration.name, "result"),
+            )
+            try:
+                checked = infer_computation(computation, self.registry, context)
+            except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+                self._fail_kernel(terminal, error)
+            self._join_call_row(terminal, declaration.name, checked, state)
+            self._bind_step(
+                scope, RETURNED_VALUE, checked.result, computation, terminal
+            )
         _refuse_unread_scan_bindings(self, state)
         self._program_latent_types[declaration.name] = {
             site.name: scope.locals[site.name].type
@@ -5800,6 +5819,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             row_entries.append(score.entry)
         if state.uses_params_cell[0]:
             row_entries.append(self.instances[PARAMS_INSTANCE].entry)
+        row_entries.extend(state.aborts)
         row = EffectRow(entries=tuple(row_entries))
         parameters = tuple(scope.locals[name] for name, _ in state.parameters)
         authored_names = {
@@ -9582,7 +9602,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
     def _join_call_row(
         self: _Elaborator,
-        step: ProgramStep,
+        step: ProgramStep | QiecComputation,
         callee: str,
         call_type: ComputationType,
         state: _ProgramState,
@@ -9591,7 +9611,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Parameters
         ----------
-        step : ProgramStep
+        step : ProgramStep or QiecComputation
             The step making the call, for diagnostics.
         callee : str
             The computation called.
@@ -9605,7 +9625,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ------
         QiecDiagnosticError
             If the call performs on an instance other than the program's
-            random, score, or parameter instance.
+            random, score, parameter or abort instances.
         """
         params = self.instances.get(PARAMS_INSTANCE)
         for entry in call_type.effects.entries:
@@ -9615,6 +9635,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state.uses_score_cell[0] = True
             elif params is not None and entry.instance == params.entry.instance:
                 state.uses_params_cell[0] = True
+            elif entry.effect.id == ABORT.id:
+                if entry not in state.aborts:
+                    state.aborts.append(entry)
             else:
                 self._fail(
                     step,
@@ -19336,6 +19359,8 @@ class _ProgramState(QiecModel):
         Owned one-element cell.
         Whether any step calls a deduction, which reads its learned
         weights through the module's ``params`` instance.
+    aborts
+        Distinct abort instances in order of first use.
     current_site_cell
         Owned one-element cell.
         The name of the step being elaborated.
@@ -19430,6 +19455,9 @@ class _ProgramState(QiecModel):
     )
     uses_params_cell: list[bool] = dx.field(
         default_factory=lambda: [False], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    aborts: list[RowEntry] = dx.field(
+        default_factory=list, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     current_site_cell: list[str] = dx.field(
         default_factory=lambda: [""], opaque=True, extras=OPAQUE_BY_IDENTITY

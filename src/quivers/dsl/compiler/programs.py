@@ -6209,7 +6209,8 @@ class _ProgramsMixin:
             if drawn_refusal is not None:
                 self._call_refusals[decl.name] = drawn_refusal
         if not step_program and (
-            any(_marginal_draw(step) is not None for step in decl.draws)
+            decl.return_computation is not None
+            or any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or parameter_law
             or self._enumerates_jointly(decl.name)
