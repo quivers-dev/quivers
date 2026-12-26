@@ -9,6 +9,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Fixed
 
 - `select` accepts two Boolean alternatives, including in signature equations.
+- Judgment inference preserves both success and failure results after lowering variants to first-order constructors. Compiling a relation leaves the numerical engine unloaded until execution.
+- `Model.from_file` resolves package links and keeps them for offline replay. A standalone source filename can contain a hyphen.
 - Nested program draws retain the values of static size arguments.
 - Declared distributions can take record parameters, including through an abstract module parameter. The same static sizes can be written at a distribution value and at an observation.
 - Weighted lexical proof and outcome queries preserve data sorts in categories and logical forms, including the modes of slashes.
