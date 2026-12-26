@@ -758,6 +758,12 @@ class CodomainFactor(dx.Model):
     counted
         Whether the factor is a finite set the value is compared with by the
         number of its elements alone.
+    finite
+        Whether this factor uses the finite element comparison introduced
+        in 0.99. Declared types were already checked in 0.98.
+    open_extent
+        Whether a returned axis has a variable extent. A coordinate
+        codomain might constrain it when the program is migrated.
     """
 
     program: str
@@ -776,6 +782,8 @@ class CodomainFactor(dx.Model):
     number: int | None
     fits: bool
     counted: bool = False
+    finite: bool = False
+    open_extent: bool = False
 
 
 CodomainObserver = Callable[[CodomainFactor], None]
@@ -790,6 +798,12 @@ A program declaration's comparison calls it once per compared factor,
 before any refusal. A value whose type mentions a
 ``Type`` binder is compared where the program is instantiated and is not
 reported."""
+
+
+READING_098_CODOMAINS: ContextVar[bool] = ContextVar(
+    "READING_098_CODOMAINS", default=False
+)
+"""Read the target of an earlier migration with the 0.98 codomain rule."""
 
 
 class CodomainDraw(ValueModel):
@@ -11471,7 +11485,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         - a declared type of values holds exactly that type's values, so
           the returned type must equal it.
 
-        A finite codomain is not compared here. A returned value whose type
+        - a finite set holds the elements of its own alphabet, or of
+          ``Fin K`` for an unnamed alphabet of size ``K``.
+
+        A returned value whose type
         mentions a ``Type`` binder of the program is compared at each
         instantiation instead (`_compare_instance_codomain`); the other
         factors of its codomain are compared here.
@@ -11507,9 +11524,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             info = _object_expr_info(paired.factor, self._program_objects)
             if info is None:
                 continue
-            value = self._object_value(info, declaration)
-            if value is None:
+            if info.finite and info.declared_type is None:
                 self._refuse_other_cardinality(declaration, paired, info)
+            value = self._codomain_element(info, declaration)
+            if value is None:
                 continue
             if _mentions_type_binders(
                 paired.type_, declaration
@@ -11610,7 +11628,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             (position, factor, info, value)
             for position, factor in enumerate(factors)
             if (info := _object_expr_info(factor, objects)) is not None
-            and (value := self._object_value(info, node)) is not None
+            and (value := self._codomain_element(info, node)) is not None
         ]
         if not compared:
             return ()
@@ -11792,6 +11810,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 number=width,
                 fits=fits,
                 counted=counted,
+                finite=info.finite and info.declared_type is None,
+                open_extent=any(
+                    isinstance(axis, IndexVariable)
+                    for item in components
+                    if (shape := tensor_shape(item)) is not None
+                    for axis in shape[1]
+                ),
             )
         )
 
@@ -11823,6 +11848,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 ),
             )
         if isinstance(type_, TypeApplication) and _is_builtin_type(type_):
+            extent = fin_extent(type_)
+            if isinstance(extent, IndexLiteral):
+                return (CodomainElement(kind="Fin", written=str(extent.value)),)
             return (CodomainElement(kind=type_.constructor.name),)
         return (CodomainElement(kind="declared", written=self._written_type(type_)),)
 
@@ -11966,6 +11994,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return fin_type(_extent(info.extent))
         return None
 
+    def _codomain_element(
+        self: _Elaborator,
+        info: ObjectInfo,
+        node: ProgramDecl | SampleStep | CallStep,
+    ) -> TypeExpr | None:
+        """Read a result at the same type as an input of this object."""
+        if READING_098_CODOMAINS.get():
+            return self._object_value(info, node)
+        return self._object_element(info, node)
+
     def _refuse_other_cardinality(
         self: _Elaborator,
         declaration: ProgramDecl,
@@ -11974,13 +12012,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     ) -> None:
         """Refuse elements of ``Fin K`` returned at a finite set of another size.
 
-        A finite codomain is not compared with the returned values: such a
-        codomain also names the plate a program's draws range over, so a
-        table of reals, integers, or ``Bool`` observations returned there
-        is a table over that plate. One case is decided here: a value
-        whose elements are positions of ``Fin K``, such as a class kernel's
-        draws, returned at a finite set whose size is known and is not
-        ``K``, cannot be a table of the set's elements.
+        Keep the diagnostic and migration observation specific to this
+        mismatch. A change of alphabet at equal cardinality is a separate
+        type error.
 
         Parameters
         ----------
@@ -12186,7 +12220,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             info = _object_expr_info(paired.factor, objects)
             if info is None:
                 continue
-            value = self._object_value(info, node)
+            value = self._codomain_element(info, node)
             if value is None:
                 continue
             if not self._returns_into(paired.type_, info, value, scope, state):

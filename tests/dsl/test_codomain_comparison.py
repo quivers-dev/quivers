@@ -215,7 +215,7 @@ def test_each_factor_is_compared_with_its_own_name() -> None:
         )
     )
     assert message.startswith(
-        "program 'p' returns 'z' of type Fin 3 at its codomain `Val`"
+        "program 'p' returns 'x' of type Real at its codomain `Class` (`Fin 3`)"
     )
 
 
@@ -388,7 +388,7 @@ def test_one_product_value_gives_each_factor_its_component() -> None:
     loads(_HEAD + _PAIR + main.format("Val * Class"))
     message = _refusal(_HEAD + _PAIR + main.format("Class * Val"))
     assert message.startswith(
-        "program 'main' returns component 1 of 'y' of type Fin 3 at its codomain `Val`"
+        "program 'main' returns component 0 of 'y' of type Real at its codomain `Class`"
     )
 
 
@@ -534,7 +534,7 @@ def _observed(source: str) -> list[CodomainFactor]:
 
 
 def test_the_observer_sees_each_compared_factor() -> None:
-    """Coordinate and declared-type factors are reported; finite ones are not."""
+    """Each factor is reported with the value it receives."""
     source = (
         _HEAD
         + "object Val : Real 1\nobject Flags : Bool\n\n"
@@ -561,9 +561,11 @@ def test_the_observer_sees_each_compared_factor() -> None:
         for item in records
     ] == [
         ("p", 7, 0, 7, "Val", "x", "Real", ("Real",), "Real", 1, True),
+        ("p", 7, 1, 7, "Class", "z", "Fin 3", ("Fin",), None, None, True),
         ("p", 7, 2, 7, "Flags", "flag", "Bool", ("Bool",), None, None, True),
     ]
-    assert [item.returned_type_written for item in records] == [None, None]
+    assert [item.returned_type_written for item in records] == [None, None, None]
+    assert [item.finite for item in records] == [False, True, False]
 
 
 def test_the_observer_sees_a_refused_factor_before_the_refusal() -> None:
@@ -611,3 +613,40 @@ def test_the_observer_sees_every_factor_of_a_miscounted_return() -> None:
 
 def test_a_generic_return_is_not_observed_at_its_declaration() -> None:
     assert _observed(_GENERIC + "export sub\n") == []
+
+
+@pytest.mark.parametrize("record", [False, True])
+def test_a_finite_result_is_distinct_from_a_plate_of_other_values(record: bool) -> None:
+    """A one-point object holds neither a real nor a pair of reals."""
+    source = (
+        """object Point : FinSet 1
+export record Pair {a : Real, b : Real}
+
+define pair(u : Real, v : Real) : Pair !{} =
+    return {a = u, b = v}
+
+program paired() : Point -> Point
+    let u <- sample Normal(loc=0.0, scale=1.0)
+    let p <- pair(u, u)
+    return """
+        + ("p" if record else "u")
+        + "\n"
+    )
+    message = _refusal(source)
+    assert "Point" in message and "Fin 1" in message
+    assert ("{a : Real, b : Real}" if record else "Real") in message
+    valid = source.replace("-> Point", "-> Pair" if record else "-> Real 1")
+    assert loads(valid).run("paired", seed=0).value is not None
+
+
+def test_finite_results_distinguish_equal_sized_alphabets() -> None:
+    """Cardinality alone does not identify the returned alphabet."""
+    source = """object Left : {a, b}
+object Right : {c, d}
+
+program copy(x) : Left -> Left
+    return x
+"""
+    loads(source)
+    message = _refusal(source.replace("-> Left", "-> Right"))
+    assert "Left" in message and "Right" in message
