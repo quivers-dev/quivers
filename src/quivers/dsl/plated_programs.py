@@ -69,6 +69,7 @@ from quivers.dsl.ast_nodes import QiecFinType, QiecIndexName
 from quivers.dsl.ast_nodes.qiec import (
     QiecComputationDecl,
     QiecConstructorValue,
+    QiecDistributionDecl,
     QiecIndexBinder,
     QiecNatSort,
     QiecTypeApplication,
@@ -454,10 +455,19 @@ class _Plating:
             expression = draw_argument_expression(written)
         except TemplateError:
             return argument
-        if not self.reads_run(expression):
-            return argument
+        shared = not self.reads_run(expression)
+        if shared:
+            if not own or step.morphism not in self.copies.scalar_laws:
+                return argument
+            # A declared law may receive a vector of scalar parameters,
+            # one per inner position. Show the repeated outer axis to the
+            # native parameter packer, even when the two sizes coincide.
+            rank = self.rank(expression)
+            natural = self._natural(step, position, argument)
+            if rank is None or natural is None or rank <= natural:
+                return argument
         extra: tuple[ObjectExpr, ...] = ()
-        if own:
+        if own and not shared:
             rank, natural = (
                 self.rank(expression),
                 self._natural(step, position, argument),
@@ -473,7 +483,7 @@ class _Plating:
             missing = len(own) + natural - rank
             if rank >= natural and missing > 0:
                 extra = own[:missing]
-        if isinstance(written, DrawArgName) and not extra:
+        if isinstance(written, DrawArgName) and not extra and not shared:
             return argument
         self.pure(step, name, expression)
         label = (
@@ -513,15 +523,22 @@ class _Plating:
             The rank, or ``None`` for a kernel that is no registered family.
         """
         record = FAMILIES.get(step.morphism)
-        if record is None:
+        law = self.copies.scalar_laws.get(step.morphism)
+        if record is not None:
+            parameters = record.parameters
+        elif law is not None:
+            parameters = law.parameters
+        else:
             return None
-        if isinstance(argument, DrawArgNamed):
-            for parameter in record.parameters:
-                if parameter.name == argument.parameter:
-                    return parameter.rank
-            return None
-        if position < len(record.parameters):
-            return record.parameters[position].rank
+        for index, parameter in enumerate(parameters):
+            if (
+                parameter.name == argument.parameter
+                if isinstance(argument, DrawArgNamed)
+                else index == position
+            ):
+                if isinstance(parameter, QiecValueParameter):
+                    return _rank(parameter.type_expr)
+                return parameter.rank
         return None
 
     def site(self, step: SampleStep | ObserveStep) -> None:
@@ -571,11 +588,15 @@ class _Plating:
                 for position, argument in enumerate(step.args)
             )
         )
-        self.steps.append(
-            step.with_(args=arguments, index=_product(self.plate), axes=axes)
-        )
-        record = FAMILIES.get(step.morphism)
-        self.varying[name] = None if record is None else len(own) + record.event_rank
+        index: ObjectExpr | None = _product(self.plate)
+        if isinstance(index, TypeName) and axes is not None and index.name in axes.over:
+            # An annotation naming an existing axis normally restates
+            # that axis. Here the two positions vary independently.
+            axes = axes.with_(over=(index.name, *axes.over))
+            index = None
+        self.steps.append(step.with_(args=arguments, index=index, axes=axes))
+        rank = self.copies.event_rank(step.morphism)
+        self.varying[name] = None if rank is None else len(own) + rank
 
     def _axes(
         self, step: SampleStep | ObserveStep, own: tuple[ObjectExpr, ...]
@@ -605,21 +626,18 @@ class _Plating:
             If the source does not name the axes of the site's value.
         """
         name = step.vars[0]
-        record = FAMILIES.get(step.morphism)
+        rank = self.copies.event_rank(step.morphism)
         over = () if step.axes is None else tuple(step.axes.over)
         if step.axes is not None and step.axes.iid_over:
             raise self.refuse(step, name, "its `iid over` axes repeat it already")
         labels = tuple(axis.name for axis in own if isinstance(axis, TypeName))
-        if record is None:
+        if rank is None:
             if own or over:
                 raise self.refuse(
                     step, name, "it draws through a kernel over axes of its own"
                 )
             return (), None
-        rank = record.event_rank
-        if rank == 0:
-            named = over if set(labels) <= set(over) else (*labels, *over)
-        elif over:
+        if rank == 0 or over:
             named = over if set(labels) <= set(over) else (*labels, *over)
         elif own:
             # The annotation of a vector or matrix draw is its event axis.
@@ -897,6 +915,16 @@ class _Copies:
             for statement in module.statements
             if isinstance(statement, ProgramDecl)
         }
+        # Declared laws are checked after this expansion. A declaration
+        # of a scalar result already tells us that every written axis is
+        # independent. Leave aliases and abstract results to the checker.
+        self.scalar_laws = {
+            statement.name: statement
+            for statement in module.statements
+            if isinstance(statement, QiecDistributionDecl)
+            and isinstance(statement.result_type, QiecTypeName)
+            and statement.result_type.name in {"Real", "Int", "Bool"}
+        }
         self.pure_calls = frozenset(
             statement.name
             for statement in module.statements
@@ -921,6 +949,25 @@ class _Copies:
             for declaration in (tie.declaration, tie.target_declaration)
         )
         self.declared: list[ProgramDecl] = []
+
+    def event_rank(self, name: str) -> int | None:
+        """Read a family's event rank before lowering its members.
+
+        Parameters
+        ----------
+        name : str
+            The name at a sampling or observation site.
+
+        Returns
+        -------
+        int | None
+            The builtin rank, zero for a declared scalar law, or
+            ``None`` for a site whose event axes are unknown.
+        """
+        record = FAMILIES.get(name)
+        if record is not None:
+            return record.event_rank
+        return 0 if name in self.scalar_laws else None
 
     def elements(self, axis: TypeName) -> QiecTypeExpr:
         """The type of one element of a plate's axis.

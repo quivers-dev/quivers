@@ -14,6 +14,7 @@ import torch
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler import CompileError
+from tests.dsl.test_declared_families import FAMILY as SHIFTED
 
 type Nested = float | list["Nested"]
 
@@ -241,6 +242,50 @@ def test_a_plated_site_takes_the_plate_in_front_of_its_own() -> None:
         + _caller("one(m)", "Draws * Two"),
         {"r$u": U, "r": V},
         sum(_normal(u, M) + sum(_normal(v, u) for v in row) for u, row in zip(U, V)),
+        native=False,
+    )
+
+
+@pytest.mark.parametrize("size", [2, 3])
+def test_a_declared_sampler_keeps_its_clock_parameters(size: int) -> None:
+    plate = "Two" if size == 2 else "Draws"
+    source = (
+        SHIFTED
+        + "\nprogram one(loc : Real[Fin 2]) : Once -> Two\n"
+        + "    let v : Two <- sample Shifted(loc=loc, scale=0.5)\n    return v\n"
+        + _caller("one([0.1, 0.4])", f"{plate} * Two", plate)
+    )
+    sampled = loads(HEAD + source).run("many", data={"m": M}, seed=0)
+    assert sampled.value.shape == (size, 2)
+    assert torch.unique(sampled.value).numel() == size * 2
+    rows = V[:size]
+    _agree(
+        source,
+        {"r": rows},
+        sum(
+            _normal(value, loc, 0.5)
+            for row in rows
+            for value, loc in zip(row, (0.1, 0.4), strict=True)
+        ),
+        native=False,
+    )
+
+
+def test_a_declared_sampler_reads_a_separate_location_per_run() -> None:
+    source = (
+        SHIFTED
+        + "\n"
+        + ONE
+        + "    let v : Two <- sample Shifted(loc=u, scale=0.5)\n    return v\n"
+        + _caller("one(m)", "Draws * Two")
+    )
+    _agree(
+        source,
+        {"r$u": U, "r": V},
+        sum(
+            _normal(u, M) + sum(_normal(x, u, 0.5) for x in row)
+            for u, row in zip(U, V, strict=True)
+        ),
         native=False,
     )
 
