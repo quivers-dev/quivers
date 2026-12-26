@@ -418,7 +418,7 @@ class _StructuralElaboration:
         if not declarations:
             return
         try:
-            check_object_languages(
+            self._judgment_systems = check_object_languages(
                 declarations,
                 self.statements,
                 {
@@ -939,7 +939,11 @@ class _StructuralElaboration:
     ) -> tuple[NamedComputation, ...]:
         """Build the structural component and loss bodies."""
 
-        computations: list[NamedComputation] = []
+        from quivers.dsl._judgment_queries import judgment_queries
+
+        computations = list(
+            judgment_queries(self, getattr(self, "_judgment_systems", {}))
+        )
         for structural in getattr(self, "_structural_signatures", {}).values():
             if structural.operations is not None:
                 computations.extend(structural.operations.bodies())

@@ -87,8 +87,11 @@ A well-moded judgment runs as a syntax-directed search. For a goal $J(\vec u)$ w
 A derivation is a tree of rule instances whose leaves are axioms and `lookup` facts.
 [`JudgmentSystem.solve`][quivers.structural.theories.judgments.JudgmentSystem.solve] yields every derivation
 of a goal, and [`JudgmentSystem.infer`][quivers.structural.theories.judgments.JudgmentSystem.infer] the outputs
-of the first. When no derivation exists, the failure reported is the one that got furthest: the
-search ranks failed attempts by the kind of constraint that failed and by depth, and reports the
+of each. The [generated QVR member](../reference/qvr/object-languages.md#judgments) `J.infer`
+returns the output of the first derivation in rule order, provided that the derivation
+determines the output. The member `J.check` succeeds if any derivation yields the stated
+output. When no derivation exists, inference reports the failure that got furthest.
+The search ranks failed attempts by the kind of constraint that failed and by depth, and reports the
 unsolvable constraint, such as `cannot unify Base('o') with Base('nat')`, with the goal it arose in.
 
 For the simply typed fragment shown above, inference agrees with [algorithm W](https://en.wikipedia.org/wiki/Hindley%E2%80%93Milner_type_system#Algorithm_W) on every closed

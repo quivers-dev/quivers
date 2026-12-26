@@ -3305,6 +3305,7 @@ class _Elaborator(
         self.computation_signatures: ScopedNames[ComputationSignature] = ScopedNames(
             self.import_scope
         )
+        self._explicit_judgments: dict[tuple[str, int], str] = {}
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
         # The computations a guard calls, lowered with the guards before the
         # module's other computations and kept as they were lowered.
@@ -12351,6 +12352,10 @@ class _Elaborator(
             If the callee is undeclared, or the static arguments do not
             instantiate its telescope.
         """
+        if target := self._explicit_judgments.get(
+            (authored.callee, len(authored.arguments))
+        ):
+            authored = authored.with_(callee=target)
         signature = self.computation_signatures.get(authored.callee)
         traversal = list_resume(self, authored, scope, context, path, static_bindings)
         if traversal is not None:

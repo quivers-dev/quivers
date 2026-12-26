@@ -1308,8 +1308,6 @@ class JudgmentQuery(QiecModel):
     sequence, context
         The constructors and applied type of a stated context list.
         Both are absent when the context is empty or the form has none.
-    results, result
-        The Err and Ok constructors and applied Result type, when imported.
     tag
         The wire discriminator.
     """
@@ -1323,12 +1321,6 @@ class JudgmentQuery(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     context: TypeApplication | None = dx.field(
-        default=None, opaque=True, extras=OPAQUE_BY_VALUE
-    )
-    results: tuple[ConstructorId, ConstructorId] | None = dx.field(
-        default=None, opaque=True, extras=OPAQUE_BY_VALUE
-    )
-    result: TypeApplication | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["judgment-query"] = "judgment-query"

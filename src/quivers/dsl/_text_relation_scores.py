@@ -100,6 +100,7 @@ from quivers.qiec.effects import (
 from quivers.qiec.foreign import (
     StringGraphBeliefQuery,
     StringGraphQuery,
+    JudgmentQuery,
     TapeSymbols,
     TextRelationQuery,
 )
@@ -1770,6 +1771,20 @@ def _conversion(
     )
 
 
+def require_compute(
+    elaborator: _Elaborator, first: object, owner: str, code: str
+) -> None:
+    """Register the prelude Compute effect exactly once for declared queries."""
+    if elaborator.effects.setdefault("Compute", COMPUTE_EFFECT) != COMPUTE_EFFECT:
+        elaborator._fail(
+            first,
+            f"{owner} require the prelude Compute interface",
+            code=code,
+        )
+    if COMPUTE_EFFECT.ref.id not in elaborator.registry.effects:
+        elaborator.registry.register_effect(COMPUTE_EFFECT)
+
+
 def declare_query(
     elaborator: _Elaborator,
     declaration: object,
@@ -1777,6 +1792,7 @@ def declare_query(
     path: tuple[str | int, ...],
     adapter: TextRelationQuery
     | TapeSymbols
+    | JudgmentQuery
     | StringGraphQuery
     | StringGraphBeliefQuery
     | None,
@@ -1799,8 +1815,8 @@ def declare_query(
     candidates where it has them), then any record with at least the
     weights fields, cut down to them, then any record with at least the
     limit bounds, completed with the default of each setting it omits; a
-    sample also draws its seed. A rendering takes one word and nothing
-    else.
+    sample also draws its seed. A rendering or judgment takes only the
+    observations.
 
     Parameters
     ----------
@@ -1812,7 +1828,7 @@ def declare_query(
         The computation's name.
     path : tuple
         The structural path of the computation.
-    adapter : TextRelationQuery, TapeSymbols, StringGraphQuery, or StringGraphBeliefQuery
+    adapter : TextRelationQuery, TapeSymbols, JudgmentQuery, StringGraphQuery, or StringGraphBeliefQuery
         The foreign descriptor of the request.
     inputs : tuple of TypeExpr
         The request's argument types.
@@ -1821,7 +1837,7 @@ def declare_query(
     observations : tuple of str
         The names of the leading parameters, before the weights.
     rendering : bool
-        Whether the computation renders a word rather than querying.
+        Whether the computation takes only the observations.
     layout : TextRelation or None
         The weights layout whose slots the request reads, or None when the
         request reads the user's fields.
@@ -1927,8 +1943,11 @@ def declare_query(
             result_type=limits_type,
         )
     else:
-        parameters = (Local(name=observations[0], type=inputs[0]),)
-        arguments = [Var(local=parameters[0])]
+        parameters = tuple(
+            Local(name=label, type=type_)
+            for label, type_ in zip(observations, inputs, strict=True)
+        )
+        arguments = [Var(local=local) for local in parameters]
     effects = EMPTY_ROW
     seed: tuple[Local, EffectRequest] | None = None
     if operation == "sample":
@@ -2163,15 +2182,12 @@ def declare_text_relation_queries(
     relations = _relations(elaborator)
     if not relations:
         return abstract
-    if elaborator.effects.setdefault("Compute", COMPUTE_EFFECT) != COMPUTE_EFFECT:
-        first = next(iter(relations.values())).declaration
-        elaborator._fail(
-            first,
-            "text relation queries require the prelude Compute interface",
-            code="qiec-relation-declaration",
-        )
-    if COMPUTE_EFFECT.ref.id not in elaborator.registry.effects:
-        elaborator.registry.register_effect(COMPUTE_EFFECT)
+    require_compute(
+        elaborator,
+        next(iter(relations.values())).declaration,
+        "text relation queries",
+        "qiec-relation-declaration",
+    )
     bodies: list[NamedComputation] = []
     for name, relation in relations.items():
         declaration, spec, alphabets = (

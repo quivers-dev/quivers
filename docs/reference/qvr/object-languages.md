@@ -419,6 +419,40 @@ compile time, and an entry without a typing fails `qvr check` at the entry. The 
 `out` are keywords only where a judgment declaration or a mode can start, and `syntax` only where a
 declaration can start, so each can still name a program, a parameter, or an atom.
 
+We can use the rules above to ask whether a term has a particular type. For instance,
+the constant `c` has type `o`, so we cannot apply it to itself.
+
+<!-- compile: cumulative -->
+```qvr
+define constant_has_base_type() : Bool !{} =
+    Ty.check(Const("c"), Base("o"))
+
+define self_application_fails() : Bool !{} =
+    let r <- Ty.infer(App(Const("c"), Const("c")))
+    case r
+        Err(_) =>
+            return true
+        Ok(_) =>
+            return false
+```
+
+`Ty.check` asks whether there is a derivation with the given output. `Ty.infer` asks
+for the output of the first derivation. The solver tries rules in declaration
+order. If two rules assign different types to the same term, `Ty.check` accepts
+both types and `Ty.infer` picks the first. Two proofs of the same typing give
+the same answer. Inference returns `Ok(ty)` if the first derivation
+determines a type, and `Err(message)` if search fails or leaves a variable unsolved.
+Thus a polymorphic constant may check at a particular type even when inference
+alone cannot determine its type.
+
+Both calls above use the empty context. With `import std.data as D`, the explicit
+context is a `D.List[Lambda.Type]` in order of introduction. The last entry
+corresponds to index zero. For instance, `Ty.check(D.Cons(Base("o"), D.Nil),
+Lambda.Term.var(0), Base("o"))` succeeds. Both forms of inference return the
+same variant with labels `Ok` and `Err`, whether or not the module imports
+`std.data`. The [generated members](generated-computations.md#judgment-declarations)
+use the same rules as the Python interface.
+
 The compiled judgment is `Program.judgments[name]`, a
 [`JudgmentSystem`][quivers.structural.theories.judgments.JudgmentSystem] with `solve`, `infer`, and `chart`
 ([Judgments](../../semantics/judgments.md)).

@@ -59,6 +59,8 @@ def judgment_types(
             else data_value_type(query.signature, arg.sort)
         )
         if arg.context:
+            if arg.mode != "in" or sort.kind != "object":
+                raise ValueError("a context takes input terms")
             context = True
             if query.context is not None:
                 if query.context.arguments != (typ,):
@@ -71,17 +73,9 @@ def judgment_types(
     if query.context is not None and not context:
         raise ValueError("this judgment has no context")
     if query.operation == "check":
-        if query.result is not None:
-            raise ValueError("judgment checking returns Bool")
         return tuple(inputs), BOOL
     if len(outputs) != 1:
         raise ValueError("judgment inference requires one output argument")
-    if query.result is not None:
-        if query.result.arguments != (STRING, outputs[0]):
-            raise ValueError(
-                "judgment inference requires a Result with the stated output sort"
-            )
-        return tuple(inputs), query.result
     return tuple(inputs), VariantType(
         row=TypeRow(
             fields=(
@@ -104,21 +98,15 @@ def validate_judgment(
                 raise ValueError(
                     "a syntax constructor differs from its checked declaration"
                 )
-        for typ, ids, expected in (
-            (query.context, query.sequence, ("std.data:Nil", "std.data:Cons")),
-            (query.result, query.results, ("std.data:Err", "std.data:Ok")),
-        ):
-            if typ is None and ids is None:
-                continue
-            if typ is None or ids is None:
-                raise ValueError("incomplete judgment adapter")
-            family = registry.family_for_type(typ)
-            if tuple(registry.constructor(c).name for c in ids) != expected or set(
+        if (query.context is None) != (query.sequence is None):
+            raise ValueError("incomplete judgment context adapter")
+        if query.context is not None and query.sequence is not None:
+            family = registry.family_for_type(query.context)
+            names = tuple(registry.constructor(c).name for c in query.sequence)
+            if names != ("std.data:Nil", "std.data:Cons") or set(
                 family.constructors
-            ) != set(ids):
-                raise ValueError(
-                    "the judgment adapter has incompatible standard constructors"
-                )
+            ) != set(query.sequence):
+                raise ValueError("a context requires the standard list constructors")
         inputs, result = judgment_types(query, families)
         require_compute_signature(
             definition, product_type(*inputs), result, "judgment query"
@@ -136,17 +124,6 @@ def judgment_handler(
     form = system.forms[query.name]
     scoped = system.scoped_position(form)
     infer = query.operation == "infer"
-
-    def result(success: bool, payload: object) -> RuntimeConstructor | RuntimeVariant:
-        if query.result is None:
-            return RuntimeVariant(label="Ok" if success else "Err", payload=payload)
-        assert query.results is not None
-        return RuntimeConstructor(
-            constructor=query.results[int(success)],
-            static_arguments=query.result.arguments,
-            fields=(payload,),
-            result_type=query.result,
-        )
 
     def read(value: object, sort: str) -> Term:
         if not isinstance(value, RuntimeConstructor):
@@ -196,14 +173,14 @@ def judgment_handler(
             solved = problem.full(goal.arguments[output])
             decoded = instantiate_pattern(solved, {}, query.signature)
         except (JudgmentFailure, PatternError) as error:
-            return result(False, f"{query.name}: {error}")
+            return RuntimeVariant(label="Err", payload=f"{query.name}: {error}")
         sort = form.arguments[output].sort
         value = (
             families.value(decoded, sort)
             if isinstance(decoded, Term)
             else machine_value(data_value_type(query.signature, sort), decoded, numbers)
         )
-        return result(True, value)
+        return RuntimeVariant(label="Ok", payload=value)
 
     def valid(value: object) -> bool:
         if not infer:
@@ -213,11 +190,7 @@ def judgment_handler(
                 and value.dtype == torch.bool
                 and value.ndim == 0
             )
-        if query.result is None:
-            return isinstance(value, RuntimeVariant) and value.label in ("Err", "Ok")
-        return (
-            isinstance(value, RuntimeConstructor) and value.result_type == query.result
-        )
+        return isinstance(value, RuntimeVariant) and value.label in ("Err", "Ok")
 
     runtime = compute_handler(
         evaluate,
