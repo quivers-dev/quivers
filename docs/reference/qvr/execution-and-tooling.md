@@ -330,9 +330,19 @@ attention, including a guarded masked normalization that returns zero on
 an empty row. Use finite inputs and intermediate scores. Evaluation order
 and floating point rounding may differ from the reference machine.
 
+An ordering check can compare the current position with `amax(positions)`
+before appending a row to a cache. At a tie, `amax(positions) < position` is false.
+The compiler handles `sum`, `prod`, `amax` and `amin` over static real vectors,
+including comprehensions. If a computation takes a function argument, the
+compiler can specialize calls to known functions, including definitions
+in a local `where` block. A choice of function that depends on tensor data
+can prevent specialization.
+
 The explicit entry must have positive static extents. It can return a
-tensor or a closed record. For a record result, the inputs can themselves
-include closed records and scalar `Int` or `Bool` metadata. For instance,
+tensor or a closed record. In either case, the inputs can include
+closed records. A Python mapping at each level of the record must have
+exactly the declared fields, in any order. A field can hold a tensor,
+another record, or scalar `Int` or `Bool` metadata. For instance,
 one invocation of a decoder can return its next state as a field of a
 `RuntimeRecord`. Pass that state directly to the next invocation. Field
 labels must match the declaration. An integer cursor is a signed 64-bit

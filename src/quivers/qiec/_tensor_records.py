@@ -12,7 +12,7 @@ fields retain the floating operand's dtype and device.
 """
 
 from __future__ import annotations
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import operator
 from typing import cast
 
@@ -448,14 +448,16 @@ class _Product(_Lower):
 
 
 def prepare_record(
-    module: QiecModule, ps: tuple[Local, ...], body: Computation
-) -> Callable[..., RuntimeRecord]:
-    """Compile a pure tensor program that returns a closed record.
+    module: QiecModule, ps: tuple[Local, ...], body: Computation, location: str
+) -> Callable[..., RuntimeRecord | torch.Tensor]:
+    """Compile a tensor program with closed record arguments or results.
 
     Parameters
     ----------
     module, ps, body
         Checked module, specialized arguments and computation body.
+    location
+        Source location of the entry for argument diagnostics.
 
     Returns
     -------
@@ -472,13 +474,15 @@ def prepare_record(
     metadata: list[_Expr] = []
     kinds: list[type] = []
 
-    def flatten(t: TypeExpr) -> _Expr:
+    def flatten(t: TypeExpr, path: str) -> _Expr:
         """Assign tensor and metadata placeholders in canonical field order.
 
         Parameters
         ----------
         t
             A closed argument type.
+        path
+            Qualified field name.
 
         Returns
         -------
@@ -489,18 +493,22 @@ def prepare_record(
             return _Expr(
                 "record",
                 (),
-                tuple(flatten(f.type) for f in t.row.fields),
+                tuple(flatten(f.type, f"{path}.{f.label}") for f in t.row.fields),
                 labels=tuple(f.label for f in t.row.fields),
             )
         if t == INT or t == BOOL:
             metadata.append(_Expr("metadata", ()))
             kinds.append(int if t == INT else bool)
             return metadata[-1]
-        tensors.append(_Expr("parameter", _shape(t)))
+        try:
+            shape = _shape(t)
+        except TensorCompileError as exc:
+            raise TensorCompileError(f"{path}: {exc}") from exc
+        tensors.append(_Expr("parameter", shape))
         types.append(t)
         return tensors[-1]
 
-    env = {p: flatten(p.type) for p in ps}
+    env = {p: flatten(p.type, p.name) for p in ps}
     like = next(
         (
             x
@@ -513,7 +521,7 @@ def prepare_record(
         raise TensorCompileError("expected a real tensor")
     inputs = tuple(tensors + metadata)
 
-    def build(path: tuple[bool, ...]) -> Callable[..., RuntimeRecord]:
+    def build(path: tuple[bool, ...]) -> Callable[..., RuntimeRecord | torch.Tensor]:
         """Compile all leaves below this prefix of host decisions.
 
         Parameters
@@ -529,7 +537,7 @@ def prepare_record(
         Raises
         ------
         TensorCompileError
-            A path exceeds the branch limit or lacks a product result.
+            A path exceeds the branch limit or lacks a tensor or record result.
         """
         lower = _Product(module, like, path)
         try:
@@ -542,7 +550,7 @@ def prepare_record(
             )
             yes, no = build((*path, True)), build((*path, False))
 
-            def branch(*args: object) -> RuntimeRecord:
+            def branch(*args: object) -> RuntimeRecord | torch.Tensor:
                 """Evaluate only the chosen continuation.
 
                 Parameters
@@ -552,16 +560,16 @@ def prepare_record(
 
                 Returns
                 -------
-                RuntimeRecord
+                RuntimeRecord or torch.Tensor
                     The selected continuation evaluated on the original arguments.
                 """
                 return (yes if condition(*args) else no)(*args)
 
             return branch
-        if result.op != "record":
-            raise TensorCompileError("expected a record result")
+        if result.op != "record" and not result.shape:
+            raise TensorCompileError("expected a record or tensor result")
         return cast(
-            Callable[..., RuntimeRecord],
+            Callable[..., RuntimeRecord | torch.Tensor],
             _emit(
                 inputs,
                 result,
@@ -575,7 +583,7 @@ def prepare_record(
     validate = _guarded(tuple(types), tuple(tensors), lambda *args: args[0])
     plan = tuple(env.values())
 
-    def checked(*args: object) -> RuntimeRecord:
+    def checked(*args: object) -> RuntimeRecord | torch.Tensor:
         """Check all arguments before dispatch.
 
         Parameters
@@ -585,8 +593,8 @@ def prepare_record(
 
         Returns
         -------
-        RuntimeRecord
-            The computed fields after validating tensor and metadata inputs.
+        RuntimeRecord or torch.Tensor
+            The result after validating tensor and metadata inputs.
 
         Raises
         ------
@@ -601,13 +609,15 @@ def prepare_record(
         data = []
         scalars = []
 
-        def unpack(x: _Expr, value: object) -> None:
+        def unpack(x: _Expr, value: object, path: str) -> None:
             """Collect leaves in the order established by flatten.
 
             Parameters
             ----------
             x, value
                 Argument schema and the corresponding runtime value.
+            path
+                Qualified field name.
 
             Raises
             ------
@@ -617,10 +627,20 @@ def prepare_record(
                 A host integer cannot be represented by the machine.
             """
             if x.op == "record":
-                if not isinstance(value, RuntimeRecord) or value.labels != x.labels:
-                    raise TypeError("expected the declared record fields")
-                for child, item in zip(x.args, value.values, strict=True):
-                    unpack(child, item)
+                if isinstance(value, RuntimeRecord) and value.labels == x.labels:
+                    items = value.values
+                elif isinstance(value, Mapping):
+                    missing = [k for k in x.labels if k not in value]
+                    extra = [k for k in value if k not in x.labels]
+                    if missing or extra:
+                        raise TypeError(
+                            f"{location}: {path} has missing fields {missing!r} and extra fields {extra!r}"
+                        )
+                    items = tuple(value[k] for k in x.labels)
+                else:
+                    raise TypeError(f"{location}: {path} expects fields {x.labels!r}")
+                for label, child, item in zip(x.labels, x.args, items, strict=True):
+                    unpack(child, item, f"{path}.{label}")
             elif x.op == "metadata":
                 # A record returned by Program.run represents its metadata
                 # with scalar CPU tensors. Do not synchronize accelerators.
@@ -639,8 +659,8 @@ def prepare_record(
             else:
                 data.append(value)
 
-        for x, value in zip(plan, args, strict=True):
-            unpack(x, value)
+        for p, x, value in zip(ps, plan, args, strict=True):
+            unpack(x, value, p.name)
         validate(*data)
         return invoke(*data, *scalars)
 
