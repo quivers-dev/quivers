@@ -14,6 +14,7 @@ names the builtin as written.
 from __future__ import annotations
 
 import itertools
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -21,6 +22,7 @@ import torch
 import torch.distributions as D
 
 from quivers.continuous.programs import MonadicProgram
+from quivers.core.exact import RationalTensor
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects.forward_plan import ForwardPlan, compiled_forward
@@ -28,6 +30,7 @@ from quivers.inference import trace
 from quivers.qiec.entries import HostValue
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.tensor_kernels import KernelAbort
+from quivers.qiec.numbers import NumberDomain
 
 _SHAPE = (2, 3, 4)
 _CUBE = np.random.default_rng(7).normal(size=_SHAPE)
@@ -733,3 +736,21 @@ export slopes
         torch.testing.assert_close(
             result.reshape_as(expected), expected, rtol=0.0, atol=0.0
         )
+
+
+def test_exact_medians_and_first_extrema() -> None:
+    """Neither a central average nor the first index of a tie needs rounding."""
+    program = loads("""
+export define middle() : Real !{} =
+    let x = [[1.0, 3.0], [2.0, 1.0], [4.0, 4.0]]
+    let pair = median(x, axis=0)
+    return median(pair / 3.0)
+
+export define first() : Int !{} =
+    let x = [0.0, 1.0, 1.0]
+    return int(argmax(x)) + int(argmin(-x))
+""")
+    value = program.run("middle", numbers=NumberDomain.exact()).value
+    assert isinstance(value, RationalTensor)
+    assert value.entries.item() == Fraction(5, 6)
+    assert program.run("first", numbers=NumberDomain.exact()).value == 2

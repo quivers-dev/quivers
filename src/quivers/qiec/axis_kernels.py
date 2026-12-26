@@ -256,6 +256,12 @@ def reduce_axis(operator: AxisReduction, value: torch.Tensor, dim: int) -> torch
         return value.max(dim).values
     if operator == "min":
         return value.min(dim).values
+    if isinstance(value, RationalTensor):
+        ordered = torch.sort(value, dim=dim).values
+        middle = ordered.select(dim, extent // 2)
+        if extent % 2:
+            return middle
+        return (ordered.select(dim, extent // 2 - 1) + middle) / 2
     if not value.is_floating_point():
         raise ValueError("median takes a real operand")
     return _interpolated_order_statistics(value, value.new_tensor(0.5), dim)
@@ -391,9 +397,7 @@ def _slope_medians_exact(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         valid = (x != x[i]).nonzero().squeeze(-1)
         width = x.index_select(0, valid) - x[i]
         height = y.index_select(0, valid) - y[i]
-        values = torch.sort(height / width).values
-        mid = values.numel() // 2
-        medians.append((values[(values.numel() - 1) // 2] + values[mid]) / 2)
+        medians.append(reduce_axis("median", height / width, 0))
     return torch.stack(medians)
 
 
