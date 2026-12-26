@@ -746,6 +746,11 @@ export define middle() : Real !{} =
     let pair = median(x, axis=0)
     return median(pair / 3.0)
 
+export define slopes() : Real !{} =
+    let x = [0.0, 0.0, 3.0, 6.0]
+    let y = [0.0, 0.0, 1.0, 2.0]
+    return median(pairwise_slope_medians(x, y))
+
 export define first() : Int !{} =
     let x = [0.0, 1.0, 1.0]
     return int(argmax(x)) + int(argmin(-x))
@@ -753,4 +758,7 @@ export define first() : Int !{} =
     value = program.run("middle", numbers=NumberDomain.exact()).value
     assert isinstance(value, RationalTensor)
     assert value.entries.item() == Fraction(5, 6)
+    slopes = program.run("slopes", numbers=NumberDomain.exact()).value
+    assert isinstance(slopes, RationalTensor)
+    assert slopes.entries.item() == Fraction(1, 3)
     assert program.run("first", numbers=NumberDomain.exact()).value == 2

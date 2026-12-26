@@ -397,7 +397,7 @@ def _slope_medians_exact(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         valid = (x != x[i]).nonzero().squeeze(-1)
         width = x.index_select(0, valid) - x[i]
         height = y.index_select(0, valid) - y[i]
-        medians.append(reduce_axis("median", height / width, 0))
+        medians.append(reduce_axis("median", height / width, -1))
     return torch.stack(medians)
 
 
