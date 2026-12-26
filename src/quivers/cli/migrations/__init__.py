@@ -73,6 +73,7 @@ from quivers.cli.migrations import v0_85_0_to_v0_86_0 as _hop_85_86
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as _hop_89_90
 from quivers.cli.migrations import v0_96_0_to_v0_97_0 as _hop_96_97
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as _hop_97_98
+from quivers.cli.migrations import v0_98_0_to_v0_99_0 as _hop_98_99
 from quivers.cli.migrations._common import MigrationError, parse_validated_source
 from quivers.cli.migrations._features import Feature
 from quivers.cli.migrations._unit import (
@@ -156,7 +157,7 @@ CHAIN: tuple[str, ...] = (
     _hop_96_97.SOURCE_REVISION,
     _hop_96_97.TARGET_REVISION,
     _hop_97_98.TARGET_REVISION,
-    "v0.99.0",
+    _hop_98_99.TARGET_REVISION,
     "HEAD",
 )
 """The QVR grammar releases a migration can start or end at, oldest
@@ -339,9 +340,7 @@ MIGRATORS: dict[tuple[str, str], _Migrator] = {
     ),
     (_hop_96_97.SOURCE_REVISION, _hop_96_97.TARGET_REVISION): _hop_96_97.migrate,
     (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.migrate,
-    (_hop_97_98.TARGET_REVISION, "v0.99.0"): _identity.migrator(
-        _hop_97_98.TARGET_REVISION, "v0.99.0", resolve_commit=commit_id
-    ),
+    (_hop_98_99.SOURCE_REVISION, _hop_98_99.TARGET_REVISION): _hop_98_99.migrate,
     ("v0.99.0", "HEAD"): _identity.migrator(
         "v0.99.0", "HEAD", resolve_commit=commit_id
     ),
@@ -437,7 +436,10 @@ COVERAGE: dict[tuple[str, str], frozenset[str]] = {
     (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): (
         _hop_97_98.SOURCE_RULE_COVERAGE
     ),
-    (_hop_97_98.TARGET_REVISION, "v0.99.0"): _identity.SOURCE_RULE_COVERAGE,
+    (
+        _hop_98_99.SOURCE_REVISION,
+        _hop_98_99.TARGET_REVISION,
+    ): _hop_98_99.SOURCE_RULE_COVERAGE,
     ("v0.99.0", "HEAD"): _identity.SOURCE_RULE_COVERAGE,
 }
 """The source-side grammar rules each hop's converters cover, keyed by
@@ -473,6 +475,7 @@ FEATURE_HOPS: dict[tuple[str, str], tuple[Feature, ...]] = {
         _hop_release.FEATURES
     ),
     (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.FEATURES,
+    (_hop_98_99.SOURCE_REVISION, _hop_98_99.TARGET_REVISION): _hop_98_99.FEATURES,
 }
 """The hops built from features, by adjacent pair of `CHAIN`, with their
 features in composition order. The hash gate checks each such hop through its

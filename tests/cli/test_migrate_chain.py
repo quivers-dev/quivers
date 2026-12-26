@@ -1202,13 +1202,14 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     # the release hop carries the release's feature rewrites and refusals
     assert ("v0.96.0", "v0.97.0") not in IDENTITY_PAIRS
     assert ("v0.97.0", "v0.98.0") not in IDENTITY_PAIRS
-    assert ("v0.98.0", "v0.99.0") in IDENTITY_PAIRS
+    assert ("v0.98.0", "v0.99.0") not in IDENTITY_PAIRS
     assert ("v0.99.0", "HEAD") in IDENTITY_PAIRS
-    assert _manifest.snapshot_for("v0.99.0") == "v0.98.0"
-    assert commit_id("v0.99.0") == commit_id("v0.98.0")
+    assert _manifest.snapshot_for("v0.99.0") == "v0.99.0"
+    assert commit_id("v0.99.0") != commit_id("v0.98.0")
     assert compose_migration("v0.98.0", "v0.99.0")(source) == source
     assert _manifest.snapshot_for("v0.98.0") == "v0.98.0"
-    assert commit_id("v0.97.0") != commit_id("v0.98.0") == commit_id("HEAD")
+    assert commit_id("v0.97.0") != commit_id("v0.98.0")
+    assert commit_id("v0.99.0") == commit_id("HEAD")
     assert _manifest.snapshot_for("v0.97.0") == "v0.97.0"
     assert commit_id("v0.97.0") != commit_id("HEAD")
     assert compose_migration("v0.97.0", "HEAD")(source) == source
