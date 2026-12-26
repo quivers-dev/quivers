@@ -58,6 +58,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprCall,
     LetExprIndex,
+    LetExprLambda,
     LetExprLiteral,
     LetExprNode,
     LetExprTuple,
@@ -66,6 +67,8 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes import QiecFinType, QiecIndexName
 from quivers.dsl.ast_nodes.qiec import (
+    QiecComputationDecl,
+    QiecConstructorValue,
     QiecIndexBinder,
     QiecNatSort,
     QiecTypeApplication,
@@ -698,6 +701,67 @@ class _Plating:
         if len(step.vars) == 1 and len(returns) != 1:
             self.tuples.add(name)
 
+    def call(self, step: CallStep) -> None:
+        """Traverse the run indices with a pure computation.
+
+        Parameters
+        ----------
+        step : CallStep
+            The computation at one position of the plate.
+
+        Raises
+        ------
+        PlatedDrawError
+            When the step needs effects, program inputs or more than one
+            run index.
+        """
+        call = step.call
+        if (
+            call.callee not in self.copies.pure_calls
+            or step.bindings
+            or step.forwards_inputs
+        ):
+            raise self.refuse(
+                step,
+                step.name,
+                "only calls to computations with a closed, empty "
+                "effect row can run independently",
+            )
+        if not any(self.reads_run(arg) for arg in call.arguments):
+            self.steps.append(step)
+            self.shared[step.name] = None
+            self.varying.pop(step.name, None)
+            return
+        if len(self.plate) != 1:
+            raise self.refuse(
+                step, step.name, "a traversal of a computation takes one run axis"
+            )
+        # Use exactly the indices and per-run substitutions of a let.
+        # `traverse` binds the result of the computation at each index.
+        applied = QiecConstructorValue(
+            constructor=call.callee,
+            static_arguments=call.static_arguments,
+            fields=call.arguments,
+            line=call.line,
+            col=call.col,
+        )
+        self.pure(step, step.name, applied)
+        each = self.lifted(applied)
+        assert isinstance(each, LetExprTabulation)
+        run = LetExprVar(name=self.runs[0], line=call.line, col=call.col)
+        indices = each.with_(
+            binders=(each.binders[0].with_(axis=self.copies.positions(self.plate[0])),),
+            body=run,
+        )
+        function = LetExprLambda(
+            param=self.runs[0], body=each.body, line=call.line, col=call.col
+        )
+        traverse = call.with_(
+            callee="traverse", static_arguments=(), arguments=(indices, function)
+        )
+        self.steps.append(step.with_(call=traverse))
+        self.varying[step.name] = None
+
     def bind(self, step: LetStep) -> None:
         """Compute one let at every run, or once when every run shares it.
 
@@ -778,9 +842,7 @@ class _Plating:
                     "the runs would share it",
                 )
             elif isinstance(step, CallStep):
-                raise self.refuse(
-                    step, step.name, "it calls a computation, which runs once"
-                )
+                self.call(step)
             elif not isinstance(step, ReturnStep):
                 raise self.refuse(step, step.kind, "the form has no plate")
         returned: list[str] = []
@@ -835,6 +897,13 @@ class _Copies:
             for statement in module.statements
             if isinstance(statement, ProgramDecl)
         }
+        self.pure_calls = frozenset(
+            statement.name
+            for statement in module.statements
+            if isinstance(statement, QiecComputationDecl)
+            and not statement.effects.entries
+            and statement.effects.tail is None
+        )
         self.composites = frozenset(
             statement.name
             for statement in module.statements
@@ -872,6 +941,22 @@ class _Copies:
             init = self.objects.get(init.expr.name)
         if isinstance(init, TypeEnumSet | TypeAbstractAlphabet | TypeOfValues):
             return QiecTypeName(name=axis.name, line=axis.line, col=axis.col)
+        return self.positions(axis)
+
+    @staticmethod
+    def positions(axis: TypeName) -> QiecFinType:
+        """The positions of an axis in a tensor of site values.
+
+        Parameters
+        ----------
+        axis : TypeName
+            The plate's axis.
+
+        Returns
+        -------
+        QiecFinType
+            The positions irrespective of the type of the elements.
+        """
         return QiecFinType(
             extent=QiecIndexName(name=axis.name, line=axis.line, col=axis.col),
             line=axis.line,
@@ -1054,9 +1139,11 @@ class _Copies:
                     for label, at, column in places
                 ),
             )
+        # The plate adds leading axes to each returned value. It does
+        # not add a factor to the product of the values returned. The
+        # codomain checker already reads those leading axes as plates.
         return template.with_(
             name=name,
-            codomain=_product((*plate, *_factors(template.codomain))),
             type_params=parameters or None,
             binders=binders,
             value_parameters=tuple(values),

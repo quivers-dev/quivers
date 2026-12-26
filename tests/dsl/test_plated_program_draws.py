@@ -132,6 +132,76 @@ def test_a_let_is_computed_at_each_run() -> None:
     )
 
 
+@pytest.mark.parametrize(("static", "plate"), [("", "Draws"), ("[n]", "Side")])
+def test_a_call_reads_the_inner_vector_of_each_run(static: str, plate: str) -> None:
+    source = (
+        "define total[n : Nat](v : Real[Fin n], k : Real) : Real !{} =\n"
+        "    return sum(v) + k\n\n"
+        "program one[n : Nat](k : Real) : Once -> Once\n"
+        "    let v : n <- sample Normal(loc=k, scale=1.0)\n"
+        f"    let c <- total{static}(v, k)\n"
+        "    let y <- sample Normal(loc=c, scale=0.5)\n    return y\n"
+        + _caller("one[2](m)", plate, plate)
+    )
+    _agree(
+        source,
+        {"r$v": V, "r": Y},
+        sum(
+            sum(_normal(x, M) for x in row) + _normal(y, sum(row) + M, 0.5)
+            for row, y in zip(V, Y, strict=True)
+        ),
+        native=False,
+    )
+
+
+def test_a_call_over_two_run_axes_is_refused_at_the_call() -> None:
+    source = (
+        "define twice(x : Real) : Real !{} =\n    return 2.0 * x\n\n"
+        + ONE
+        + "    let y <- twice(u)\n    return y\n"
+        + _caller("one(m)", "Draws * Two", "Draws * Two")
+    )
+    text = HEAD + source
+    with pytest.raises(CompileError, match="takes one run axis") as error:
+        loads(text)
+    expected = text.splitlines().index("    let y <- twice(u)") + 1
+    assert (error.value.line, error.value.col) == (expected, 4)
+
+
+def test_the_plate_indexes_returned_records() -> None:
+    source = (
+        "record Finish {time : Real, event : Int}\n"
+        "define first[n : Nat](times : Real[Fin n]) : Finish !{} =\n"
+        "    let result : Finish = {time = min(times), event = int(argmin(times))}\n"
+        "    return result\n\n"
+        "program one[n : Nat]() : Once -> Finish\n"
+        "    let v : n <- sample Exponential(rate=1.0)\n"
+        "    let w <- first(v)\n    return w\n" + _caller("one[2]()", "Finish")
+    )
+    draws = ((0.1, 0.5), (0.3, 0.2), (0.9, 1.2))
+    result = loads(HEAD + source).run(
+        "many", data={"m": M}, sites={"r$v": draws}, seed=0
+    )
+    assert all(record.labels == ("event", "time") for record in result.value)
+    assert [int(record.values[0]) for record in result.value] == [0, 1, 0]
+    assert [float(record.values[1]) for record in result.value] == pytest.approx(
+        [0.1, 0.2, 0.9]
+    )
+
+
+def test_a_shared_pure_call_has_one_value_for_all_runs() -> None:
+    _agree(
+        "define twice(x : Real) : Real !{} =\n    return 2.0 * x\n\n"
+        "program one(k : Real) : Once -> Once\n"
+        "    let c <- twice(k)\n"
+        "    let u <- sample Normal(loc=c, scale=1.0)\n    return u\n"
+        + _caller("one(m)"),
+        {"r": U},
+        sum(_normal(u, 2 * M) for u in U),
+        native=False,
+    )
+
+
 def test_an_observation_is_scored_once_for_each_run() -> None:
     source = (
         ONE
@@ -300,13 +370,22 @@ COMPONENT = (
 )
 
 
+EFFECTFUL = (
+    "instance random : Random\n"
+    "define noisy(x : Real) : Real !{random} =\n"
+    '    let y <- perform random.sample[Real](site("noise"), Normal(loc=x, scale=1.0))\n'
+    "    return y\n\n" + ONE + "    let z <- noisy(u)\n    return z\n"
+)
+
+
 @pytest.mark.parametrize(
     ("source", "site", "line"),
     [
         (MARGINAL, "z", "marginalize z"),
         (COMPONENT, "w", "let w"),
+        (EFFECTFUL, "z", "let z"),
     ],
-    ids=["marginalized", "unnamed-event"],
+    ids=["marginalized", "unnamed-event", "effectful-call"],
 )
 def test_a_site_that_takes_no_axis_is_refused_where_it_is_written(
     source: str, site: str, line: str
