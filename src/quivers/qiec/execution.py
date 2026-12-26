@@ -89,6 +89,7 @@ from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_
 from quivers.qiec.deduction_outcomes import (
     deduction_outcomes_handler,
     deduction_proofs_handler,
+    outcome_terms,
     outcome_grouping_handler,
     outcome_law_handler,
 )
@@ -874,12 +875,18 @@ class CoreRuntimeProvider(QiecModel):
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
+                outcome_terms(semantics.chart, _registry_of(module))
+                if semantics.chart.data_types
+                else None,
             )
         if isinstance(semantics, DeductionOutcomes):
             return deduction_outcomes_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
+                outcome_terms(semantics, _registry_of(module))
+                if semantics.data_types
+                else None,
             )
         if isinstance(semantics, DeductionOutcomeGrouping):
             return outcome_grouping_handler(
@@ -900,6 +907,9 @@ class CoreRuntimeProvider(QiecModel):
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
+                outcome_terms(semantics.chart, _registry_of(module))
+                if semantics.chart.data_types
+                else None,
             )
         assert isinstance(semantics, Settlement)
         policy = options.get("on_failure", FailurePolicy.REFUSE)

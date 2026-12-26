@@ -8,6 +8,7 @@ import torch
 
 from quivers.core.algebras import LOG_PROB
 from quivers.qiec._boolean_outcome_plan import BOOLEAN_ALGORITHM, boolean_plan_trace
+from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec.deduction_outcomes import (
     _lexical_forest,
     _materialize_rows,
@@ -33,7 +34,10 @@ from quivers.stochastic.forest import edge_weight
 
 
 def deduction_boolean_outcomes_handler(
-    definition: HandlerDef, operation: OperationId, semantics: DeductionBooleanOutcomes
+    definition: HandlerDef,
+    operation: OperationId,
+    semantics: DeductionBooleanOutcomes,
+    bridge: DeductionTerms | None = None,
 ) -> RuntimeHandler:
     """Provide the packed interpretation's checked query.
 
@@ -43,6 +47,8 @@ def deduction_boolean_outcomes_handler(
         The typed handler and its single linear operation.
     semantics
         The lexical presentation and ordered Boolean table layout.
+    bridge
+        Typed conversions for a chart with data sorts, absent for plain items.
 
     Returns
     -------
@@ -91,7 +97,7 @@ def deduction_boolean_outcomes_handler(
         end = len(semantics.lexical_words)
         lexical = dict(zip(semantics.lexical_words, truths[:end], strict=True))
         forest, inputs, goals, _ = _lexical_forest(
-            semantics.chart, tokens, terms, weights
+            semantics.chart, tokens, terms, weights, bridge=bridge
         )
         rule_tables = {}
         for rule in forest.presentation.rules:

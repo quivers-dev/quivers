@@ -8,6 +8,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- Weighted lexical proof and outcome queries preserve data sorts in categories and logical forms, including the modes of slashes.
+- Reindexing the axis of a tensor of records preserves each record.
 - An exported definition can call a generic computation at a closed instance of an open deduction signature. The compiler checks the cases against the signature once, including the required final case.
 - The compiler now accepts records and variants as type arguments to indexed families. The omission prevented Clocks and Spatial from loading in the Time Series workspace.
 - When a call to `shift` or `occurs` omits the variable sort, the diagnostic identifies the available sorts.

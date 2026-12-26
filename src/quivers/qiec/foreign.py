@@ -659,7 +659,9 @@ class DeductionOutcomes(QiecModel):
     item_type
         The runtime constructor family for the span and its data fields.
     item_constructors
-        Source names and constructor identities of that family.
+        Term labels and constructor identities, including data fields.
+    data_types
+        The closed type of each data label. Other labels build items.
     empty, entry
         The constructors of the result family. An entry has a key of
         ``item_type``, its log weight as ``Real``, and the remaining entries.
@@ -676,6 +678,9 @@ class DeductionOutcomes(QiecModel):
     )
     empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["deduction-outcomes"] = "deduction-outcomes"
 
     @dx.model_validator()
@@ -764,7 +769,13 @@ class DeductionOutcomes(QiecModel):
         if (
             self.span not in names
             or len(names) != len(self.item_constructors)
-            or len(set(names.values())) != len(names)
+            or len(
+                {
+                    (identity, dict(self.data_types).get(label, self.item_type))
+                    for label, identity in self.item_constructors
+                }
+            )
+            != len(names)
             or self.entry == self.empty
         ):
             raise ValueError("deduction outcomes require distinct typed constructors")
