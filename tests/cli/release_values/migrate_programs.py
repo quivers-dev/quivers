@@ -23,6 +23,7 @@ from quivers.cli.migrations import _features
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import Feature
 from quivers.cli.migrations._unit import FileContext
+from tests.cli.release_values.fixtures import fixture_root
 from tests.cli.release_values.read_programs import OutOfTime, time_limit
 from tests.cli.release_values.records import FileRecord
 
@@ -186,6 +187,8 @@ def migrate_unit(
     refused: list[FileRecord] = []
     remaining = list(files)
     rows = Refusals()
+    roots = {base for file in files if (base := fixture_root(root / file)) is not None}
+    search = [arg for base in sorted(roots) for arg in ("--root", str(base))]
     while remaining:
         written = io.StringIO()
         paths = [str(root / file) for file in remaining]
@@ -196,7 +199,7 @@ def migrate_unit(
                 contextlib.redirect_stderr(written),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                status = qvr(["migrate", "--from", revision, *paths])
+                status = qvr(["migrate", "--from", revision, *search, *paths])
         except OutOfTime as error:
             return (*refused, *unfinished(remaining, str(error)))
         if status == 0:

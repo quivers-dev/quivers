@@ -61,6 +61,7 @@ import didactic.api as dx
 
 from tests.cli.release_values import alias_scores
 from tests.cli.release_values.compiled_densities import REFUSED
+from tests.cli.release_values.fixtures import assemble_fragments, migration_units
 from tests.cli.release_values.gp_scores import verified_gp
 from tests.cli.release_values.migrate_programs import (
     MigratedUnit,
@@ -341,6 +342,7 @@ def extract_revision(revision: str, target: Path, repository: Path) -> None:
         if path.endswith(CARRIED) and Path(path).parts[0] in tops
     ]
     extract_paths(revision, files, target, repository)
+    assemble_fragments(target)
 
 
 _PROGRAM = re.compile(r"^\s*(?:export\s+)?program\s+\w", re.MULTILINE)
@@ -1667,7 +1669,8 @@ def compare_migrated(
         The findings, by file and program.
     """
     batches = batches or Batches()
-    units = shard(import_units(before), part)
+    available = import_units(before)
+    units = shard(available, part)
     refused = migrate(
         written or before,
         work / "after",
@@ -1675,7 +1678,7 @@ def compare_migrated(
         working=working,
         work=work,
         batches=batches,
-        units=units,
+        units=migration_units(available, units),
     )
     return compare(
         before,
