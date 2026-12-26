@@ -16962,6 +16962,14 @@
       "required": true,
       "types": [
         {
+          "type": "qiec_case_computation",
+          "named": true
+        },
+        {
+          "type": "qiec_pure_binding",
+          "named": true
+        },
+        {
           "type": "return_step",
           "named": true
         }
@@ -23145,9 +23153,125 @@
     "fields": {}
   },
   {
+    "type": "relation_call",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "function": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "relation_compare_operator",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "relation_component",
+    "named": true,
+    "fields": {
+      "index": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "vector": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "relation_compose_decl",
@@ -23437,9 +23561,23 @@
     "type": "relation_decl",
     "named": true,
     "fields": {
+      "actuals": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          }
+        ]
+      },
       "algebra": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "relation_algebra",
@@ -23497,6 +23635,16 @@
           }
         ]
       },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_index_binder",
+            "named": true
+          }
+        ]
+      },
       "pin": {
         "multiple": false,
         "required": false,
@@ -23523,6 +23671,16 @@
         "types": [
           {
             "type": "integer",
+            "named": true
+          }
+        ]
+      },
+      "template": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -23612,7 +23770,27 @@
             "named": true
           },
           {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
             "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
             "named": true
           },
           {
@@ -23644,7 +23822,27 @@
             "named": true
           },
           {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
             "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
             "named": true
           },
           {
@@ -23708,7 +23906,27 @@
             "named": true
           },
           {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
             "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
             "named": true
           },
           {
@@ -23848,7 +24066,27 @@
             "named": true
           },
           {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
             "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
             "named": true
           },
           {
@@ -24071,6 +24309,38 @@
           {
             "type": "identifier",
             "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
           }
         ]
       },
@@ -24079,7 +24349,39 @@
         "required": true,
         "types": [
           {
+            "type": "identifier",
+            "named": true
+          },
+          {
             "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
             "named": true
           }
         ]
@@ -24098,6 +24400,111 @@
   },
   {
     "type": "relation_offset_operator",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "relation_product",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "relation_product_operator",
+            "named": true
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_product_operator",
     "named": true,
     "fields": {}
   },
@@ -24168,6 +24575,10 @@
         "required": true,
         "types": [
           {
+            "type": "identifier",
+            "named": true
+          },
+          {
             "type": "integer",
             "named": true
           }
@@ -24177,6 +24588,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
           {
             "type": "integer",
             "named": true
@@ -24263,6 +24678,10 @@
           },
           {
             "type": "relation_range",
+            "named": true
+          },
+          {
+            "type": "relation_vector_domain",
             "named": true
           }
         ]
@@ -24385,6 +24804,10 @@
           {
             "type": "relation_range",
             "named": true
+          },
+          {
+            "type": "relation_vector_domain",
+            "named": true
           }
         ]
       },
@@ -24433,7 +24856,27 @@
             "named": true
           },
           {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
             "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
             "named": true
           },
           {
@@ -24515,6 +24958,54 @@
     "type": "relation_tape_direction",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "relation_term_group",
+    "named": true,
+    "fields": {
+      "term": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "relation_transform_decl",
@@ -24633,6 +25124,84 @@
           },
           {
             "type": "relation_unary_recipe",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_vector",
+    "named": true,
+    "fields": {
+      "elements": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "relation_call",
+            "named": true
+          },
+          {
+            "type": "relation_component",
+            "named": true
+          },
+          {
+            "type": "relation_offset",
+            "named": true
+          },
+          {
+            "type": "relation_product",
+            "named": true
+          },
+          {
+            "type": "relation_term_group",
+            "named": true
+          },
+          {
+            "type": "relation_vector",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "relation_vector_domain",
+    "named": true,
+    "fields": {
+      "alphabet": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "extent": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
             "named": true
           }
         ]
