@@ -211,6 +211,32 @@ key, such as a cache shipped inside someone else's project, is never loaded; it 
 module checked again. A key file that cannot be read or does not hold a key stops the run with
 `qiec-run-cache`, naming the file.
 
+### Reusing dependency checks
+
+Suppose two packages import the same twenty dependencies. Set `QVR_CACHE_DIR` to one directory
+before locking either package. After the first lock, `qvr lock` and `qvr build` can reuse the
+checked core hashes of all twenty dependencies in the second package. Both commands still load
+and link the sources, check visibility, interfaces and holes, and check the root package's own
+modules. The same comparisons against published hashes and lockfile pins apply on a cache hit.
+
+The `checked-pin` entries identify the sources of a module and its imports, the interpreted
+program, the active features and the engine. Editing an imported definition can thus prompt a
+fresh check even when its type stays the same. Moving a checkout leaves these identities intact
+for ordinary source files. A relation that reads a file also depends on the path used to resolve
+the table and on its bytes. Moving that checkout may trigger another check. Only successful
+checks enter the store. A failed check reports the error in the current checkout.
+
+For an offline CI build, save and restore `$QVR_CACHE_DIR` and the fetched sources and records
+under `.qvr/packages` alongside the checkout containing `qvr.lock`. Run `qvr build --offline`.
+Use `qvr cache list --namespace checked-pin` to inspect the entries and `qvr cache prune` to
+evict old entries.
+
+Each dependency entry signs the address and the core hash together with the account's cache key.
+Use the same private key across trusted runners only. Keep it outside the cache and away from
+untrusted jobs, including pull requests that can run arbitrary code. Anyone who can read the key
+can sign a check result. A runner with a different key checks the dependency again, as it does for
+a missing, corrupt or misplaced entry.
+
 ### Program data and sites
 
 A program's parameters are given as positional JSON arguments or as named `--data` bindings. Each

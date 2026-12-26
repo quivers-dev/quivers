@@ -121,8 +121,9 @@ from quivers.qiec.content_hash import module_hashes, tagged_digest
 from quivers.qiec.module import QiecModule
 from quivers.qiec.names import split_module
 
+
 if TYPE_CHECKING:
-    from quivers.packages._lock_workers import LockCheck
+    from quivers.packages._checked_pins import LockCheck
 
 type PackageErrorCode = Literal[
     "package-module-private",
@@ -859,21 +860,10 @@ class Workspace:
         """
         graph = self.load(module, resolution, extra_links=extra_links, overlay=overlay)
         flat = interpret(graph)
-        label = graph.loaded[graph.root].source.label
-        # A module that needs holes no link fills checks against the holes'
-        # signatures alone; its checking program is its core.
-        checked = check_flat_program(flat, module_name=module, file_path=label).core
         loader = self.loader(resolution)
         provider = loader.package_of(parse_module_path(module))
         name = provider.name if provider is not None else ""
-        holes = tuple(
-            sorted(
-                ".".join(hole.path)
-                for hole, declaration in graph.holes.items()
-                if isinstance(declaration.module, SourceModule)
-                and declaration.module.path[:1] == (name,)
-            )
-        )
+        checked = self._check_core(module, graph, flat)
         return BuiltModule(
             path=module,
             package=name,
@@ -881,8 +871,59 @@ class Workspace:
             core=module_core_hash(checked),
             qiec=checked,
             flat=flat,
-            holes=holes,
+            holes=self._module_holes(name, graph),
         )
+
+    @staticmethod
+    def _check_core(
+        module: str, graph: ModuleGraph, flat: FlatProgram
+    ) -> QiecModule | None:
+        label = graph.loaded[graph.root].source.label
+        # A module that needs holes no link fills checks against the holes'
+        # signatures alone; its checking program is its core.
+        return check_flat_program(flat, module_name=module, file_path=label).core
+
+    @staticmethod
+    def _module_holes(name: str, graph: ModuleGraph) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                ".".join(hole.path)
+                for hole, declaration in graph.holes.items()
+                if isinstance(declaration.module, SourceModule)
+                and declaration.module.path[:1] == (name,)
+            )
+        )
+
+    def _pin_reader(self, resolution: Resolution) -> Callable[[str], LockCheck]:
+        """Reuse only dependency core hashes, after loading the current graph."""
+        from quivers.packages._checked_pins import CheckedPins, LockCheck
+
+        pins = CheckedPins(self.root)
+        loader = self.loader(resolution)
+
+        def read(path: str) -> LockCheck:
+            package = loader.package_of(parse_module_path(path))
+            if package is None or package.name == resolution.root.name:
+                built = self.build_module(path, resolution)
+                return LockCheck(built.holes, built.pin())
+            graph = self.load(path, resolution)
+            flat = interpret(graph)
+            interface = graph.checked[graph.root].interface.digest()
+            core = pins.core(
+                path,
+                graph,
+                flat,
+                interface,
+                package.manifest.active_features or (),
+                resolution.root.manifest.active_features or (),
+                lambda: module_core_hash(self._check_core(path, graph, flat)),
+            )
+            return LockCheck(
+                self._module_holes(package.name, graph),
+                LockedModule(path=path, core=core, interface=interface),
+            )
+
+        return read
 
     def build_package(
         self, package: Package, resolution: Resolution
@@ -1314,13 +1355,13 @@ class Workspace:
         )
         if jobs > 1:
             work += root.module_paths()
-        workers: AbstractContextManager[Callable[[str], LockCheck] | None] = (
-            nullcontext()
-        )
+        workers: AbstractContextManager[Callable[[str], LockCheck]]
         if jobs > 1 and len(work) > 1:
             from quivers.packages._lock_workers import lock_workers
 
             workers = lock_workers(self, resolution, work, jobs)
+        else:
+            workers = nullcontext(self._pin_reader(resolution))
         with workers as read:
             packages: list[LockedPackage] = []
             for package in resolution.packages:
@@ -1371,10 +1412,7 @@ class Workspace:
             data = _pin_package_data(root)
             # the root package's own modules are checked by every lock, as
             # its dependencies' are, so a package locks only if it loads
-            if read is None:
-                self.build_package(root, resolution)
-            else:
-                self._checked_pins(root, resolution, read)
+            self._checked_pins(root, resolution, read)
         return Lockfile(
             root=resolution.root.name,
             dependencies=resolution.dependencies_of(resolution.root.name),
@@ -1393,12 +1431,8 @@ class Workspace:
         self,
         package: Package,
         resolution: Resolution,
-        read: Callable[[str], LockCheck] | None,
+        read: Callable[[str], LockCheck],
     ) -> tuple[LockedModule, ...]:
-        if read is None:
-            return tuple(
-                module.pin() for module in self.pinned_modules(package, resolution)
-            )
         if package.source == "builtin":
             return ()
         checked = tuple(
@@ -1497,13 +1531,12 @@ class Workspace:
         else:
             resolution = self.resolve(locked=locked)
             self._check_against(locked, resolution)
+        read = self._pin_reader(resolution)
         for package in resolution.packages:
             pinned = locked.package(package.name)
             assert pinned is not None
-            built = self.pinned_modules(package, resolution)
-            _compare_pins(
-                package, pinned.modules, tuple(m.pin() for m in built), "qvr.lock pins"
-            )
+            pins = self._checked_pins(package, resolution, read)
+            _compare_pins(package, pinned.modules, pins, "qvr.lock pins")
             _check_package_data(package, pinned.data)
         _check_package_data(resolution.root, locked.data)
         return locked, self.build_package(resolution.root, resolution)
