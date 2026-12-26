@@ -1283,6 +1283,16 @@ def validate_declared_laws(module: QiecModule) -> None:
                 f"unknown {unknown}, missing {missing}",
                 "qiec-declared-law",
             )
+        if family.contract.support == "extended_positive" and (
+            family.value_type != REAL
+            or "log_ccdf" not in roles
+            or MOMENT_MEMBERS.intersection(roles)
+        ):
+            raise KernelError(
+                f"extended_positive distribution {family.name!r} requires scalar Real, "
+                "log_ccdf and no finite moment declarations",
+                "qiec-declared-law",
+            )
         for member in family.members:
             computation = _member_computation(family.name, member, by_id)
             own: tuple[TypeExpr, ...] = (

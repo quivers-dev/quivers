@@ -66,7 +66,7 @@ KS_ALPHA = 1e-3
 MONTE_CARLO_Z = 5.0
 """Standard errors a Monte Carlo estimate may lie from its target."""
 
-_CONTINUOUS = frozenset({"real", "positive", "unit_interval"})
+_CONTINUOUS = frozenset({"real", "positive", "extended_positive", "unit_interval"})
 _DISCRETE = frozenset({"integer", "nonnegative_integer", "boolean"})
 
 
@@ -391,7 +391,7 @@ def _change_of_variables(support: str, nodes: int) -> tuple[np.ndarray, np.ndarr
         # x = t / (1 - t^2) maps (-1, 1) onto the reals.
         x = t / (1.0 - t * t)
         jacobian = (1.0 + t * t) / (1.0 - t * t) ** 2
-    elif support == "positive":
+    elif support in {"positive", "extended_positive"}:
         # u = (t + 1) / 2 in (0, 1), x = u / (1 - u).
         u = 0.5 * (t + 1.0)
         x = u / (1.0 - u)
@@ -476,24 +476,51 @@ def _continuous_checks(
     density = law.log_prob(torch.as_tensor(x)).detach().exp().numpy()
     mass = density * weights
     cumulative = np.cumsum(mass)
+    extended = support == "extended_positive"
+    atom = 0.0
+    if extended:
+        infinity = torch.tensor(torch.inf, dtype=torch.float64)
+        atom = float(law.log_ccdf(infinity).detach().exp())
+    finite_mass = float(mass.sum())
     checks = [
         DeclarationCheck(
             name="normalization",
-            statistic=abs(float(mass.sum()) - 1.0),
+            statistic=abs(finite_mass + atom - 1.0),
             threshold=QUADRATURE_TOLERANCE,
-            detail="|integral of the density - 1|",
+            detail="|finite mass + atom - 1|"
+            if extended
+            else "|integral of the density - 1|",
         )
     ]
     probes = [0.05, 0.25, 0.5, 0.75, 0.95]
-    if sample is None:
-        points = np.interp(probes, cumulative - 0.5 * mass, x)
+    if sample is None or extended:
+        levels = np.array(probes) * (finite_mass if extended else 1.0)
+        points = (
+            np.interp(levels, cumulative - 0.5 * mass, x)
+            if finite_mass
+            else np.ones_like(levels)
+        )
     else:
+        points = np.quantile(sample.numpy(), probes)
+    if sample is not None:
         ordered = np.sort(sample.numpy())
-        model_cdf = np.interp(ordered, x, cumulative - 0.5 * mass)
         count = ordered.size
-        upper = np.arange(1, count + 1) / count
-        lower = np.arange(0, count) / count
-        ks = float(max(np.max(upper - model_cdf), np.max(model_cdf - lower)))
+        # The empirical CDF jumps at infinity. Compare its left limit and
+        # use the original denominator for the finite order statistics.
+        invalid = extended and bool(np.any(np.isnan(ordered) | (ordered <= 0)))
+        if extended:
+            ordered = ordered[np.isfinite(ordered)]
+        model_cdf = np.interp(ordered, x, cumulative - 0.5 * mass)
+        upper = np.arange(1, ordered.size + 1) / count
+        lower = np.arange(0, ordered.size) / count
+        ks = float(
+            max(
+                np.max(upper - model_cdf, initial=0.0),
+                np.max(model_cdf - lower, initial=0.0),
+            )
+        )
+        if extended:
+            ks = max(ks, abs(1.0 - ordered.size / count - atom), float(invalid))
         checks.append(
             DeclarationCheck(
                 name="sampler",
@@ -502,12 +529,14 @@ def _continuous_checks(
                 detail="Kolmogorov-Smirnov distance of the draws from the density",
             )
         )
-        points = np.quantile(ordered, probes)
     below = (
         _integral_below(law, support, points)
         if law.has_member("log_cdf") or law.has_member("log_ccdf")
         else np.zeros_like(points)
     )
+    if extended:
+        points = np.append(points, np.inf)
+        below = np.append(below, finite_mass)
     tensor_points = torch.as_tensor(points)
     if law.has_member("log_cdf"):
         declared = law.log_cdf(tensor_points).detach().exp().numpy()
@@ -532,7 +561,14 @@ def _continuous_checks(
     if law.has_member("quantile"):
         levels = np.array([0.05, 0.25, 0.5, 0.75, 0.95])
         quantiles = law.icdf(torch.as_tensor(levels)).detach().numpy()
-        reached = _integral_below(law, support, quantiles)
+        if extended:
+            at_atom = levels > finite_mass + QUADRATURE_TOLERANCE
+            reached = np.where(np.isposinf(quantiles) & at_atom, levels, np.inf)
+            finite = ~at_atom & np.isfinite(quantiles)
+            if np.any(finite):
+                reached[finite] = _integral_below(law, support, quantiles[finite])
+        else:
+            reached = _integral_below(law, support, quantiles)
         checks.append(
             DeclarationCheck(
                 name="quantile",

@@ -7504,7 +7504,29 @@ class Evaluator:
                 f"declared member {callee.name!r} takes {len(parameters)} "
                 f"arguments, given {len(arguments)}"
             )
-        return self._run(body, Scope(zip(parameters, arguments, strict=True)), [], ())
+        scope = Scope(zip(parameters, arguments, strict=True))
+        # The member has no effects and returns a numeric value. When
+        # different points select different arms, map each arm over just
+        # those points so one nonarrival need not serialize the plate.
+        if isinstance(body, If) and evaluating():
+            self._tick()
+            condition = self._value(body.condition, scope)
+            if isinstance(condition, torch.Tensor) and depends_on_position(condition):
+                return branch(
+                    condition,
+                    lambda args: self._run(
+                        body.then, Scope(zip(parameters, args, strict=True)), [], ()
+                    ),
+                    lambda args: self._run(
+                        body.otherwise,
+                        Scope(zip(parameters, args, strict=True)),
+                        [],
+                        (),
+                    ),
+                    arguments,
+                )
+            body = body.then if decide(condition, "an if condition") else body.otherwise
+        return self._run(body, scope, [], ())
 
     def _enter_call(
         self,

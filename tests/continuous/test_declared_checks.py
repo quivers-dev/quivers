@@ -7,6 +7,8 @@ fixed seed and draw count, with the thresholds pinned in the module.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 import torch
 
@@ -17,7 +19,10 @@ from quivers.continuous.declared_checks import (
 )
 from quivers.dsl import lower_flat_to_qiec
 from quivers.dsl.modules import interpret_source
+from quivers.modeling import Model
 from quivers.qiec import QiecModule
+from quivers.qiec.declared_runtime import DeclaredFamilyBackend
+from quivers.qiec.program_runtime import run_program
 
 SHIFTED = """instance random : Random
 
@@ -462,3 +467,91 @@ distribution Flip(p : Coin) [support=nonnegative_integer] : Int
     assert not _failed(report)
     with pytest.raises(ValueError, match="bias"):
         check_declared_family(module, "Flip", {"p": {"wrong": 0.25}})
+
+
+ESCAPING = """export instance random : Random
+
+distribution Escaping(rate : Real, escape : Real) [rate=positive, support=extended_positive] : Real
+    define log_density(y : Real) : Real !{} =
+        return log(1.0 - escape) + log(rate) - rate * y
+    define log_cdf(y : Real) : Real !{} =
+        return log(1.0 - escape) + log(1.0 - exp(-rate * y))
+    define log_ccdf(y : Real) : Real !{} =
+        return log(escape + (1.0 - escape) * exp(-rate * y))
+    define sample() : Real !{random} =
+        let u <- perform random.sample[Real](site("u"), Uniform(low=0.0, high=1.0))
+        let wait <- perform random.sample[Real](site("wait"), Exponential(rate=rate))
+        let never = -log(0.0)
+        return select(u < escape, never, wait)
+"""
+
+
+@pytest.mark.parametrize("escape", [0.0, 0.25, 1.0])
+def test_extended_clock(escape: float) -> None:
+    """The finite law and the jump at infinity jointly account for every draw."""
+    report = check_declared_family(
+        _module(ESCAPING),
+        "Escaping",
+        {"escape": escape, "rate": 1.0},
+        draws=1000,
+        seed=0,
+    )
+    report.raise_for_failures()
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "failed"),
+    [
+        ("log(1.0 - escape) + log(rate)", "log(rate)", "normalization"),
+        ("log(escape + (1.0 - escape) * exp(-rate * y))", "-rate * y", "log_ccdf"),
+        ("u < escape", "u < 0.0", "sampler"),
+        (
+            "log(1.0 - escape) + log(1.0 - exp(-rate * y))",
+            "log(1.0 - exp(-rate * y))",
+            "log_cdf",
+        ),
+    ],
+)
+def test_extended_mutations(before: str, after: str, failed: str) -> None:
+    """A family must account for the atom in its sampler and both tails."""
+    report = check_declared_family(
+        _module(ESCAPING.replace(before, after)),
+        "Escaping",
+        {"escape": 0.25, "rate": 1.0},
+        draws=300,
+        seed=0,
+    )
+    assert failed in _failed(report)
+
+
+def test_extended_log_joint(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same plate can contain both finite observations and nonarrivals."""
+    source = (
+        ESCAPING
+        + """
+object Row : FinSet 2
+program score(y : Real[Fin Row]) : Row -> Row
+    observe y : Row <- Escaping(rate=1.0, escape=0.25)
+    return y
+export score
+"""
+    )
+    y = [1.0, math.inf]
+    expected = math.log(0.75) - 1.0 + math.log(0.25)
+
+    def scalar_fallback(*args: object) -> None:
+        raise AssertionError("a mixed plate should score each arm in one batch")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DeclaredFamilyBackend, "_each_position", scalar_fallback)
+        run = run_program(_module(source), "score", data={"y": y}, sites={})
+    assert float(run.log_joint) == pytest.approx(expected)
+    trace = Model(source, entry="score").bind({"y": y}).trace({})
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(expected)
+
+
+def test_extended_clock_requires_a_tail() -> None:
+    """The density does not determine the atom at evaluation time."""
+    with pytest.raises(ValueError, match="requires log_ccdf"):
+        _module(ESCAPING.split("    define log_ccdf")[0])

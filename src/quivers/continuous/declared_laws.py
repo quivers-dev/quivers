@@ -63,6 +63,7 @@ else:
 _SUPPORTS: Mapping[str, constraints.Constraint] = {
     "real": constraints.real,
     "positive": constraints.positive,
+    "extended_positive": constraints.positive,
     "unit_interval": constraints.unit_interval,
     "integer": constraints.integer_interval(-(2**62), 2**62),
     "nonnegative_integer": constraints.nonnegative_integer,
