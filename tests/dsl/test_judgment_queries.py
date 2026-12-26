@@ -13,6 +13,7 @@ from quivers.qiec.entries import HostValue, invoke_entry
 from quivers.qiec.module import QiecModule
 from quivers.qiec.serialization import dumps, loads as deserialize
 from quivers.testing.runner import check_module
+from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from quivers.transpile.qiec_ir import outcome_capability_diagnostics
 from tests._qvr_outcomes import qvr_outcomes
 
@@ -258,7 +259,7 @@ def test_an_all_input_judgment_has_no_inference_reading():
         _compile(FUNCTOR.replace("R.Known.check", "R.Known.infer"))
 
 
-@pytest.mark.parametrize("target", ["stan", "pyro", "numpyro", "pymc", "turing"])
+@pytest.mark.parametrize("target", available_targets())
 def test_targets_name_the_capability_only_for_callers(target):
     refused = {
         item.computation
@@ -267,6 +268,20 @@ def test_targets_name_the_capability_only_for_callers(target):
     }
     assert {"typed", "fails", "same"} <= refused
     assert "plain" not in refused
+    source = (
+        LAMBDA
+        + """
+object Domain : FinSet 2
+object Flags : Bool
+program summary : Domain -> Flags
+    let b <- Ty.check(Const("c"), Base("o"))
+    return b
+export summary
+"""
+    )
+    flat = interpret_source(source, loader=MappingLoader({}))
+    with pytest.raises(UnsupportedConstruct, match="judgment-query"):
+        transpile(flat.module, target=target)
 
 
 def test_legacy_judgment_declarations_do_not_claim_unqualified_computation_names():
