@@ -4,6 +4,17 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.99.0] - 2026-12-26
+
+### Fixed
+
+- The compiler now accepts records and variants as type arguments to indexed families. The omission prevented Clocks and Spatial from loading in the Time Series workspace.
+- When a call to `shift` or `occurs` omits the variable sort, the diagnostic identifies the available sorts.
+
+### Migration
+
+- The 0.98.0 and 0.99.0 parsers use the same grammar. The migration between them preserves the source text.
+
 ## [0.98.0] - 2026-12-25
 
 ### Added
