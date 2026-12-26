@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import pytest
+
+from tests.cli.release_values import compare_releases as gate
 from tests.cli.release_values.compare_releases import import_units, runtimes_disagree
 from tests.cli.release_values.fixtures import assemble_fragments, migration_units
 from tests.cli.release_values.migrate_programs import migrate_unit
@@ -59,3 +62,34 @@ def test_a_module_fixture_reaches_its_import_during_migration_and_both_reads(
         assert not run.failure
         assert run.runtime and not run.uncompiled
     assert not runtimes_disagree(after.programs[0].runs)
+
+
+def test_paired_controls_require_the_expected_numerical_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = gate.working_release()
+    shifted = gate.Finding(
+        path="draw.qvr",
+        program="shifted",
+        outcome="differs",
+        runtime="compiled",
+        detail="the value is 3.0 and 3.5",
+    )
+    rescored = shifted.with_(
+        program="rescored", detail="the log joint density is -1.0 and -2.0"
+    )
+    observations = [shifted, rescored]
+    monkeypatch.setattr(gate, "compare", lambda *args, **kwargs: observations)
+    assert gate.unseen_controls("v0.98.0", release, release) == []
+    for missed in (
+        rescored.with_(detail="replay refused"),
+        rescored.with_(detail=shifted.detail),
+        rescored.with_(disagrees="incorrect score"),
+        rescored.with_(runtime=""),
+        rescored.with_(outcome="agrees"),
+    ):
+        observations[1] = missed
+        assert gate.unseen_controls("v0.98.0", release, release) == [missed]
+    observations.pop()
+    with pytest.raises(ValueError, match="requires controls"):
+        gate.unseen_controls("v0.98.0", release, release)

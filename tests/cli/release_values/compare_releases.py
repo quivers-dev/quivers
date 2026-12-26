@@ -1748,8 +1748,10 @@ def unseen_controls(
 ) -> list[Finding]:
     """The controls of a release that the comparison does not flag.
 
-    Each control is read by both releases as it stands, without migration,
-    so every program in it must differ.
+    Read each control without migration. A release that corrects a numerical
+    error can use the same text twice. When a hop preserves all the old
+    meanings, compare paired inputs with deliberate changes to the answer
+    and score. A broken or refused replay cannot witness either change.
 
     Parameters
     ----------
@@ -1774,11 +1776,40 @@ def unseen_controls(
     controls = CONTROLS / revision
     if not controls.is_dir():
         raise FileNotFoundError(f"no control program for {revision} in {CONTROLS}")
+    before, after = controls / "before", controls / "after"
+    expected = controls / "differences.toml"
+    paired = before.exists() or after.exists() or expected.exists()
+    if not paired:
+        before = after = controls
     with tempfile.TemporaryDirectory(prefix="release-values-") as work:
         findings = compare(
-            controls, controls, previous=previous, working=working, work=Path(work)
+            before, after, previous=previous, working=working, work=Path(work)
         )
-    return [finding for finding in findings if finding.outcome != "differs"]
+    if not findings:
+        raise ValueError(f"no control program ran for {revision}")
+    if not paired:
+        return [finding for finding in findings if finding.outcome != "differs"]
+    kinds = {"value": "the value is ", "score": "the log joint density is "}
+    wanted = {
+        (file, name): kinds[kind]
+        for file, programs in tomllib.loads(expected.read_text()).items()
+        for name, kind in programs.items()
+    }
+    if set(wanted) != {(item.path, item.program) for item in findings} or set(
+        wanted.values()
+    ) != set(kinds.values()):
+        raise ValueError(
+            f"{revision} requires controls for both a changed value and a changed score"
+        )
+    return [
+        item
+        for item in findings
+        if item.outcome != "differs"
+        or item.disagrees
+        or item.disagreed
+        or item.runtime != "compiled"
+        or not item.detail.startswith(wanted[item.path, item.program])
+    ]
 
 
 def failed(findings: Iterable[Finding]) -> list[Finding]:
