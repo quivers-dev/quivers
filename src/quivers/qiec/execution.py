@@ -13,6 +13,8 @@ or ambient attachment registry is consulted by ``run_named``.
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 from operator import itemgetter
 from fractions import Fraction
@@ -58,6 +60,7 @@ from quivers.qiec.evaluator import (
 )
 from quivers.qiec.builtins import (
     BUILTIN_EFFECTS,
+    abort_handler,
     draw_handler,
     draw_scoring_handler,
     enumerate_handler,
@@ -353,6 +356,86 @@ class ExecutionFailure(EvaluationError):
         self.diagnostic = diagnostic
 
 
+class ProgramAborted(ExecutionFailure):
+    """A program discarded its continuation and has zero density.
+
+    Parameters
+    ----------
+    module
+        The module declaring the abort payload's constructors.
+    payload
+        The checked value passed to ``abort``, retained for inspection.
+    """
+
+    log_joint = -math.inf
+
+    def __init__(self, module: QiecModule, payload: object) -> None:
+        self.payload = payload
+        if isinstance(payload, RuntimeConstructor):
+            reason = next(
+                (
+                    item.name
+                    for item in module.constructors
+                    if item.id == payload.constructor
+                ),
+                "unknown constructor",
+            )
+        else:
+            reason = repr(payload)
+        super().__init__(
+            ExecutionDiagnostic(
+                code="qiec-program-abort", message=f"program aborted with {reason}"
+            )
+        )
+
+
+def program_abort_handler(
+    module: QiecModule, error_type: TypeExpr, answer: TypeExpr, key: str
+) -> RuntimeHandler:
+    """Terminate a program when its abort instance receives a request.
+
+    Parameters
+    ----------
+    module
+        The module declaring the payload.
+    error_type
+        The abort instance's argument.
+    answer
+        The computation's successful answer type.
+    key
+        The identity of this installation.
+
+    Returns
+    -------
+    RuntimeHandler
+        A zero-resumption handler raising ``ProgramAborted`` on refusal.
+    """
+
+    def refuse(payload: object) -> object:
+        """Retain the payload and discard this run.
+
+        Parameters
+        ----------
+        payload
+            The checked argument to the abort request.
+
+        Raises
+        ------
+        ProgramAborted
+            On every request. A refusal has no continuation.
+        """
+        raise ProgramAborted(module, payload)
+
+    return abort_handler(
+        error_type=error_type,
+        input_type=answer,
+        output_type=answer,
+        on_abort=refuse,
+        duplicable_context=True,
+        key=key,
+    )
+
+
 class RuntimeProvider(Protocol):
     """An explicit source of process-local handlers and type validators."""
 
@@ -644,6 +727,17 @@ class CoreRuntimeProvider(QiecModel):
                 runtime = self._scripted(definition, raw_options, operation_names)
             elif kind == "state":
                 runtime = self._state(definition, raw_options, operation_names)
+            elif kind == "program-abort":
+                runtime = self._prelude(
+                    definition,
+                    lambda: program_abort_handler(
+                        module,
+                        cast(TypeExpr, definition.effect.arguments[0]),
+                        definition.input_type,
+                        definition.name,
+                    ),
+                    "Abort",
+                )
             elif kind == "draw":
                 runtime = self._prelude(definition, draw_handler, "Random")
             elif kind == "draw-scoring":
@@ -4155,6 +4249,7 @@ __all__ = [
     "CoreRuntimeProvider",
     "ExecutionDiagnostic",
     "ExecutionFailure",
+    "ProgramAborted",
     "ExecutionResult",
     "HoleRun",
     "ExecutionTraceEvent",

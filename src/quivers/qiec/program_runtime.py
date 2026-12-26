@@ -23,7 +23,7 @@ from quivers._values import HeldValue, OPAQUE_BY_IDENTITY
 from quivers.qiec._models import QiecModel
 
 from quivers.qiec.builtins import PARAM_GET, RANDOM_SAMPLE, SCORE_ADD
-from quivers.qiec.canonical import LOG_WEIGHT, tensor_shape
+from quivers.qiec.canonical import ABORT, ABORT_ABORT, LOG_WEIGHT, tensor_shape
 from quivers.qiec.contracts import (
     AccuracyReport,
     FailurePolicy,
@@ -503,6 +503,31 @@ def _build_wrapped_module(
             static_arguments=statics,
         )
         handlers.append(store)
+    for index, entry in enumerate(computation.type.effects.entries):
+        if entry.effect.id != ABORT.id:
+            continue
+        handler_name = f"__program_abort_{index}"
+        handler = HandlerDef(
+            id=HandlerId.derive(module.module, "handler", handler_name),
+            name=handler_name,
+            effect=entry.effect,
+            clauses=(
+                HandlerClauseDef(operation=ABORT_ABORT, grade=ResumptionGrade.ZERO),
+            ),
+            input_type=product_type(answer, LOG_WEIGHT),
+            output_type=product_type(answer, LOG_WEIGHT),
+            introduced=EffectRow(),
+            total=True,
+            implementation="foreign",
+            telescope=computation.telescope,
+        )
+        body = Handle(
+            instance=entry.instance,
+            handler=handler.id,
+            computation=body,
+            static_arguments=statics,
+        )
+        handlers.append(handler)
     wrapper_name = f"__{role}_{name}"
     wrapper = NamedComputation(
         id=ComputationId.owned(
@@ -1186,6 +1211,9 @@ def _run_wrapped(
         for handler_name, options in configured.items()
         if any(handler.name == handler_name for handler in extended.handlers)
     }
+    for handler in extended.handlers[len(module.handlers) :]:
+        if handler.effect.id == ABORT.id:
+            configured[handler.name] = {"kind": "program-abort"}
     if any(handler.name == PARAMS_HANDLER for handler in extended.handlers):
         configured[PARAMS_HANDLER] = {"kind": "param", "values": dict(parameters or {})}
     configured.update(

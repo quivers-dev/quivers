@@ -140,7 +140,45 @@ after its codomain holds options in either case, and its codomain is an object w
 | `let x <- computation(args)` | bind the result of an addressed call |
 | `let xs <- traverse(values, x -> computation(x))` | call a computation once per value, in order |
 | `marginalize z : K <- FAMILY(...)` | sum the finite latent `z` out of the weight of the block it scopes |
+| `case value` | the final computation, with a branch for each case |
+| `let Constructor(x) = value` | the start of the final computation, if the pattern covers every possible value |
 | `return expression` | the program's value |
+
+A program may end with a `case` or a constructor or record binding. The branches
+and the steps after a pattern binding are computations, as in a `define`. They
+can read earlier draws. The coverage check applies here, too. For instance,
+`let D.Ok(x) = result` misses `D.Err(_)` at a `D.Result` type. To refuse the
+run on that branch, declare an instance of `Abort` at the error type.
+
+```qvr
+import std.data as D
+
+object Row : FinSet 1
+object Out : Real 1
+instance stop : Abort[String]
+
+define positive(x : Real) : D.Result[String, Real] !{} =
+    if x > 0.0 then
+        return D.Ok(x)
+    else
+        return D.Err("expected a positive value")
+
+program checked(x : Real) : Row -> Out
+    let result <- positive(x)
+    case result
+        D.Ok(v) =>
+            return v
+        D.Err(problem) =>
+            perform stop.abort[Real](problem)
+```
+
+A call to a definition may perform the same request. If no inner handler
+answers it, the program discards the rest of the run. The aborted trace has
+density zero, so `log_joint` gives it log density $-\infty$ regardless of any
+scores already accumulated. A caller asking for a value receives a
+`ProgramAborted` exception with diagnostic code `qiec-program-abort`.
+Its `payload` holds the error value. In QVR a test can install a handler
+on `stop` around the call and compare the payload with the expected error.
 
 A `let` expression may apply a family's constructor: written bare, opened from an import, or
 qualified by an import's alias, as in `let xs = D.Cons(1, D.Nil)`, or a constructor a deduction
