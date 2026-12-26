@@ -17,12 +17,11 @@ import pytest
 
 from quivers.cli.migrate import _migrate_all, _walk_inputs
 from quivers.cli.migrations import compose_unit_migration
-from quivers.dsl.meta.library import LIBRARY_DIRECTORY
 
 _REPOSITORY = Path(__file__).resolve().parents[2]
 _SAMPLE: tuple[Path, ...] = (
-    LIBRARY_DIRECTORY / "prelude.qvr",
-    LIBRARY_DIRECTORY / "deriving.qvr",
+    _REPOSITORY / "src/quivers/dsl/meta/prelude.qvr",
+    _REPOSITORY / "src/quivers/dsl/meta/deriving.qvr",
     _REPOSITORY / "src/quivers/stdlib/std/syntax/typed_lambda/derive.qvr",
     _REPOSITORY / "docs/examples/lstm-lm.md",
     _REPOSITORY / "docs/examples/qiec/ranked-weighted-answer-module.qvr",
