@@ -104,6 +104,10 @@ def batches(nodes):
     groups = defaultdict(list)
     for node in nodes:
         groups[test_file(node)].append(node)
+    # Extracting a schema for a package also migrates and interprets its
+    # dependency graph. Give the gallery schemas fresh linear memory and
+    # the balance of the job clock after the short cases have finished.
+    schemas = groups.pop("tests/test_program_theory.py", [])
     batch = []
     for path, group in groups.items():
         # Give whole-corpus transpilation and high-watermark tensor tests
@@ -123,6 +127,8 @@ def batches(nodes):
         batch.extend(group)
     if batch:
         yield batch
+    if schemas:
+        yield schemas
 
 
 def worker_budget(remaining: int, pending: int) -> int:
