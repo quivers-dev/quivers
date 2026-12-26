@@ -171,7 +171,13 @@ def run(bundle: Path, results: Path, index: int) -> None:
             selection = results / "selection.json"
             selection.write_text(json.dumps(batch))
             env["QVR_WASM_SELECTION"] = str(selection)
-            cmd.extend(sorted({test_file(n) for n in batch}))
+            paths = sorted({test_file(n) for n in batch})
+            if all(
+                path in _MEMORY_CASES or path.startswith("tests/benchmarks/parity/")
+                for path in paths
+            ):
+                env["QVR_WASM_MEASUREMENT"] = "1"
+            cmd.extend(paths)
         print(f"{name}, batch {i + 1}, {len(batch)} tests", flush=True)
         with log.open("w") as output:
             try:

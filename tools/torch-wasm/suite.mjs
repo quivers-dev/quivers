@@ -189,12 +189,9 @@ self.closeNotebook = () => {
 
 try {
   const archives = [{url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"}];
-  const migrations = ${JSON.stringify(args.some(path =>
-    path === "tests" || path.startsWith("tests/cli/") || path.startsWith("tests/dsl/") ||
-    path === "tests/packages" || path.startsWith("tests/packages/") ||
-    path.startsWith("tests/transpile/") || path.includes("gallery") ||
-    path.includes("migrat") || path.includes("grammar")
-  ))};
+  // Any example may import a dependency written for an older release.
+  // Only isolated measurements use the smaller current-program runtime.
+  const migrations = ${JSON.stringify(process.env.QVR_WASM_MEASUREMENT !== "1")};
   const runtime = await workerRuntime.loadQuivers({beforeImport, archives, migrations});
   const runner = await (await fetch("run_suite.py")).text();
   runtime.runPython(runner);
