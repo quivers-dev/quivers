@@ -34,6 +34,7 @@ from quivers.dsl._relation_specs import (
     _weight_namespace,
     dependencies_first,
     relation_declarations,
+    specialize_relations,
     text_relations,
 )
 from quivers.dsl._std_data import StdFamily, std_list
@@ -197,8 +198,10 @@ def _uses_abstract_alphabet(
 
 def _split_relations(
     module: Module,
+    file_path: str = "<source>",
 ) -> tuple[Module, dict[str, _RelationDeclaration]]:
     """Project concrete relations and recipes that depend on signatures."""
+    module = specialize_relations(module, file_path)
     abstract: dict[str, _RelationDeclaration] = {
         statement.name: statement
         for statement in module.statements
@@ -406,7 +409,7 @@ def _concrete_relations(
     cached = getattr(elaborator, "_text_relations", None)
     if cached is None:
         source = elaborator.source
-        concrete, _ = _split_relations(source.syntax)
+        concrete, _ = _split_relations(source.syntax, source.file_path)
         refused: dict[str, QiecDiagnosticError] = {}
         cached = (
             text_relations(
@@ -495,7 +498,9 @@ def _abstract_relations(elaborator: _Elaborator) -> dict[str, _AbstractRelation]
     cached = getattr(elaborator, "_abstract_text_relations", None)
     if cached is not None:
         return cached
-    _, declarations = _split_relations(elaborator.source.syntax)
+    _, declarations = _split_relations(
+        elaborator.source.syntax, elaborator.source.file_path
+    )
     concrete, refused = _concrete_relations(elaborator)
     if not declarations:
         if refused:

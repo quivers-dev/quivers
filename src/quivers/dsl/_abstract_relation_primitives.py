@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, NoReturn
 
 from quivers.core.algebras import LOG_PROB, MARKOV
+from quivers.dsl._relation_calls import schema_callee
 from quivers.dsl._relation_expansion import RelationExpansionError
 from quivers.dsl._symbol_families import enumerated_object, symbol_family
 from quivers.dsl.ast_nodes import (
@@ -28,6 +29,7 @@ from quivers.dsl.ast_nodes import (
     QiecRelationStates,
     QiecRelationTerm,
     QiecRelationWeight,
+    QiecTypeName,
     TypeAbstractAlphabet,
     TypeEnumSet,
 )
@@ -50,8 +52,12 @@ if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
 
 
-type _Domain = str | range
-type _Term = str | int | QiecRelationDomain
+class _ComputedInteger:
+    """An integer whose bounds are checked once the alphabet is concrete."""
+
+
+type _Domain = str | range | QiecRelationDomain
+type _Term = str | int | QiecRelationDomain | _ComputedInteger | tuple[str, ...]
 
 
 class _SchemaChecker:
@@ -93,7 +99,10 @@ class _SchemaChecker:
     def domain(self, binder: QiecRelationBinder) -> _Domain:
         domain = binder.domain
         if domain.object is not None:
-            return self.alphabet(domain.object, binder)
+            root = self.alphabet(domain.object, binder)
+            if domain.width is not None:
+                return domain.with_(object=root)
+            return root
         if domain.low > domain.high:
             self.fail(binder, f"range of {binder.name!r} has its lower bound last")
         return range(domain.low, domain.high)
@@ -105,6 +114,72 @@ class _SchemaChecker:
             self.fail(where, "eps is not a value here")
         if term.form == "integer":
             return term.value
+        if term.form == "component":
+            vector = env.get(term.name)
+            index = self.term(term.arguments[0], env, where)
+            if not isinstance(vector, QiecRelationDomain) or not self.numeric(index):
+                self.fail(
+                    where, f"expected a vector and an integer index for {term.name!r}"
+                )
+            if (
+                isinstance(index, int)
+                and isinstance(vector.width, int)
+                and not 0 <= index < vector.width
+            ):
+                self.fail(where, f"invalid vector index {term.name}[{index}]")
+            return QiecRelationDomain(object=vector.object)
+        if term.form in ("call", "binary", "vector"):
+            args = tuple(self.term(arg, env, where) for arg in term.arguments)
+            if term.form == "vector":
+                elements: list[str] = []
+                for arg in args:
+                    if not isinstance(arg, str):
+                        self.fail(where, "a literal vector needs alphabet symbols")
+                    elements.append(arg)
+                return tuple(elements)
+            if term.form == "binary" or term.name == "pow":
+                if len(args) != 2 or not all(self.numeric(x) for x in args):
+                    self.fail(where, f"{term.name} requires two integers")
+                return _ComputedInteger()
+            if term.name == "int":
+                if len(args) != 1:
+                    self.fail(where, "int requires a bound symbol or integer")
+                return _ComputedInteger()
+            if term.name in ("distinct", "contains", "snoc", "remove_at"):
+                if (
+                    not args
+                    or not isinstance(args[0], QiecRelationDomain)
+                    or not isinstance(args[0].width, int)
+                ):
+                    self.fail(where, f"{term.name} requires a bound vector")
+                vector = args[0]
+                width = vector.width
+                assert isinstance(width, int)
+                if len(args) != (1 if term.name == "distinct" else 2):
+                    self.fail(where, f"wrong number of arguments to {term.name}")
+                if term.name == "remove_at":
+                    if not self.numeric(args[1]) or width < 1:
+                        self.fail(
+                            where, "remove_at needs a nonempty vector and an integer"
+                        )
+                    return vector.with_(width=width - 1)
+                if term.name in ("snoc", "contains") and self.numeric(args[1]):
+                    self.fail(where, f"{term.name} takes a vector and a symbol")
+                if term.name == "snoc":
+                    return vector.with_(width=width + 1)
+                return _ComputedInteger()
+            try:
+                callee = schema_callee(
+                    self.elaborator.source.syntax, term.name, len(args)
+                )
+            except ValueError as error:
+                self.fail(where, str(error))
+            result = callee.result_type
+            if not isinstance(result, QiecTypeName):
+                self.fail(where, f"{term.name} must return an integer or a symbol")
+            if result.name in ("Int", "Bool"):
+                return _ComputedInteger()
+            return QiecRelationDomain(object=self.alphabet(result.name, where))
         bound = env.get(term.name) if term.form == "name" else None
         if isinstance(bound, range):
             return QiecRelationDomain(
@@ -114,14 +189,34 @@ class _SchemaChecker:
             self.fail(where, f"only an integer variable takes an offset: {term.name!r}")
         if isinstance(bound, str):
             return QiecRelationDomain(object=bound)
+        if isinstance(bound, QiecRelationDomain):
+            return bound
         return term.name
 
     def numeric(self, term: _Term) -> bool:
-        return isinstance(term, int) or (
+        return isinstance(term, int | _ComputedInteger) or (
             isinstance(term, QiecRelationDomain) and term.object is None
         )
 
     def within(self, value: _Term, domain: _Domain) -> bool:
+        if isinstance(domain, QiecRelationDomain):
+            if isinstance(value, tuple) and domain.object is not None:
+                return len(value) == domain.width and all(
+                    self.within(x, domain.object) for x in value
+                )
+            return (
+                isinstance(value, QiecRelationDomain)
+                and value.object == domain.object
+                and value.width == domain.width
+            )
+        if (
+            isinstance(value, tuple)
+            or isinstance(value, QiecRelationDomain)
+            and value.width is not None
+        ):
+            return False
+        if isinstance(value, _ComputedInteger):
+            return isinstance(domain, range)
         if isinstance(domain, range):
             if isinstance(value, int):
                 return value in domain
@@ -188,6 +283,10 @@ class _SchemaChecker:
     def dimension(self, domain: _Domain) -> IndexTerm:
         if isinstance(domain, range):
             return IndexLiteral(value=len(domain), sort=NAT)
+        if isinstance(domain, QiecRelationDomain):
+            self.fail(
+                self.declaration, "a vector-indexed weight needs a concrete alphabet"
+            )
         family = symbol_family(self.elaborator, domain)
         assert family is not None
         type_ = TypeApplication(constructor=family.type_constructor)
