@@ -458,3 +458,26 @@ define ordinal(k : Int) : Int !{} =
     assert checked is not None
     first = first_order_module(checked)
     assert _run(first, "ordinal", torch.tensor(1)) == 36
+
+
+def test_position_of_a_fin_preserves_the_guard_on_an_empty_axis() -> None:
+    """As in Clocks, only a nonempty timeline has an earliest position."""
+    source = """
+define earliest[n : Nat](times : Real[Fin n]) : Int !{} =
+    if length(times) == 0 then
+        return -1
+    else
+        return int(argmin(times))
+
+define empty() : Int !{} =
+    earliest[0](for i : Fin 0. 0.0)
+
+define tied() : Int !{} =
+    earliest[3]([2.0, 1.0, 1.0])
+"""
+    checked = Compiler(parse(source)).qiec_module
+    assert checked is not None
+    first = first_order_module(checked)
+    for m in (checked, first):
+        assert _run(m, "empty") == -1
+        assert _run(m, "tied") == 1

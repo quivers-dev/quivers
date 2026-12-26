@@ -195,6 +195,7 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     StaticArgument,
+    fin_extent,
     product_type,
     render_static,
 )
@@ -1149,7 +1150,11 @@ def _decides_layout(root: object, layout: FiniteLayout) -> frozenset[str]:
             names |= variables
     for node in nodes(root):
         if isinstance(node, Ordinal):
-            names |= _declared_names(node.axis)
+            # A Fin element already is its position at every extent. Forcing
+            # specialization at zero would check unreachable argmin calls
+            # as if their operands had been declared with empty axes.
+            if fin_extent(node.axis) is None:
+                names |= _declared_names(node.axis)
         elif isinstance(node, FromOrdinal):
             shape = tensor_shape(node.result_type)
             names |= _declared_names(node.result_type if shape is None else shape[0])
