@@ -120,6 +120,11 @@ jobs:
           "${suite[@]}" "$migration" "$quotation" \
             tests/cli/test_migrate_chain.py::test_release_hop_checks_and_preserves_untouched_released_source
           "${suite[@]}" "$quotation" "$migration"
+          # A dependency can target an older surface even when the caller
+          # never invokes the migration CLI. Exercise that loader in isolation.
+          "${suite[@]}" tests/packages/test_language_surface.py
+          "${suite[@]}" tests/cli/test_migrate_idempotence.py \
+            tests/dsl/test_theory_signatures.py tests/dsl/test_parser_packaging.py
           "${suite[@]}" \
             'tests/test_doc_blocks.py::test_literate_document_examples_pass[docs/reference/qvr/relation-declarations.qvr.md]' \
             'tests/transpile/test_complex_laws.py::test_complex_normal_draws_score_as_the_runtime_does[0-factored-pymc]' \
