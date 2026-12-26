@@ -45,6 +45,7 @@ from collections.abc import Callable, Iterable
 
 import didactic.api as dx
 
+from quivers.dsl.loading import lower_flat_to_qiec
 from quivers.dsl.modules import (
     AppliedModule,
     HoleModule,
@@ -62,6 +63,7 @@ from quivers.dsl.modules import (
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.resolve import Resolution as NameResolution
 from quivers.dsl.parser.scopes import Declared, Occurrence, Region
+from quivers.dsl.semirings import STANDARD_MODULE
 from quivers.packages.versions import Version
 from quivers.packages.workspace import BuiltModule
 from quivers.qiec.content_hash import (
@@ -503,19 +505,35 @@ class SyntaxIdentities:
         self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]
     ) -> str | None:
         """The content hash of a declaration its module's core keeps."""
-        candidates = [self.built]
-        source = _source_root(module)
-        if source is not None and module_display(source) != self.built.path:
-            candidates.append(self._build(module_display(source)))
-        for built in candidates:
-            core = self._core_of(built)
-            if core is None:
-                continue
-            flat = name if module == built.flat.root else flat_name(module, name)
+        core = self._core_of(self.built)
+        qualified = flat_name(module, name)
+        if core is not None:
+            flat = name if module == self.built.flat.root else qualified
             identity = _core_identity(core[0], core[1], flat, kinds)
             if identity is not None:
                 return identity
-        return None
+
+        source = _source_root(module)
+        if source is None or module_display(source) == self.built.path:
+            return None
+        path = module_display(source)
+        if source == STANDARD_MODULE:
+            # The semiring laws identify std.semiring:Semiring nominally.
+            # Building std.semiring as a root strips that qualification.
+            # A module exporting only a functor can have no execution core,
+            # even though its checked imports have QIEC declarations.
+            if path not in self._cores:
+                imported = lower_flat_to_qiec(
+                    self.built.flat, module_name=self.built.path
+                )
+                self._cores[path] = (imported, module_hashes(imported))
+            core = self._cores[path]
+            flat = qualified
+        else:
+            built = self._build(path)
+            core = self._core_of(built)
+            flat = name if module == built.flat.root else qualified
+        return None if core is None else _core_identity(core[0], core[1], flat, kinds)
 
     # -- identities -----------------------------------------------------------
 
