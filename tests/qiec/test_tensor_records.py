@@ -352,3 +352,86 @@ where
     torch.testing.assert_close(
         torch.autograd.grad(y.sum(), args), torch.autograd.grad(expected.sum(), args)
     )
+
+
+def test_fused_gain_does_not_repeat_normalization(monkeypatch):
+    p = loads("""
+define scale(x : Real[Fin 2, Fin 3], gain : Real[Fin 3]) : {y : Real[Fin 2, Fin 3]} !{} =
+    let normalized = rms_norm(x)
+    return {y=for i : Fin 2. normalized[i] * gain}
+""")
+    scale = p.compile_tensor("scale")
+    x = torch.randn(2, 3, dtype=torch.float64, requires_grad=True)
+    gain = torch.randn(3, dtype=x.dtype, requires_grad=True)
+    expected = torch.nn.functional.rms_norm(x, (3,), gain, 1e-6)
+    rms_norm = torch.rms_norm
+    calls = []
+
+    def record(*args):
+        calls.append(args)
+        return rms_norm(*args)
+
+    monkeypatch.setattr(torch, "rms_norm", record)
+    y = scale(x, gain).field("y")
+    assert len(calls) == 1
+    torch.testing.assert_close(y, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(y.sum(), (x, gain)),
+        torch.autograd.grad(expected.sum(), (x, gain)),
+    )
+
+
+def test_dispatched_guard_runs_once_on_either_path(monkeypatch):
+    p = loads("""
+define choose(x : Real[Fin 3], flags : Bool[Fin 3]) : {y : Real[Fin 3]} !{} =
+    let n = sum(for i : Fin 3. select(flags[i], 1, 0))
+    if n == 0 then
+        return {y=x}
+    else
+        return {y=-x}
+""")
+    choose = p.compile_tensor("choose")
+    x = torch.randn(3, dtype=torch.float64)
+    reduce = torch.Tensor.sum
+    calls = []
+
+    def record(t, *args, **kwargs):
+        calls.append(t)
+        return reduce(t, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "sum", record)
+    for flag in (True, False):
+        calls.clear()
+        y = choose(x, torch.tensor([flag, False, False])).field("y")
+        assert len(calls) == 1
+        torch.testing.assert_close(y, -x if flag else x)
+
+
+def test_nested_offsets_preserve_records_and_count_results():
+    p = loads("""
+family State : Type = {left : {x : Real[Fin 3], valid : Bool[Fin 3]}, bias : Int, right : {x : Real[Fin 3], scale : Real[Fin 3]}}
+define choose(s : State, shift : Int) : {y : Real[Fin 3], index : Int} !{} =
+    let n = sum(for i : Fin 3. select(s.left.valid[i], 1, 0))
+    if n == 0 then
+        return {y=s.left.x, index=s.bias}
+    else
+        return {y=s.right.x * s.right.scale, index=n+shift}
+""")
+    choose = p.compile_tensor("choose")
+    x = torch.arange(3, dtype=torch.float64)
+    flags = torch.tensor([False, True, True])
+    left = {"x": x, "valid": flags}
+    right = RuntimeRecord(labels=("scale", "x"), values=(x + 1, x - 1))
+    state = {"right": right, "bias": 13, "left": left}
+    output = choose(state, 7)
+    assert output.field("index") == 9
+    torch.testing.assert_close(output.field("y"), (x - 1) * (x + 1))
+    flags.fill_(False)
+    output = choose(state, 7)
+    assert output.field("index") == 13
+    torch.testing.assert_close(output.field("y"), x)
+    malformed = RuntimeRecord(labels=right.labels, values=(x,))
+    with pytest.raises(ValueError, match=r"s.right has misaligned fields"):
+        choose({**state, "right": malformed}, 7)
+    with pytest.raises(ValueError, match="signed 64-bit"):
+        choose({**state, "bias": 2**63}, 7)

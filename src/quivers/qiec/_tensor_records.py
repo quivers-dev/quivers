@@ -289,6 +289,7 @@ class _Product(_Lower):
         self.cpu_only = False
         self.path = iter(path)
         self.strict: list[_Expr] = []
+        self.tested: set[_Expr] = set()
         self.nested = 0
 
     def computation(
@@ -321,6 +322,15 @@ class _Product(_Lower):
                 choice = next(self.path, None)
                 if choice is None:
                     raise _Split(test)
+                # Dispatch evaluated the whole predicate on the current call.
+                # Its bindings need no second evaluation for strictness. Keep
+                # tracking ordinary uses, e.g. the count returned as a field.
+                pending = [test]
+                while pending:
+                    item = pending.pop()
+                    if item not in self.tested:
+                        self.tested.add(item)
+                        pending.extend(item.args)
             return self.computation(c.then if choice else c.otherwise, env, active)
         if isinstance(c, Traverse):
             self.nested += 1
@@ -372,6 +382,29 @@ class _Product(_Lower):
         ):
             self.strict.append(result)
         return result
+
+    def remaining_strict(self) -> tuple[_Expr, ...]:
+        """Keep strict operations not discharged by dispatch or fusion.
+
+        Returns
+        -------
+        tuple of _Expr
+            Operands in source order. A fused gain performs the original
+            normalization. Its input remains strict at the original binding
+            so that a failed gather is reported before later operations.
+        """
+        fused = {
+            (x.args[0], x.number)
+            for x in self.strict
+            if x.op == "rms" and len(x.args) == 2
+        }
+        return tuple(
+            x.args[0]
+            if x.op == "rms" and len(x.args) == 1 and (x.args[0], x.number) in fused
+            else x
+            for x in self.strict
+            if x not in self.tested
+        )
 
     def _discrete_mask(self, x: _Expr) -> bool:
         """Accept only lifted predicates over discrete inputs and host scalars."""
@@ -577,9 +610,15 @@ def prepare_record(
     tensors: list[_Expr] = []
     types: list[TypeExpr] = []
     metadata: list[_Expr] = []
-    kinds: list[type] = []
+    # Each call starts with the original arguments and appends a record's
+    # immediate fields as a contiguous group. Compute their offsets once,
+    # including when a record mixes tensors with host metadata.
+    records: list[tuple[int, str, tuple[str, ...], frozenset[str]]] = []
+    slots: list[int] = []
+    kinds: list[tuple[int, type]] = []
+    size = len(ps)
 
-    def flatten(t: TypeExpr, path: str) -> _Expr:
+    def flatten(t: TypeExpr, path: str, index: int) -> _Expr:
         """Assign tensor and metadata placeholders in canonical field order.
 
         Parameters
@@ -588,32 +627,43 @@ def prepare_record(
             A closed argument type.
         path
             Qualified field name.
+        index
+            Offset of this value in the expanded argument list.
 
         Returns
         -------
         _Expr
             Its symbolic value with one placeholder per leaf.
         """
+        nonlocal size
         if isinstance(t, RecordType) and t.row.tail is None:
+            labels = tuple(f.label for f in t.row.fields)
+            records.append((index, path, labels, frozenset(labels)))
+            start = size
+            size += len(labels)
             return _Expr(
                 "record",
                 (),
-                tuple(flatten(f.type, f"{path}.{f.label}") for f in t.row.fields),
-                labels=tuple(f.label for f in t.row.fields),
+                tuple(
+                    flatten(f.type, f"{path}.{f.label}", start + i)
+                    for i, f in enumerate(t.row.fields)
+                ),
+                labels=labels,
             )
         if t == INT or t == BOOL:
             metadata.append(_Expr("metadata", ()))
-            kinds.append(int if t == INT else bool)
+            kinds.append((index, int if t == INT else bool))
             return metadata[-1]
         try:
             shape = _shape(t)
         except TensorCompileError as exc:
             raise TensorCompileError(f"{path}: {exc}") from exc
+        slots.append(index)
         tensors.append(_Expr("parameter", shape))
         types.append(t)
         return tensors[-1]
 
-    env = {p: flatten(p.type, p.name) for p in ps}
+    env = {p: flatten(p.type, p.name, i) for i, p in enumerate(ps)}
     like = next(
         (
             x
@@ -697,13 +747,15 @@ def prepare_record(
                 inputs,
                 result,
                 reference=False,
-                strict=tuple(lower.strict),
+                strict=lower.remaining_strict(),
                 real_input=inputs.index(like),
             ),
         )
 
     invoke = build(())
     validate = _guarded(tuple(types), tuple(tensors), lambda *args: args[0])
+    gather = operator.itemgetter(*slots)
+    minimum, maximum = _INT64.min, _INT64.max
 
     def checked(*args: object) -> RuntimeRecord | torch.Tensor:
         """Check all arguments before dispatch.
@@ -728,63 +780,45 @@ def prepare_record(
         """
         if len(args) != len(plan):
             raise TypeError("wrong number of arguments")
-        data = []
-        scalars = []
-
-        def unpack(x: _Expr, value: object, path: str) -> None:
-            """Collect leaves in the order established by flatten.
-
-            Parameters
-            ----------
-            x, value
-                Argument schema and the corresponding runtime value.
-            path
-                Qualified field name.
-
-            Raises
-            ------
-            TypeError
-                Record labels or metadata kinds disagree with the declaration.
-            ValueError
-                A host integer cannot be represented by the machine.
-            """
-            if x.op == "record":
-                if isinstance(value, RuntimeRecord) and value.labels == x.labels:
-                    items = value.values
-                elif isinstance(value, Mapping):
-                    missing = [k for k in x.labels if k not in value]
-                    extra = [k for k in value if k not in x.labels]
-                    if missing or extra:
-                        raise TypeError(
-                            f"{location}: {path} has missing fields {missing!r} and extra fields {extra!r}"
-                        )
-                    items = tuple(value[k] for k in x.labels)
-                else:
-                    raise TypeError(f"{location}: {path} expects fields {x.labels!r}")
-                for label, child, item in zip(x.labels, x.args, items, strict=True):
-                    unpack(child, item, f"{path}.{label}")
-            elif x.op == "metadata":
-                # A record returned by Program.run represents its metadata
-                # with scalar CPU tensors. Do not synchronize accelerators.
-                if (
-                    type(value) is torch.Tensor
-                    and value.ndim == 0
-                    and value.device.type == "cpu"
-                    and value.dtype in (torch.int64, torch.bool)
-                ):
-                    value = value.item()
-                if type(value) is not kinds[len(scalars)]:
-                    raise TypeError("expected host metadata of the declared kind")
-                if type(value) is int and not _INT64.min <= value <= _INT64.max:
-                    raise ValueError("expected signed 64-bit integer metadata")
-                scalars.append(value)
+        values = list(args)
+        for index, path, labels, keys in records:
+            record = values[index]
+            if isinstance(record, RuntimeRecord) and record.labels == labels:
+                if len(record.values) != len(labels):
+                    raise ValueError(f"{location}: {path} has misaligned fields")
+                values.extend(record.values)
+            elif isinstance(record, Mapping):
+                if record.keys() != keys:
+                    missing = [k for k in labels if k not in record]
+                    extra = [k for k in record if k not in keys]
+                    raise TypeError(
+                        f"{location}: {path} has missing fields {missing!r} and extra fields {extra!r}"
+                    )
+                values.extend(record[k] for k in labels)
             else:
-                data.append(value)
+                raise TypeError(f"{location}: {path} expects fields {labels!r}")
 
-        for p, x, value in zip(ps, plan, args, strict=True):
-            unpack(x, value, p.name)
-        validate(*data)
-        if cpu_only and data[0].device.type != "cpu":
+        scalars = []
+        for index, kind in kinds:
+            value = values[index]
+            # Program.run represents metadata with scalar CPU tensors.
+            # Do not synchronize accelerators.
+            if (
+                type(value) is torch.Tensor
+                and value.ndim == 0
+                and value.device.type == "cpu"
+                and value.dtype in (torch.int64, torch.bool)
+            ):
+                value = value.item()
+            if type(value) is not kind:
+                raise TypeError("expected host metadata of the declared kind")
+            if type(value) is int and not minimum <= value <= maximum:
+                raise ValueError("expected signed 64-bit integer metadata")
+            scalars.append(value)
+
+        data = gather(values) if len(slots) > 1 else (values[slots[0]],)
+        prototype = validate(*data)
+        if cpu_only and prototype.device.type != "cpu":
             raise TensorCompileError(
                 "counting metadata for a host decision requires CPU inputs"
             )
