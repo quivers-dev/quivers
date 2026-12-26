@@ -113,14 +113,18 @@ def test_large_measurement_has_its_own_worker_and_time_budget(runner, path):
     assert list(runner["batches"](first + corpus + last)) == [first, corpus, last]
 
 
-def test_package_schemas_run_in_a_fresh_final_worker(runner):
-    schemas = [
-        f"tests/test_program_theory.py::test_program_schema_{check}[quantifier_scope]"
-        for check in ("validates", "has_root")
-    ]
+@pytest.mark.parametrize(
+    "case",
+    [
+        "tests/test_program_theory.py::test_program_schema_validates",
+        "tests/test_gallery_sweep.py::test_gallery_deduction_fits",
+    ],
+)
+def test_package_examples_run_in_a_fresh_final_worker(runner, case):
+    examples = [f"{case}[{stem}]" for stem in ("quantifier_scope", "montague_nli")]
     other = ["tests/test_program.py::test_program"]
-    assert list(runner["batches"](schemas + other)) == [other, schemas]
-    assert list(runner["batches"](schemas)) == [schemas]
+    assert list(runner["batches"](examples + other)) == [other, examples]
+    assert list(runner["batches"](examples)) == [examples]
 
 
 def test_last_worker_can_finish_recovery_within_job_budget(runner):

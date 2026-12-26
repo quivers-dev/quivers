@@ -104,10 +104,14 @@ def batches(nodes):
     groups = defaultdict(list)
     for node in nodes:
         groups[test_file(node)].append(node)
-    # Extracting a schema for a package also migrates and interprets its
-    # dependency graph. Give the gallery schemas fresh linear memory and
-    # the balance of the job clock after the short cases have finished.
-    schemas = groups.pop("tests/test_program_theory.py", [])
+    # A gallery package can migrate and interpret a whole dependency graph.
+    # Run the gallery fits and schema extractions in fresh workers, after
+    # the short cases, so they can use the balance of the job clock.
+    gallery = [
+        groups.pop(path)
+        for path in ("tests/test_program_theory.py", "tests/test_gallery_sweep.py")
+        if path in groups
+    ]
     batch = []
     for path, group in groups.items():
         # Give whole-corpus transpilation and high-watermark tensor tests
@@ -127,8 +131,7 @@ def batches(nodes):
         batch.extend(group)
     if batch:
         yield batch
-    if schemas:
-        yield schemas
+    yield from gallery
 
 
 def worker_budget(remaining: int, pending: int) -> int:
