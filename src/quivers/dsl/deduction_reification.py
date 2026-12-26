@@ -114,6 +114,9 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.compiler._deduction_positions import (
     BOUND_SYMBOL,
+    SPAN_SYMBOL,
+    has_lexicon,
+    uses_forms,
     pattern_arguments,
     pattern_symbol,
     position_slots,
@@ -306,6 +309,10 @@ def _arities(decl: DeductionDecl) -> dict[str, int]:
             visit(entry.category.category)
         if entry.lf is not None:
             form(entry.lf)
+    # Lexical axioms introduce spans even without an explicit rule.
+    # Keep signature atoms open until the concrete deduction fixes them.
+    if has_lexicon(decl) and SPAN_SYMBOL in arities and not arities[SPAN_SYMBOL]:
+        arities[SPAN_SYMBOL] = 4 if uses_forms(decl) else 3
     return arities
 
 
