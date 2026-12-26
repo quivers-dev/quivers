@@ -4873,6 +4873,56 @@ class _Elaborator(
             and statement.of_prelude
         }
 
+    def _law_result(
+        self,
+        declaration: surface.QiecComputationDecl,
+        parameters: tuple[TypeExpr, ...],
+        result: TypeExpr,
+    ) -> TypeExpr:
+        """Resolve the implicit plate of a directly returned law.
+
+        Parameters
+        ----------
+        declaration, parameters, result
+            The source and its declared input and output types.
+
+        Returns
+        -------
+        TypeExpr
+            For a family applied directly to tensor parameters, the
+            declared scalar law under the leading batch axes. Register
+            the full type before checking callers, including forward calls.
+            A signature without a body or a more complex computation can
+            state the same type explicitly as ``(Sampleable[A])[Fin n]``.
+        """
+        body = declaration.body
+        if sampled_element(result) is None or not isinstance(
+            body, surface.QiecReturnComputation
+        ):
+            return result
+        call = body.value
+        if not isinstance(call, surface.LetExprCall):
+            return result
+        family = self.distribution_families.get(call.func)
+        if family is None or family.compositional:
+            return result
+        actual = {
+            p.name: t for p, t in zip(declaration.parameters, parameters, strict=True)
+        }
+        axes: tuple[IndexTerm, ...] = ()
+        for spec, arg in zip(
+            self._family_application_parameters(call, family), call.args, strict=True
+        ):
+            if not isinstance(arg, surface.LetExprVar) or arg.name not in actual:
+                continue
+            shape = tensor_shape(actual[arg.name])
+            if shape is None or spec.constraint in ("structured", "numeric"):
+                continue
+            count = len(shape[1]) - spec.rank
+            if count > len(axes):
+                axes = tuple(shape[1][:count])
+        return tensor_type(result, axes) if axes else result
+
     def _declare_computation_signatures(
         self, *, only: frozenset[str] | None = None
     ) -> None:
@@ -4919,7 +4969,11 @@ class _Elaborator(
                 name=declaration.name,
                 telescope=telescope,
                 parameters=parameters,
-                result=self._lower_type(declaration.result_type, telescope),
+                result=self._law_result(
+                    declaration,
+                    parameters,
+                    self._lower_type(declaration.result_type, telescope),
+                ),
                 effects=self._lower_row(
                     declaration.effects,
                     ("computations", declaration.name, "effects"),
@@ -5228,7 +5282,12 @@ class _Elaborator(
             for parameter in declaration.parameters
         )
         predicates = self._lower_row_predicates(declaration.binders, telescope)
-        result_type = self._lower_type(declaration.result_type, telescope)
+        signature = self.computation_signatures.get(name)
+        result_type = (
+            signature.result
+            if signature is not None
+            else self._lower_type(declaration.result_type, telescope)
+        )
         context = CheckContext(locals=parameters).with_rows(
             row_theory(
                 (*(parameter.type for parameter in parameters), result_type),
@@ -5259,7 +5318,7 @@ class _Elaborator(
                     declaration.effects,
                     ("computations", name, "effects"),
                 ),
-                result=self._lower_type(declaration.result_type, telescope),
+                result=result_type,
             ),
             origin=self._origin(
                 declaration,
@@ -8349,7 +8408,7 @@ class _Elaborator(
         expected: TypeExpr | None = None,
         reserved_batch_ndims: int | None = None,
         sizes: tuple[IndexTerm, ...] = (),
-    ) -> DistributionValue:
+    ) -> Value:
         """Lower ``Family(args...)`` to a distribution construction.
 
         Named arguments select one complete family schema. A checked
@@ -8377,8 +8436,8 @@ class _Elaborator(
 
         Returns
         -------
-        DistributionValue
-            The construction, typed by the family's sample type.
+        Value
+            A single construction or a tensor of constructions.
 
         Raises
         ------
@@ -8388,6 +8447,10 @@ class _Elaborator(
         """
         record = self.distribution_families[authored.func]
         parameters = self._family_application_parameters(authored, record)
+        target = tensor_shape(expected) if expected is not None else None
+        axes: tuple[IndexTerm, ...] = ()
+        if target is not None and sampled_element(target[0]) is not None:
+            expected, axes = target
         reserve = reserved_batch_ndims
         if record.name == "Independent":
             from quivers._independent import independent_ndims
@@ -8469,9 +8532,9 @@ class _Elaborator(
                     (*path, position),
                     reserved_batch_ndims=reserve,
                 )
-            elif (parameter.rank > 0 or reserve is not None and numeric) and isinstance(
-                argument, surface.LetExprList
-            ):
+            elif (
+                parameter.rank > 0 or (reserve is not None or axes) and numeric
+            ) and isinstance(argument, surface.LetExprList):
                 value: Value = self._lower_tensor_literal(
                     argument,
                     scope,
@@ -8492,7 +8555,10 @@ class _Elaborator(
                     if numeric
                     and parameter.rank == 0
                     and not (
-                        reserve is not None and isinstance(argument, surface.LetExprVar)
+                        reserve is not None
+                        and isinstance(argument, surface.LetExprVar)
+                        or axes
+                        and not isinstance(argument, surface.LetExprLiteral)
                     )
                     else None,
                 )
@@ -8541,6 +8607,30 @@ class _Elaborator(
                 if parameter.name == refusal.parameter
             )
             self._fail(place, refusal.message, code=refusal.code)
+        # A tensor of laws retains its batch indices outside Sampleable.
+        # Keep the family's native event and parameter axes intact.
+        positions: list[tuple[PlateAxis, Local]] = []
+        inner = context
+        if axes:
+            for size in axes:
+                index = self._shared_local("law_index", INT, inner)
+                positions.append((PlateAxis(name=index.name, size=size), index))
+                inner = inner.extend(index)
+            arguments = [
+                (
+                    name,
+                    self._at_positions(
+                        arg,
+                        param.rank,
+                        tuple(positions),
+                        reserve,
+                        inner,
+                        authored,
+                        f"parameter {name!r} of {record.name!r}",
+                    ),
+                )
+                for param, (name, arg) in zip(parameters, arguments, strict=True)
+            ]
         # Use the same sample-carrier and dependent-shape rules as the kernel.
         value = DistributionValue(
             family=record.id,
@@ -8557,7 +8647,7 @@ class _Elaborator(
             ),
         )
         argument_types = {
-            name: self._value_type(argument, context, authored)
+            name: self._value_type(argument, inner, authored)
             for name, argument in arguments
         }
         try:
@@ -8574,9 +8664,16 @@ class _Elaborator(
                     code=error.code,
                 )
             self._fail_kernel(authored, error)
-        value = value.with_(result_type=result_type)
-        self._value_type(value, context, authored)
-        return value
+        result: Value = value.with_(result_type=result_type)
+        for i in reversed(range(len(positions))):
+            result = Comprehension(
+                binder=positions[i][1],
+                extent=axes[i],
+                body=result,
+                result_type=tensor_type(result_type, axes[i:]),
+            )
+        self._value_type(result, context, authored)
+        return result
 
     def _applied_law(
         self,

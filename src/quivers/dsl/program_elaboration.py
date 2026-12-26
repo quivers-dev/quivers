@@ -16847,7 +16847,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         rank: int,
         positions: tuple[tuple[PlateAxis, Local], ...],
         reserve: int | None,
-        scope: _Scope,
+        context: CheckContext,
         node: object,
         label: str,
     ) -> Value:
@@ -16864,8 +16864,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         reserve : int or None
             Trailing intrinsic batch axes an enclosing Independent
             reserves, which stay on the value.
-        scope : _Scope
-            The scope.
+        context : CheckContext
+            The parameters and the plate coordinates in scope.
         node : object
             The source node.
         label : str
@@ -16882,7 +16882,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         QiecDiagnosticError
             If the leading axes do not follow the declared plate.
         """
-        shape = tensor_shape(self._value_type(value, scope.context(), node))
+        shape = tensor_shape(self._value_type(value, context, node))
         if shape is None or not positions:
             return value
         consumed = len(shape[1]) - rank
@@ -16916,7 +16916,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 if len(shape[1]) > 1
                 else shape[0],
             )
-            shape = tensor_shape(self._value_type(value, scope.context(), node))
+            shape = tensor_shape(self._value_type(value, context, node))
         return value
 
     def _pushed_law(
@@ -17056,7 +17056,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 parameter.rank,
                 positions,
                 reserved_batch_ndims,
-                scope,
+                scope.context(),
                 step,
                 f"parameter {parameter.name!r} of a bijector",
             ),
@@ -17324,7 +17324,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     parameter.rank,
                     positions,
                     reserve,
-                    scope,
+                    scope.context(),
                     node,
                     f"parameter {parameter_name!r} of {record.name!r}",
                 )
@@ -17484,7 +17484,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 parameter.rank,
                 positions,
                 reserve,
-                scope,
+                scope.context(),
                 node,
                 f"parameter {parameter.name!r} of {record.name!r}",
             )

@@ -978,6 +978,21 @@ class _Lowering:
         for binding in hoisted:
             self._record_extents(binding.binder.name, binding.binder.type)
             self.steps.append(self._let_step(binding.binder.name, binding.value))
+        if self.plate is None and isinstance(body, Comprehension):
+            # A law returning a tensor of constructions and a traverse
+            # constructing one law per item have the same checked plate.
+            # Its family arguments are lifted together for a single draw.
+            if not (
+                isinstance(self.step, SampleStep | ObserveStep | MarginalizeStep)
+                and isinstance(self.step.index, TypeName)
+                and isinstance(body.extent, IndexLiteral)
+                and self.cards.get(self.step.index.name) == body.extent.value
+            ):
+                raise CallNotLowered("the tensor of laws needs a named batch axis")
+            self.plate = _Plate(
+                self.step.index.name, int(body.extent.value), body.binder
+            )
+            body = body.body
         return self.construction(body, hint)
 
     def construction(self, value: Value, hint: str) -> DrawArgDist:
@@ -2658,9 +2673,18 @@ class CallLowering:
                 declared=self.declared,
             )
             arguments = tuple(self.held(argument) for argument in computation.arguments)
-            law = lowering.call(
-                callee, arguments, computation.result_type, f"{site}$law", ()
-            )
+            if computation.static_arguments:
+                law = inline_call(
+                    callee,
+                    arguments,
+                    computation.result_type,
+                    self.computations,
+                    static_arguments=computation.static_arguments,
+                )
+            else:
+                law = lowering.call(
+                    callee, arguments, computation.result_type, f"{site}$law", ()
+                )
         else:
             lowering = _Lowering(
                 self.computations,
@@ -3398,7 +3422,10 @@ class CallLowering:
                 arguments.append(self.held(actual))
             result_type = callee.type.result
             result = lowering.call(callee, tuple(arguments), result_type, step.name, ())
-        if sampled_element(result_type) is not None:
+        shape = tensor_shape(result_type)
+        if sampled_element(result_type) is not None or (
+            shape is not None and sampled_element(shape[0]) is not None
+        ):
             # a law is held as its construction, which each draw from it
             # and each density of it reads in place
             local = binding[0] if binding is not None else None
