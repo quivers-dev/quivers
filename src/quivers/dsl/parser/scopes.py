@@ -1815,7 +1815,9 @@ class _Walk:
                 self.closed_depth -= 1
                 continue
             if sequential is not None and (
-                edge == sequential or self.tree.kind(child) == "return_step"
+                edge == sequential
+                or self.tree.kind(child)
+                in ("return_step", "qiec_case_computation", "qiec_pure_binding")
             ):
                 self.visit(child, running, exported=exported)
                 running = running | self.step_binders(child)
