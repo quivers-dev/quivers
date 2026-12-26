@@ -23,7 +23,9 @@ define clamp(x : Real, low : Real, high : Real) : Real !{} =
         else
             return x
 
-program p : Step -> Step
+object Values : Real 1
+
+program p : Step -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let m <- shifted(a, 0.5)

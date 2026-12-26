@@ -756,7 +756,16 @@ def response_blocks(
     if spec is None:
         return NestedBlocks()
     blocks: list[ResponseBlock] = []
+    # All components of a mixture draw from the same type. If one
+    # ordinal law uses finite category codes, express the others over
+    # those codes using the existing category log mass calculation.
+    category_codes = any(
+        part.ordinal is not None and not part.scores_cutpoints
+        for part in spec.components
+    )
     for index, component in enumerate(spec.components, start=1):
+        if category_codes and component.scores_cutpoints:
+            component = component.with_(observe_family="Categorical")
         auxiliaries = tuple(aux.name for aux in component.aux_params)
         location = distributional.get(f"mu{index}")
         blocks.append(
@@ -1297,6 +1306,7 @@ class ObserveMixture(KernelPart):
                 parameters=("weights",),
                 values=(WEIGHTS,),
                 components=tuple(observations),
+                support=observations[0].support,
             )
         for modifier in response_modifiers(formula.modifiers, emission.inputs.residual):
             mixed = modifier.observe(mixed)

@@ -20,7 +20,8 @@ program p : A -> B
       (identifier)
       (identifier))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 program with static and typed runtime parameters
@@ -80,7 +81,8 @@ program q[s : FinSet, sp : Space, ob : Object, m : Mor[A, B * C]](alpha : Real, 
       (identifier)
       (identifier))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 sample step forms
@@ -119,21 +121,23 @@ program draws : A -> B
         (identifier))
       (identifier)
       (identifier)
-      (signed_number
+      (let_literal
         (float))
-      (signed_number
+      (let_literal
         (float)))
     (sample_step
       (identifier)
       (identifier)
       (identifier)
-      (bracket_index_arg
-        (identifier)
-        (object_atom
+      (let_index
+        (let_var
+          (identifier))
+        (let_var
           (identifier)))
-      (signed_number
-        (float))
-      (signed_number
+      (let_unary
+        (let_literal
+          (float)))
+      (let_literal
         (float))
       (option_block
         (option_entry
@@ -142,21 +146,23 @@ program draws : A -> B
       (identifier)
       (identifier)
       (identifier)
-      (list_arg
-        (signed_number
+      (let_list
+        (let_literal
           (float))
-        (signed_number
+        (let_literal
           (float)))
-      (list_arg
-        (family_call_arg
+      (let_list
+        (let_call
           (identifier)
-          (signed_number
+          (let_literal
             (integer)))
-        (family_call_arg
+        (let_call
           (identifier)
-          (identifier))))
+          (let_var
+            (identifier)))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 observe step forms
@@ -180,8 +186,9 @@ program evidence : A -> B
     (observe_step
       (identifier)
       (identifier)
-      (identifier)
-      (signed_number
+      (let_var
+        (identifier))
+      (let_literal
         (float)))
     (observe_step
       (var_tuple
@@ -193,9 +200,11 @@ program evidence : A -> B
       (object_atom
         (identifier))
       (identifier)
-      (identifier))
+      (let_var
+        (identifier)))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 marginalize with scope
@@ -221,13 +230,15 @@ program marg : A -> B
       (object_atom
         (identifier))
       (identifier)
-      (named_draw_arg
+      (let_named_argument
         (identifier)
-        (identifier))
+        (let_var
+          (identifier)))
       (observe_step
         (identifier)
         (identifier)
-        (identifier))
+        (let_var
+          (identifier)))
       (let_step
         (identifier)
         (let_binop
@@ -236,7 +247,8 @@ program marg : A -> B
           (let_literal
             (float)))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 let and score steps
@@ -287,7 +299,8 @@ program scored (alpha : Real) : A -> B
         (let_var
           (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 return tuple forms
@@ -324,9 +337,11 @@ program labeled_tuple : A -> B * C
       (identifier)
       (identifier))
     (return_step
-      (return_tuple
-        (identifier)
-        (identifier))))
+      (let_tuple
+        (let_var
+          (identifier))
+        (let_var
+          (identifier)))))
   (program_decl
     (identifier)
     (object_atom
@@ -402,7 +417,8 @@ program calls : A -> B
         (let_var
           (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 named distribution argument
@@ -424,11 +440,13 @@ program categorical_logits : A -> K
     (observe_step
       (identifier)
       (identifier)
-      (named_draw_arg
+      (let_named_argument
         (identifier)
-        (identifier)))
+        (let_var
+          (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
 
 ==================
 report steps
@@ -464,4 +482,332 @@ program reported (alpha : Real) : A -> B
         (let_var
           (identifier))))
     (return_step
-      (identifier))))
+      (let_var
+        (identifier)))))
+
+==================
+Program let steps stating the type of what they bind
+==================
+
+program out(a) : Row -> Out
+    let s : Real = 2
+    let t : Real + Int = inj[1](3)
+    let c : Coin = Coin.Heads
+    let v : Item <- sample Normal(0.0, 1.0)
+    let w = s
+    return v
+
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (let_step
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (let_literal
+        (integer)))
+    (let_step
+      (identifier)
+      (qiec_sum_type
+        (qiec_type_name
+          (identifier))
+        (qiec_type_name
+          (identifier)))
+      (qiec_constructor_value
+        (identifier)
+        (qiec_static_argument
+          (qiec_index_literal
+            (integer)))
+        (let_literal
+          (integer))))
+    (let_step
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (let_var
+        (identifier)))
+    (sample_step
+      (identifier)
+      (object_atom
+        (identifier))
+      (identifier)
+      (identifier)
+      (let_literal
+        (float))
+      (let_literal
+        (float)))
+    (let_step
+      (identifier)
+      (let_var
+        (identifier)))
+    (return_step
+      (let_var
+        (identifier)))))
+
+================================================================================
+An index of a draw argument is an expression, a list, or a name
+================================================================================
+
+morphism f : A -> B ~ g(x[Real](h))
+morphism k : A -> B ~ Normal(loc=x[i], scale=1.0)
+program p : A -> B
+    let z <- sample Categorical(probs=transition[int(previous)])
+    let w <- sample Normal(mu[z, 0], sigma[z - 1])
+    return w
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (morphism_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (morphism_call
+      (identifier)
+      (morphism_call
+        (identifier)
+        (qiec_static_argument
+          (qiec_type_name
+            (identifier)))
+        (identifier))))
+  (morphism_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (morphism_init_family
+      (identifier)
+      (named_draw_arg
+        (identifier)
+        (bracket_index_arg
+          (identifier)
+          (let_var
+            (identifier))))
+      (named_draw_arg
+        (identifier)
+        (signed_number
+          (float)))))
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (let_named_argument
+        (identifier)
+        (let_index
+          (let_var
+            (identifier))
+          (let_call
+            (identifier)
+            (let_var
+              (identifier))))))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (let_index
+        (let_var
+          (identifier))
+        (let_var
+          (identifier))
+        (let_literal
+          (integer)))
+      (let_index
+        (let_var
+          (identifier))
+        (let_binop
+          (let_var
+            (identifier))
+          (let_literal
+            (integer)))))
+    (return_step
+      (let_var
+        (identifier)))))
+
+==================
+Records as draw arguments
+==================
+
+program observed(y : Int) : T -> T
+    observe y <- Flip(p={bias = 0.25})
+    observe y <- Flip({base with bias = b * 2.0})
+    let z <- sample Mixture([0.5, 0.5], [Flip({bias = 0.1}), Flip(p={bias = 0.9})])
+    return z
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (observe_step
+      (identifier)
+      (identifier)
+      (let_named_argument
+        (identifier)
+        (let_record
+          (let_record_field
+            (identifier)
+            (let_literal
+              (float))))))
+    (observe_step
+      (identifier)
+      (identifier)
+      (let_record
+        (let_var
+          (identifier))
+        (let_record_field
+          (identifier)
+          (let_binop
+            (let_var
+              (identifier))
+            (let_literal
+              (float))))))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (let_list
+        (let_literal
+          (float))
+        (let_literal
+          (float)))
+      (let_list
+        (let_call
+          (identifier)
+          (let_record
+            (let_record_field
+              (identifier)
+              (let_literal
+                (float)))))
+        (let_call
+          (identifier)
+          (let_named_argument
+            (identifier)
+            (let_record
+              (let_record_field
+                (identifier)
+                (let_literal
+                  (float))))))))
+    (return_step
+      (let_var
+        (identifier)))))
+
+==================
+draw arguments that are value expressions
+==================
+
+program p : A -> B
+    let x <- sample Normal(loc=w[i] + 1.0, scale=(s))
+    observe y <- F(-x, {q = x}, not[i])
+    return x
+
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (let_named_argument
+        (identifier)
+        (let_binop
+          (let_index
+            (let_var
+              (identifier))
+            (let_var
+              (identifier)))
+          (let_literal
+            (float))))
+      (let_named_argument
+        (identifier)
+        (let_paren
+          (let_var
+            (identifier)))))
+    (observe_step
+      (identifier)
+      (identifier)
+      (let_unary
+        (let_var
+          (identifier)))
+      (let_record
+        (let_record_field
+          (identifier)
+          (let_var
+            (identifier))))
+      (let_unary
+        (let_list
+          (let_var
+            (identifier)))))
+    (return_step
+      (let_var
+        (identifier)))))
+
+==================
+words that begin an expression as the names of draw arguments
+==================
+
+program p : A -> B
+    let factor = 0.5
+    let x <- sample F(factor, not, case=for, unit=1.0)
+    return x
+
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (let_step
+      (identifier)
+      (let_literal
+        (float)))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (let_var
+        (identifier))
+      (let_var
+        (identifier))
+      (let_named_argument
+        (identifier)
+        (let_var
+          (identifier)))
+      (let_named_argument
+        (identifier)
+        (let_literal
+          (float))))
+    (return_step
+      (let_var
+        (identifier)))))

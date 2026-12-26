@@ -28,13 +28,13 @@ from quivers.transpile.qiec_ir import project_for_target
 
 _SOURCE = """\
 family ReverseReal : Type
-    constructor Vertex : Real * Int -> ReverseReal
+    constructor Vertex : Real, Int -> ReverseReal
 
 effect ReverseDiff
-    seed : Int * Real -> ReverseReal
-    add : Int * ReverseReal * ReverseReal -> ReverseReal
-    mul : Int * ReverseReal * ReverseReal -> ReverseReal
-    div : Int * ReverseReal * ReverseReal -> ReverseReal
+    seed : Int, Real -> ReverseReal
+    add : Int, ReverseReal, ReverseReal -> ReverseReal
+    mul : Int, ReverseReal, ReverseReal -> ReverseReal
+    div : Int, ReverseReal, ReverseReal -> ReverseReal
     stop : ReverseReal -> ReverseReal
 
 instance r : ReverseDiff

@@ -42,7 +42,9 @@ def _source(step: str) -> str:
         _EXAMPLE.read_text()
         + f"""
 object Code : FinSet 24
-program p : Code -> Code
+object Values : Real 1
+
+program p : Code -> Values
     let h : Code <- sample Normal(loc=0.0, scale=1.0)
     {step}
     return h

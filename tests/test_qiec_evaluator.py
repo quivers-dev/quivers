@@ -1304,7 +1304,7 @@ def test_checked_evaluation_uses_the_typed_runtime_environment() -> None:
     assert Evaluator().evaluate_checked(computation, registry, {local: 7}) == 7
 
     mistyped_local = Local(name="input", type=STRING)
-    with pytest.raises(KernelError, match="unbound or mistyped local 'input'"):
+    with pytest.raises(KernelError, match="local 'input' has type String, not Int"):
         Evaluator().evaluate_checked(
             computation,
             registry,

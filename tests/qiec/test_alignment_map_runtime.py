@@ -1,13 +1,13 @@
 """Run exact joint MAP through authored Compute against a rational path oracle."""
 
 from fractions import Fraction
-from hashlib import sha256
 from itertools import product
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations.alignment_dual import _DualAlignmentRun
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -543,10 +543,10 @@ def test_same_shape_observation_owner_and_solver_substitutions_refuse():
 def test_original_graph_and_solver_wires_are_frozen():
     request, _ = _fixture()
     assert (
-        sha256(dumps(request.graph).encode()).hexdigest()
+        encoding_digest(request.graph)
         == "bb31d49a74d6afad94225732d23e5a4585e5e8b97cd48826651a88a5ba206bba"
     )
     assert (
-        sha256(dumps(request.solver).encode()).hexdigest()
+        encoding_digest(request.solver)
         == "22896f5e897c72e2449161ce8526f856fef54cd8a4625f787c06984a8ea2744f"
     )

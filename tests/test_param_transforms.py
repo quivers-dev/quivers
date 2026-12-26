@@ -298,6 +298,7 @@ def test_custom_bijector_in_family_factory() -> None:
     from quivers.continuous.family_spec import FAMILY_REGISTRY
 
     spec = FAMILY_REGISTRY["_CustomExponentialForTests"]
+    assert spec.support is D.Exponential.support
     assert spec.params[0].bijector is custom
     # Constructing an instance and sampling routes through the
     # bijector's forward map.

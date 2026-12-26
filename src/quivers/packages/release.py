@@ -79,7 +79,8 @@ from quivers.packages.manifest import (
     with_member_workspaces,
 )
 from quivers.packages.resolve import Resolution, expansion_gaps
-from quivers.packages.sources import Package
+from quivers.packages.sources import Package, PackageSources
+from quivers.packages.surface import running_surface
 from quivers.packages.versions import Version, VersionError
 from quivers.packages.workspace import BuiltModule, Workspace
 
@@ -160,6 +161,73 @@ def package_version_interface(directory: Path, cache: GitCache) -> VersionInterf
     workspace = Workspace(directory, cache=cache)
     resolution = workspace.resolve()
     return _interface(workspace, resolution)
+
+
+def read_fetched(package: Package, cache: GitCache) -> Package:
+    """A fetched package at the running compiler's language surface.
+
+    Parameters
+    ----------
+    package : Package
+        The package, at a commit in the cache.
+    cache : GitCache
+        The cache its git and indexed dependencies are read through.
+
+    Returns
+    -------
+    Package
+        The package at the directory its modules are read from, in the build
+        its own manifest resolves to.
+
+    Raises
+    ------
+    ManifestError
+        If its manifest is malformed.
+    ResolutionError
+        If its dependencies do not resolve, or it cannot be read at that
+        surface.
+    """
+    workspace = Workspace(Path(package.directory), cache=cache)
+    return workspace.read_package(package, workspace.resolve())
+
+
+def fetched_directory(
+    url: str, commit: str, subdir: str, cache: GitCache, *, language: str = ""
+) -> Path:
+    """The directory a package at a commit of a repository is read from.
+
+    Parameters
+    ----------
+    url : str
+        The repository.
+    commit : str
+        The commit.
+    subdir : str
+        The package's directory in the repository.
+    cache : GitCache
+        Where the commit is fetched and extracted.
+    language : str
+        The language surface the package's version record names, if any.
+
+    Returns
+    -------
+    Path
+        The package's directory, its modules at the running compiler's
+        language surface.
+
+    Raises
+    ------
+    GitError
+        If the commit cannot be fetched.
+    ManifestError
+        If its manifest is malformed.
+    ResolutionError
+        If its dependencies do not resolve, or it cannot be read at that
+        surface.
+    """
+    package = PackageSources(cache.directory, cache).git(url, commit, subdir=subdir)
+    package = package.with_(language=language or package.language)
+    return Path(read_fetched(package, cache).directory)
 
 
 def _interface(workspace: Workspace, resolution: Resolution) -> VersionInterface:
@@ -248,7 +316,7 @@ def _published_directory(
     -------
     Path
         The package directory at the record's ``git``, ``commit``, and
-        ``subdir``.
+        ``subdir``, its modules at the running compiler's surface.
 
     Raises
     ------
@@ -265,7 +333,9 @@ def _published_directory(
             f"(its published versions of {name}: {listed})",
         )
     entry = publisher.entry(name, version)
-    return package_directory(cache.checkout(entry.url, entry.commit), entry.subdir)
+    return fetched_directory(
+        entry.url, entry.commit, entry.subdir, cache, language=entry.language
+    )
 
 
 def _manifests_named(tree: Path, name: str) -> tuple[Path, ...]:
@@ -422,7 +492,7 @@ def _revision_directory(
     found = _manifests_named(tree, name)
     same_place = tree / relative
     if same_place in found:
-        return same_place
+        return fetched_directory(url, commit, relative, cache)
     where = f"{against} ({commit[:12]}) of {top}"
     if not found:
         raise ComparisonError(
@@ -432,7 +502,9 @@ def _revision_directory(
             f"(@<publisher>/{name}@<version>) or a directory instead",
         )
     if len(found) == 1:
-        return found[0]
+        return fetched_directory(
+            url, commit, found[0].relative_to(tree).as_posix(), cache
+        )
     places = ", ".join(sorted(path.relative_to(tree).as_posix() for path in found))
     raise ComparisonError(
         "bump-package-ambiguous",
@@ -677,8 +749,12 @@ def _publishable_entry(
             if history is None
             else _lineage_entry(history, before[-1])
         )
-        old_directory = package_directory(
-            cache.checkout(previous.url, previous.commit), previous.subdir
+        old_directory = fetched_directory(
+            previous.url,
+            previous.commit,
+            previous.subdir,
+            cache,
+            language=previous.language,
         )
         old = package_version_interface(old_directory, cache).interface
         diff_interfaces(old, built.interface).check(manifest.version)
@@ -885,11 +961,20 @@ def _built_entry(
     Raises
     ------
     ReleaseError
-        If its data cannot be read or a workspace member it uses is not in
-        its build.
+        If its data cannot be read, a workspace member it uses is not in
+        its build, or its manifest names another language surface than the
+        running compiler's.
     """
     directory = Path(resolution.root.directory)
     crossed = lineages(resolution.successions)
+    surface = running_surface()
+    if manifest.language not in ("", surface):
+        raise ReleaseError(
+            f"{manifest.name} {manifest.version.render()} at {commit[:12]} names the "
+            f"QVR surface {manifest.language} in package.language, and this Quivers "
+            f"reads and publishes its modules at {surface}; migrate them with "
+            "`qvr migrate` and name that surface"
+        )
 
     def head_pin(package: Package) -> str:
         found = pin(package)
@@ -919,6 +1004,7 @@ def _built_entry(
         name=manifest.name,
         version=manifest.version,
         quivers=manifest.quivers,
+        language=surface,
         url=url,
         commit=commit,
         documentation=documentation,

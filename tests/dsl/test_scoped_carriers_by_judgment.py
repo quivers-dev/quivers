@@ -52,8 +52,8 @@ syntax MixedScope
     constructors
         Merge : Atom, Expr -> Expr
         Read : Atom -> Expr
-        AtomLeaf : -> Atom
-        AtomOther : -> Atom
+        AtomLeaf : Atom
+        AtomOther : Atom
     constructors
         Bind : (value : Atom).Expr -> Expr
 
@@ -233,7 +233,7 @@ syntax Incomplete
         Expr : object
         Missing : object
     constructors
-        Point : -> Expr
+        Point : Expr
 
 interpret meaning [structure=cartesian, carriers=by_judgment] : Incomplete -> Real
     rule Point = point
@@ -259,8 +259,8 @@ syntax Incomplete
         Expr : object
         Atom : object
     constructors
-        Point : -> Expr
-        Other : -> Atom
+        Point : Expr
+        Other : Atom
 
 interpret meaning [structure=cartesian, carriers=by_judgment] : Incomplete -> Real
     rule Point = point

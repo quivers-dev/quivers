@@ -1,35 +1,37 @@
 """Elaboration of tensors indexed by finite types.
 
 A tensor type ``E[T1, ..., Tk]`` lowers to the kernel's tensor type whose
-dimensions are the axes' extents: an
+dimensions are the axes' extents, in the order written: an
 [`AxisExtent`][quivers.qiec.types.AxisExtent] for an axis named by a finite
-type, a plain extent for ``Fin n``. The dimensions are put in canonical
-order ([`canonical_dimensions`][quivers.qiec.axes.canonical_dimensions]),
-so ``Real[Subject, Item]`` and ``Real[Item, Subject]`` are one type.
+type, a plain extent for ``Fin n``. The order is the layout, so
+``Real[Subject, Item]`` and ``Real[Item, Subject]`` are two types.
 
 The forms over such tensors elaborate to the kernel's existing terms:
 
 - ``for w : World. e`` is a [`Comprehension`][quivers.qiec.terms.Comprehension]
   over the extent of ``World`` whose index is ``w``'s position, with ``w``
   bound to the element at that position when the body reads it as a value;
-  several binders nest, and a result whose axes are out of canonical order
-  is permuted into it;
+  several binders nest, and the result's axes are the binders' in written
+  order followed by the body's;
 - ``op over w : World. e`` reduces the tabulation of ``e`` over ``w`` with
   the kernel's [`Reduction`][quivers.qiec.terms.Reduction], keeping the
   axes of ``e``;
-- ``t[w]`` selects by value: each index is matched to the axis of its type
-  (an ``Int`` to the next positional axis), its position computed from the
-  binder that ranges over the axis, from a closed value at elaboration
-  time, or by arithmetic on a run-time value of a type whose elements are
-  Booleans, units, tuples, and records of them. The selection is a chain
-  of [`Gather`][quivers.qiec.terms.Gather] terms in canonical order under a
-  comprehension over the axes left unselected.
+- ``t[w]`` selects by value: each index is matched to the first unselected
+  axis of its type (an ``Int`` to the next positional axis), passing only
+  axes [`apart`][quivers.qiec.axes.apart] from its type, so the choice is
+  the same at every application of a functor; its position is computed
+  from the binder that ranges over the axis, from a closed value at
+  elaboration time, or by arithmetic on a run-time value of a type whose
+  elements are Booleans, units, tuples, and records of them. The selection
+  is a chain of [`Gather`][quivers.qiec.terms.Gather] terms in the tensor's
+  axis order under a comprehension over the axes left unselected.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, cast
+from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, NoReturn, cast
 
 import didactic.api as dx
 
@@ -49,24 +51,27 @@ from quivers.dsl.ast_nodes.axes import (
     QiecTensorType,
 )
 from quivers.dsl._symbol_families import (
-    enumerated_object,
     expected_symbol,
+    index_sort_named,
     symbol_family,
 )
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import free_let_names, substitute_let_expr
 from quivers.qiec._models import QiecModel
+from quivers.qiec.abstract_families import enumerable
+from quivers.qiec.index_sort_types import finite_index_sort
 from quivers.qiec.axes import (
     ElementTree,
     FiniteAxisError,
-    axis_cardinality,
+    axis_dimension,
     axis_extent,
-    axis_name,
-    canonical_dimensions,
-    canonical_axis_order,
+    apart,
+    axis_size,
     constructor_field_types,
+    dimension_size,
     element_ordinal,
     family_of,
+    int_apart,
     named_dimensions,
     product_components,
 )
@@ -74,18 +79,22 @@ from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS, tensor_shape, tens
 from quivers.qiec.checking import CheckContext
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, IndexBinder, Telescope, TypeBinder, UserIndexSort
+from quivers.qiec.kinds import NAT, IndexBinder, Telescope, TypeBinder
 from quivers.qiec.terms import (
     Comprehension,
     ConditionalValue,
     ConstructorValue,
     FieldProjection,
-    Gather,
-    LetBinding,
-    LiteralValue,
-    Local,
     Projection,
     RecordFieldValue,
+    Gather,
+    LetBinding,
+    LetValue,
+    FromOrdinal,
+    LiteralValue,
+    Local,
+    Ordinal,
+    PrimitiveApplication,
     RecordValue,
     Reduction,
     ReductionOperator,
@@ -95,11 +104,27 @@ from quivers.qiec.terms import (
     Value,
     Var,
     VariantInjection,
+    SumInjection,
+)
+from quivers.qiec.phrases import (
+    Mention,
+    Phrase,
+    joined,
+    mention_axis,
+    mention_dimension,
+    mention_size,
+    mention_static,
+    mention_type,
+    phrase,
 )
 from quivers.qiec.types import (
+    axis_name,
     BOOL,
+    REAL,
+    COMPLEX,
     INT,
     SCALAR_TYPES,
+    STRING,
     UNIT,
     AxisExtent,
     AbstractAxisExtent,
@@ -117,9 +142,12 @@ from quivers.qiec.types import (
     TypeExpr,
     VariantType,
     divide_indices,
+    fin_extent,
+    fin_type,
+    multiply_indices,
     product_type,
-    render_axis,
-    render_static,
+    sum_summands,
+    sum_type,
 )
 from quivers.qiec.kernel_application import checked_options, kernel_result_type
 from quivers.qiec.tensor_kernels import KernelTypeError
@@ -152,8 +180,237 @@ _INDEX_TERMS = (
 """The classes of static index terms."""
 
 
+TabulationObserver = Callable[[int, int, int, tuple[IndexTerm, ...]], None]
+"""Called with a tabulation's line and column in the elaborated program, its
+number of binders, and the dimensions of its value in layout order."""
+
+TABULATION_OBSERVER: ContextVar[TabulationObserver | None] = ContextVar(
+    "TABULATION_OBSERVER", default=None
+)
+"""The observer of every tabulation elaborated in this context, if any.
+
+A tool that compares the layouts of tabulations, such as a migration that
+verifies it kept each tabulation's layout, sets it around a check; the
+elaboration does not depend on it."""
+
+
+class WrittenOption(QiecModel):
+    """A static option of a kernel call, as the call writes it.
+
+    Parameters
+    ----------
+    name : str
+        The option's name, such as ``axis``, ``inner`` or ``outer``.
+    value : KernelOptionValue
+        Its value as written: a literal, or an index term for a static
+        binder.
+    """
+
+    name: str
+    value: KernelOptionValue = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class KernelCallObservation(QiecModel):
+    """One ``flatten``, ``unflatten`` or ``concat`` call, as elaborated.
+
+    Parameters
+    ----------
+    line : int
+        The call's line in the elaborated program.
+    col : int
+        Its column.
+    written : str
+        The builtin as the call names it.
+    kernel : str or None
+        The tensor kernel the call applies, or ``None`` for a ``concat``
+        of literal extents, which elaborates into selections.
+    arguments : tuple[tuple[IndexTerm, ...], ...]
+        The dimensions of each tensor operand, in layout order; empty for
+        an operand that is no tensor.
+    options : tuple[WrittenOption, ...]
+        The static options the call writes, in written order; options a
+        kernel derives, such as an omitted factor, are absent.
+    """
+
+    line: int
+    col: int
+    written: str
+    kernel: str | None = None
+    arguments: tuple[tuple[IndexTerm, ...], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    options: tuple[WrittenOption, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class SelectedIndex(QiecModel):
+    """One index of a selection and the axis it selects.
+
+    Parameters
+    ----------
+    position : int or None
+        The position, among the selected value's dimensions, of the axis
+        the selection rule matched the index to; ``None`` when the rule
+        refused the selection at this index or an earlier one.
+    binder_axis : TypeExpr or None
+        The declared axis ``Fin e`` of the binder the index is, when it is
+        the binder of a tabulation or reduction over a positional axis;
+        ``None`` for any other index.
+    """
+
+    position: int | None
+    binder_axis: TypeExpr | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class SelectionObservation(QiecModel):
+    """One selection ``m[i, ...]`` of a tensor, as elaborated.
+
+    Parameters
+    ----------
+    line : int
+        The selection's line in the elaborated program.
+    col : int
+        Its column.
+    dimensions : tuple[IndexTerm, ...]
+        The selected value's dimensions, in layout order.
+    indices : tuple[SelectedIndex, ...]
+        Each index in written order, with the axis it selects.
+    """
+
+    line: int
+    col: int
+    dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    indices: tuple[SelectedIndex, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+type AxisObservation = KernelCallObservation | SelectionObservation
+"""What the axis observer is told about: a reshaping call or a selection."""
+
+AxisObserver = Callable[[AxisObservation], None]
+"""Called with each reshaping call and each selection elaborated."""
+
+AXIS_OBSERVER: ContextVar[AxisObserver | None] = ContextVar(
+    "AXIS_OBSERVER", default=None
+)
+"""The observer of every reshaping call and selection elaborated in this
+context, if any.
+
+A tool that checks how a program's axes are laid out and read, such as a
+migration that verifies it kept each selection on the axis it selected,
+sets it around a check; the elaboration does not depend on it."""
+
+OBSERVED_KERNELS = frozenset({"flatten", "unflatten", "concat_axis", "kron"})
+"""The kernels whose calls the axis observer is told about."""
+
+
+def observe_kernel_call(
+    authored: surface.LetExprCall,
+    kernel: str | None,
+    types: tuple[TypeExpr, ...],
+    written: Mapping[str, KernelOptionValue],
+) -> None:
+    """Tell the axis observer, if one is set, about a reshaping call.
+
+    Parameters
+    ----------
+    authored : surface.LetExprCall
+        The call.
+    kernel : str or None
+        The kernel it applies, or ``None`` when it elaborates into
+        selections.
+    types : tuple[TypeExpr, ...]
+        The operands' types.
+    written : Mapping[str, KernelOptionValue]
+        The static options the call writes.
+    """
+    observer = AXIS_OBSERVER.get()
+    if observer is None:
+        return
+    observer(
+        KernelCallObservation(
+            line=authored.line,
+            col=authored.col,
+            written=authored.func,
+            kernel=kernel,
+            arguments=tuple(_layout(type_) for type_ in types),
+            options=tuple(
+                WrittenOption(name=name, value=value) for name, value in written.items()
+            ),
+        )
+    )
+
+
+def observe_selection(
+    authored: surface.LetExprIndex,
+    dimensions: tuple[IndexTerm, ...],
+    positions: tuple[int | None, ...],
+    binder_axes: Mapping[str, TypeExpr],
+) -> None:
+    """Tell the axis observer, if one is set, about a selection.
+
+    A refused selection is observed just before its refusal, with no
+    position for the index refused and the indices after it.
+
+    Parameters
+    ----------
+    authored : surface.LetExprIndex
+        The selection.
+    dimensions : tuple[IndexTerm, ...]
+        The selected value's dimensions, in layout order.
+    positions : tuple[int | None, ...]
+        The axis each index selects, in written order; ``None`` from the
+        refused index on.
+    binder_axes : Mapping[str, TypeExpr]
+        The type ``Fin e`` of each binder over a positional axis in scope,
+        by the name its body reads it through.
+    """
+    observer = AXIS_OBSERVER.get()
+    if observer is None:
+        return
+    indices: list[SelectedIndex] = []
+    for index, position in zip(authored.indices, positions, strict=True):
+        indices.append(
+            SelectedIndex(
+                position=position,
+                binder_axis=binder_axes.get(index.name)
+                if isinstance(index, surface.LetExprVar)
+                else None,
+            )
+        )
+    observer(
+        SelectionObservation(
+            line=authored.line,
+            col=authored.col,
+            dimensions=dimensions,
+            indices=tuple(indices),
+        )
+    )
+
+
+def _layout(type_: TypeExpr) -> tuple[IndexTerm, ...]:
+    """A tensor type's dimensions in layout order; none for another type.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        An operand's type.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The dimensions.
+    """
+    split = tensor_shape(type_)
+    return () if split is None else tuple(split[1])
+
+
 class _AxisBinding(QiecModel):
-    """A binder ranging over a named axis.
+    """A binder ranging over an axis: a named one, or the axis over ``Fin e``.
 
     A tabulation or reduction binds each element of its axis in turn, and a
     collection operation reads each item along a tensor's leading axis.
@@ -161,17 +418,81 @@ class _AxisBinding(QiecModel):
     Parameters
     ----------
     dimension
-        The axis it ranges over.
+        The axis it ranges over: a named extent, or the plain extent ``e``
+        of the axis over ``Fin e``.
     ordinal
         The ``Int`` holding the binder's position on the axis: a local, a
         literal position for an item a collection operation unrolls, or
         the position within an alternative of a binder a case refines.
+    written
+        The binder's name as written, for a diagnostic; None for the
+        binder of a collection operation, which is never written.
     """
 
-    dimension: AxisExtent | AbstractAxisExtent = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    dimension: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     ordinal: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    written: str | None = None
+
+    @property
+    def element(self) -> TypeExpr:
+        """The type of the binder's elements.
+
+        Returns
+        -------
+        TypeExpr
+            The named axis's type, or ``Fin e`` for the axis over it.
+        """
+        if isinstance(self.dimension, AxisExtent | AbstractAxisExtent):
+            return cast(TypeExpr, self.dimension.axis)
+        return fin_type(self.dimension)
+
+
+def _free_var_names(value: object) -> set[str]:
+    """The names of the locals a lowered term reads.
+
+    Parameters
+    ----------
+    value : object
+        A kernel term.
+
+    Returns
+    -------
+    set[str]
+        The name of every local a `Var` in it reads.
+    """
+    found: set[str] = set()
+    stack: list[object] = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Var):
+            found.add(node.local.name)
+        elif isinstance(node, tuple):
+            stack.extend(node)
+        elif isinstance(node, QiecModel):
+            stack.extend(getattr(node, field) for field in type(node).__field_specs__)
+    return found
+
+
+def _term_type(value: Value) -> TypeExpr:
+    """The type a lowered value records.
+
+    Parameters
+    ----------
+    value : Value
+        A kernel value.
+
+    Returns
+    -------
+    TypeExpr
+        A local's type, a literal's type, or the value's result type.
+    """
+    if isinstance(value, Var):
+        return value.local.type
+    if isinstance(value, LiteralValue):
+        return value.type
+    recorded: TypeExpr | None = getattr(value, "result_type", None)
+    assert recorded is not None, "every compound value records its type"
+    return recorded
 
 
 def _contains_var(value: object, name: str) -> bool:
@@ -225,21 +546,1011 @@ class _DeclarationTables(QiecModel):
     )
 
 
+def _mention_dimensions(dimensions: tuple[IndexTerm, ...]) -> list[str | Mention]:
+    """Mentions of a tensor's dimensions, separated by commas.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        The dimensions, in layout order.
+
+    Returns
+    -------
+    list[str | Mention]
+        The pieces of a phrase listing them.
+    """
+    pieces: list[str | Mention] = []
+    for item in dimensions:
+        pieces.extend(
+            (", ", mention_dimension(item)) if pieces else (mention_dimension(item),)
+        )
+    return pieces
+
+
+def _named_axis_remedy(
+    dimensions: tuple[IndexTerm, ...], free: Sequence[int]
+) -> tuple[str | Mention, ...]:
+    """How the next free named axis is read where an ``Int`` was written.
+
+    The axis is read at an element of its type, which ``from_int`` gives
+    for a position, or is made the positional axis of its size by
+    ``reindex_axis``, whose ``Int`` positions are the element's positions.
+
+    Parameters
+    ----------
+    dimensions : tuple[IndexTerm, ...]
+        The tensor's axes, in the order of its type.
+    free : Sequence[int]
+        The places of the unselected axes, in order; every one named.
+
+    Returns
+    -------
+    tuple[str | Mention, ...]
+        The remedy, as phrase pieces; none when no axis is left.
+    """
+    if not free:
+        return ()
+    place = free[0]
+    dimension = cast(AxisExtent | AbstractAxisExtent, dimensions[place])
+    pieces: list[str | Mention] = [
+        ": the next, ",
+        mention_dimension(dimension),
+        ", is read at an element of its type, such as `from_int[",
+        mention_axis(dimension.axis),
+        "](k)` at the position k",
+    ]
+    if product_components(dimension.axis) is not None:
+        pieces.append(" or a tuple of elements of its factors")
+    pieces.extend(
+        (
+            ", or at the Int position k once it is made positional by `reindex_axis[Fin ",
+            mention_size(dimension_size(dimension)),
+            f"](..., axis={place})`",
+        )
+    )
+    return tuple(pieces)
+
+
+type _SelectionFrame = tuple[
+    surface.LetExprIndex, tuple[IndexTerm, ...], dict[int, int]
+]
+"""A selection being matched: the form, the selected value's dimensions,
+and the axis each index matched so far selects, by written position."""
+
+
 class _AxisElaboration:
     """Tensors indexed by finite types, mixed into the elaborator.
 
     Attributes
     ----------
     _axis_binders : dict[str, _AxisBinding]
-        The binders of the enclosing tabulations and reductions that range
-        over named axes, by the fresh name their body reads them through.
+        The binders of the enclosing tabulations and reductions, by the
+        fresh name their body reads them through.
+    _selections : list[_SelectionFrame]
+        The selections being matched, innermost last: each with the axis
+        every index matched so far selects, by written position.
     """
 
     _axis_binders: dict[str, _AxisBinding]
+    _selections: list[_SelectionFrame]
+    _inspection_sites: dict[int, object]
 
     def _init_axes(self: _Elaborator) -> None:
-        """Start with no axis binder in scope."""
+        """Start with no axis binder in scope and no selection open."""
         self._axis_binders = {}
+        self._selections = []
+        self._inspection_sites = {}
+
+    def _positional_inspections(
+        self: _Elaborator,
+        body: Value,
+        positions: Mapping[str, str],
+        decoded: Mapping[str, tuple[str, Value]],
+        context: CheckContext,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Read the structure of a value that varies with a binder by its position.
+
+        The element of a finite type at a position is a choice among the
+        type's elements by the position, and where the type's elements
+        differ in structure (a family, a variant, a sum, an abstract
+        alphabet, or a record or product holding one) it is a choice among
+        structures. A tabulation or a case evaluates its body at every
+        position at once, where such a choice has no tensor form. Every
+        inspection of such a value thus reads its position instead, which
+        does: an element of a finite type is determined by its position, so
+        its position (an ``Ordinal``) is the position itself, computed from
+        the value's parts in the mixed-radix order of its type, and its
+        structural comparison is the comparison of positions. A comparison
+        at a family with no positional form compares constructor by
+        constructor and field by field. A value varies so when it reads a
+        binder decoded into such an element, or holds a choice among such
+        elements by a condition that reads a binder's position, directly or
+        through a binding of the body that does; a binding left unread by
+        the positions is dropped.
+
+        Parameters
+        ----------
+        body : Value
+            The lowered body of the tabulation or the case branch.
+        positions : Mapping[str, str]
+            Each local holding a binder's position, to the binder's name as
+            written.
+        decoded : Mapping[str, tuple[str, Value]]
+            Each binder decoded into an element whose structure varies with
+            its position, by the local the body reads it through, to its
+            name as written and its ``Int`` position.
+        context : CheckContext
+            Value bindings in scope around the body.
+        path : tuple[str | int, ...]
+            Structural path of the body.
+
+        Returns
+        -------
+        Value
+            The body, every such inspection read by positions.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-axis``, at the position taken or the
+            comparison, naming the binder as written, when the inspected
+            value is built by a form whose position is not computed from its
+            parts, such as a selection by the element itself.
+        """
+        positional: dict[str, str] = dict(positions)
+        varying: dict[str, str] = {
+            name: written for name, (written, _) in decoded.items()
+        }
+        held: dict[str, Value] = {
+            name: position for name, (_, position) in decoded.items()
+        }
+        bound: dict[str, Value] = {}
+
+        def reads(value: object, names: Mapping[str, str]) -> str | None:
+            """The binder a term reads through one of the given locals.
+
+            Parameters
+            ----------
+            value : object
+                A term of the body.
+            names : Mapping[str, str]
+                Locals, to the binder's name as written.
+
+            Returns
+            -------
+            str or None
+                The binder's name as written, or None when it reads none.
+            """
+            for name, written in names.items():
+                if _contains_var(value, name):
+                    return written
+            return None
+
+        def varies(value: object) -> str | None:
+            """The binder with whose position a term's structure varies.
+
+            Parameters
+            ----------
+            value : object
+                A term of the body.
+
+            Returns
+            -------
+            str or None
+                The binder's name as written, or None when the term's
+                structure is the same at every position.
+            """
+            written = reads(value, varying)
+            if written is not None:
+                return written
+            stack: list[object] = [value]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, ConditionalValue) and not self._uniform_element(
+                    node.result_type
+                ):
+                    written = reads(node.condition, positional)
+                    if written is not None:
+                        return written
+                if isinstance(node, FromOrdinal) and not self._uniform_element(
+                    node.result_type
+                ):
+                    written = reads(node.value, positional)
+                    if written is not None:
+                        return written
+                if isinstance(node, tuple):
+                    stack.extend(node)
+                elif isinstance(node, QiecModel):
+                    stack.extend(
+                        getattr(node, field) for field in type(node).__field_specs__
+                    )
+            return None
+
+        def moving(value: object) -> str | None:
+            """The binder with whose position a term varies, in structure or number.
+
+            Parameters
+            ----------
+            value : object
+                A term of the body.
+
+            Returns
+            -------
+            str or None
+                The binder's name as written, or None when the term is the
+                same at every position.
+            """
+            written = varies(value)
+            return written if written is not None else reads(value, positional)
+
+        def refuse(node: Value, written: str, inspection: str) -> NoReturn:
+            """Refuse an inspection of a varying value that has no position.
+
+            Parameters
+            ----------
+            node : Value
+                The inspection.
+            written : str
+                The binder's name as written.
+            inspection : str
+                What the inspection does, as the refusal names it.
+
+            Raises
+            ------
+            QiecDiagnosticError
+                Always.
+            """
+            site = self._inspection_sites.get(id(node))
+            assert site is not None, "an inspection of a named type is lowered"
+            self._fail(
+                site,
+                f"this {inspection} reads the structure of a value built from "
+                f"{written}, which varies with {written} across the positions "
+                f"{written} ranges over, and the value is built by a form "
+                f"whose position is not computed from its parts, so a "
+                f"tabulation or a case does not hold it at every position at "
+                f"once; read {written} itself: its position is int({written}), "
+                f"and it compares with == directly",
+                code="qiec-axis",
+            )
+
+        def kept(
+            bindings: Sequence[LetBinding], result: Value
+        ) -> tuple[LetBinding, ...]:
+            """The bindings still read, dropping varying ones nothing reads.
+
+            Parameters
+            ----------
+            bindings : Sequence[LetBinding]
+                The bindings, outermost first.
+            result : Value
+                The value they scope over.
+
+            Returns
+            -------
+            tuple[LetBinding, ...]
+                The bindings to keep, in order.
+            """
+            live: list[LetBinding] = []
+            readers: list[object] = [result]
+            for binding in reversed(bindings):
+                name = binding.binder.name
+                if name in varying and not any(
+                    _contains_var(reader, name) for reader in readers
+                ):
+                    continue
+                live.append(binding)
+                readers.append(binding.value)
+            return tuple(reversed(live))
+
+        def projected(term: object) -> tuple[Value, str | int, TypeExpr] | None:
+            """The source, label or place, and type of a field or component read.
+
+            Parameters
+            ----------
+            term : object
+                A term of the body.
+
+            Returns
+            -------
+            tuple[Value, str | int, TypeExpr] or None
+                The record or tuple read, the label or place, and the part's
+                type, or None for a term that reads neither.
+            """
+            if isinstance(term, FieldProjection):
+                return term.record, term.label, term.result_type
+            if isinstance(term, Projection):
+                return term.value, term.position, term.result_type
+            return None
+
+        def resolved(term: Value) -> Value:
+            """A term with a varying local replaced by the value it is bound to.
+
+            Parameters
+            ----------
+            term : Value
+                The term.
+
+            Returns
+            -------
+            Value
+                The bound value for a varying local of the body, else the term.
+            """
+            while (
+                isinstance(term, Var)
+                and term.local.name in bound
+                and term.local.name in varying
+            ):
+                term = bound[term.local.name]
+            return term
+
+        def visit(node: object) -> object:
+            """Rewrite a part of the body.
+
+            Parameters
+            ----------
+            node : object
+                The part.
+
+            Returns
+            -------
+            object
+                The part, every varying inspection in it read by positions.
+            """
+            if isinstance(node, tuple):
+                parts = tuple(visit(part) for part in node)
+                if all(new is old for new, old in zip(parts, node, strict=True)):
+                    return node
+                return parts
+            if not isinstance(node, QiecModel):
+                return node
+            if isinstance(node, LetValue):
+                bindings: list[LetBinding] = []
+                for binding in node.bindings:
+                    value = cast(Value, visit(binding.value))
+                    name = binding.binder.name
+                    written = reads(value, positional)
+                    if written is not None:
+                        positional[name] = written
+                    written = varies(value)
+                    if written is not None:
+                        varying[name] = written
+                    bound[name] = value
+                    bindings.append(
+                        binding
+                        if value is binding.value
+                        else binding.with_(value=value)
+                    )
+                rest = cast(Value, visit(node.body))
+                live = kept(bindings, rest)
+                if not live:
+                    return rest
+                if rest is node.body and live == node.bindings:
+                    return node
+                return node.with_(bindings=live, body=rest)
+            changed: dict[str, object] = {}
+            for field in type(node).__field_specs__:
+                child = getattr(node, field)
+                if isinstance(child, QiecModel | tuple):
+                    rewritten = visit(child)
+                    if rewritten is not child:
+                        changed[field] = rewritten
+            rebuilt = node.with_(**changed) if changed else node
+            selection = projected(rebuilt)
+            if selection is not None:
+                source, key, part_type = selection
+                if varies(source) is not None and isinstance(
+                    resolved(source), RecordValue | TupleValue
+                ):
+                    return part(source, key, part_type)
+            site = self._inspection_sites.get(id(node))
+            if isinstance(rebuilt, Ordinal) and not self._uniform_element(rebuilt.axis):
+                written = moving(rebuilt.value)
+                if written is not None:
+                    found = tabulated(
+                        rebuilt.value, rebuilt.axis, rebuilt.result_type, site
+                    )
+                    if found is None:
+                        refuse(cast(Value, node), written, "position")
+                    return found
+            if (
+                isinstance(rebuilt, PrimitiveApplication)
+                and rebuilt.name == "structural_equal"
+            ):
+                written = moving(rebuilt.arguments)
+                if written is not None:
+                    left, right = rebuilt.arguments
+                    compared = equal(left, right, _term_type(left), site)
+                    if compared is None:
+                        refuse(cast(Value, node), written, "comparison")
+                    return compared
+            return rebuilt
+
+        def arithmetic(name: str, left: Value, right: Value, site: object) -> Value:
+            """An ``Int`` operation, folded where an operand settles it.
+
+            Parameters
+            ----------
+            name : str
+                ``add_int``, ``mul_int``, ``div_int`` or ``mod_int``.
+            left, right : Value
+                The operands.
+            site : object
+                The source form, for provenance.
+
+            Returns
+            -------
+            Value
+                The operation's value.
+            """
+            if isinstance(left, LiteralValue) and isinstance(right, LiteralValue):
+                a, b = cast(int, left.value), cast(int, right.value)
+                folded = {
+                    "add_int": lambda: a + b,
+                    "mul_int": lambda: a * b,
+                    "div_int": lambda: a // b,
+                    "mod_int": lambda: a % b,
+                }[name]()
+                return self._int(folded)
+            if isinstance(right, LiteralValue):
+                if right.value == 0 and name == "add_int":
+                    return left
+                if right.value == 1 and name in ("mul_int", "div_int"):
+                    return left
+            if isinstance(left, LiteralValue):
+                if left.value == 0 and name == "add_int":
+                    return right
+                if left.value == 1 and name == "mul_int":
+                    return right
+            return self._primitive(name, (left, right), site, path)
+
+        def count(type_: TypeExpr, site: object) -> Value:
+            """The number of elements of a finite type, as an ``Int``.
+
+            Parameters
+            ----------
+            type_ : TypeExpr
+                The type.
+            site : object
+                The source form.
+
+            Returns
+            -------
+            Value
+                The count.
+            """
+            return self._axis_count(type_, site, context, (*path, "count"))
+
+        def radix(
+            parts: Sequence[tuple[Value, TypeExpr]], site: object
+        ) -> Value | None:
+            """The mixed-radix position of parts, the first the slowest.
+
+            Parameters
+            ----------
+            parts : Sequence[tuple[Value, TypeExpr]]
+                Each part and its type.
+            site : object
+                The source form.
+
+            Returns
+            -------
+            Value or None
+                The position, or None when a part has none.
+            """
+            rank: Value = self._int(0)
+            for part, part_type in parts:
+                found = position(part, part_type, site)
+                if found is None:
+                    return None
+                rank = arithmetic(
+                    "add_int",
+                    arithmetic("mul_int", rank, count(part_type, site), site),
+                    found,
+                    site,
+                )
+            return rank
+
+        def digit(
+            whole: Value,
+            types: Sequence[TypeExpr],
+            place: int,
+            site: object,
+        ) -> Value:
+            """One part's position, a digit of the whole's mixed-radix position.
+
+            Parameters
+            ----------
+            whole : Value
+                The whole's position.
+            types : Sequence[TypeExpr]
+                The parts' types, the first the slowest.
+            place : int
+                Which part.
+            site : object
+                The source form.
+
+            Returns
+            -------
+            Value
+                The part's position.
+            """
+            stride: Value = self._int(1)
+            for later in types[place + 1 :]:
+                stride = arithmetic("mul_int", stride, count(later, site), site)
+            shifted = arithmetic("div_int", whole, stride, site)
+            if place == 0:
+                return shifted
+            return arithmetic("mod_int", shifted, count(types[place], site), site)
+
+        def offset(
+            sizes: Sequence[TypeExpr | Sequence[TypeExpr]], place: int, site: object
+        ) -> Value:
+            """The number of elements before one alternative.
+
+            Parameters
+            ----------
+            sizes : Sequence[TypeExpr or Sequence[TypeExpr]]
+                Each alternative: its payload type, or its field types,
+                whose product it holds.
+            place : int
+                Which alternative.
+            site : object
+                The source form.
+
+            Returns
+            -------
+            Value
+                The sum of the earlier alternatives' counts.
+            """
+            total: Value = self._int(0)
+            for earlier in sizes[:place]:
+                if isinstance(earlier, tuple | list):
+                    product: Value = self._int(1)
+                    for item in earlier:
+                        product = arithmetic(
+                            "mul_int", product, count(item, site), site
+                        )
+                    total = arithmetic("add_int", total, product, site)
+                else:
+                    total = arithmetic(
+                        "add_int", total, count(cast(TypeExpr, earlier), site), site
+                    )
+            return total
+
+        def parts_of(type_: TypeExpr) -> tuple[tuple[str | int, TypeExpr], ...] | None:
+            """The parts of a record or product type, by label or place.
+
+            Parameters
+            ----------
+            type_ : TypeExpr
+                The type.
+
+            Returns
+            -------
+            tuple or None
+                Each part's label or place and type, or None for a type
+                that is neither.
+            """
+            if isinstance(type_, RecordType):
+                return tuple((field.label, field.type) for field in type_.row.fields)
+            components = product_components(type_)
+            if components is not None:
+                return tuple(enumerate(components))
+            return None
+
+        def part(term: Value, key: str | int, type_: TypeExpr) -> Value:
+            """One part of a record or tuple, read off its literal where it is one.
+
+            Parameters
+            ----------
+            term : Value
+                The record or tuple.
+            key : str or int
+                The label or place.
+            type_ : TypeExpr
+                The part's type.
+
+            Returns
+            -------
+            Value
+                The part.
+            """
+            source = resolved(term)
+            if isinstance(key, str):
+                fields: tuple[RecordFieldValue, ...] = (
+                    source.fields if isinstance(source, RecordValue) else ()
+                )
+                for entry in fields:
+                    if entry.label == key:
+                        return entry.value
+                return FieldProjection(record=term, label=key, result_type=type_)
+            if isinstance(source, TupleValue):
+                return source.items[key]
+            return Projection(value=term, position=key, result_type=type_)
+
+        def position(term: Value, type_: TypeExpr, site: object) -> Value | None:
+            """The ``Int`` position of an element of a finite type, from its parts.
+
+            Parameters
+            ----------
+            term : Value
+                The element.
+            type_ : TypeExpr
+                Its type.
+            site : object
+                The source form, for provenance.
+
+            Returns
+            -------
+            Value or None
+                The position, or None when the element is built by a form
+                with none.
+            """
+            if isinstance(term, Var) and term.local.name in held:
+                return held[term.local.name]
+            term = resolved(term)
+            if isinstance(term, Var) and term.local.name in held:
+                return held[term.local.name]
+            if isinstance(term, LetValue):
+                for binding in term.bindings:
+                    bound[binding.binder.name] = binding.value
+                    written = varies(binding.value)
+                    if written is not None:
+                        varying[binding.binder.name] = written
+                inner = position(term.body, type_, site)
+                if inner is None:
+                    return None
+                live = kept(term.bindings, inner)
+                return (
+                    LetValue(bindings=live, body=inner, result_type=INT)
+                    if live
+                    else inner
+                )
+            if isinstance(term, ConditionalValue):
+                then = position(term.then, type_, site)
+                otherwise = position(term.otherwise, type_, site)
+                if then is None or otherwise is None:
+                    return None
+                return ConditionalValue(
+                    condition=term.condition,
+                    then=then,
+                    otherwise=otherwise,
+                    result_type=INT,
+                )
+            if isinstance(term, FromOrdinal):
+                # the element at a position has that position, once it is
+                # checked against the type's size
+                positions = fin_type(
+                    dimension_size(axis_extent(type_, self._declaration_tables()))
+                )
+                return Ordinal(
+                    value=FromOrdinal(value=term.value, result_type=positions),
+                    axis=positions,
+                    result_type=INT,
+                )
+            if type_ == BOOL:
+                return self._primitive("bool_to_int", (term,), site, path)
+            if type_ == UNIT:
+                return self._int(0)
+            if moving(term) is None:
+                tree = self._element_tree(term)
+                if tree is not None and isinstance(
+                    axis_extent(type_, self._declaration_tables()), AxisExtent
+                ):
+                    return self._int(
+                        element_ordinal(cast(AxisType, type_), tree, self.registry)
+                    )
+                return Ordinal(value=term, axis=type_, result_type=INT)
+            if fin_extent(type_) is not None:
+                return Ordinal(value=term, axis=type_, result_type=INT)
+            selection = projected(term)
+            if selection is not None:
+                source, key, _ = selection
+                if (
+                    not isinstance(resolved(source), RecordValue | TupleValue)
+                    and varies(source) is None
+                ):
+                    return Ordinal(value=term, axis=type_, result_type=INT)
+                source_type = _term_type(source)
+                layout = parts_of(source_type)
+                if layout is None:
+                    return None
+                if isinstance(resolved(source), RecordValue | TupleValue):
+                    return position(part(source, key, type_), type_, site)
+                keys = [item for item, _ in layout]
+                whole = position(source, source_type, site)
+                if whole is None:
+                    return None
+                return digit(whole, [item for _, item in layout], keys.index(key), site)
+            layout = parts_of(type_)
+            if layout is not None:
+                return radix(
+                    [(part(term, key, item), item) for key, item in layout], site
+                )
+            if isinstance(term, VariantInjection) and isinstance(type_, VariantType):
+                labels = [field.label for field in type_.row.fields]
+                place = labels.index(term.label)
+                payload_type = type_.row.fields[place].type
+                inner = position(term.payload, payload_type, site)
+                if inner is None:
+                    return None
+                return arithmetic(
+                    "add_int",
+                    offset([field.type for field in type_.row.fields], place, site),
+                    inner,
+                    site,
+                )
+            summands = sum_summands(type_)
+            if isinstance(term, SumInjection) and summands is not None:
+                summand_types = [cast(TypeExpr, item) for item in summands]
+                inner = position(term.payload, summand_types[term.position], site)
+                if inner is None:
+                    return None
+                return arithmetic(
+                    "add_int", offset(summand_types, term.position, site), inner, site
+                )
+            if isinstance(term, ConstructorValue) and isinstance(
+                type_, TypeApplication
+            ):
+                family = family_of(type_, self.registry)
+                if family is None:
+                    return None
+                alternatives: list[tuple[TypeExpr, ...]] = []
+                place = 0
+                for index, identity in enumerate(family.constructors):
+                    constructor = self.registry.constructors[identity]
+                    alternatives.append(
+                        tuple(constructor_field_types(family, constructor, type_))
+                    )
+                    if identity == term.constructor:
+                        place = index
+                fields = alternatives[place]
+                inner = radix(list(zip(term.fields, fields, strict=True)), site)
+                if inner is None:
+                    return None
+                return arithmetic(
+                    "add_int", offset(alternatives, place, site), inner, site
+                )
+            if varies(term) is None:
+                return Ordinal(value=term, axis=type_, result_type=INT)
+            return None
+
+        def tabulated(
+            term: Value, axis: TypeExpr, result_type: TypeExpr, site: object
+        ) -> Value | None:
+            """The positions of an element or of a table of elements.
+
+            Parameters
+            ----------
+            term : Value
+                The element, or a tensor of elements.
+            axis : TypeExpr
+                The element type.
+            result_type : TypeExpr
+                ``Int``, or the tensor of ``Int`` of the term's shape.
+            site : object
+                The source form, for provenance.
+
+            Returns
+            -------
+            Value or None
+                The position, or the table of positions built entry by
+                entry; None when an entry has none or the table is not
+                built by a tabulation.
+            """
+            split = tensor_shape(result_type)
+            if split is None:
+                return position(term, axis, site)
+            term = resolved(term)
+            if not isinstance(term, Comprehension):
+                return None
+            dimensions = tuple(split[1])
+            inner_type = (
+                INT if len(dimensions) == 1 else tensor_type(INT, dimensions[1:])
+            )
+            body = tabulated(term.body, axis, inner_type, site)
+            if body is None:
+                return None
+            return Comprehension(
+                binder=term.binder,
+                extent=term.extent,
+                body=body,
+                result_type=result_type,
+            )
+
+        def equal(
+            left: Value, right: Value, type_: TypeExpr, site: object
+        ) -> Value | None:
+            """The structural equality of two values, read by positions.
+
+            Parameters
+            ----------
+            left, right : Value
+                The values.
+            type_ : TypeExpr
+                Their type.
+            site : object
+                The source form, for provenance.
+
+            Returns
+            -------
+            Value or None
+                The ``Bool`` comparison, or None when a side is built by a
+                form with no position and no constructor to compare by.
+            """
+            if self._finite_type(type_):
+                left_position = position(left, type_, site)
+                right_position = position(right, type_, site)
+                if left_position is None or right_position is None:
+                    return None
+                return self._primitive(
+                    "eq_int", (left_position, right_position), site, path
+                )
+            primitive = {INT: "eq_int", BOOL: "eq_bool", STRING: "eq_string"}.get(type_)
+            if primitive is not None:
+                return self._primitive(primitive, (left, right), site, path)
+            left, right = resolved(left), resolved(right)
+            for side, other, first in ((left, right, True), (right, left, False)):
+                if isinstance(side, ConditionalValue):
+                    then = equal(
+                        side.then if first else other,
+                        other if first else side.then,
+                        type_,
+                        site,
+                    )
+                    otherwise = equal(
+                        side.otherwise if first else other,
+                        other if first else side.otherwise,
+                        type_,
+                        site,
+                    )
+                    if then is None or otherwise is None:
+                        return None
+                    return ConditionalValue(
+                        condition=side.condition,
+                        then=then,
+                        otherwise=otherwise,
+                        result_type=BOOL,
+                    )
+            if moving((left, right)) is None:
+                return self._primitive("structural_equal", (left, right), site, path)
+            if (
+                isinstance(left, ConstructorValue)
+                and isinstance(right, ConstructorValue)
+                and isinstance(type_, TypeApplication)
+            ):
+                if left.constructor != right.constructor:
+                    return LiteralValue(value=False, type=BOOL)
+                family = family_of(type_, self.registry)
+                if family is None:
+                    return None
+                constructor = self.registry.constructors[left.constructor]
+                comparison: Value = LiteralValue(value=True, type=BOOL)
+                for field_type, mine, theirs in zip(
+                    constructor_field_types(family, constructor, type_),
+                    left.fields,
+                    right.fields,
+                    strict=True,
+                ):
+                    compared = equal(mine, theirs, field_type, site)
+                    if compared is None:
+                        return None
+                    comparison = (
+                        compared
+                        if isinstance(comparison, LiteralValue)
+                        else self._primitive("and", (comparison, compared), site, path)
+                    )
+                return comparison
+            if varies((left, right)) is None:
+                return self._primitive("structural_equal", (left, right), site, path)
+            return None
+
+        return cast(Value, visit(body))
+
+    def _uniform_element(self: _Elaborator, type_: TypeExpr) -> bool:
+        """Whether every value of a type has one structure.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type, or a tensor of it.
+
+        Returns
+        -------
+        bool
+            True for ``Fin e``, ``Bool``, ``Unit``, the number types, and
+            records and products of such types, whose values differ only in
+            numbers; False for a family, a variant, a sum, an abstract
+            alphabet, a string, and any type holding one, whose values
+            differ in structure.
+        """
+        split = tensor_shape(type_)
+        element = type_ if split is None else split[0]
+        if fin_extent(element) is not None or element in (
+            BOOL,
+            UNIT,
+            INT,
+            REAL,
+            COMPLEX,
+        ):
+            return True
+        if isinstance(element, RecordType):
+            return all(
+                self._uniform_element(field.type) for field in element.row.fields
+            )
+        components = product_components(element)
+        if components is not None:
+            return all(self._uniform_element(component) for component in components)
+        return False
+
+    def _finite_type(self: _Elaborator, type_: TypeExpr) -> bool:
+        """Whether a type is finite, so that its elements have positions.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+
+        Returns
+        -------
+        bool
+            True when the type has an axis (`axis_extent`): ``Fin e``, a
+            closed family, variant, sum, record or product of finite types,
+            or an abstract alphabet.
+        """
+        try:
+            axis_extent(type_, self._declaration_tables())
+        except FiniteAxisError:
+            return False
+        return True
+
+    def _fin_binder_axes(self: _Elaborator) -> dict[str, TypeExpr]:
+        """The type of each binder over a positional axis in scope.
+
+        Returns
+        -------
+        dict[str, TypeExpr]
+            ``Fin e`` by the name the binder's body reads it through.
+        """
+        return {
+            name: binding.element
+            for name, binding in self._axis_binders.items()
+            if not isinstance(binding.dimension, AxisExtent | AbstractAxisExtent)
+        }
+
+    def _refuse_selection(
+        self: _Elaborator,
+        index: object,
+        message: str | Phrase,
+        *,
+        operand: TypeExpr | None = None,
+    ) -> NoReturn:
+        """Refuse the innermost open selection, observing it first.
+
+        Parameters
+        ----------
+        index : object
+            The index refused, the diagnostic's location.
+        message : str or Phrase
+            The refusal.
+        operand : TypeExpr or None
+            The type the refusal is about, when there is one.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            Always.
+        """
+        authored, dimensions, matched = self._selections[-1]
+        observe_selection(
+            authored,
+            dimensions,
+            tuple(matched.get(k) for k in range(len(authored.indices))),
+            self._fin_binder_axes(),
+        )
+        self._fail(index, message, code="qiec-axis", operand=operand)
 
     # -----------------------------------------------------------------
     # types
@@ -251,7 +1562,7 @@ class _AxisElaboration:
         scope: Telescope,
         static_bindings: Mapping[str, StaticArgument] | None,
     ) -> TypeExpr | None:
-        """Lower a tensor type, or refuse ``Fin n`` and ``Tensor`` as types.
+        """Lower a tensor type or ``Fin n``, or refuse the ``Tensor`` spelling.
 
         Parameters
         ----------
@@ -265,20 +1576,18 @@ class _AxisElaboration:
         Returns
         -------
         TypeExpr or None
-            The tensor type, or None for a type this pass does not own.
+            The tensor type, the finite type ``Fin n`` of the naturals
+            below ``n``, or None for a type this pass does not own.
 
         Raises
         ------
         QiecDiagnosticError
-            For ``Fin n`` outside an axis, for the retired ``Tensor``
-            spelling, or for an axis that is not a finite type.
+            For the retired ``Tensor`` spelling, or for an axis that is
+            not a finite type.
         """
         if isinstance(authored, QiecFinType):
-            self._fail(
-                authored,
-                "`Fin n` is the positional index set of a tensor axis, as in "
-                "`Real[Fin n]`; a position is an `Int`",
-                code="qiec-axis",
+            return fin_type(
+                self._lower_index(authored.extent, NAT, scope, static_bindings)
             )
         if isinstance(authored, QiecTensorType):
             element = self._lower_type(authored.element, scope, static_bindings)
@@ -340,8 +1649,10 @@ class _AxisElaboration:
         -------
         bool
             True for a primitive type, a type binder, a family or record
-            declared without binders, which makes ``name[...]`` a tensor of
-            it; False for a constructor that takes arguments.
+            declared without binders, an enumerated object, or a finite
+            index sort, which makes
+            ``name[...]`` a tensor of it; False for a constructor that takes
+            arguments.
         """
         bound = (static_bindings or {}).get(name)
         if bound is not None:
@@ -353,6 +1664,11 @@ class _AxisElaboration:
         if name in self.families:
             family = self.families[name]
             return not (*family.parameters, *family.indices)
+        if self._types_its_elements(name):
+            return True
+        sort = index_sort_named(self, name)
+        if sort is not None:
+            return finite_index_sort(sort)
         record = self._record_named(name)
         if record is not None:
             return not record[0]
@@ -366,7 +1682,7 @@ class _AxisElaboration:
         authored: surface.QiecTypeExpr,
         lowered: TypeExpr,
     ) -> tuple[str | None, ...] | None:
-        """The names a written tensor type gives its axes, in canonical order.
+        """The names a written tensor type gives its axes, in written order.
 
         Parameters
         ----------
@@ -428,9 +1744,9 @@ class _AxisElaboration:
             binders, and ``Bool`` and ``Unit``; whether it is finite is
             checked when the axis is formed.
         """
-        if name in self.index_sorts or name in {"Bool", "Unit"}:
+        if name in {"Bool", "Unit"} or index_sort_named(self, name) is not None:
             return True
-        if enumerated_object(self, name) is not None:
+        if self._types_its_elements(name):
             return True
         if name in self.families:
             family = self.families[name]
@@ -461,12 +1777,12 @@ class _AxisElaboration:
         Returns
         -------
         TypeExpr
-            The tensor type, its dimensions in canonical order.
+            The tensor type, its dimensions in the order written.
         """
         dimensions = tuple(
             self._axis_dimension(axis, scope, static_bindings) for axis in axes
         )
-        return tensor_type(element, canonical_dimensions(dimensions))
+        return tensor_type(element, dimensions)
 
     def _axis_dimension(
         self: _Elaborator,
@@ -504,14 +1820,23 @@ class _AxisElaboration:
         if isinstance(authored, surface.QiecTypeName):
             name = authored.name
             family = symbol_family(self, name)
-            if family is not None and not family.closed:
-                return AbstractAxisExtent(
-                    axis=TypeApplication(constructor=family.type_constructor),
-                    label=name,
-                )
-            # an enumerated object is the type of its symbols even where
-            # its size is also an extent in scope, as in a program header
-            if enumerated_object(self, name) is None and (
+            if family is not None and not enumerable(family):
+                try:
+                    abstract = axis_extent(
+                        TypeApplication(constructor=family.type_constructor),
+                        self._declaration_tables(),
+                    )
+                except FiniteAxisError as error:
+                    self._fail(
+                        authored,
+                        error.message if error.phrase is None else error.phrase,
+                        code=error.code,
+                    )
+                return abstract.with_(label=name)
+            # an enumerated object is the type of its symbols, and a product
+            # of such objects the type of their tuples, even where its size
+            # is also an extent in scope, as in a program header
+            if not self._types_its_elements(name) and (
                 any(
                     isinstance(binder, IndexBinder) and binder.name == name
                     for binder in scope
@@ -524,21 +1849,100 @@ class _AxisElaboration:
                     f"is written `Fin {name}`",
                     code="qiec-axis",
                 )
-            sort = self.index_sorts.get(name)
-            if sort is not None and not self._saturated_type_name(
-                name, scope, static_bindings
-            ):
-                axis = sort
+        if isinstance(authored, surface.QiecSumType | surface.QiecProductType):
+            axis = self._compound_axis_type(authored, scope, static_bindings)
         if axis is None:
             axis = self._lower_type(authored, scope, static_bindings)
         try:
             self._declare_enumerated_families(axis, frozenset())
             extent = axis_extent(axis, self._declaration_tables())
         except FiniteAxisError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
         if isinstance(authored, surface.QiecTypeName):
             return extent.with_(label=authored.name)
         return extent
+
+    def _compound_axis_type(
+        self: _Elaborator,
+        authored: surface.QiecStaticArgument,
+        scope: Telescope,
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> TypeExpr:
+        """The finite type a sum or product written as an axis ranges over.
+
+        A part of a compound axis is a finite type, as an axis is: ``Fin e``
+        is the type of the naturals below ``e``, a nested sum or product is
+        its own compound type, and any other part is lowered as a type. The
+        chain is read as written: ``A + B + C`` is one sum of three
+        summands and ``(A + B) + C`` a sum of two whose first is a sum, two
+        isomorphic and distinct types, the first the type ``concat`` of
+        three parts gives.
+
+        Parameters
+        ----------
+        authored : surface.QiecStaticArgument
+            The axis or one of its parts.
+        scope : Telescope
+            Static binders in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+
+        Returns
+        -------
+        TypeExpr
+            The type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a part is a size or an extent, neither of which is a
+            type.
+        """
+        if isinstance(authored, surface.QiecSumType):
+            return sum_type(
+                *(
+                    self._compound_axis_type(item, scope, static_bindings)
+                    for item in authored.summands
+                )
+            )
+        if isinstance(authored, surface.QiecProductType):
+            return product_type(
+                *(
+                    self._compound_axis_type(item, scope, static_bindings)
+                    for item in authored.components
+                )
+            )
+        if isinstance(authored, QiecFinType):
+            return fin_type(
+                self._lower_index(authored.extent, NAT, scope, static_bindings)
+            )
+        if isinstance(authored, surface.QiecIndexLiteral):
+            self._fail(
+                authored,
+                f"the size {authored.value} is not a type; a part of an axis "
+                f"of {authored.value} positions is written `Fin {authored.value}`",
+                code="qiec-axis",
+            )
+        if isinstance(authored, surface.QiecTypeName):
+            name = authored.name
+            if not self._types_its_elements(name) and (
+                any(
+                    isinstance(binder, IndexBinder) and binder.name == name
+                    for binder in scope
+                )
+                or isinstance((static_bindings or {}).get(name), _INDEX_TERMS)
+            ):
+                self._fail(
+                    authored,
+                    f"{name!r} is an extent; a part of {name} positions is "
+                    f"written `Fin {name}`",
+                    code="qiec-axis",
+                )
+        return self._lower_type(authored, scope, static_bindings)
 
     def _declaration_tables(self: _Elaborator) -> _DeclarationTables:
         """The families and constructors declared so far, by identity.
@@ -587,8 +1991,6 @@ class _AxisElaboration:
         QiecDiagnosticError
             If a constructor's declaration is refused.
         """
-        if isinstance(axis, UserIndexSort):
-            return
         components = product_components(axis)
         if components is not None:
             for component in components:
@@ -605,9 +2007,12 @@ class _AxisElaboration:
             return
         if family.name in self._declaring_families:
             raise FiniteAxisError(
-                f"{render_axis(axis)} cannot index a tensor axis: a field of its "
-                "constructors indexes a tensor by it, so its values are not "
-                "finitely many"
+                phrase(
+                    mention_axis(axis),
+                    " cannot index a tensor axis: a field of its "
+                    "constructors indexes a tensor by it, so its values are not "
+                    "finitely many",
+                )
             )
         source = next(
             (
@@ -723,6 +2128,31 @@ class _AxisElaboration:
             return self._lower_tabulation(
                 authored, scope, context, static_bindings, path
             )
+        if (
+            isinstance(authored, surface.LetExprLiteral)
+            and authored.integral
+            and expected is not None
+            and fin_extent(expected) is not None
+        ):
+            return LiteralValue(value=int(authored.value), type=expected)
+        if (
+            isinstance(authored, surface.QiecConstructorValue)
+            and authored.constructor == "from_int"
+            and not self._constructor_candidates(authored.constructor)
+            and authored.constructor not in self.computation_signatures
+            and context.local_type(authored.constructor) is None
+        ):
+            return self._from_int(authored, scope, context, static_bindings, path)
+        if (
+            isinstance(authored, surface.QiecConstructorValue)
+            and authored.constructor == "inj"
+            and not self._constructor_candidates(authored.constructor)
+            and authored.constructor not in self.computation_signatures
+            and context.local_type(authored.constructor) is None
+        ):
+            return self._injection(
+                authored, scope, context, static_bindings, path, expected
+            )
         if isinstance(authored, LetExprReduction):
             return self._lower_reduction(
                 authored, scope, context, static_bindings, path
@@ -747,6 +2177,10 @@ class _AxisElaboration:
             and not authored.arg_names
             and isinstance(authored.args[0], surface.LetExprVar)
             and authored.args[0].name in self._axis_binders
+            and isinstance(
+                self._axis_binders[authored.args[0].name].dimension,
+                AxisExtent | AbstractAxisExtent,
+            )
         ):
             return self._case_on_binder(
                 authored,
@@ -785,6 +2219,206 @@ class _AxisElaboration:
             self, authored, scope, context, static_bindings, path, expected
         )
 
+    def _from_int(
+        self: _Elaborator,
+        authored: surface.QiecConstructorValue,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Lower ``from_int[T](k)``, the element of ``T`` at position ``k``.
+
+        The projection inverts the position map ``int`` of a finite type
+        and is checked: a position outside ``0`` to ``|T| - 1`` fails the
+        evaluation. For ``Fin e`` the element is the position itself; for
+        an abstract type it is fixed by the module that realizes the type,
+        so the term is typed and never run; for every other finite type it
+        is decoded from the checked position by the type's structure. A
+        tensor of positions gives the tensor of their elements.
+
+        Parameters
+        ----------
+        authored : surface.QiecConstructorValue
+            The application.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the application.
+
+        Returns
+        -------
+        Value
+            The element, or the tensor of elements.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the application does not take one type and one ``Int``
+            position or tensor of them, or the type is not finite.
+        """
+        if (
+            len(authored.static_arguments) != 1
+            or len(authored.fields) != 1
+            or authored.field_names
+        ):
+            self._fail(
+                authored,
+                "from_int takes one finite type in brackets and one Int position, "
+                "as in `from_int[Fin 3](k)`",
+                code="qiec-axis",
+            )
+        (written,) = authored.static_arguments
+        if isinstance(written, surface.QiecIndexLiteral):
+            self._fail(
+                written,
+                f"from_int projects onto a finite type, and {written.value} is a "
+                f"number; write `Fin {written.value}`",
+                code="qiec-axis",
+            )
+        target = self._lower_type(written, scope, static_bindings)
+        position = self._lower_value(
+            authored.fields[0], scope, context, static_bindings, (*path, 0), INT
+        )
+        position_type = self._value_type(position, context, authored.fields[0])
+        split = tensor_shape(position_type)
+        if (position_type if split is None else split[0]) != INT:
+            self._fail(
+                authored.fields[0],
+                phrase(
+                    "from_int takes an Int position or a tensor of them, not ",
+                    mention_type(position_type),
+                ),
+                code="qiec-axis",
+                operand=position_type,
+            )
+        if fin_extent(target) is None:
+            try:
+                axis_extent(target, self._declaration_tables())
+            except FiniteAxisError as error:
+                self._fail(written, error.message, code=error.code)
+        return FromOrdinal(
+            value=position,
+            result_type=target if split is None else tensor_type(target, split[1]),
+        )
+
+    def _injection(
+        self: _Elaborator,
+        authored: surface.QiecConstructorValue,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+        expected: TypeExpr | None,
+    ) -> Value:
+        """Lower ``inj[k](x)``, the element ``x`` of summand ``k`` of a sum.
+
+        The summand is selected by its position in the sum's written
+        order, so the sum is read off the position the injection stands
+        in: the same element of ``A`` is a different element of ``A + B``
+        and of ``A + C``, and the injection alone fixes neither.
+
+        Parameters
+        ----------
+        authored : surface.QiecConstructorValue
+            The application.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the application.
+        expected : TypeExpr or None
+            The type the position calls for.
+
+        Returns
+        -------
+        Value
+            The element of the sum.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the application does not take one position and one value,
+            the position is not a number, the position calls for no sum,
+            the sum has no summand at the position, or the value is not an
+            element of that summand.
+        """
+        if (
+            len(authored.static_arguments) != 1
+            or len(authored.fields) != 1
+            or authored.field_names
+        ):
+            self._fail(
+                authored,
+                "inj takes one summand position in brackets and one value, as in "
+                "`inj[1](x)`",
+                code="qiec-call-arity",
+            )
+        (written,) = authored.static_arguments
+        if not isinstance(written, surface.QiecIndexLiteral):
+            self._fail(
+                written,
+                "inj selects a summand by its position, a number counted from 0 in "
+                "the sum's written order, as in `inj[0](x)`",
+                code="qiec-kind",
+            )
+        summands = None if expected is None else sum_summands(expected)
+        if expected is None or summands is None:
+            self._fail(
+                authored,
+                phrase(
+                    "inj[",
+                    str(written.value),
+                    "](...) is an element of a sum `A + B`, which this position "
+                    "does not fix",
+                    *(
+                        ()
+                        if expected is None
+                        else (" (it calls for ", mention_type(expected), ")")
+                    ),
+                    "; state the sum, as in `let c : A + B = inj[1](x)`",
+                ),
+                code="qiec-type",
+            )
+        position = int(written.value)
+        if not 0 <= position < len(summands):
+            self._fail(
+                written,
+                phrase(
+                    mention_type(expected),
+                    f" has summands at positions 0 to {len(summands) - 1}, "
+                    f"not {position}",
+                ),
+                code="qiec-type",
+            )
+        summand = cast(TypeExpr, summands[position])
+        payload = self._lower_value(
+            authored.fields[0], scope, context, static_bindings, (*path, 0), summand
+        )
+        payload_type = self._value_type(payload, context, authored.fields[0])
+        if not context.converts(payload_type, summand):
+            self._fail(
+                authored.fields[0],
+                phrase(
+                    f"summand {position} of ",
+                    mention_type(expected),
+                    " is ",
+                    mention_type(summand),
+                    ", not ",
+                    mention_type(payload_type),
+                ),
+                code="qiec-type",
+                operand=payload_type,
+            )
+        return SumInjection(position=position, payload=payload, result_type=expected)
+
     def _element_int(
         self: _Elaborator,
         authored: surface.LetExprCall,
@@ -800,9 +2434,11 @@ class _AxisElaboration:
         ``xs`` over that axis: an index sort's constructors in declaration
         order, a closed family's constructors with their fields varying
         lexicographically, products and records lexicographically, and
-        variants label by label. A binder over an axis, abstract alphabets
-        included, has its position already. On ``Int`` the conversion is
-        the identity. The numeric and truth types keep their conversions.
+        variants label by label. An element of ``Fin e`` is its own
+        position, and a tensor of them gives the tensor of positions. A
+        binder over an axis, abstract alphabets included, has its position
+        already. On ``Int`` the conversion is the identity. The numeric
+        and truth types keep their conversions.
 
         Parameters
         ----------
@@ -824,12 +2460,6 @@ class _AxisElaboration:
             ``Int``, or None when the argument's type has a conversion of
             its own or is not finite, which the builtin's overloads decide.
 
-        Raises
-        ------
-        QiecDiagnosticError
-            If the argument is a value of an abstract alphabet that is not
-            a binder over it, whose position is not known where the
-            alphabet is abstract.
         """
         argument = authored.args[0]
         if isinstance(argument, surface.LetExprVar):
@@ -840,26 +2470,138 @@ class _AxisElaboration:
         type_ = self._value_type(value, context, argument)
         if type_ == INT:
             return value
-        if type_ in SCALAR_TYPES.values() or tensor_shape(type_) is not None:
+        split = tensor_shape(type_)
+        element = type_ if split is None else split[0]
+        if element != UNIT and element in SCALAR_TYPES.values():
             return None
+        if fin_extent(element) is not None:
+            return self._ordinal(value, element, type_, context, argument)
         try:
-            dimension = axis_extent(type_, self._declaration_tables())
+            dimension = axis_extent(element, self._declaration_tables())
         except FiniteAxisError:
             return None
+        if split is not None:
+            return self._ordinal(value, element, type_, context, argument)
         if isinstance(dimension, AbstractAxisExtent):
             structured = self._structured_position(
                 type_, argument, scope, context, static_bindings, path
             )
             if structured is not None:
                 return structured
-            self._fail(
-                argument,
-                f"{render_axis(type_)} is an abstract alphabet, whose symbols "
-                "have no known position where it is abstract; take `int` of a "
-                "binder over it",
-                code="qiec-axis",
+            return self._ordinal(value, type_, type_, context, argument)
+        return self._position_of(
+            cast(TypeExpr, dimension.axis), value, argument, path, context
+        )
+
+    def _ordinal(
+        self: _Elaborator,
+        value: Value,
+        axis: TypeExpr,
+        type_: TypeExpr,
+        context: CheckContext,
+        authored: object,
+    ) -> Value:
+        """The position of an element of a finite type, entrywise on a tensor.
+
+        The position of an element decoded from a position in range by its
+        type, an element of ``Fin s`` for ``s`` the size of ``axis``, is
+        that position: the two maps are inverse on it. A shared binding
+        around the element is kept around its position.
+
+        Parameters
+        ----------
+        value : Value
+            The element, or a tensor of elements.
+        axis : TypeExpr
+            The element type.
+        type_ : TypeExpr
+            The value's type.
+        context : CheckContext
+            Value bindings in scope.
+        authored : object
+            The source form, for diagnostics.
+
+        Returns
+        -------
+        Value
+            The ``Int`` position, or the tensor of positions.
+        """
+        split = tensor_shape(type_)
+        result_type = INT if split is None else tensor_type(INT, tuple(split[1]))
+        if isinstance(value, LetValue):
+            inner = context
+            for binding in value.bindings:
+                inner = inner.extend(binding.binder)
+            body = self._ordinal(value.body, axis, type_, inner, authored)
+            return LetValue(bindings=value.bindings, body=body, result_type=result_type)
+        selected = self._decoded_positions(value, axis, context, authored)
+        if selected is not None:
+            positions, held = selected
+            node = Ordinal(value=positions, axis=held, result_type=result_type)
+        else:
+            node = Ordinal(value=value, axis=axis, result_type=result_type)
+        self._inspection_sites[id(node)] = authored
+        return node
+
+    def _decoded_positions(
+        self: _Elaborator,
+        value: Value,
+        axis: TypeExpr,
+        context: CheckContext,
+        authored: object,
+    ) -> tuple[Value, TypeExpr] | None:
+        """The positions an element was decoded from, when they are in range.
+
+        An element decoded from an element of ``Fin s``, for ``s`` the size
+        of its type, is that position; a selection from a tensor of decoded
+        elements is the same selection from their positions.
+
+        Parameters
+        ----------
+        value : Value
+            The element, or a tensor of elements.
+        axis : TypeExpr
+            The element type.
+        context : CheckContext
+            Value bindings in scope.
+        authored : object
+            The source form, for diagnostics.
+
+        Returns
+        -------
+        tuple[Value, TypeExpr] or None
+            The positions and their ``Fin s`` element type, or ``None`` when
+            the value is not decoded from positions in range by their type.
+        """
+        if isinstance(value, FromOrdinal):
+            held = self._value_type(value.value, context, authored)
+            held_split = tensor_shape(held)
+            positions = held if held_split is None else held_split[0]
+            extent = fin_extent(positions)
+            if extent is not None and multiply_indices(extent) == multiply_indices(
+                axis_size(axis, self._declaration_tables())
+            ):
+                return value.value, positions
+            return None
+        if isinstance(value, Gather):
+            inner = self._decoded_positions(value.value, axis, context, authored)
+            if inner is None:
+                return None
+            positions, held = inner
+            selected = tensor_shape(value.result_type)
+            return (
+                Gather(
+                    value=positions,
+                    index=value.index,
+                    result_type=(
+                        held
+                        if selected is None
+                        else tensor_type(held, tuple(selected[1]))
+                    ),
+                ),
+                held,
             )
-        return self._position_of(dimension, value, argument, path)
+        return None
 
     def _lower_unflatten(
         self: _Elaborator,
@@ -875,7 +2617,7 @@ class _AxisElaboration:
         product of the rest, read from its type. A positional axis is split
         at the written ``inner`` extent, or ``outer``, or both; an omitted
         factor is the exact quotient of the axis by the written one. The
-        split axes are put in canonical order.
+        two factors take the split axis's place, outer first.
 
         Parameters
         ----------
@@ -893,7 +2635,7 @@ class _AxisElaboration:
         Returns
         -------
         Value
-            The checked kernel application, canonically ordered.
+            The checked kernel application.
 
         Raises
         ------
@@ -939,8 +2681,10 @@ class _AxisElaboration:
         if split is None or not split[1]:
             self._fail(
                 authored,
-                f"unflatten splits an axis of a tensor, not "
-                f"{self._render(operand_type)}",
+                phrase(
+                    "unflatten splits an axis of a tensor, not ",
+                    mention_type(operand_type),
+                ),
                 code="kernel:unflatten:operand",
             )
         dimensions = tuple(split[1])
@@ -956,19 +2700,19 @@ class _AxisElaboration:
                 code="kernel:unflatten:axis",
             )
         dimension = dimensions[axis % len(dimensions)]
+        observe_kernel_call(authored, "unflatten", (operand_type,), given)
         given.update(self._unflatten_factors(authored, dimension, given))
         try:
             options = checked_options("unflatten", (operand_type,), given)
             result = kernel_result_type("unflatten", (operand_type,), options)
         except KernelTypeError as error:
-            self._fail(authored, error.message, code=error.code)
-        value = TensorKernel(
+            self._fail_kernel(authored, error)
+        return TensorKernel(
             kernel="unflatten",
             arguments=(operand,),
             options=options,
             result_type=result,
         )
-        return self._canonical(value, result, context, authored, path)
 
     def _unflatten_factors(
         self: _Elaborator,
@@ -1004,9 +2748,13 @@ class _AxisElaboration:
             if written:
                 self._fail(
                     authored,
-                    f"unflatten reads the factors of {render_axis(dimension.axis)} "
-                    "from its type; outer and inner are written only for a "
-                    "positional axis",
+                    phrase(
+                        "unflatten reads the factors of ",
+                        mention_axis(dimension.axis),
+                        " "
+                        "from its type; outer and inner are written only for a "
+                        "positional axis",
+                    ),
                     code="kernel:unflatten:option",
                 )
             components = (
@@ -1017,8 +2765,11 @@ class _AxisElaboration:
             if components is None:
                 self._fail(
                     authored,
-                    f"unflatten splits a product axis, and "
-                    f"{render_axis(dimension.axis)} is not a product",
+                    phrase(
+                        "unflatten splits a product axis, and ",
+                        mention_axis(dimension.axis),
+                        " is not a product",
+                    ),
                     code="kernel:unflatten:extent",
                 )
             rest = (
@@ -1026,35 +2777,49 @@ class _AxisElaboration:
             )
             tables = self._declaration_tables()
             return {
-                "outer": axis_extent(cast(AxisType, components[0]), tables),
-                "inner": axis_extent(cast(AxisType, rest), tables),
+                "outer": axis_dimension(cast(AxisType, components[0]), tables),
+                "inner": axis_dimension(cast(AxisType, rest), tables),
             }
         if not written:
             self._fail(
                 authored,
-                f"unflatten splits the positional axis {render_static(dimension)} "
-                "at a written extent: give inner, outer, or both",
+                phrase(
+                    "unflatten splits the positional axis ",
+                    mention_static(dimension),
+                    " at a written extent: give inner, outer, or both",
+                ),
                 code="kernel:unflatten:option",
             )
-        factors: dict[str, KernelOptionValue] = dict(written)
+        factors: dict[str, IndexTerm] = {}
+        for name, factor in written.items():
+            if isinstance(factor, int) and not isinstance(factor, bool) and factor >= 0:
+                factors[name] = IndexLiteral(value=factor, sort=NAT)
+            elif isinstance(factor, bool | int | float | str):
+                self._fail(
+                    authored,
+                    f"unflatten's {name} is an extent, a natural number or a size "
+                    f"term, not {factor!r}",
+                    code="kernel:unflatten:option",
+                )
+            else:
+                factors[name] = factor
         for name, other in (("outer", "inner"), ("inner", "outer")):
             if name in factors:
                 continue
-            known = factors[other]
-            quotient = (
-                None
-                if isinstance(known, bool | int | float | str)
-                else divide_indices(dimension, known)
-            )
+            quotient = divide_indices(dimension, factors[other])
             if quotient is None:
                 self._fail(
                     authored,
-                    f"unflatten splits {render_static(dimension)}, which is not "
-                    f"a multiple of {render_static(cast(IndexTerm, known))}",
+                    phrase(
+                        "unflatten splits ",
+                        mention_static(dimension),
+                        ", which is not a multiple of ",
+                        mention_static(factors[other]),
+                    ),
                     code="kernel:unflatten:extent",
                 )
             factors[name] = quotient
-        return factors
+        return dict(factors)
 
     def _tabulate(
         self: _Elaborator,
@@ -1091,8 +2856,7 @@ class _AxisElaboration:
         Raises
         ------
         QiecDiagnosticError
-            If an axis is not finite, or a binder of an index sort is read
-            as a value.
+            If an axis is not finite.
         """
         names = [binder.name for binder in binders]
         repeated = sorted({name for name in names if names.count(name) > 1})
@@ -1105,7 +2869,7 @@ class _AxisElaboration:
         dimensions: list[IndexTerm] = []
         indices: list[Local] = []
         renames: dict[str, surface.LetExprNode] = {}
-        values: list[tuple[str, AxisExtent, Local, LetAxisBinder]] = []
+        values: list[tuple[str, TypeExpr, Local, LetAxisBinder]] = []
         inner = context
         added: list[str] = []
         for position, binder in enumerate(binders):
@@ -1119,33 +2883,26 @@ class _AxisElaboration:
             )
             inner = inner.extend(index)
             indices.append(index)
-            if not isinstance(dimension, AxisExtent | AbstractAxisExtent):
-                renames[binder.name] = surface.LetExprVar(
-                    name=index.name, line=binder.line, col=binder.col
-                )
-                continue
-            # A binder over an index sort or an abstract alphabet selects
-            # and compares positions; only an enumerable type's binder is
-            # also a value of that type.
-            static = isinstance(dimension, AbstractAxisExtent) or isinstance(
-                dimension.axis, UserIndexSort
+            binding = _AxisBinding(
+                dimension=dimension, ordinal=Var(local=index), written=binder.name
             )
-            fresh = self._shared_local(
-                f"axis_{binder.name}",
-                INT if static else cast(TypeExpr, dimension.axis),
-                inner,
+            renamed = f"axis_{binder.name}"
+            # Every binder is also a value of its axis's type.
+            fresh = self._shared_local(renamed, binding.element, inner)
+            inner = inner.extend(fresh)
+            values.append(
+                (
+                    fresh.name,
+                    binding.element,
+                    index,
+                    binder,
+                )
             )
             renames[binder.name] = surface.LetExprVar(
                 name=fresh.name, line=binder.line, col=binder.col
             )
-            self._axis_binders[fresh.name] = _AxisBinding(
-                dimension=dimension, ordinal=Var(local=index)
-            )
+            self._axis_binders[fresh.name] = binding
             added.append(fresh.name)
-            if not static:
-                assert isinstance(dimension, AxisExtent)
-                inner = inner.extend(fresh)
-                values.append((fresh.name, dimension, index, binder))
         try:
             lowered = self._lower_value(
                 substitute_let_expr(body, renames),
@@ -1157,14 +2914,26 @@ class _AxisElaboration:
         finally:
             for name in added:
                 self._axis_binders.pop(name, None)
+        lowered = self._positional_inspections(
+            lowered,
+            {
+                index.name: binder.name
+                for index, binder in zip(indices, binders, strict=True)
+            },
+            {
+                name: (binder.name, Var(local=index))
+                for name, element, index, binder in values
+                if not self._uniform_element(element)
+            },
+            inner,
+            (*path, "body"),
+        )
         bindings = [
             LetBinding(
-                binder=Local(name=name, type=cast(TypeExpr, dimension.axis)),
-                value=self._decode_element(
-                    cast(TypeExpr, dimension.axis), Var(local=index), binder, path
-                ),
+                binder=Local(name=name, type=element),
+                value=FromOrdinal(value=Var(local=index), result_type=element),
             )
-            for name, dimension, index, binder in values
+            for name, element, index, _ in values
             if _contains_var(lowered, name)
         ]
         body_context = _without(inner, bindings)
@@ -1211,7 +2980,8 @@ class _AxisElaboration:
         Returns
         -------
         Value
-            The tensor, its axes in canonical order.
+            The tensor, its axes the binders' in written order followed by
+            the body's.
         """
         value, value_type = self._tabulate(
             authored.binders,
@@ -1221,87 +2991,12 @@ class _AxisElaboration:
             static_bindings,
             (*path, "for"),
         )
-        return self._canonical(value, value_type, context, authored, path)
-
-    def _canonical(
-        self: _Elaborator,
-        value: Value,
-        value_type: TypeExpr,
-        context: CheckContext,
-        authored: surface.LetExprNode | surface.QiecCallComputation,
-        path: tuple[str | int, ...],
-    ) -> Value:
-        """Permute a tensor's axes into canonical order.
-
-        Parameters
-        ----------
-        value : Value
-            The tensor.
-        value_type : TypeExpr
-            Its type.
-        context : CheckContext
-            Value bindings in scope.
-        authored : surface.LetExprNode or surface.QiecCallComputation
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the form.
-
-        Returns
-        -------
-        Value
-            The value itself when its axes are canonical, else a
-            comprehension over the canonical axes reading the value once
-            bound.
-        """
-        split = tensor_shape(value_type)
-        if split is None:
-            return value
-        element, dimensions = split
-        order = canonical_axis_order(tuple(dimensions))
-        if order == tuple(range(len(dimensions))):
-            return value
-        source = self._shared_local("axes_source", value_type, context)
-        outer = context.extend(source)
-        targets: list[Local] = []
-        for position in range(len(dimensions)):
-            target = Local(
-                name=self._fresh_collection_index(
-                    outer, (*path, "permute", str(position))
-                ),
-                type=INT,
-            )
-            outer = outer.extend(target)
-            targets.append(target)
-        # The canonical position of each source axis.
-        placed = {
-            source_position: target for target, source_position in enumerate(order)
-        }
-        current: Value = Var(local=source)
-        current_type: TypeExpr = value_type
-        for source_position in range(len(dimensions)):
-            rest = tuple(dimensions[source_position + 1 :])
-            current_type = element if not rest else tensor_type(element, rest)
-            current = Gather(
-                value=current,
-                index=Var(local=targets[placed[source_position]]),
-                result_type=current_type,
-            )
-        ordered = tuple(dimensions[position] for position in order)
-        result: Value = current
-        result_type: TypeExpr = element
-        for target, dimension in reversed(tuple(zip(targets, ordered, strict=True))):
-            split_result = tensor_shape(result_type)
-            result_type = (
-                tensor_type(result_type, (dimension,))
-                if split_result is None
-                else tensor_type(split_result[0], (dimension, *split_result[1]))
-            )
-            result = Comprehension(
-                binder=target, extent=dimension, body=result, result_type=result_type
-            )
-        return self._let(
-            (LetBinding(binder=source, value=value),), result, context, authored
-        )
+        observer = TABULATION_OBSERVER.get()
+        if observer is not None:
+            split = tensor_shape(value_type)
+            assert split is not None, "a tabulation is a tensor"
+            observer(authored.line, authored.col, len(authored.binders), split[1])
+        return value
 
     def _lower_reduction(
         self: _Elaborator,
@@ -1484,12 +3179,17 @@ class _AxisElaboration:
             do not name each alternative once, or their results differ in
             type.
         """
-        axis = binding.dimension.axis
+        dimension = binding.dimension
+        assert isinstance(dimension, AxisExtent | AbstractAxisExtent)
+        axis = dimension.axis
         if not isinstance(axis, VariantType) or not axis.row.closed:
             self._fail(
                 authored,
-                f"a case function reads the alternative of a variant, and this "
-                f"binder ranges over {render_axis(axis)}",
+                phrase(
+                    "a case function reads the alternative of a variant, and this "
+                    "binder ranges over ",
+                    mention_axis(axis),
+                ),
                 code="qiec-axis",
             )
         labels = tuple(field.label for field in axis.row.fields)
@@ -1498,7 +3198,7 @@ class _AxisElaboration:
             if branch.label not in labels:
                 self._fail(
                     branch,
-                    f"{render_axis(axis)} has no alternative {branch.label!r}",
+                    phrase(mention_axis(axis), f" has no alternative {branch.label!r}"),
                     code="qiec-axis",
                 )
             if branch.label in branches:
@@ -1512,8 +3212,10 @@ class _AxisElaboration:
         if missing:
             self._fail(
                 authored,
-                f"the case function has no branch for {', '.join(missing)} of "
-                f"{render_axis(axis)}",
+                phrase(
+                    f"the case function has no branch for {', '.join(missing)} of ",
+                    mention_axis(axis),
+                ),
                 code="qiec-axis",
             )
         start: Value = self._int(0)
@@ -1543,9 +3245,12 @@ class _AxisElaboration:
             elif body_type != result_type:
                 self._fail(
                     branch,
-                    f"the branch for {field.label!r} has type "
-                    f"{self._render(body_type)}, and an earlier branch "
-                    f"{self._render(result_type)}",
+                    phrase(
+                        f"the branch for {field.label!r} has type ",
+                        mention_type(body_type),
+                        ", and an earlier branch ",
+                        mention_type(result_type),
+                    ),
                     code="qiec-axis",
                 )
             start = self._add_counts(
@@ -1606,15 +3311,10 @@ class _AxisElaboration:
         if branch.binder is None:
             return self._lower_value(branch.body, scope, context, static_bindings, path)
         dimension = self._type_dimension(payload, branch)
-        static = isinstance(dimension, AbstractAxisExtent) or isinstance(
-            dimension.axis, UserIndexSort
-        )
-        fresh = self._shared_local(
-            f"axis_{branch.binder}", INT if static else payload, context
-        )
-        inner = context if static else context.extend(fresh)
+        fresh = self._shared_local(f"axis_{branch.binder}", payload, context)
+        inner = context.extend(fresh)
         self._axis_binders[fresh.name] = _AxisBinding(
-            dimension=dimension, ordinal=ordinal
+            dimension=dimension, ordinal=ordinal, written=branch.binder
         )
         try:
             body = self._lower_value(
@@ -1633,18 +3333,28 @@ class _AxisElaboration:
             )
         finally:
             self._axis_binders.pop(fresh.name, None)
-        if static or not _contains_var(body, fresh.name):
+        positional = {name: branch.binder for name in sorted(_free_var_names(ordinal))}
+        body = self._positional_inspections(
+            body,
+            positional,
+            {}
+            if self._uniform_element(payload)
+            else {fresh.name: (branch.binder, ordinal)},
+            inner,
+            path,
+        )
+        if not _contains_var(body, fresh.name):
             return body
         element = LetBinding(
             binder=fresh,
-            value=self._decode_element(payload, ordinal, branch, path),
+            value=FromOrdinal(value=ordinal, result_type=payload),
         )
         return self._let((element,), body, context, branch.body)
 
     def _type_dimension(
         self: _Elaborator, type_: TypeExpr, authored: object
-    ) -> AxisExtent | AbstractAxisExtent:
-        """The axis a finite type indexes.
+    ) -> IndexTerm:
+        """The axis a finite type indexes (`axis_dimension`).
 
         Parameters
         ----------
@@ -1655,8 +3365,9 @@ class _AxisElaboration:
 
         Returns
         -------
-        AxisExtent or AbstractAxisExtent
-            Its extent.
+        IndexTerm
+            Its dimension: the extent of the positional axis of ``Fin e``,
+            the named extent of any other finite type.
 
         Raises
         ------
@@ -1664,9 +3375,13 @@ class _AxisElaboration:
             If the type is not finite.
         """
         try:
-            return axis_extent(type_, self._declaration_tables())
+            return axis_dimension(type_, self._declaration_tables())
         except FiniteAxisError as error:
-            self._fail(authored, error.message, code=error.code)
+            self._fail(
+                authored,
+                error.message if error.phrase is None else error.phrase,
+                code=error.code,
+            )
 
     def _axis_count(
         self: _Elaborator,
@@ -1782,6 +3497,14 @@ class _AxisElaboration:
             else None
             for side in sides
         ]
+        # A binder over Fin e is a value of Fin e, compared as one.
+        bindings = [
+            binding
+            if binding is not None
+            and isinstance(binding.dimension, AxisExtent | AbstractAxisExtent)
+            else None
+            for binding in bindings
+        ]
         if bindings[0] is None and bindings[1] is None:
             return None
         primitive = "eq_int" if authored.op == "==" else "ne_int"
@@ -1789,9 +3512,12 @@ class _AxisElaboration:
             if bindings[0].dimension != bindings[1].dimension:
                 self._fail(
                     authored,
-                    f"{render_axis(bindings[0].dimension.axis)} and "
-                    f"{render_axis(bindings[1].dimension.axis)} are different axis "
-                    "types, whose elements never compare",
+                    phrase(
+                        mention_type(bindings[0].element),
+                        " and ",
+                        mention_type(bindings[1].element),
+                        " are different axis types, whose elements never compare",
+                    ),
                     code="qiec-axis",
                 )
             return self._primitive(
@@ -1803,8 +3529,10 @@ class _AxisElaboration:
         binder = bindings[0] if bindings[0] is not None else bindings[1]
         assert binder is not None
         other = sides[1] if bindings[0] is not None else sides[0]
+        dimension = binder.dimension
+        assert isinstance(dimension, AxisExtent | AbstractAxisExtent)
         position = self._element_position(
-            binder.dimension, other, scope, context, static_bindings, path
+            dimension, other, scope, context, static_bindings, path
         )
         return self._primitive(primitive, (binder.ordinal, position), authored, path)
 
@@ -1824,8 +3552,7 @@ class _AxisElaboration:
         dimension : AxisExtent or AbstractAxisExtent
             The axis.
         authored : surface.LetExprNode
-            An element: an index sort's constructor, or a value of the
-            axis's type.
+            A value of the axis's type.
         scope : Telescope
             Static binders in scope.
         context : CheckContext
@@ -1848,23 +3575,14 @@ class _AxisElaboration:
         if isinstance(dimension, AbstractAxisExtent):
             self._fail(
                 authored,
-                f"{render_axis(dimension.axis)} is an abstract alphabet, whose "
-                "symbols are not known where it is abstract; compare a binder "
-                "over it with another binder over it",
+                phrase(
+                    mention_axis(dimension.axis),
+                    " is an abstract alphabet, whose symbols are not known where "
+                    "it is abstract; compare a binder over it with another binder "
+                    "over it",
+                ),
                 code="qiec-axis",
-            )
-        if isinstance(dimension.axis, UserIndexSort):
-            if (
-                isinstance(authored, surface.LetExprVar)
-                and context.local_type(authored.name) is None
-                and authored.name in dimension.axis.constructors
-            ):
-                return self._int(dimension.axis.constructors.index(authored.name))
-            self._fail(
-                authored,
-                f"an element of the index sort {dimension.axis.name} is one of its "
-                f"constructors {', '.join(dimension.axis.constructors)}",
-                code="qiec-axis",
+                operand=dimension.axis,
             )
         value = self._lower_value(
             authored,
@@ -1878,11 +3596,17 @@ class _AxisElaboration:
         if value_type != dimension.axis:
             self._fail(
                 authored,
-                f"a value of type {self._render(value_type)} is not an element of "
-                f"{render_axis(dimension.axis)}",
+                phrase(
+                    "a value of type ",
+                    mention_type(value_type),
+                    " is not an element of ",
+                    mention_axis(dimension.axis),
+                ),
                 code="qiec-axis",
             )
-        return self._position_of(dimension, value, authored, path)
+        return self._position_of(
+            cast(TypeExpr, dimension.axis), value, authored, path, context
+        )
 
     def _lower_axis_selection(
         self: _Elaborator,
@@ -1925,40 +3649,162 @@ class _AxisElaboration:
         array_type = context.local_type(array.name)
         split = tensor_shape(array_type) if array_type is not None else None
         binder_used = any(
-            isinstance(index, surface.LetExprVar) and index.name in self._axis_binders
+            isinstance(index, surface.LetExprVar)
+            and index.name in self._axis_binders
+            and isinstance(
+                self._axis_binders[index.name].dimension,
+                AxisExtent | AbstractAxisExtent,
+            )
             for index in authored.indices
         )
         if split is None or (not named_dimensions(tuple(split[1])) and not binder_used):
             return None
         assert array_type is not None
-        element, dimensions = split
-        dimensions = tuple(dimensions)
-        if len(authored.indices) > len(dimensions):
-            self._fail(
+        dimensions = tuple(split[1])
+        matched: dict[int, int] = {}
+        self._selections.append((authored, dimensions, matched))
+        try:
+            if len(authored.indices) > len(dimensions):
+                self._refuse_selection(
+                    authored,
+                    f"{len(authored.indices)} indices select from a tensor of "
+                    f"{len(dimensions)} axes",
+                )
+            selected: dict[int, Value] = {}
+            bindings: list[LetBinding] = []
+            outer = context
+            tensors: list[tuple[surface.LetExprNode, TypeExpr]] = []
+            for position, index in enumerate(authored.indices):
+                target, ordinal = self._select_axis(
+                    index,
+                    dimensions,
+                    selected,
+                    scope,
+                    outer,
+                    static_bindings,
+                    (*path, "index", position),
+                )
+                ordinal_type = self._value_type(ordinal, outer, index)
+                if ordinal_type != INT:
+                    tensors.append((index, ordinal_type))
+                if not isinstance(ordinal, Var | LiteralValue):
+                    shared = self._shared_local("axis_position", ordinal_type, outer)
+                    bindings.append(LetBinding(binder=shared, value=ordinal))
+                    outer = outer.extend(shared)
+                    ordinal = Var(local=shared)
+                selected[target] = ordinal
+                matched[position] = target
+            in_order = all(written == axis for written, axis in matched.items())
+            if tensors and not in_order:
+                self._refuse_entrywise_order(*tensors[0], dimensions)
+        finally:
+            self._selections.pop()
+        observe_selection(
+            authored, dimensions, tuple(selected), self._fin_binder_axes()
+        )
+        if not in_order:
+            self._mark_checked_program()
+        entry: Value = Var(local=Local(name=array.name, type=array_type))
+        if tensors:
+            gathered = self._gather_positions(
+                entry,
+                array_type,
+                tuple(selected[place] for place in range(len(selected))),
                 authored,
-                f"{len(authored.indices)} indices select from a tensor of "
-                f"{len(dimensions)} axes",
-                code="qiec-axis",
-            )
-        selected: dict[int, Value] = {}
-        bindings: list[LetBinding] = []
-        outer = context
-        for position, index in enumerate(authored.indices):
-            target, ordinal = self._select_axis(
-                index,
-                dimensions,
-                selected,
-                scope,
                 outer,
-                static_bindings,
-                (*path, "index", position),
+                path,
             )
-            if not isinstance(ordinal, Var | LiteralValue):
-                shared = self._shared_local("axis_position", INT, outer)
-                bindings.append(LetBinding(binder=shared, value=ordinal))
-                outer = outer.extend(shared)
-                ordinal = Var(local=shared)
-            selected[target] = ordinal
+            return self._let(bindings, gathered, context, authored)
+        return self._assemble_selection(
+            authored, entry, array_type, selected, bindings, outer, context, path
+        )
+
+    def _refuse_entrywise_order(
+        self: _Elaborator,
+        index: surface.LetExprNode,
+        index_type: TypeExpr,
+        dimensions: tuple[IndexTerm, ...],
+    ) -> NoReturn:
+        """Refuse a tensor of positions in a selection out of the axes' order.
+
+        Parameters
+        ----------
+        index : surface.LetExprNode
+            The tensor of positions, the refusal's location.
+        index_type : TypeExpr
+            Its type.
+        dimensions : tuple[IndexTerm, ...]
+            The selected tensor's axes, in the order of its type.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            Always.
+        """
+        self._refuse_selection(
+            index,
+            phrase(
+                "a tensor of positions gathers entrywise along the axes in "
+                "their order, and an index of this selection selects another "
+                "axis than its place; write the indices in the order of the "
+                "tensor's axes [",
+                *_mention_dimensions(dimensions),
+                "]",
+            ),
+            operand=index_type,
+        )
+
+    def _mark_checked_program(self: _Elaborator) -> None:
+        """Record that the program being elaborated needs a checked runtime."""
+        if self._program_state is not None:
+            self.local_arrow_programs.add(self._program_state.declaration.name)
+
+    def _assemble_selection(
+        self: _Elaborator,
+        authored: surface.LetExprIndex,
+        entry: Value,
+        source_type: TypeExpr,
+        selected: Mapping[int, Value],
+        bindings: list[LetBinding],
+        outer: CheckContext,
+        context: CheckContext,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Build a selection from the position each selected axis is read at.
+
+        The tensor is read at every selected axis's position and at a
+        fresh position of every other axis, and the unselected axes are
+        tabulated back in their order.
+
+        Parameters
+        ----------
+        authored : surface.LetExprIndex
+            The selection, the diagnostics' location.
+        entry : Value
+            The tensor, a variable or a value safe to read repeatedly.
+        source_type : TypeExpr
+            Its type.
+        selected : Mapping[int, Value]
+            The ``Int`` position read on each selected axis, by the axis's
+            place among the dimensions.
+        bindings : list[LetBinding]
+            The bindings the positions read, in order.
+        outer : CheckContext
+            The values in scope with those bindings.
+        context : CheckContext
+            The values in scope around the selection.
+        path : tuple[str | int, ...]
+            Structural path of the form.
+
+        Returns
+        -------
+        Value
+            The selection.
+        """
+        split = tensor_shape(source_type)
+        assert split is not None, "a selection reads a tensor"
+        element = split[0]
+        dimensions = tuple(split[1])
         remaining = tuple(
             position for position in range(len(dimensions)) if position not in selected
         )
@@ -1972,7 +3818,6 @@ class _AxisElaboration:
             )
             outer = outer.extend(free)
             frees[position] = free
-        entry: Value = Var(local=Local(name=array.name, type=array_type))
         for position in range(len(dimensions)):
             rest = dimensions[position + 1 :]
             entry = Gather(
@@ -2001,6 +3846,135 @@ class _AxisElaboration:
             )
         return self._let(bindings, result, context, authored)
 
+    def _select_by_position_type(
+        self: _Elaborator,
+        authored: surface.LetExprIndex,
+        source: Value,
+        source_type: TypeExpr,
+        indices: tuple[Value, ...],
+        index_types: tuple[TypeExpr, ...],
+        context: CheckContext,
+        path: tuple[str | int, ...],
+    ) -> tuple[tuple[Value, ...], Value | None]:
+        """Place the indices of a selection with an element of ``Fin e`` among them.
+
+        A tensor with positional axes only is selected by ``Int`` positions
+        in order; an element of ``Fin e`` instead selects the first free
+        axis of dimension ``e``, passing only axes apart from it. When every
+        index lands on the axis of its written place the selection is the
+        ordinary gather at the positions; otherwise it is assembled axis by
+        axis.
+
+        Parameters
+        ----------
+        authored : surface.LetExprIndex
+            The selection.
+        source : Value
+            The tensor.
+        source_type : TypeExpr
+            Its type.
+        indices : tuple[Value, ...]
+            The lowered indices, in written order.
+        index_types : tuple[TypeExpr, ...]
+            Their types.
+        context : CheckContext
+            Value bindings in scope.
+        path : tuple[str | int, ...]
+            Structural path of the form.
+
+        Returns
+        -------
+        tuple[tuple[Value, ...], Value | None]
+            The ``Int`` positions in written order, and the assembled
+            selection, or ``None`` when the gather at the positions is it.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an index selects no free axis, passes an axis it may select
+            instead, or a tensor of positions is among indices the order of
+            the axes does not keep.
+        """
+        split = tensor_shape(source_type)
+        assert split is not None, "a selection reads a tensor"
+        dimensions = tuple(split[1])
+        matched: dict[int, int] = {}
+        positions: list[Value] = []
+        self._selections.append((authored, dimensions, matched))
+        try:
+            if len(indices) > len(dimensions):
+                self._refuse_selection(
+                    authored,
+                    f"{len(indices)} indices select from a tensor of "
+                    f"{len(dimensions)} axes",
+                )
+            for written, (index, value, value_type) in enumerate(
+                zip(authored.indices, indices, index_types, strict=True)
+            ):
+                free = [k for k in range(len(dimensions)) if k not in matched.values()]
+                index_split = tensor_shape(value_type)
+                probe = value_type if index_split is None else index_split[0]
+                by_type = fin_extent(probe) is not None
+                position = self._position_by_type(index, probe, dimensions, free)
+                self._check_passed(
+                    index,
+                    dimensions,
+                    {k: None for k in matched.values()},
+                    position,
+                    by_type,
+                )
+                matched[written] = position
+                binding = (
+                    self._axis_binders.get(index.name)
+                    if isinstance(index, surface.LetExprVar)
+                    else None
+                )
+                if binding is not None:
+                    positions.append(binding.ordinal)
+                elif by_type:
+                    positions.append(
+                        self._ordinal(value, probe, value_type, context, index)
+                    )
+                else:
+                    positions.append(value)
+            in_order = all(matched[k] == k for k in matched)
+            if not in_order:
+                for index, value_type in zip(
+                    authored.indices, index_types, strict=True
+                ):
+                    if tensor_shape(value_type) is not None:
+                        self._refuse_entrywise_order(index, value_type, dimensions)
+        finally:
+            self._selections.pop()
+        observe_selection(
+            authored,
+            dimensions,
+            tuple(matched[k] for k in range(len(indices))),
+            self._fin_binder_axes(),
+        )
+        if in_order:
+            return tuple(positions), None
+        self._mark_checked_program()
+        bindings: list[LetBinding] = []
+        outer = context
+        entry = source
+        if not isinstance(source, Var):
+            shared = self._shared_local("selected", source_type, outer)
+            bindings.append(LetBinding(binder=shared, value=source))
+            outer = outer.extend(shared)
+            entry = Var(local=shared)
+        selected: dict[int, Value] = {}
+        for written, ordinal in enumerate(positions):
+            if not isinstance(ordinal, Var | LiteralValue):
+                shared = self._shared_local("axis_position", INT, outer)
+                bindings.append(LetBinding(binder=shared, value=ordinal))
+                outer = outer.extend(shared)
+                ordinal = Var(local=shared)
+            selected[matched[written]] = ordinal
+        return tuple(positions), self._assemble_selection(
+            authored, entry, source_type, selected, bindings, outer, context, path
+        )
+
     def _select_axis(
         self: _Elaborator,
         index: surface.LetExprNode,
@@ -2011,14 +3985,21 @@ class _AxisElaboration:
         static_bindings: Mapping[str, StaticArgument] | None,
         path: tuple[str | int, ...],
     ) -> tuple[int, Value]:
-        """Match one index to the axis it selects, and compute its position.
+        """Match one index to the axis it selects, passing only apart axes.
+
+        An index selects the first unselected axis of its type. It passes
+        an earlier unselected axis only when that axis is
+        [`apart`][quivers.qiec.axes.apart] from the axis it selects (for an
+        ``Int``, only a closed named axis): an axis that is not apart may
+        be the index's type once modules are supplied for a functor's
+        parameters, and the index would then select it instead.
 
         Parameters
         ----------
         index : surface.LetExprNode
             The index as written.
         dimensions : tuple[IndexTerm, ...]
-            The tensor's axes, in canonical order.
+            The tensor's axes, in the order of its type.
         selected : Mapping[int, Value]
             The axes earlier indices selected.
         scope : Telescope
@@ -2039,37 +4020,148 @@ class _AxisElaboration:
         Raises
         ------
         QiecDiagnosticError
+            If no unselected axis has the index's type, an earlier
+            unselected axis is not apart from the one it selects, or the
+            index's position is not computable as a pure value.
+        """
+        position, ordinal, by_type = self._match_axis(
+            index, dimensions, selected, scope, context, static_bindings, path
+        )
+        self._check_passed(index, dimensions, selected, position, by_type)
+        return position, ordinal
+
+    def _check_passed(
+        self: _Elaborator,
+        index: object,
+        dimensions: tuple[IndexTerm, ...],
+        selected: Mapping[int, object],
+        position: int,
+        by_type: bool,
+    ) -> None:
+        """Refuse a selection that passes an axis it may select instead.
+
+        An index chosen by its type passes only the unselected axes apart
+        from the one it selects, and an ``Int`` passes only the closed
+        named axes, so the choice is the same under every realization.
+
+        Parameters
+        ----------
+        index : object
+            The index, the refusal's location.
+        dimensions : tuple[IndexTerm, ...]
+            The tensor's axes, in the order of its type.
+        selected : Mapping[int, object]
+            The axes earlier indices selected, by place.
+        position : int
+            The axis the index selects.
+        by_type : bool
+            Whether the index chose the axis by its type rather than as an
+            ``Int``.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an earlier unselected axis is not apart from the selected one.
+        """
+        chosen = dimensions[position]
+        named = by_type
+        for earlier in range(position):
+            if earlier in selected:
+                continue
+            passed = dimensions[earlier]
+            if apart(passed, chosen) if named else int_apart(passed):
+                continue
+            what: tuple[str | Mention, ...] = (
+                ("the index selects the axis ", mention_dimension(chosen))
+                if named
+                else ("an Int selects a positional axis",)
+            )
+            axes: list[str | Mention] = []
+            for item in dimensions:
+                axes.extend(
+                    (", ", mention_dimension(item))
+                    if axes
+                    else (mention_dimension(item),)
+                )
+            self._refuse_selection(
+                index,
+                phrase(
+                    *what,
+                    " of this tensor's axes [",
+                    *axes,
+                    "] after passing ",
+                    mention_dimension(passed),
+                    ", which may be the same "
+                    f"{'type' if named else 'kind of axis'} once modules are "
+                    "supplied for a functor's parameters, and would then be "
+                    "selected instead; write the indices in the order of the "
+                    "tensor's axes",
+                ),
+            )
+
+    def _match_axis(
+        self: _Elaborator,
+        index: surface.LetExprNode,
+        dimensions: tuple[IndexTerm, ...],
+        selected: Mapping[int, Value],
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> tuple[int, Value, bool]:
+        """Find the first unselected axis of an index's type, and its position.
+
+        Parameters
+        ----------
+        index : surface.LetExprNode
+            The index as written.
+        dimensions : tuple[IndexTerm, ...]
+            The tensor's axes, in the order of its type.
+        selected : Mapping[int, Value]
+            The axes earlier indices selected.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the index.
+
+        Returns
+        -------
+        tuple[int, Value, bool]
+            The axis's position among the dimensions, the ``Int`` position
+            the index selects on it, a tensor of them for a tensor of
+            elements, and whether the index chose the axis
+            by its type rather than as an ``Int``.
+
+        Raises
+        ------
+        QiecDiagnosticError
             If no unselected axis has the index's type, or the index's
             position is not computable as a pure value.
         """
         free = [
             position for position in range(len(dimensions)) if position not in selected
         ]
-        rendered = ", ".join(axis_name(item) for item in dimensions)
+        rendered_pieces = joined([mention_dimension(item) for item in dimensions], ", ")
         if isinstance(index, surface.LetExprVar):
             binding = self._axis_binders.get(index.name)
             if binding is not None:
                 for position in free:
                     if dimensions[position] == binding.dimension:
-                        return position, binding.ordinal
-                self._fail(
+                        return position, binding.ordinal, True
+                self._refuse_selection(
                     index,
-                    f"{render_axis(binding.dimension.axis)} is not a free axis of "
-                    f"this tensor's axes [{rendered}]",
-                    code="qiec-axis",
+                    phrase(
+                        mention_type(binding.element),
+                        " is not a free axis of this tensor's axes [",
+                        *_mention_dimensions(dimensions),
+                        "]",
+                    ),
                 )
             if context.local_type(index.name) is None:
-                for position in free:
-                    dimension = dimensions[position]
-                    if (
-                        isinstance(dimension, AxisExtent)
-                        and isinstance(dimension.axis, UserIndexSort)
-                        and index.name in dimension.axis.constructors
-                    ):
-                        return position, LiteralValue(
-                            value=dimension.axis.constructors.index(index.name),
-                            type=INT,
-                        )
                 symbols = [
                     position
                     for position in free
@@ -2080,11 +4172,14 @@ class _AxisElaboration:
                     is not None
                 ]
                 if len(symbols) > 1:
-                    self._fail(
+                    self._refuse_selection(
                         index,
-                        f"{index.name!r} is a symbol of more than one of this "
-                        f"tensor's axes [{rendered}]; qualify it with its object",
-                        code="qiec-axis",
+                        phrase(
+                            f"{index.name!r} is a symbol of more than one of this "
+                            "tensor's axes [",
+                            *rendered_pieces,
+                            "]; qualify it with its object",
+                        ),
                     )
                 if symbols:
                     dimension = cast(AxisExtent, dimensions[symbols[0]])
@@ -2096,7 +4191,13 @@ class _AxisElaboration:
                         path,
                         expected=cast(TypeExpr, dimension.axis),
                     )
-                    return symbols[0], self._position_of(dimension, value, index, path)
+                    return (
+                        symbols[0],
+                        self._position_of(
+                            cast(TypeExpr, dimension.axis), value, index, path, context
+                        ),
+                        True,
+                    )
         if isinstance(index, LetExprInjection) or any(
             name in self._axis_binders for name in free_let_names(index)
         ):
@@ -2116,39 +4217,163 @@ class _AxisElaboration:
                 )
                 is not None
             ]
-            if len(matches) > 1:
-                self._fail(
-                    index,
-                    f"the index is an element of more than one of this tensor's "
-                    f"axes [{rendered}]",
-                    code="qiec-axis",
-                )
-            if matches:
-                return matches[0]
+            chosen = self._axis_of_index(
+                index, [position for position, _ in matches], dimensions
+            )
+            if chosen is not None:
+                return chosen, dict(matches)[chosen], True
         value = self._lower_value(index, scope, context, static_bindings, path)
         value_type = self._value_type(value, context, index)
+        split = tensor_shape(value_type)
+        entry_type = value_type if split is None else split[0]
+        position = self._position_by_type(index, entry_type, dimensions, free)
+        if entry_type == INT:
+            return position, value, False
+        if split is not None:
+            return (
+                position,
+                self._ordinal(value, entry_type, value_type, context, index),
+                True,
+            )
+        dimension = dimensions[position]
+        if isinstance(dimension, AxisExtent):
+            return (
+                position,
+                self._position_of(
+                    cast(TypeExpr, dimension.axis), value, index, path, context
+                ),
+                True,
+            )
+        return (
+            position,
+            self._ordinal(value, value_type, value_type, context, index),
+            True,
+        )
+
+    def _axis_of_index(
+        self: _Elaborator,
+        index: object,
+        candidates: Sequence[int],
+        dimensions: tuple[IndexTerm, ...],
+    ) -> int | None:
+        """The axis an index selects among the free axes it is an element of.
+
+        One rule serves every index that is not an ``Int``, closed or built
+        around binders: the axes of one type are read in the order of the
+        tensor's type, so the index selects the first free axis of its
+        type. An index that is an element of axes of distinct types, as a
+        structured index may be, names no axis and is refused.
+
+        Parameters
+        ----------
+        index : object
+            The index, the refusal's location.
+        candidates : Sequence[int]
+            The places of the free axes the index is an element of, in
+            order.
+        dimensions : tuple[IndexTerm, ...]
+            The tensor's axes, in the order of its type.
+
+        Returns
+        -------
+        int or None
+            The place of the axis selected; ``None`` when there is no
+            candidate.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the candidates are axes of more than one type.
+        """
+        if len({dimensions[place] for place in candidates}) > 1:
+            self._refuse_selection(
+                index,
+                phrase(
+                    "the index is an element of more than one of this tensor's axes [",
+                    *_mention_dimensions(tuple(dimensions[p] for p in candidates)),
+                    "], of distinct types; annotate it with the type of the axis it "
+                    "selects, as `(i : T)`",
+                ),
+            )
+        return candidates[0] if candidates else None
+
+    def _position_by_type(
+        self: _Elaborator,
+        index: object,
+        value_type: TypeExpr,
+        dimensions: tuple[IndexTerm, ...],
+        free: Sequence[int],
+    ) -> int:
+        """The first free axis a value of a type selects.
+
+        An ``Int`` selects the first free positional axis; an element of
+        ``Fin e`` the first free axis whose dimension is ``e``; an element
+        of a named type, closed or abstract, the first free axis over that
+        type. A tensor of indices selects the axis its entries select.
+
+        Parameters
+        ----------
+        index : object
+            The index, the refusal's location.
+        value_type : TypeExpr
+            The index's type.
+        dimensions : tuple[IndexTerm, ...]
+            The tensor's axes, in the order of its type.
+        free : Sequence[int]
+            The places of the unselected axes, in order.
+
+        Returns
+        -------
+        int
+            The place of the axis selected.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If no free axis is selected by a value of the type.
+        """
+        named = (AxisExtent, AbstractAxisExtent)
+        extent = fin_extent(value_type)
         if value_type == INT:
             for position in free:
-                if not isinstance(
-                    dimensions[position], AxisExtent | AbstractAxisExtent
-                ):
-                    return position, value
-            self._fail(
+                if not isinstance(dimensions[position], named):
+                    return position
+            self._refuse_selection(
                 index,
-                f"an Int selects a positional axis, and this tensor's axes "
-                f"[{rendered}] have none left; a named axis is selected by a value "
-                "of its type",
-                code="qiec-axis",
+                phrase(
+                    "an Int selects a positional axis, and this tensor's axes [",
+                    *_mention_dimensions(dimensions),
+                    "] have none left; a named axis is selected by a value of its type",
+                    *_named_axis_remedy(dimensions, free),
+                ),
             )
+        candidates: list[int] = []
         for position in free:
             dimension = dimensions[position]
-            if isinstance(dimension, AxisExtent) and dimension.axis == value_type:
-                return position, self._position_of(dimension, value, index, path)
-        self._fail(
+            if extent is not None:
+                if not isinstance(dimension, named) and dimension == extent:
+                    candidates.append(position)
+            elif isinstance(dimension, named) and dimension.axis == value_type:
+                candidates.append(position)
+        chosen = self._axis_of_index(index, candidates, dimensions)
+        if chosen is not None:
+            return chosen
+        hint: tuple[str | Mention, ...] = ()
+        if self._element_count(value_type) is not None and any(
+            not isinstance(dimensions[place], named) for place in free
+        ):
+            hint = ("; an Int position on a positional axis is written `int(i)`",)
+        self._refuse_selection(
             index,
-            f"an index of type {self._render(value_type)} selects none of this "
-            f"tensor's axes [{rendered}]",
-            code="qiec-axis",
+            phrase(
+                "an index of type ",
+                mention_type(value_type),
+                " selects none of this tensor's axes [",
+                *_mention_dimensions(dimensions),
+                "]",
+                *hint,
+            ),
+            operand=value_type,
         )
 
     def _structured_position(
@@ -2193,21 +4418,20 @@ class _AxisElaboration:
         if isinstance(authored, surface.LetExprVar):
             binding = self._axis_binders.get(authored.name)
             if binding is not None:
-                return binding.ordinal if binding.dimension.axis == axis else None
+                return binding.ordinal if binding.element == axis else None
         if not any(name in self._axis_binders for name in free_let_names(authored)):
             if isinstance(authored, LetExprInjection) and not (
                 isinstance(axis, VariantType) and authored.label in axis.row.labels
             ):
                 return None
-            dimension = self._type_dimension(axis, authored)
-            if not isinstance(dimension, AxisExtent):
+            if not isinstance(self._type_dimension(axis, authored), AxisExtent):
                 return None
             value = self._lower_value(
                 authored, scope, context, static_bindings, path, expected=axis
             )
             if self._value_type(value, context, authored) != axis:
                 return None
-            return self._position_of(dimension, value, authored, path)
+            return self._position_of(axis, value, authored, path, context)
         parts: tuple[surface.LetExprNode, ...]
         types: tuple[TypeExpr, ...]
         start: Value = self._int(0)
@@ -2319,48 +4543,52 @@ class _AxisElaboration:
 
     def _position_of(
         self: _Elaborator,
-        dimension: AxisExtent,
+        axis: TypeExpr,
         value: Value,
         authored: surface.LetExprNode,
         path: tuple[str | int, ...],
+        context: CheckContext,
     ) -> Value:
         """The position of a value on the axis of its type.
 
         Parameters
         ----------
-        dimension : AxisExtent
-            The axis.
+        axis : TypeExpr
+            The finite type of the axis, of a known size.
         value : Value
-            A value of the axis's type.
+            A value of the type.
         authored : surface.LetExprNode
             The index as written.
         path : tuple[str | int, ...]
             Structural path of the index.
+        context : CheckContext
+            Value bindings in scope.
 
         Returns
         -------
         Value
-            An ``Int`` literal for a closed value, else the position
-            computed from the value's parts.
+            An ``Int`` literal for a closed value, else the value's
+            [`Ordinal`][quivers.qiec.terms.Ordinal].
 
         Raises
         ------
         QiecDiagnosticError
-            If the value is not closed and its type has an alternative
-            whose choice only a case analysis can read.
+            If a closed value is not an element of the axis's type.
         """
         tree = self._element_tree(value)
         if tree is not None:
             try:
                 return LiteralValue(
-                    value=element_ordinal(dimension.axis, tree, self.registry),
+                    value=element_ordinal(cast(AxisType, axis), tree, self.registry),
                     type=INT,
                 )
             except FiniteAxisError as error:
-                self._fail(authored, error.message, code=error.code)
-        return self._encode_element(
-            cast(TypeExpr, dimension.axis), value, authored, path
-        )
+                self._fail(
+                    authored,
+                    error.message if error.phrase is None else error.phrase,
+                    code=error.code,
+                )
+        return self._ordinal(value, axis, axis, context, authored)
 
     def _element_tree(self: _Elaborator, value: Value) -> ElementTree | None:
         """The element a closed value denotes.
@@ -2430,331 +4658,6 @@ class _AxisElaboration:
         """
         return LiteralValue(value=number, type=INT)
 
-    def _encode_element(
-        self: _Elaborator,
-        axis: TypeExpr,
-        value: Value,
-        authored: surface.LetExprNode,
-        path: tuple[str | int, ...],
-    ) -> Value:
-        """The position of a run-time value of a finite type, by arithmetic.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The value's type.
-        value : Value
-            The value.
-        authored : surface.LetExprNode
-            The source form, for diagnostics and provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        Value
-            The ``Int`` position: a Boolean read as ``0`` or ``1``, and the
-            mixed-radix combination of a tuple's or a record's parts.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the type has a family, a variant, or an index sort in it: a
-            run-time value of one is read only by a case analysis, which a
-            pure value cannot perform.
-        """
-        if axis == BOOL:
-            return self._primitive("bool_to_int", (value,), authored, path)
-        if axis == UNIT:
-            return self._int(0)
-        parts: list[tuple[TypeExpr, Value]] = []
-        if isinstance(axis, RecordType):
-            parts = [
-                (
-                    field.type,
-                    FieldProjection(
-                        record=value, label=field.label, result_type=field.type
-                    ),
-                )
-                for field in axis.row.fields
-            ]
-        elif (components := product_components(axis)) is not None:
-            parts = [
-                (
-                    component,
-                    Projection(value=value, position=position, result_type=component),
-                )
-                for position, component in enumerate(components)
-            ]
-        else:
-            self._fail(
-                authored,
-                f"the position of a run-time value of {render_axis(axis)} is read "
-                "by a case analysis, which a pure value cannot perform; select "
-                f"with a binder ranging over {render_axis(axis)}, or with a "
-                "constructed value",
-                code="qiec-axis",
-            )
-        rank: Value = self._int(0)
-        for position, (part_type, part) in enumerate(parts):
-            count = axis_cardinality(part_type, self.registry)
-            encoded = self._encode_element(part_type, part, authored, (*path, position))
-            rank = (
-                encoded
-                if position == 0
-                else self._primitive(
-                    "add_int",
-                    (
-                        self._primitive(
-                            "mul_int", (rank, self._int(count)), authored, path
-                        ),
-                        encoded,
-                    ),
-                    authored,
-                    path,
-                )
-            )
-        return rank
-
-    def _decode_element(
-        self: _Elaborator,
-        axis: TypeExpr,
-        ordinal: Value,
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> Value:
-        """The element of a finite type at a run-time position.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The finite type.
-        ordinal : Value
-            The ``Int`` position.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        Value
-            The element: a Boolean comparison, a tuple or record of the
-            parts' elements at the mixed-radix digits, or a choice among a
-            family's constructors or a variant's labels by the position's
-            range.
-        """
-        if axis == BOOL:
-            return self._primitive("ne_int", (ordinal, self._int(0)), authored, path)
-        if axis == UNIT:
-            return LiteralValue(value=None, type=UNIT)
-        if isinstance(axis, RecordType):
-            types = tuple(field.type for field in axis.row.fields)
-            digits = self._digits(types, ordinal, authored, path)
-            return RecordValue(
-                fields=tuple(
-                    RecordFieldValue(
-                        label=field.label,
-                        value=self._decode_element(
-                            field.type, digit, authored, (*path, field.label)
-                        ),
-                    )
-                    for field, digit in zip(axis.row.fields, digits, strict=True)
-                ),
-                result_type=axis,
-            )
-        if isinstance(axis, VariantType):
-            choices = tuple(
-                (
-                    axis_cardinality(field.type, self.registry),
-                    lambda offset, field=field: VariantInjection(
-                        label=field.label,
-                        payload=self._decode_element(
-                            field.type, offset, authored, (*path, field.label)
-                        ),
-                        result_type=axis,
-                    ),
-                )
-                for field in axis.row.fields
-            )
-            return self._choose(axis, ordinal, choices, authored, path)
-        components = product_components(axis)
-        if components is not None:
-            types = components
-            digits = self._digits(types, ordinal, authored, path)
-            return TupleValue(
-                items=tuple(
-                    self._decode_element(item, digit, authored, (*path, position))
-                    for position, (item, digit) in enumerate(
-                        zip(types, digits, strict=True)
-                    )
-                ),
-                result_type=axis,
-            )
-        family = (
-            family_of(axis, self.registry)
-            if isinstance(axis, TypeApplication)
-            else None
-        )
-        if family is None or not isinstance(axis, TypeApplication):
-            raise FiniteAxisError(f"{render_axis(axis)} has no run-time elements")
-        options: list[tuple[int, Callable[[Value], Value]]] = []
-        for identity in family.constructors:
-            constructor = self.registry.constructors[identity]
-            fields = constructor_field_types(family, constructor, axis)
-            count = 1
-            for field in fields:
-                count *= axis_cardinality(field, self.registry)
-            options.append(
-                (
-                    count,
-                    lambda offset, constructor=constructor, fields=fields: (
-                        ConstructorValue(
-                            constructor=constructor.id,
-                            static_arguments=axis.arguments,
-                            fields=self._digits_decoded(fields, offset, authored, path),
-                            result_type=axis,
-                        )
-                    ),
-                )
-            )
-        return self._choose(axis, ordinal, tuple(options), authored, path)
-
-    def _digits(
-        self: _Elaborator,
-        types: tuple[TypeExpr, ...],
-        ordinal: Value,
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> tuple[Value, ...]:
-        """The mixed-radix digits of a position over component types.
-
-        Parameters
-        ----------
-        types : tuple[TypeExpr, ...]
-            The components, the first the slowest.
-        ordinal : Value
-            The ``Int`` position.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        tuple[Value, ...]
-            Each component's position.
-        """
-        counts = [axis_cardinality(item, self.registry) for item in types]
-        digits: list[Value] = []
-        for position, count in enumerate(counts):
-            stride = 1
-            for later in counts[position + 1 :]:
-                stride *= later
-            digit: Value = ordinal
-            if stride != 1:
-                digit = self._primitive(
-                    "div_int", (digit, self._int(stride)), authored, path
-                )
-            if position != 0:
-                digit = self._primitive(
-                    "mod_int", (digit, self._int(count)), authored, path
-                )
-            digits.append(digit)
-        return tuple(digits)
-
-    def _digits_decoded(
-        self: _Elaborator,
-        types: tuple[TypeExpr, ...],
-        ordinal: Value,
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> tuple[Value, ...]:
-        """The elements of component types at a position's digits.
-
-        Parameters
-        ----------
-        types : tuple[TypeExpr, ...]
-            A constructor's field types.
-        ordinal : Value
-            The position among the constructor's elements.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        tuple[Value, ...]
-            Each field's value.
-        """
-        return tuple(
-            self._decode_element(item, digit, authored, (*path, position))
-            for position, (item, digit) in enumerate(
-                zip(types, self._digits(types, ordinal, authored, path), strict=True)
-            )
-        )
-
-    def _choose(
-        self: _Elaborator,
-        axis: TypeExpr,
-        ordinal: Value,
-        options: tuple[tuple[int, Callable[[Value], Value]], ...],
-        authored: object,
-        path: tuple[str | int, ...],
-    ) -> Value:
-        """Choose among alternatives by the range a position falls in.
-
-        Parameters
-        ----------
-        axis : TypeExpr
-            The sum type.
-        ordinal : Value
-            The ``Int`` position.
-        options : tuple[tuple[int, Callable[[Value], Value]], ...]
-            Each alternative's number of elements, the width of its range,
-            and the element at an offset into that range.
-        authored : object
-            The source form, for provenance.
-        path : tuple[str | int, ...]
-            Structural path of the position.
-
-        Returns
-        -------
-        Value
-            A conditional selecting the alternative whose range holds the
-            position, built from the last alternative outward.
-        """
-        starts: list[int] = []
-        start = 0
-        for count, _ in options:
-            starts.append(start)
-            start += count
-        result: Value | None = None
-        for (count, build), begin in reversed(tuple(zip(options, starts, strict=True))):
-            offset = (
-                ordinal
-                if begin == 0
-                else self._primitive(
-                    "sub_int", (ordinal, self._int(begin)), authored, path
-                )
-            )
-            chosen = build(offset)
-            if result is None:
-                result = chosen
-                continue
-            end = begin + count
-            result = ConditionalValue(
-                condition=self._primitive(
-                    "lt_int", (ordinal, self._int(end)), authored, path
-                ),
-                then=chosen,
-                otherwise=result,
-                result_type=axis,
-            )
-        assert result is not None
-        return result
-
 
 def _without(context: CheckContext, bindings: list[LetBinding]) -> CheckContext:
     """A context with the locals some bindings introduce removed.
@@ -2777,4 +4680,17 @@ def _without(context: CheckContext, bindings: list[LetBinding]) -> CheckContext:
     )
 
 
-__all__: list[str] = []
+__all__: list[str] = [
+    "AXIS_OBSERVER",
+    "OBSERVED_KERNELS",
+    "TABULATION_OBSERVER",
+    "AxisObservation",
+    "AxisObserver",
+    "KernelCallObservation",
+    "SelectedIndex",
+    "SelectionObservation",
+    "TabulationObserver",
+    "WrittenOption",
+    "observe_kernel_call",
+    "observe_selection",
+]

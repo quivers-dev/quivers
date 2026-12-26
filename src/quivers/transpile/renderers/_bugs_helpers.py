@@ -60,8 +60,7 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
 )
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
-from quivers.transpile._builtin_spellings import native_path
+from quivers.transpile._builtin_spellings import FINITE_POSITION, native_path
 from quivers.transpile.ir import (
     affine_column_offsets,
     Dim,
@@ -461,6 +460,93 @@ def bernoulli_logit_log_pmf(
     return _let_sub(_let_mul(LetExprVar(name=variate), logit), softplus)
 
 
+def is_position_check(node: IRNode) -> bool:
+    """Whether a plan node checks an input against its type's positions.
+
+    Parameters
+    ----------
+    node : IRNode
+        The node.
+
+    Returns
+    -------
+    bool
+        True for the binding the planner makes per position.
+    """
+    return (
+        isinstance(node, IRDeterministic)
+        and isinstance(node.expr, LetExprCall)
+        and node.expr.func == FINITE_POSITION
+    )
+
+
+def written_density_support(
+    backend: str,
+    *,
+    family: str,
+    variate: str,
+    args: tuple[IRArg, ...],
+    arg_names: tuple[str, ...],
+) -> LetExprNode | None:
+    """Build the indicator of the support of a density a renderer writes out.
+
+    A closed form is finite at values its law gives no density: the
+    continuous Bernoulli's at ``1.5``, the beta-binomial's at ``2.5``. The
+    indicator is one on the support and zero off it, in the ``step``,
+    ``equals`` and ``trunc`` of the BUGS and JAGS base libraries.
+
+    Parameters
+    ----------
+    backend : str
+        The target, for a refusal's kind.
+    family : str
+        The law.
+    variate : str
+        The observation's name.
+    args : tuple[IRArg, ...]
+        The call's arguments.
+    arg_names : tuple[str, ...]
+        The parameter each argument fills.
+
+    Returns
+    -------
+    LetExprNode | None
+        The indicator, or ``None`` for a law on the whole line.
+    """
+    value = LetExprVar(name=variate)
+
+    def nonnegative(operand: LetExprNode) -> LetExprNode:
+        return LetExprCall(func="step", args=(operand,))
+
+    count = _let_mul(
+        nonnegative(value),
+        LetExprCall(
+            func="equals", args=(value, LetExprCall(func="trunc", args=(value,)))
+        ),
+    )
+    if family == "Poisson":
+        return count
+    if family == "BetaBinomial":
+        by_name = dict(zip(arg_names, args, strict=False))
+        trials = _scalar_arg_expr(
+            backend, family, "total_count", by_name["total_count"]
+        )
+        return _let_mul(count, nonnegative(_let_sub(trials, value)))
+    if family == "Bernoulli":
+        return _let_add(
+            *(
+                LetExprCall(func="equals", args=(value, LetExprLiteral(value=outcome)))
+                for outcome in (0.0, 1.0)
+            )
+        )
+    if family in ("ContinuousBernoulli", "Kumaraswamy"):
+        return _let_mul(
+            nonnegative(value),
+            nonnegative(_let_sub(LetExprLiteral(value=1.0), value)),
+        )
+    return None
+
+
 def reorder_half_studentt_dt(
     args: tuple[IRArg, ...], arg_names: tuple[str, ...]
 ) -> tuple[tuple[IRArg, ...], tuple[str, ...]]:
@@ -567,18 +653,26 @@ def reorder_pareto_dpar(
     )
 
 
-def half_support_truncation(family: str, *, observed: bool) -> tuple[IRArg, ...] | None:
-    """Return the one-sided truncation bounds a latent draw from
-    ``family`` needs, or `None` when no truncation applies.
+def half_support_truncation(family: str) -> tuple[IRArg, ...] | None:
+    """Return the one-sided truncation bounds a site from ``family``
+    needs, or `None` when no truncation applies.
 
-    Only latent draws are truncated. On an observed node the JAGS
-    engine reads the truncation suffix as censoring rather than
-    truncation, which is a different likelihood; an observed
-    half-support variate already lies in the support, so the omitted
-    suffix costs only the constant ``log 2`` per observation.
+    A drawn and an observed site take the same suffix. JAGS scores
+    either under the density normalized over the interval, with the
+    parameters known or drawn, and gives an observation outside it no
+    mass.
+
+    Parameters
+    ----------
+    family : str
+        The site's family.
+
+    Returns
+    -------
+    tuple[IRArg, ...] | None
+        The lower bound, for a family on the nonnegative reals that the
+        target spells by a law on the whole line.
     """
-    if observed:
-        return None
     lower = HALF_SUPPORT_LOWER_BOUND.get(family)
     if lower is None:
         return None
@@ -1595,7 +1689,6 @@ def _substitute(expr: LetExprNode, env: dict[str, int]) -> LetExprNode:
     return substitute_let_expr(
         expr,
         {name: LetExprLiteral(value=value) for name, value in env.items()},
-        extension=AFFINE_EXPRESSION,
     )
 
 
@@ -1816,9 +1909,7 @@ def _collect_bare_var_plates(
             out.append(plate)
         return
     children = (
-        expr.indices
-        if isinstance(expr, LetExprIndex)
-        else let_expr_children(expr, extension=AFFINE_EXPRESSION)
+        expr.indices if isinstance(expr, LetExprIndex) else let_expr_children(expr)
     )
     for child in children:
         _collect_bare_var_plates(child, decl_plates, out)
@@ -1826,7 +1917,7 @@ def _collect_bare_var_plates(
 
 def collect_letexpr_vars(expr: LetExprNode) -> frozenset[str]:
     """Collect free variable names through the canonical binder-aware traversal."""
-    return frozenset(free_let_names(expr, extension=AFFINE_EXPRESSION))
+    return frozenset(free_let_names(expr))
 
 
 def collect_irargref_names(args: tuple[IRArg, ...]) -> frozenset[str]:
@@ -1955,7 +2046,6 @@ def hoist_list_operands(
     rewritten = map_let_expr(
         node.expr,
         bind,
-        extension=AFFINE_EXPRESSION,
         descend=lambda expr: not isinstance(expr, LetExprList),
     )
     return tuple(hoisted), IRDeterministic(
@@ -2194,17 +2284,63 @@ def _index_letexpr_refs_inner(
                         )
                         del free[: len(plate.event_dims)]
             return expr.with_(indices=(*subscripts, *trailing, *events))
+        if isinstance(expr, LetExprCall) and _axis_reduction(expr):
+            # A reduction reads every entry of the axis it reduces, so the
+            # loop's variable for that axis is not its operand's index. An
+            # operand whose reduced axis is over the same object as one of
+            # its other axes (an `A`-by-`A` table) is read at the loop's
+            # position along that other axis, and its last axis stays whole.
+            (operand,) = expr.args
+            reduced = {
+                str(dims[-1].name)
+                for name in collect_letexpr_vars(operand)
+                if (plate := decl_plates.get(name)) is not None
+                and (dims := (*plate.batch_dims, *plate.event_dims))
+                and all(dim.name != dims[-1].name for dim in dims[:-1])
+            }
+            kept = {
+                axis: lname
+                for axis, lname in axis_to_loop.items()
+                if axis not in reduced
+            }
+            return expr.with_(
+                args=(_index_letexpr_refs_inner(operand, decl_plates, kept, free),)
+            )
         return expr
 
     return map_let_expr(
         expr,
         rewrite,
-        extension=AFFINE_EXPRESSION,
         # Factors are unrolled by their renderer before their local indices
-        # are resolved; lambda expressions have no BUGS/JAGS expression form.
+        # are resolved; lambda expressions have no BUGS/JAGS expression form;
+        # a reduction indexes its own operand.
         descend=lambda node: (
-            not isinstance(node, (LetExprIndex, LetExprFactor, LetExprLambda))
+            not (
+                isinstance(node, (LetExprIndex, LetExprFactor, LetExprLambda))
+                or _axis_reduction(node)
+            )
         ),
+    )
+
+
+def _axis_reduction(expr: LetExprNode) -> bool:
+    """Whether an expression reduces the last axis of its one operand.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    bool
+        True for a call of a last-axis reduction, such as ``sum(w)``, on one
+        operand.
+    """
+    return (
+        isinstance(expr, LetExprCall)
+        and expr.func in LAST_AXIS_REDUCTIONS
+        and len(expr.args) == 1
     )
 
 
@@ -2365,7 +2501,7 @@ def inline_letexpr(expr: LetExprNode, bindings: dict[str, LetExprNode]) -> LetEx
     """
     if not bindings:
         return expr
-    return substitute_let_expr(expr, bindings, extension=AFFINE_EXPRESSION)
+    return substitute_let_expr(expr, bindings)
 
 
 def irarg_letexpr(

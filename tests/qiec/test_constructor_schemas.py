@@ -174,8 +174,9 @@ def test_complete_pure_constructors_execute_after_source_roundtrip(
         source.replace("density()", "density(x:Real)").replace(
             f"log_prob({expression},0.)", f"log_prob({expression},x)"
         )
-        + """object Out:Real 1
-program model:Out->Out
+        + """object In:Real 1
+object Weight:LogWeight
+program model:In->Weight
     let ell <- density(0.)
     score evidence = weight_value(ell)
     return ell

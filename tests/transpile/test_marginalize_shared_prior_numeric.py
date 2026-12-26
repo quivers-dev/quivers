@@ -33,7 +33,7 @@ import torch.distributions as D
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.probes import _protocol
 from tests.transpile.probes.church import ChurchProbe
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
@@ -180,6 +180,7 @@ def test_target_scores_the_reference_joint(backend: str, scratch: pathlib.Path) 
     _equivalence.assert_log_density_match(
         _reference(),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, parse(_FIXTURE.read_text()), source),
         atol=_equivalence.adaptive_atol(n_obs=len(_COUNTS)),
         context=f"{backend}@{_FIXTURE.stem}",
     )
@@ -197,6 +198,7 @@ def test_church_scores_the_reference_joint(scratch: pathlib.Path) -> None:
     _equivalence.assert_log_density_match(
         _reference(),
         result.log_densities,
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=len(_COUNTS)),
         context=f"church@{_FIXTURE.stem}",
     )

@@ -29,6 +29,7 @@ from quivers.qiec.builtins import (
     _site_and_sampleable,
 )
 from quivers.qiec.effects import EffectRow, ResumptionGrade, RowEntry
+from quivers.qiec.host_values import host_mapping, host_name
 from quivers.qiec.evaluator import (
     ClauseContext,
     Forward,
@@ -49,10 +50,21 @@ class CollapseHandler(EffectHandler):
     pairs : dict[str, str] or None
         Parent site name to child site name. ``None`` collapses nothing
         and only carries the solver registry for introspection.
+
+    Raises
+    ------
+    HostValueError
+        If ``pairs`` is not a mapping of names to names.
     """
 
     def __init__(self, pairs: dict[str, str] | None = None) -> None:
-        self.pairs = dict(pairs) if pairs is not None else {}
+        self.pairs = (
+            host_mapping(
+                pairs, "$pairs", "child site names by parent site name", host_name
+            )
+            if pairs is not None
+            else {}
+        )
         self.registry = CONJUGATE_SOLVERS
 
     def install(self, run: RunContext) -> tuple[Installation, ...]:

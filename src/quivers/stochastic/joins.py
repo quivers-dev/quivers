@@ -225,9 +225,15 @@ def body_query(rule: Rule) -> BodyQuery:
     ------
     JoinRefused
         If a premise has a sum of two variables, whose matches are not
-        a relation of the premise's items alone; or a premise has
-        hypotheses.
+        a relation of the premise's items alone; a premise has
+        hypotheses; or the rule matches through a view.
     """
+    if rule.views:
+        raise JoinRefused(
+            JoinRefusal.NOT_FLAT,
+            f"{rule.name} matches through a view, whose variables are in no "
+            "premise's relation",
+        )
     order: list[str] = []
     atoms: list[Atom] = []
     for position, premise in enumerate(rule.premises):

@@ -27,6 +27,7 @@ from quivers.effects.sites import TorchSampleable
 from quivers.effects.trace_types import SampleSite, Trace
 from quivers.effects.units import SiteUnits
 from quivers.qiec.distributions import RuntimeDistribution
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeInjection
 from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.builtins import (
     COMPUTE_APPLY,
@@ -194,6 +195,7 @@ class TraceHandler(EffectHandler):
         # The runs a mapped call made at once, whose sites the trace holds
         # one per run along the leading axis; zero for runs made one by one.
         self._mapped_runs = 0
+        self._score_dtype: torch.dtype | None = None
         # What each tensor `positional_state` listed is: the site, and the
         # field of the site it holds.
         self._positional_layout: list[tuple[str, str, int]] = []
@@ -284,6 +286,10 @@ class TraceHandler(EffectHandler):
             the value it returns.
         """
         del output
+        # Zero contributions (including every let) must not widen a run
+        # to the ambient default. Subsequent scores promote in trace order.
+        if self._score_dtype is None and run.contributions:
+            self._score_dtype = run.contributions[0].weight.dtype
         events = self._recorder.events
         draws = [event for event in events if event.operation == RANDOM_SAMPLE]
         recorded = [self._record_site(run, event) for event in draws]
@@ -694,7 +700,9 @@ class TraceHandler(EffectHandler):
         else:
             assert isinstance(value, torch.Tensor)
             log_prob = torch.zeros(
-                value.shape[:1] if value.dim() > 0 else (1,), device=value.device
+                value.shape[:1] if value.dim() > 0 else (1,),
+                device=value.device,
+                dtype=self._score_dtype,
             )
         self._run_axes[label] = carries_run_axis
         return SampleSite(
@@ -745,18 +753,22 @@ class TraceHandler(EffectHandler):
             assert isinstance(occurrence, tuple)
             index = occurrence
         value = event.result
-        if step.kind != "score" and isinstance(value, tuple | list):
-            # A let binding a tuple holds a product of values, and one
-            # binding a list a collection of values with no tensor form
-            # (records, products, text), rather than one tensor; the trace
-            # records tensor-valued bindings, and the components are
-            # bindings of their own once a let projects them.
+        if step.kind != "score" and isinstance(
+            value, tuple | list | RuntimeConstructor | RuntimeInjection
+        ):
+            # A let binding a tuple holds a product of values, one binding a
+            # list a collection of values with no tensor form (records,
+            # products, text), one binding a constructor value a value of a
+            # declared type, and one binding a sum element a summand's
+            # element at its position, rather than one tensor; the trace records
+            # tensor-valued bindings, and the components are bindings of
+            # their own once a let projects them.
             return
         assert isinstance(value, torch.Tensor)
         if step.kind == "score":
             log_prob = self._step_contribution(run, step, event, value)
         else:
-            log_prob = torch.zeros((), device=value.device)
+            log_prob = torch.zeros((), device=value.device, dtype=self._score_dtype)
         self._run_axes[name] = run.carries_run_axis(step.program, step.spec.name)
         site = SampleSite(
             name=name,
@@ -876,7 +888,7 @@ class TraceHandler(EffectHandler):
             The joint log-density of each run, shape ``(B,)``.
         """
         runs = self._mapped_runs or len(self._run_sites)
-        total = torch.zeros(runs, device=device)
+        total = torch.zeros(runs, device=device, dtype=self._score_dtype)
         for site in self.trace.sites.values():
             total = total + site.log_prob
         return total

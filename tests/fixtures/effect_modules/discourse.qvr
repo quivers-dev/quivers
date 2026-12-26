@@ -6,7 +6,7 @@
 export family Sentence : Type
     constructor Fact : Int -> Sentence
     constructor Not : Sentence -> Sentence
-    constructor And : Sentence * Sentence -> Sentence
+    constructor And : Sentence, Sentence -> Sentence
 
 export effect World
     holds : Int -> Bool
@@ -50,4 +50,4 @@ define agreed() : Bool !{} =
 
 # Reading a fact twice gives agreeing answers, whatever world model an
 # experiment installs.
-effect_law stable_facts [instance=world, operations=[holds], left=read_twice, right=agreed]
+effect_law stable_facts [instance=world, operations=[holds], left=read_twice, right=agreed, assumed]

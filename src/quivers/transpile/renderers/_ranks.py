@@ -16,10 +16,10 @@ from __future__ import annotations
 
 from quivers.dsl.ast_nodes.objects import DiscreteConstructor, ObjectExpr, TypeName
 from quivers.dsl.let_expr_traversal import let_expr_children
+from quivers.qiec.families import FAMILIES
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._builtin_spellings import kernel_native, require_kernel_ranks
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.ir import ConstraintSpec, IRDataInput, event_dim_of
 
 from collections.abc import Mapping
@@ -610,7 +610,7 @@ def kernel_call_inside_an_expression(ir: IRProgram) -> str | None:
             continue
         if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
             return expression.func
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
     return None
 
 
@@ -635,8 +635,72 @@ def tensor_kernels_called(ir: IRProgram) -> frozenset[str]:
             continue
         if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
             found.add(expression.func)
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
     return frozenset(found)
+
+
+def _own_ranks(node: IRSample | IRObserve | IRMarginalize) -> tuple[list[int], int]:
+    """The rank of each parameter of a site's law, and of one of its samples.
+
+    Parameters
+    ----------
+    node : IRSample | IRObserve | IRMarginalize
+        The site.
+
+    Returns
+    -------
+    tuple[list[int], int]
+        The rank of each argument's parameter, in the site's order, and the
+        law's event rank.
+    """
+    if not isinstance(node, IRMarginalize) and node.native_law is not None:
+        return list(node.native_law.parameter_ranks), node.native_law.event_rank
+    record = FAMILIES[node.family]
+    # A plan that writes a law as another, a process at its points as a
+    # normal, names that law's location, which has the axes of a sample.
+    return [
+        record.parameter(name).rank
+        if name in record.parameter_names
+        else record.event_rank
+        for name in node.arg_names
+    ], record.event_rank
+
+
+def refuse_unaligned_arguments(ir: IRProgram, target: str) -> None:
+    """Refuse a site whose argument has an axis the site does not.
+
+    A site draws one value per position of its plate, and each position
+    reads one value of every parameter. So the axes an argument carries are
+    at most the site's own, with the parameter's axes in place of the
+    sample's: a location read by a site with no plate is one number, and a
+    vector there names no position to read.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan.
+    target : str
+        The transpile target.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        With one ``program:argument-axes:<program>:<site>:<parameter>`` for
+        each argument that carries more axes than its site gives it.
+    """
+    plates = name_plate_map(ir)
+    kinds: list[str] = []
+    for node in _iter_nodes(ir.body):
+        if not isinstance(node, IRSample | IRObserve | IRMarginalize):
+            continue
+        site = node.latent if isinstance(node, IRMarginalize) else node.name
+        ranks, event_rank = _own_ranks(node)
+        axes = len(node.plate.batch_dims) + len(node.plate.event_dims)
+        for argument, name, rank in zip(node.args, node.arg_names, ranks, strict=True):
+            if len(carried_dims(argument, plates)) > axes + max(0, rank - event_rank):
+                kinds.append(f"program:argument-axes:{ir.name}:{site}:{name}")
+    if kinds:
+        raise UnsupportedConstruct(f"qvr-{target}", kinds)
 
 
 def refuse_unbatched_kernel_calls(ir: IRProgram, target: str) -> None:
@@ -699,7 +763,7 @@ def refuse_unbatched_kernel_calls(ir: IRProgram, target: str) -> None:
                 )
         if isinstance(expression, IRQiecValueExpr):
             continue
-        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+        pending.extend(let_expr_children(expression))
 
 
 __all__ = [
@@ -713,6 +777,7 @@ __all__ = [
     "name_rank_map",
     "record_kernel_field",
     "reduces_last_of_several_axes",
+    "refuse_unaligned_arguments",
     "refuse_unbatched_kernel_calls",
     "several_axis_reductions",
     "tensor_kernels_called",

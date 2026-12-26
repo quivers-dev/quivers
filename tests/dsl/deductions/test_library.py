@@ -88,8 +88,8 @@ def test_a_program_over_an_imported_grammar_runs() -> None:
 QUOTING_LIBRARY = """\
 export family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
-    constructor Spanned : Int * Int * Category -> Category
+    constructor Over : Category, Category -> Category
+    constructor Spanned : Int, Int, Category -> Category
 
 meta define categorial_quote : Morph !{} =
     let s = MorphClause("Categorial.S", ValueCall("grammar.cat:Atom", SeqCons(ValueString("S"), SeqNil)))

@@ -183,13 +183,6 @@ def _oracle_log_prob(family: str, arguments: dict[str, object], point: object) -
     if family == "LKJCholesky":
         distribution = td.LKJCholesky(len(point), _tensor(arguments["concentration"]))  # type: ignore[arg-type]
         return float(distribution.log_prob(_tensor(point)))
-    if family == "LKJCorrelationFactor":
-        factor = _tensor(point)
-        size = factor.shape[-1]
-        powers = (size - 1 - torch.arange(size, dtype=torch.float64)) + 2.0 * (
-            float(arguments["concentration"]) - 1.0  # type: ignore[arg-type]
-        )
-        return float((powers * torch.diagonal(factor).log()).sum())
     if family == "LogitNormal":
         distribution = td.TransformedDistribution(
             td.Normal(_tensor(arguments["loc"]), _tensor(arguments["scale"])),
@@ -614,10 +607,6 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
             ((1.0, 0.0), (0.6, 0.8)),
             ((1.0, 0.0, 0.0), (0.6, 0.8, 0.0), (0.3, 0.4, math.sqrt(1 - 0.25))),
         ),
-    ),
-    "LKJCorrelationFactor": (
-        {"concentration": 2.0, "dimension": 2},
-        (((1.0, 0.0), (0.6, 0.8)),),
     ),
     "Mixture": (
         {"weights": (0.3, 0.7), "component": _component((0.0, 2.0), (1.0, 0.5))},

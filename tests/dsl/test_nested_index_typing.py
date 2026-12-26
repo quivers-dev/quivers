@@ -21,7 +21,9 @@ _SOURCE = """
 object Token : FinSet 6
 object Pos : FinSet 5
 object Emb : FinSet 4
-program p : Pos -> Pos
+object Values : Real 1
+
+program p : Pos -> Values
     let E : Token <- sample Normal(loc=0.0, scale=1.0) [over=Emb, iid_over=Token]
     let X = factor q : Pos, k : Emb in E[tokens[q], k]
     let s = sum(X)

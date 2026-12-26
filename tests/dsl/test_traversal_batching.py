@@ -32,7 +32,7 @@ relation channel [algebra=markov]
     output Sigma
     state q
     initial q [weight=1.0]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, x), weight=keep]
         arc q -> q [labels=(x, eps), weight=drop]
         arc q -> q [labels=(eps, x), weight=ins]
@@ -43,9 +43,9 @@ relation edit [algebra=logprob]
     output Sigma
     state q
     initial q [weight=start]
-    for x in Sigma, y in Sigma
+    for x : Sigma, y : Sigma
         arc q -> q [labels=(x, y), weight=sub[x, y]]
-    for x in Sigma
+    for x : Sigma
         arc q -> q [labels=(x, eps), weight=del]
     final q [weight=stop]
 
@@ -90,7 +90,7 @@ def test_tail_traversal_infers_the_item_shape_from_the_result(extent: str) -> No
     module = loads(
         f"""
 define row[k : Nat](x : Real) : Real[Fin k] !{{}} =
-    return for col : Fin k. x + real(col)
+    return for col : Fin k. x + real(int(col))
 
 export define rows{static_parameters}(xs : Real[Fin {extent}]) : Real[Fin {extent}, Fin k] !{{}} =
     traverse(xs, x -> row(x))

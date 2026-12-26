@@ -108,7 +108,9 @@ experiment parser_baseline
     infer sample
     seed 19
 
-export program proof_rows : Token -> Result
+object Proofs : Meaning.Proofs
+
+export program proof_rows : Token -> Proofs
     let proofs = parse_proofs(Meaning, sentence, 64)
     return proofs
 

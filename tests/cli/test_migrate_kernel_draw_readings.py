@@ -1,0 +1,723 @@
+"""A kernel's draw is read as v0.97.0 read it, by ``int(x)`` or ``x == 1``.
+
+The values the migrated programs are compared with were recorded by running
+the same sources with the published ``quivers`` 0.97.0 package.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from functools import cache
+from pathlib import Path
+from typing import TypedDict
+
+import pytest
+import torch
+
+from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
+from quivers.cli.migrations._common import (
+    MigrationError,
+    SchemaView,
+    parse_validated_source,
+)
+from quivers.cli.migrations._features import (
+    IdentityProbe,
+    apply_edits,
+)
+from quivers.cli.migrations._unit import (
+    CheckedFile,
+    FileContext,
+    LocatedCodomainDraw,
+    LocatedObservation,
+    MigrationUnit,
+)
+from quivers.cli.migrations.v0_97_0_to_v0_98_0.kernel_draw_readings import (
+    FEATURE,
+    released_values,
+    site_bound,
+)
+from quivers.dsl import load, loads
+from quivers.dsl.pure_builtins import _BINARY_PRIMITIVES, BUILTIN_REGISTRY
+from quivers.qiec.entries import HostValue
+from quivers.qiec.evaluator import HeldValue
+from quivers.qiec.types import INT, NAT, IndexLiteral, fin_type
+
+HEAD = """object In : Real 2
+object Out : FinSet 4
+
+morphism kernel : In -> Out ~ Categorical
+
+program prog(v : Real[Fin Out], k0 : Int) : In -> Out
+    let x <- sample kernel
+"""
+
+DRAW = LocatedCodomainDraw(
+    program="prog",
+    line=7,
+    column=4,
+    binder="x",
+    element=INT,
+    read=fin_type(IndexLiteral(value=4, sort=NAT)),
+    kind="sample",
+    extent=4,
+)
+"""The compiler's report of the draw in ``HEAD``."""
+
+
+def _text(body: str) -> str:
+    return HEAD + body + "    return x\n"
+
+
+def _place(text: str, needle: str) -> tuple[int, int]:
+    """The 1-based line and 0-based column of a needle's first occurrence."""
+    offset = text.index(needle)
+    line = text.count("\n", 0, offset) + 1
+    return line, offset - (text.rfind("\n", 0, offset) + 1)
+
+
+def _checked(
+    text: str,
+    at: str | None = None,
+    code: str = "qiec-primitive",
+    path: str = "",
+    observations: tuple[LocatedObservation, ...] = (),
+    draws: tuple[LocatedCodomainDraw, ...] = (DRAW,),
+) -> CheckedFile:
+    """A check reporting the draw, refused at a needle when one is given."""
+    if at is None:
+        return CheckedFile(observations=observations, codomain_draws=draws)
+    line, column = _place(text, at)
+    return CheckedFile(
+        observations=observations,
+        codomain_draws=draws,
+        failure="refused",
+        failure_code=code,
+        failure_file=path,
+        failure_line=line,
+        failure_column=column,
+    )
+
+
+def _run(tmp_path: Path, text: str, checked: CheckedFile) -> str:
+    """Run the row once over a file whose check is given."""
+    path = tmp_path / "draws.qvr"
+    path.write_text(text, encoding="utf-8")
+    source = text.encode("utf-8")
+    unit = MigrationUnit.of(((str(path), source),))
+    if checked.failure is not None:
+        checked = checked.with_(failure_file=str(path))
+    unit.reads[str(path)] = checked
+    view = SchemaView(parse_validated_source("HEAD", source), source)
+    edits = released_values(view, FileContext(unit=unit, path=str(path), notes=[]))
+    return apply_edits(source, edits).decode("utf-8")
+
+
+def test_every_read_in_scope_reads_the_released_value(tmp_path: Path) -> None:
+    text = _text("    let k = x + 1\n    let r = v[x] + real(k) + real(x)\n")
+    assert _run(tmp_path, text, _checked(text)) == _text(
+        "    let x_position = int(x)\n"
+        "    let k = x_position + 1\n"
+        "    let r = v[x_position] + real(k) + real(x_position)\n"
+    )
+
+
+def test_a_draw_only_returned_is_left_alone(tmp_path: Path) -> None:
+    text = _text("")
+    assert _run(tmp_path, text, _checked(text)) == text
+
+
+def test_the_rewrite_leaves_its_own_result_alone(tmp_path: Path) -> None:
+    text = _text("    let x_position = int(x)\n    let k = x_position + 1\n")
+    assert _run(tmp_path, text, _checked(text)) == text
+
+
+def test_the_new_name_is_one_the_file_does_not_use(tmp_path: Path) -> None:
+    text = _text("    let x_position = 2\n    let k = x + x_position\n")
+    assert _run(tmp_path, text, _checked(text)) == _text(
+        "    let x_position_2 = int(x)\n"
+        "    let x_position = 2\n"
+        "    let k = x_position_2 + x_position\n"
+    )
+
+
+def test_a_lambda_parameter_shadows_the_draw(tmp_path: Path) -> None:
+    text = _text("    let k = sum(map(v, x -> x * 2.0)) + real(x)\n")
+    assert _run(tmp_path, text, _checked(text)) == _text(
+        "    let x_position = int(x)\n"
+        "    let k = sum(map(v, x -> x * 2.0)) + real(x_position)\n"
+    )
+
+
+def test_a_draw_s_arguments_read_the_released_value(tmp_path: Path) -> None:
+    text = _text("    let w <- sample Binomial(total_count=x, probs=0.5)\n")
+    assert _run(tmp_path, text, _checked(text)) == _text(
+        "    let x_position = int(x)\n"
+        "    let w <- sample Binomial(total_count=x_position, probs=0.5)\n"
+    )
+
+
+def test_a_comment_after_the_step_stays_on_its_line(tmp_path: Path) -> None:
+    text = _text("    let k = x + 1\n").replace(
+        "sample kernel\n", "sample kernel  # a class\n"
+    )
+    assert _run(tmp_path, text, _checked(text)) == text.replace(
+        "# a class\n", "# a class\n    let x_position = int(x)\n"
+    ).replace("x + 1", "x_position + 1")
+
+
+def test_a_file_without_retyped_draws_is_left_alone(tmp_path: Path) -> None:
+    text = _text("    let k = x + 1\n")
+    assert _run(tmp_path, text, _checked(text, draws=())) == text
+
+
+def test_a_report_that_does_not_match_the_source_is_refused(tmp_path: Path) -> None:
+    text = _text("")
+    with pytest.raises(MigrationError, match="no drawing step binding it"):
+        _run(tmp_path, text, _checked(text, draws=(DRAW.with_(line=8),)))
+
+
+def test_a_draw_of_a_program_drawn_in_place_is_read_by_its_own_name(
+    tmp_path: Path,
+) -> None:
+    """The compiler's name for the draw is the drawing program's."""
+    text = _text("    let k = x + 1\n")
+    for reported in ("z$x", "z"):
+        checked = _checked(text, draws=(DRAW.with_(program="o", binder=reported),))
+        assert "let k = x_position + 1" in _run(tmp_path, text, checked)
+
+
+def test_the_site_bound_counts_the_names_and_arguments_of_the_draws() -> None:
+    """Two names, each converted and declared at most once, and two arguments."""
+    text = _text("    let k = x + 1\n    let w <- sample Normal(loc=0.0, scale=1.0)\n")
+    source = text.encode()
+    view = SchemaView(parse_validated_source("HEAD", source), source)
+    assert site_bound(view) == 6
+
+
+def test_the_row_declares_its_meaning_change_and_no_changed_draw() -> None:
+    assert FEATURE.semantic
+    assert FEATURE.emits == ("int", "from_int")
+    assert FEATURE.redraws == ""
+
+
+@pytest.mark.parametrize("probe", FEATURE.probes, ids=lambda probe: probe.name)
+def test_a_returned_draw_migrates_unchanged(probe: IdentityProbe) -> None:
+    assert hop.migrate(probe.source) == probe.source
+
+
+RECORDED = json.loads(
+    (
+        Path(__file__).resolve().parent
+        / "fixtures/released-v0.97.0/kernel-draw-reads.json"
+    ).read_text(encoding="utf-8")
+)
+
+RETURNED_ALONE = frozenset({"count-returned"})
+"""The recorded programs that read their draw only in a ``return``."""
+
+HELD = {"truth": "let x_truth = x == 1", "count": "let x_count = int(x)"}
+"""The step the row writes after each kind of recorded draw."""
+
+
+@pytest.mark.parametrize(
+    "name", list(dict.fromkeys(case["name"] for case in RECORDED["cases"]))
+)
+def test_a_migrated_program_keeps_its_released_value(name: str) -> None:
+    """Each program returns, and scores, what it did at every recorded draw.
+
+    The sites are supplied under their v0.97.0 names.
+    """
+    assert RECORDED["package"] == "quivers 0.97.0"
+    cases = [case for case in RECORDED["cases"] if case["name"] == name]
+    source = cases[0]["source"]
+    migrated = hop.migrate(source.encode()).decode()
+    held = HELD[name.partition("-")[0]]
+    assert migrated.count(held) == (0 if name in RETURNED_ALONE else 1)
+    program = loads(migrated)
+    for case in cases:
+        site = case["site"]
+        site = tuple(site) if isinstance(site, list) else site
+        data = {
+            "in": (0.3,),
+            "kernel_param_weight": ((0.4,),),
+            "kernel_param_bias": (0.2,),
+        }
+        if "program inner" not in source:
+            data |= {"v": (0.5, 1.5, 2.5, 3.5, 4.5), "y": 2.0}
+        sites = {case.get("site_name", "x"): site}
+        if "observe x" in source:
+            # The observation is a value of the codomain, whose element 1 is
+            # the released `true`.
+            data |= {"x": int(site) if isinstance(site, bool) else site}
+            sites = {}
+        elif "program inner" in source:
+            sites |= {"z$u": 0.3}
+        run = program.run("prog", data=data, sites=sites, seed=0)
+        value = run.value[0] if isinstance(run.value, tuple) else run.value
+        if name in RETURNED_ALONE:
+            assert _entries(value) == [float(case["value"])]
+            assert type(_entries(value)[0]) is float
+        else:
+            assert _kinds(value) == _kinds(case["value"])
+            assert _entries(value) == _entries(case["value"])
+        assert run.log_joint is not None
+        assert float(run.log_joint) == pytest.approx(case["log_joint"], rel=1e-12)
+
+
+type RecordedValue = float | bool | str | list[RecordedValue]
+"""A value as the recording holds it, a tensor as nested lists."""
+
+
+class OperatorDraw(TypedDict):
+    """A recorded draw and the expression's value there."""
+
+    site: int | bool | list[int]
+    value: RecordedValue
+
+
+class OperatorCase(TypedDict):
+    """One recorded expression over a kernel's draw ``x``."""
+
+    kernel: str
+    name: str
+    expression: str
+    draws: list[OperatorDraw]
+
+
+class FlowRun(TypedDict):
+    """One recorded run of a program."""
+
+    seed: int
+    value: RecordedValue
+    log_joint: float
+
+
+class FlowCase(TypedDict):
+    """A program of one or more files, and its recorded runs."""
+
+    name: str
+    files: dict[str, str]
+    entry: str
+    data: dict[str, HostValue]
+    sites: list[str]
+    runs: list[FlowRun]
+
+
+OPERATORS = json.loads(
+    (
+        Path(__file__).resolve().parent
+        / "fixtures/released-v0.97.0/kernel-draw-operators.json"
+    ).read_text(encoding="utf-8")
+)
+"""Every operator and builtin of v0.97.0's tables over a draw of each kind.
+
+A name is recorded with an expression v0.97.0 accepts and its value at two
+draws, or among the names v0.97.0 accepts at no filling tried.
+"""
+
+HELD_AS = {
+    "count": ("count", "int(x)"),
+    "class": ("position", "int(x)"),
+    "truth": ("truth", "x == 1"),
+}
+"""The suffix of the name the row binds after each draw, and its value."""
+
+KERNELS = {
+    "count": ("Poisson", "Real 1"),
+    "class": ("Categorical", "FinSet 4"),
+    "truth": ("Bernoulli", "FinSet 2"),
+}
+
+
+@pytest.mark.parametrize("kernel", KERNELS)
+def test_every_operator_of_the_tables_is_recorded(kernel: str) -> None:
+    """An operator added to a table that v0.97.0 had too must be recorded."""
+    current = {*_BINARY_PRIMITIVES, *BUILTIN_REGISTRY}
+    released = {*OPERATORS["operators"], *OPERATORS["builtins"]}
+    recorded = {
+        case["name"] for case in OPERATORS["cases"] if case["kernel"] == kernel
+    } | set(OPERATORS["refused"][kernel])
+    assert current & released <= recorded
+    assert released <= recorded
+
+
+CODOMAINS: dict[type, str] = {
+    float: "Out",
+    int: "Integer",
+    bool: "Truth",
+    str: "Text",
+}
+"""The object whose elements have a recorded value's type."""
+
+
+LOG_WEIGHTS = frozenset({"weight"})
+"""The builtins whose numbers are log weights."""
+
+
+def _entries(value: HeldValue | RecordedValue) -> list[float | bool | str]:
+    """The entries of a value, those of a tensor or a list in row-major order."""
+    if isinstance(value, torch.Tensor):
+        return value.flatten().tolist()
+    if isinstance(value, (list, tuple)):
+        return [entry for item in value for entry in _entries(item)]
+    assert isinstance(value, (bool, int, float, str))
+    return [value]
+
+
+def _kinds(value: HeldValue | RecordedValue) -> list[type]:
+    """The type of each entry: ``1``, ``1.0`` and ``True`` are equal numbers."""
+    return [type(entry) for entry in _entries(value)]
+
+
+def _header(kernel: str) -> str:
+    """The declarations of a program that draws from a recorded kernel."""
+    family, codomain = KERNELS[kernel]
+    return (
+        f"object In : Real 1\nobject Draw : {codomain}\nobject Out : Real 1\n\n"
+        f"morphism kernel : In -> Draw ~ {family}\n"
+    )
+
+
+def _recorded(kernel: str) -> list[OperatorCase]:
+    """The recorded expressions over a kernel's draw."""
+    return [case for case in OPERATORS["cases"] if case["kernel"] == kernel]
+
+
+def _program(kernel: str) -> str:
+    """The lines before the recorded expressions, in a program that draws ``x``."""
+    return (
+        _header(kernel) + "\nprogram prog(v : Real[Fin 5], y : Real) : In -> Draw\n"
+        "    let x <- sample kernel\n"
+    )
+
+
+def _hop(kernel: str, steps: str) -> tuple[str, ...]:
+    """The lines the hop writes after the draw, for the steps written there."""
+    source = _program(kernel) + steps + "    return x\n"
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated.startswith(_program(kernel))
+    return tuple(migrated.removeprefix(_program(kernel)).splitlines())
+
+
+@cache
+def _migrated(kernel: str) -> tuple[str, ...]:
+    """The lines the hop writes for every recorded expression over the draw."""
+    return _hop(
+        kernel,
+        "".join(
+            f"    let r{number} = {case['expression']}\n"
+            for number, case in enumerate(_recorded(kernel))
+        ),
+    )
+
+
+@pytest.mark.parametrize("kernel", KERNELS)
+def test_every_operator_reads_the_name_bound_after_the_draw(kernel: str) -> None:
+    """One ``let`` serves every recorded expression, and nothing else changes.
+
+    The hop's other features rewrite some of the expressions, so the result
+    is compared with that of a program that reads the released value by name.
+    """
+    meaning, value = HELD_AS[kernel]
+    held = f"    let x_{meaning} = {value}"
+    named = [
+        f"    let r{number} = "
+        + re.sub(r"\bx\b", f"x_{meaning}", case["expression"])
+        + "\n"
+        for number, case in enumerate(_recorded(kernel))
+    ]
+    assert _migrated(kernel)[0] == held
+    assert _migrated(kernel) == _hop(kernel, held + "\n" + "".join(named))
+
+
+@pytest.mark.parametrize("kernel", KERNELS)
+def test_every_operator_has_its_released_value(kernel: str) -> None:
+    """Each migrated expression has the value v0.97.0 gave the written one."""
+    held, *lines = _migrated(kernel)
+    cases = _recorded(kernel)
+    source = _header(kernel) + (
+        "object Integer : Int\nobject Truth : Bool\nobject Text : String\n"
+        "object Weight : LogWeight\n"
+    )
+    for number, case in enumerate(cases):
+        recorded = type(_entries(case["draws"][0]["value"])[0])
+        codomain = "Weight" if case["name"] in LOG_WEIGHTS else CODOMAINS[recorded]
+        source += (
+            f"\nprogram p{number}(v : Real[Fin 5], y : Real) : In -> {codomain}\n"
+            f"    let x <- sample kernel\n{held}\n{lines[number]}\n"
+            f"    return r{number}\nexport p{number}\n"
+        )
+    program = loads(source)
+    rows = 4 if kernel == "class" else 1
+    data = {
+        "in": (0.3,),
+        "kernel_param_weight": ((0.4,),) * rows,
+        "kernel_param_bias": (0.2,) * rows,
+        "v": (0.5, 1.5, 2.5, 3.5, 4.5),
+        "y": 2.0,
+    }
+    for number, case in enumerate(cases):
+        for draw in case["draws"]:
+            site = draw["site"]
+            site = tuple(site) if isinstance(site, list) else site
+            run = program.run(f"p{number}", data=data, sites={"x": site}, seed=0)
+            found, released = _entries(run.value), _entries(draw["value"])
+            assert _kinds(run.value) == _kinds(draw["value"])
+            if case["name"] == "string":
+                assert found == released, case["expression"]
+            else:
+                assert found == pytest.approx(released, rel=1e-12, nan_ok=True), case[
+                    "expression"
+                ]
+
+
+FLOWS = json.loads(
+    (
+        Path(__file__).resolve().parent
+        / "fixtures/released-v0.97.0/kernel-draw-flows.json"
+    ).read_text(encoding="utf-8")
+)
+"""Programs a count flows through to a division, run by v0.97.0 at four seeds.
+
+It flows through a ``let``, a lambda, a plate, a reduction, a score, and the
+return of a program drawn in place, of the same file and of another.
+"""
+
+
+RETURNS_ITS_DRAW = frozenset({"indexed-labeled"})
+"""The recorded entries whose first result is the draw, which the hop notes."""
+
+
+@pytest.mark.parametrize("case", FLOWS["cases"], ids=lambda case: case["name"])
+def test_a_count_keeps_its_released_value_wherever_it_flows(
+    case: FlowCase, tmp_path: Path
+) -> None:
+    """The migrated files draw at the same sites and return the same values."""
+    unit = MigrationUnit.of(
+        tuple(
+            (str(tmp_path / name), text.encode())
+            for name, text in case["files"].items()
+        )
+    )
+    for item in hop.migrate_unit(unit).files:
+        Path(item.path).write_bytes(item.source)
+    program = load(tmp_path / "main.qvr")
+    assert list(program.entry(case["entry"]).sites) == case["sites"]
+    for recorded in case["runs"]:
+        run = program.run(case["entry"], data=case["data"], seed=recorded["seed"])
+        assert _entries(run.value) == _entries(recorded["value"])
+        kinds = _kinds(recorded["value"])
+        if case["name"] in RETURNS_ITS_DRAW:
+            kinds[0] = float
+        assert _kinds(run.value) == kinds
+        assert run.log_joint is not None
+        assert float(run.log_joint) == pytest.approx(recorded["log_joint"], rel=1e-12)
+
+
+@pytest.mark.parametrize("returned", ["x", "(x, u)", "(draw: x, other: u)"])
+@pytest.mark.parametrize(
+    ("kernel", "released", "target", "conversion", "kind"),
+    [
+        ("count", 2, 2.0, "int(x)", "Int"),
+        ("truth", True, 1, "x == 1", "Bool"),
+        ("class", 2, 2, None, None),
+    ],
+)
+def test_a_returned_draw_is_noted_where_its_kind_changes(
+    returned: str,
+    kernel: str,
+    released: int | bool,
+    target: float,
+    conversion: str | None,
+    kind: str | None,
+) -> None:
+    """The note stands at the name; a class, an integer throughout, has none.
+
+    Each return keeps its spelling, and its value is one of the codomain.
+    """
+    codomain = "Draw" if returned == "x" else "Draw * Out"
+    source = _header(kernel) + (
+        f"\nprogram prog(u : Real[Fin 1]) : In -> {codomain}\n"
+        f"    let x <- sample kernel\n    return {returned}\nexport prog\n"
+    )
+    unit = MigrationUnit.of((("prog.qvr", source.encode()),))
+    result = hop.migrate_unit(unit)
+    assert [item.source.decode() for item in result.files] == [source]
+    lines = source.splitlines()
+    line = lines.index(f"    return {returned}") + 1
+    column = lines[line - 1].rindex("x") + 1
+    if conversion is None:
+        assert result.notes == ()
+    else:
+        (note,) = result.notes
+        assert (note.path, note.line, note.column) == ("prog.qvr", line, column)
+        assert f"bind `{conversion}` with a `let`" in note.message
+        assert f"an object of `{kind}`" in note.message
+    rows = 4 if kernel == "class" else 1
+    data = {
+        "in": (0.3,),
+        "u": (0.5,),
+        "kernel_param_weight": ((0.4,),) * rows,
+        "kernel_param_bias": (0.2,) * rows,
+    }
+    site = (released,) if kernel == "count" else released
+    value = loads(source).run("prog", data=data, sites={"x": site}, seed=0).value
+    assert _entries(value)[0] == target
+    assert _kinds(value)[0] is type(target)
+
+
+def test_an_integer_cast_cannot_hide_a_scan_entry_extent_mismatch() -> None:
+    """The cell reads a table of size Step, so its entry must index Step."""
+    source = b"""object Tick : Real 1
+object State : Real 1
+object Visit : FinSet 1
+
+program g_step[Step : Nat](k, s_prev) : Step * State -> State
+    let d = drift[k]
+    let center = s_prev + d
+    marginalize s : State <- Normal(loc=center, scale=0.5)
+        observe y <- Normal(loc=s, scale=0.3)
+    return s
+
+define chain = scan(g_step, init=s0)
+
+program walk[Step : Nat](drift : Real[Fin Step], s0 : Real[Fin 1]) : Visit -> Tick
+    let path <- apply chain [drift, s0]
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    return w
+
+export walk
+"""
+    with pytest.raises(MigrationError, match="give the program the domain"):
+        hop.migrate(source)
+    fixed = hop.migrate(source.replace(b"Visit -> Tick", b"Step -> Tick"))
+    run = loads(fixed.decode()).run(
+        "walk",
+        data={
+            "step": [0, 1, 2],
+            "drift": [0.2, -0.1, 0.4],
+            "s0": [0.05],
+            "y": [[0.1], [0.3], [0.2]],
+        },
+        sites={"w": 0.0},
+    )
+    assert run.log_joint is not None and torch.isfinite(run.log_joint)
+
+
+def test_a_composite_scan_has_no_source_parameter_at_the_apply_site() -> None:
+    source = b"""object Token : FinSet 5
+object Embedded : Real 3
+object Hidden : Real 4
+morphism tok_embed : Token -> Embedded [role=embed]
+morphism cell : Embedded * Hidden -> Hidden [role=function, param_source=mlp(8), output=tanh]
+define backbone = tok_embed >> scan(cell)
+program lm : Token -> Hidden
+    let h <- apply backbone
+    return h
+export lm
+"""
+    assert hop.migrate(source) == source
+    assert loads(source.decode()).qiec is not None
+
+
+def test_a_scan_cell_scores_its_input_with_an_open_emission_table() -> None:
+    source = b"""object Sym : FinSet 2
+object Val : Real 1
+object Class : FinSet 2
+
+program cell(x_t, h_prev) : Sym * Val -> Val
+    let h <- sample Normal(loc=h_prev, scale=1.0)
+    marginalize z : Class <- Categorical(probs=pi)
+        let row = emission[z]
+        observe x_t <- Categorical(probs=row)
+    return h
+
+define run_all = scan(cell, init=h0)
+
+program walk(pi : Real[Fin 2], emission : Real[Fin 2, Fin 2]) : Sym -> Val
+    let h0 <- sample Normal(loc=0.0, scale=1.0)
+    let final <- apply run_all [pi, emission, h0]
+    return final
+
+export walk
+"""
+    model = loads(hop.migrate(source).decode())
+    data = {"sym": [0, 1], "pi": [0.2, 0.8], "emission": [[0.9, 0.1], [0.3, 0.7]]}
+    run = model.run("walk", data=data, seed=0)
+    assert run.log_joint is not None and torch.isfinite(run.log_joint)
+
+
+def test_a_handler_call_reads_the_observed_class_at_its_original_position() -> None:
+    """Only the argument that the program observes becomes a class element."""
+    source = b"""import std.weights as Weights
+
+object Trial : FinSet 1
+
+program respond(law : Real[Fin 2], response : Int) : Trial -> Trial
+    observe response <- Categorical(probs=law)
+    return response
+
+define weighed(law : Real[Fin 2], response : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        respond(law, response)
+
+define mass(response : Int) : Real !{} =
+    let run <- weighed([0.25, 0.75], response)
+    return exp(weight_value(run[1]))
+"""
+    migrated = hop.migrate(source)
+    assert b"respond(law, from_int[Fin 2](response))" in migrated
+    program = loads(migrated.decode())
+    for position, mass in enumerate((0.25, 0.75)):
+        assert float(program.run("mass", position).value) == pytest.approx(mass)
+
+
+def test_a_functor_body_calls_a_program_with_an_observed_class() -> None:
+    """A functor's program can be present only in the checking module."""
+    source = b"""import std.weights as Weights
+
+object Trial : FinSet 1
+
+signature Rule
+    define law(x : Real) : Real[Fin 2] !{}
+
+export module Apply(R : Rule)
+    export program respond(x : Real, response : Int) : Trial -> Trial
+        let law <- R.law(x)
+        observe response <- Categorical(probs=law)
+        return response
+
+    define weighed(x : Real, response : Int) : Int * LogWeight !{} =
+        handle score with Weights.weigh[Int] in
+            respond(x, response)
+"""
+    migrated = hop.migrate(source)
+    assert b"respond(x, from_int[Fin 2](response))" in migrated
+    loads(migrated.decode())
+
+
+def test_a_scan_receives_a_sequence_of_finite_elements_from_integer_callers() -> None:
+    source = b"""object Symbol : FinSet 2
+object State : FinSet 2
+object Tick : Real 1
+
+program cell(symbol, previous) : Symbol * State -> State
+    marginalize z : State <- Categorical(probs=transition[previous])
+        observe symbol <- Categorical(probs=emission[z])
+    return z
+
+define chain = scan(cell, init=start)
+
+program law(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Symbol -> Tick
+    let path <- apply chain [start, transition, emission]
+    let total = 0.0
+    return total
+
+define read(symbols : Int[Fin 3]) : Real !{score} =
+    law(symbols, [1.0, 0.0], [[1.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [0.0, 1.0]])
+"""
+    migrated = hop.migrate(source)
+    assert b"law(from_int[Fin 2](symbols)," in migrated
+    assert hop.migrate(migrated) == migrated
+    assert loads(migrated.decode()).qiec is not None

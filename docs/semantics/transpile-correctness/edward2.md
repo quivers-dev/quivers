@@ -44,6 +44,10 @@ its density is twice the zero-centered Student-t density, and its samples
 are nonnegative. Thus this mapping has no omitted normalization constant;
 the tape records the same half-family law used for sampling.
 
+`LKJCholesky(d, eta)` becomes `edward2.CholeskyLKJ(d, eta)`, the law of the Cholesky factor. TensorFlow
+Probability's `LKJ` is the law of the correlation matrix, and its `input_output_cholesky` option changes the
+form of the values and leaves the density that of the matrix.
+
 ## Emitted constructs
 
 **`sample` and `observe`.** `<name> = edward2.<Family>(<args>, sample_shape=[B0, B1, ...], name="<name>")`

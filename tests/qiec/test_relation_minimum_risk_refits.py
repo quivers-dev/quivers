@@ -1,11 +1,11 @@
 """Repeated authored minimum-risk refits against an independent path oracle."""
 
 from fractions import Fraction
-from hashlib import sha256
 
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import FixedStringQuery, QueryWork
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -58,10 +58,10 @@ def _fixture():
     pair = FixedRelationRequest(**observation, operation="pair_weight")
     risk_wire = dumps(risk)
     pair_wire = dumps(pair)
-    assert sha256(risk_wire.encode()).hexdigest() == (
+    assert encoding_digest(risk) == (
         "ebb8fb83f3bc67a6e8812392b16105549c58d2763e4b5a8d933b9fefebdcc487"
     )
-    assert sha256(pair_wire.encode()).hexdigest() == (
+    assert encoding_digest(pair) == (
         "b85b357454ccca2e531f8e33fc5dd6df4903eab308ad6cc13a1cdb0fbc271415"
     )
     decoded_risk, decoded_pair = loads(risk_wire), loads(pair_wire)

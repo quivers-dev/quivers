@@ -59,7 +59,8 @@ def _return_tag(
         ):
             return value.constructor
     raise KernelError(
-        "a static catch handler must return each unchanged payload in a tag"
+        "a static catch handler must return each unchanged payload in a tag",
+        "qiec-scoped-operation",
     )
 
 
@@ -97,7 +98,8 @@ def _catch_tags(
         or handler.output_type.arguments
     ):
         raise KernelError(
-            "static catch requires a total authored single-operation handler returning two data tags"
+            "static catch requires a total authored single-operation handler returning two data tags",
+            "qiec-scoped-operation",
         )
     clause = handler.clauses[0]
     if (
@@ -106,7 +108,8 @@ def _catch_tags(
         or clause.parameters[0].type != error.type
     ):
         raise KernelError(
-            "static catch requires one grade-zero clause with the thrown type"
+            "static catch requires one grade-zero clause with the thrown type",
+            "qiec-scoped-operation",
         )
     success = _return_tag(
         handler.return_clause.body, handler.return_clause.binder, handler.output_type
@@ -114,7 +117,8 @@ def _catch_tags(
     failure = _return_tag(clause.body, clause.parameters[0], handler.output_type)
     if success == failure:
         raise KernelError(
-            "static catch needs different success and failure constructors"
+            "static catch needs different success and failure constructors",
+            "qiec-scoped-operation",
         )
     return success, failure
 
@@ -194,7 +198,10 @@ def elaborate_static_catch(
     if error.type not in _SCALAR_TYPES or any(
         item.name == error.name for item in context.locals
     ):
-        raise KernelError("a static catch needs a fresh scalar recovery binder")
+        raise KernelError(
+            "a static catch needs a fresh scalar recovery binder",
+            "qiec-scoped-operation",
+        )
     registry = validate_module(module)
     captured = _capture_context(captures, context)
     checked = infer_computation(protected, registry, captured)
@@ -206,7 +213,8 @@ def elaborate_static_catch(
         or recovered.effects.tail is not None
     ):
         raise KernelError(
-            "static catch needs closed effect rows and one scalar result type"
+            "static catch needs closed effect rows and one scalar result type",
+            "qiec-scoped-operation",
         )
     handler = registry.handler(elaboration.handler)
     if (
@@ -214,7 +222,8 @@ def elaborate_static_catch(
         or checked.result != handler.input_type
     ):
         raise KernelError(
-            "static catch needs its declared named exception instance and input"
+            "static catch needs its declared named exception instance and input",
+            "qiec-scoped-operation",
         )
     success, failure = _catch_tags(handler, error)
     _check_term(
@@ -261,7 +270,9 @@ def elaborate_static_catch(
         result=checked.result,
     )
     if infer_computation(lowered, registry, context) != expected:
-        raise KernelError("static catch produced a different ordinary QIEC result type")
+        raise KernelError(
+            "static catch produced a different ordinary QIEC result type", "qiec-type"
+        )
     return lowered
 
 

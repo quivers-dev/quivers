@@ -109,7 +109,7 @@ def _source(builtin: str, shape: str) -> str:
     """
     steps, _ = SHAPES[shape]
     return (
-        f"{_HEADER}\nprogram net : Row -> Row\n{steps}"
+        f"{_HEADER}\nobject Values : Real 1\nprogram net : Row -> Values\n{steps}"
         f"    let r = {builtin}(v)\n    return r\n\nexport net\n"
     )
 
@@ -457,7 +457,9 @@ def test_a_name_filling_a_plated_draws_parameter_is_one_value_per_row() -> None:
     program = loads(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     observe y : Resp <- Normal(loc=mu, scale=1.0)
     return y
 export m
@@ -491,7 +493,9 @@ def test_a_datum_may_lead_with_the_input_batch_axis() -> None:
     program = loads(
         """
 object Resp : FinSet 4
-program m : Resp -> Resp
+object Values : Real 1
+
+program m : Resp -> Values
     observe y : Resp <- Normal(loc=mu, scale=1.0)
     return y
 export m

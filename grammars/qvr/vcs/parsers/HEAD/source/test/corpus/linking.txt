@@ -81,13 +81,13 @@ export share
       (identifier)
       (identifier)
       (identifier)
-      (named_draw_arg
+      (let_named_argument
         (identifier)
-        (signed_number
+        (let_literal
           (float)))
-      (named_draw_arg
+      (let_named_argument
         (identifier)
-        (signed_number
+        (let_literal
           (float))))
     (call_step
       (identifier)
@@ -98,7 +98,8 @@ export share
         (let_literal
           (float))))
     (return_step
-      (identifier)))
+      (let_var
+        (identifier))))
   (export_decl
     (expr_ident
       (identifier))))

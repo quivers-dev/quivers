@@ -1,6 +1,7 @@
 """Scan cells whose state is a marginalized latent, summed out by a message algebra.
 
-A program ``cell(x_t, z_prev) : X * S -> S`` whose body binds lets, then
+A program ``cell(x_t, z_prev) : X * S -> S`` whose body binds lets and calls
+of pure computations, then
 marginalizes a latent ``z : S`` drawn from a transition family that reads
 ``z_prev``, observes what ``z`` emits inside the block, and returns ``z``,
 is a step of a Markov chain. Returning the marginalized latent carries it to
@@ -29,12 +30,14 @@ from typing import Literal, NoReturn
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
+    CallStep,
     DefineDecl,
     DrawArg,
     DrawArgIndex,
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    LetExprCall,
     LetExprIndex,
     LetExprLiteral,
     LetExprNode,
@@ -52,11 +55,14 @@ from quivers.dsl.ast_nodes import (
     ObserveStep,
     ProgramDecl,
     ProgramStep,
+    QiecComputationDecl,
+    QiecConstructorValue,
     ScoreStep,
     TypeName,
 )
-from quivers.dsl.affine_reads import affinity, reads_any
+from quivers.dsl.affine_reads import Bound, affinity, reads_any
 from quivers.dsl.latent_weights import network_kind
+from quivers.dsl.let_expr_traversal import free_let_names, walk_let_expr
 from quivers.dsl.step_resolution import (
     SourceLocated,
     located,
@@ -65,7 +71,7 @@ from quivers.dsl.step_resolution import (
 )
 from quivers.qiec.chain_messages import ChainMessages, FiniteMessages, GaussianMessages
 from quivers.qiec.families import DistributionFamily
-from quivers.qiec.names import member_name
+from quivers.dsl.program_templates import inlined_member_name
 
 
 class MarkovCell(dx.Model):
@@ -85,9 +91,9 @@ class MarkovCell(dx.Model):
         The object of one position's entry, the domain's first factor.
     state_object : ObjectExpr
         The object of the state, the cell's codomain.
-    prefix : tuple[LetStep, ...]
-        The lets before the block, which may read the entry and the
-        previous state.
+    prefix : tuple[LetStep | CallStep, ...]
+        The lets and calls before the block, which may read the entry and
+        the previous state.
     block : MarginalizeStep
         The block marginalizing the next state.
     """
@@ -98,7 +104,7 @@ class MarkovCell(dx.Model):
     latent: str
     entry_object: ObjectExpr
     state_object: ObjectExpr
-    prefix: tuple[LetStep, ...]
+    prefix: tuple[LetStep | CallStep, ...]
     block: MarginalizeStep
 
 
@@ -207,12 +213,12 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
     ------
     StepResolutionError
         If the program is not of the form a message algebra sums out:
-        two parameters over ``X * S`` returning ``S``; lets before the
-        block and nothing after it; a block over ``S``, ungrouped,
-        reduced by log-sum-exp (the default), holding only lets,
-        observations of one value per position, and scores. The transition family
-        and what its algebra needs are checked by
-        `chain_messages`.
+        two parameters over ``X * S`` returning ``S``; lets and calls
+        before the block and nothing after it; a block over ``S``,
+        ungrouped, reduced by log-sum-exp (the default), holding only
+        lets, calls, observations of one value per position, and scores.
+        The transition family, what its algebra needs, and the purity of
+        the calls are checked by `chain_messages`.
     """
     name = declaration.name
     factors = (
@@ -244,14 +250,14 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
     )
     block = declaration.draws[index]
     assert isinstance(block, MarginalizeStep)
-    prefix: list[LetStep] = []
+    prefix: list[LetStep | CallStep] = []
     for step in declaration.draws[:index]:
-        if not isinstance(step, LetStep):
+        if not isinstance(step, LetStep | CallStep):
             _refuse(
                 "step",
                 name,
                 f"the cell {name!r} of a marginalized chain binds only lets "
-                f"before the block over {latent!r}; {_describe(step)} at line "
+                f"and calls before the block over {latent!r}; {_describe(step)} at line "
                 f"{_line(step)} has no place in a marginalized chain",
                 located(step),
             )
@@ -291,12 +297,12 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
             block,
         )
     for step in block.scope:
-        if not isinstance(step, LetStep | ObserveStep | ScoreStep):
+        if not isinstance(step, LetStep | CallStep | ObserveStep | ScoreStep):
             _refuse(
                 "step",
                 name,
                 f"the block over {latent!r} in the cell {name!r} holds lets, "
-                f"observations, and scores; {_describe(step)} at line "
+                f"calls, observations, and scores; {_describe(step)} at line "
                 f"{_line(step)} has no place in a marginalized chain",
                 located(step),
             )
@@ -347,7 +353,46 @@ def chain_row_program(program: str, step: str) -> str:
     str
         The row program's name, a member of the scanning program.
     """
-    return member_name(program, f"{step}_chain_row")
+    return inlined_member_name(program, step, "chain_row")
+
+
+def chain_helper(program: str, step: str) -> str:
+    """The name of the recursion a marginalized chain elaborates to.
+
+    Parameters
+    ----------
+    program : str
+        The scanning program.
+    step : str
+        The name the scanning program binds the chain to.
+
+    Returns
+    -------
+    str
+        The computation's name, a member of the scanning program, which
+        calls the chain's row at each position.
+    """
+    return inlined_member_name(program, step, "chain")
+
+
+CHAIN_NAMESPACE = "$chain"
+"""The namespace of the names a marginalized chain's elaboration generates."""
+
+
+def chain_quantity(role: str) -> str:
+    """The name a Gaussian chain's row binds one of its quantities to.
+
+    Parameters
+    ----------
+    role : str
+        The quantity's part in the filter, as ``transition_location``.
+
+    Returns
+    -------
+    str
+        A name no source spells.
+    """
+    return f"{CHAIN_NAMESPACE}${role}"
 
 
 type ChainStart = Literal["given", "zero", "learned"]
@@ -406,6 +451,102 @@ class GaussianChain(dx.Model):
     observations: tuple[GaussianObservation, ...]
 
 
+class GaussianRow(dx.Model):
+    """The steps that evaluate a Gaussian chain's quantities at one state.
+
+    The checked elaboration runs them as the chain's row, and the compiled
+    runtime runs the same steps, so each finds the other's bindings by
+    name.
+
+    Parameters
+    ----------
+    prefix : tuple[LetStep | CallStep, ...]
+        The steps before the block that a quantity reads, then the
+        transition's quantities.
+    scope : tuple[LetStep | CallStep, ...]
+        The steps of the block that a quantity reads, then each
+        observation's quantities.
+    quantities : tuple[str, ...]
+        The name each quantity is bound to: the transition's location and
+        spread, then each observation's location, spread, and weight, when
+        it has one.
+    """
+
+    prefix: tuple[LetStep | CallStep, ...]
+    scope: tuple[LetStep | CallStep, ...]
+    quantities: tuple[str, ...]
+
+
+def gaussian_row(cell: MarkovCell, chain: GaussianChain) -> GaussianRow:
+    """The steps that evaluate a Gaussian chain's quantities at one state.
+
+    Parameters
+    ----------
+    cell : MarkovCell
+        The chain's cell.
+    chain : GaussianChain
+        Its transition and observations.
+
+    Returns
+    -------
+    GaussianRow
+        The cell's steps that a quantity reads, and the quantities.
+    """
+
+    def bound(role: str, value: LetExprNode) -> LetStep:
+        """One quantity as a let, located at the block."""
+        return LetStep(
+            name=chain_quantity(role),
+            value=value,
+            line=cell.block.line,
+            col=cell.block.col,
+        )
+
+    transition = (
+        bound("transition_location", chain.transition.location),
+        bound("transition_spread", chain.transition.spread),
+    )
+    observations = tuple(
+        step
+        for index, item in enumerate(chain.observations)
+        for step in (
+            bound(f"observation_{index}_location", item.term.location),
+            bound(f"observation_{index}_spread", item.term.spread),
+            *(
+                (bound(f"observation_{index}_weight", item.weight),)
+                if item.weight is not None
+                else ()
+            ),
+        )
+    )
+    needed: set[str] = set()
+
+    def read(step: LetStep | CallStep) -> None:
+        """Record the names one step reads."""
+        expressions = (
+            step.call.arguments if isinstance(step, CallStep) else (step.value,)
+        )
+        for expression in expressions:
+            needed.update(free_let_names(expression))
+
+    for step in (*transition, *observations):
+        read(step)
+    kept: list[list[LetStep | CallStep]] = []
+    for steps in (cell.block.scope, cell.prefix):
+        found: list[LetStep | CallStep] = []
+        for step in reversed(steps):
+            if isinstance(step, LetStep | CallStep) and step.name in needed:
+                read(step)
+                found.append(step)
+        kept.append(found[::-1])
+    scope, prefix = kept
+    return GaussianRow(
+        prefix=(*prefix, *transition),
+        scope=(*scope, *observations),
+        quantities=tuple(step.name for step in (*transition, *observations)),
+    )
+
+
 def affine_functions(module: Module) -> frozenset[str]:
     """The learned functions a module declares that are affine maps.
 
@@ -441,11 +582,102 @@ def affine_functions(module: Module) -> frozenset[str]:
     return frozenset(found)
 
 
+def module_computations(module: Module) -> dict[str, QiecComputationDecl]:
+    """The computations a module declares, by name.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+
+    Returns
+    -------
+    dict[str, QiecComputationDecl]
+        Every top-level ``define`` of a computation.
+    """
+    return {
+        statement.name: statement
+        for statement in module.statements
+        if isinstance(statement, QiecComputationDecl)
+    }
+
+
+def _called_names(step: ProgramStep) -> tuple[tuple[str, SourceLocated], ...]:
+    """The names a let, call, or score applies, each with where it does.
+
+    Parameters
+    ----------
+    step : ProgramStep
+        A step of a cell.
+
+    Returns
+    -------
+    tuple[tuple[str, SourceLocated], ...]
+        A call's callee and every function applied in the expressions of
+        the step, in source order.
+    """
+    found: list[tuple[str, SourceLocated]] = []
+    if isinstance(step, CallStep):
+        found.append((step.call.callee, step.call))
+        expressions = step.call.arguments
+    elif isinstance(step, LetStep | ScoreStep):
+        expressions = (step.value,)
+    else:
+        return ()
+    for expression in expressions:
+        for node in walk_let_expr(expression):
+            if isinstance(node, LetExprCall):
+                found.append((node.func, node))
+            elif isinstance(node, QiecConstructorValue):
+                found.append((node.constructor, node))
+    return tuple(found)
+
+
+def _refuse_effects(
+    cell: MarkovCell, computations: Mapping[str, QiecComputationDecl]
+) -> None:
+    """Refuse a call of a computation that performs an effect in a cell.
+
+    Parameters
+    ----------
+    cell : MarkovCell
+        The cell.
+    computations : Mapping[str, QiecComputationDecl]
+        The computations in scope, by name.
+
+    Raises
+    ------
+    StepResolutionError
+        ``scan:marginal:effect:<cell>`` at the first such call.
+    """
+    for step in (*cell.prefix, *cell.block.scope):
+        for name, at in _called_names(step):
+            declaration = computations.get(name)
+            if declaration is None:
+                continue
+            row = declaration.effects
+            performed = [entry.instance for entry in row.entries]
+            if row.tail is not None:
+                performed.append(row.tail)
+            if performed:
+                _refuse(
+                    "effect",
+                    cell.name,
+                    f"the cell {cell.name!r} of a marginalized chain calls "
+                    f"`{name}`, which performs "
+                    f"{', '.join(f'`{item}`' for item in performed)}; a chain sums "
+                    f"its states out position by position, so what the cell "
+                    f"computes beside its block is pure",
+                    at,
+                )
+
+
 def chain_messages(
     cell: MarkovCell,
     families: Mapping[str, DistributionFamily],
     start: ChainStart,
     affine: frozenset[str] = frozenset(),
+    computations: Mapping[str, QiecComputationDecl] | None = None,
 ) -> ChainMessages:
     """The message algebra that sums a chain's states out, checked.
 
@@ -459,6 +691,8 @@ def chain_messages(
         How the scan gives its ``init=``.
     affine : frozenset[str]
         The learned functions that are affine maps.
+    computations : Mapping[str, QiecComputationDecl] | None
+        The computations the cell may call, by name.
 
     Returns
     -------
@@ -469,10 +703,13 @@ def chain_messages(
     ------
     StepResolutionError
         ``scan:marginal:family:<cell>`` when the transition family
-        declares no message algebra, ``scan:marginal:init:<cell>`` when
-        a finite chain names no distribution of its first state, and the
-        refusals of `gaussian_chain` for a Gaussian chain.
+        declares no message algebra, ``scan:marginal:effect:<cell>`` when
+        the cell calls a computation that performs an effect,
+        ``scan:marginal:init:<cell>`` when a finite chain names no
+        distribution of its first state, and the refusals of
+        `gaussian_chain` for a Gaussian chain.
     """
+    _refuse_effects(cell, computations or {})
     family = families.get(cell.block.morphism)
     messages = None if family is None else family.chain_messages
     if messages is None:
@@ -497,7 +734,7 @@ def chain_messages(
             cell.block,
         )
     if isinstance(messages, GaussianMessages):
-        gaussian_chain(cell, families, affine)
+        gaussian_chain(cell, families, affine, computations)
     return messages
 
 
@@ -505,6 +742,7 @@ def gaussian_chain(
     cell: MarkovCell,
     families: Mapping[str, DistributionFamily],
     affine: frozenset[str] = frozenset(),
+    computations: Mapping[str, QiecComputationDecl] | None = None,
 ) -> GaussianChain:
     """Read a chain the Kalman filter sums out, checking linearity.
 
@@ -516,6 +754,9 @@ def gaussian_chain(
         The families in scope, by name.
     affine : frozenset[str]
         The learned functions that are affine maps.
+    computations : Mapping[str, QiecComputationDecl] | None
+        The computations the cell may call, by name; a location is read
+        through the call of a pure one.
 
     Returns
     -------
@@ -525,17 +766,15 @@ def gaussian_chain(
     Raises
     ------
     StepResolutionError
-        ``scan:marginal:parameters:<cell>`` when a draw does not give its
-        location and exactly one spread; ``scan:marginal:family:<cell>``
-        when an observation's family declares no Gaussian messages;
+        The refusals of `gaussian_terms`;
         ``scan:marginal:affine:<cell>`` when the transition's location is
         not affine in the previous state, an observation's location is
         not affine in the state or reads the previous state, or a spread
         or weight reads a state; ``scan:marginal:score:<cell>`` when the
         block holds a score.
     """
-    lets: dict[str, LetExprNode] = {let.name: let.value for let in cell.prefix}
-    for step in cell.block.scope:
+    bindings: dict[str, Bound] = {}
+    for step in (*cell.prefix, *cell.block.scope):
         if isinstance(step, ScoreStep):
             # A factor that reads a state takes the message out of the
             # Gaussian family; one that reads none weighs its position
@@ -552,17 +791,17 @@ def gaussian_chain(
                 step,
             )
         if isinstance(step, LetStep):
-            lets[step.name] = step.value
-    family = families[cell.block.morphism]
-    transition = _gaussian_term(
-        cell,
-        family,
-        cell.block.args,
-        f"the transition of {cell.latent!r}",
-        cell.block,
-    )
+            bindings[step.name] = step.value
+        elif isinstance(step, CallStep):
+            bindings[step.name] = step.call
+    chain = gaussian_terms(cell, families)
+    transition = chain.transition
+
+    def is_affine(name: str) -> bool:
+        return name in affine
+
     previous = frozenset({cell.previous})
-    reading = affinity(transition.location, previous, lets, lambda name: name in affine)
+    reading = affinity(transition.location, previous, bindings, is_affine, computations)
     if reading.obstacle is not None:
         _refuse(
             "affine",
@@ -573,7 +812,7 @@ def gaussian_chain(
             cell.block,
         )
     states = frozenset({cell.previous, cell.latent})
-    if reads_any(transition.spread, states, lets):
+    if reads_any(transition.spread, states, bindings):
         _refuse(
             "affine",
             cell.name,
@@ -581,6 +820,87 @@ def gaussian_chain(
             f"{cell.latent!r} to read no state; it reads {cell.previous!r}",
             cell.block,
         )
+    steps = (step for step in cell.block.scope if isinstance(step, ObserveStep))
+    for step, observation in zip(steps, chain.observations, strict=True):
+        response, term = observation.response, observation.term
+        reading = affinity(
+            term.location,
+            frozenset({cell.latent}),
+            bindings,
+            is_affine,
+            computations,
+        )
+        if reading.obstacle is not None:
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the location of the observation of "
+                f"{response!r} affine in the state {cell.latent!r}; "
+                f"{reading.obstacle.describe()} is not",
+                step,
+            )
+        if reads_any(term.location, previous, bindings):
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the observation of {response!r} to read "
+                f"the state {cell.latent!r} alone; its location reads the previous "
+                f"state {cell.previous!r}",
+                step,
+            )
+        if reads_any(term.spread, states, bindings):
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the spread of the observation of "
+                f"{response!r} to read no state",
+                step,
+            )
+        weight = observation.weight
+        if weight is not None and reads_any(weight, states, bindings):
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the weight of the observation of "
+                f"{response!r} to read no state",
+                step,
+            )
+    return chain
+
+
+def gaussian_terms(
+    cell: MarkovCell, families: Mapping[str, DistributionFamily]
+) -> GaussianChain:
+    """Read the location and spread of each Gaussian draw of a cell.
+
+    Parameters
+    ----------
+    cell : MarkovCell
+        A chain whose transition family declares Gaussian messages.
+    families : Mapping[str, DistributionFamily]
+        The families in scope, by name.
+
+    Returns
+    -------
+    GaussianChain
+        The transition and observations as expressions, whose dependence
+        on the states `gaussian_chain` checks.
+
+    Raises
+    ------
+    StepResolutionError
+        ``scan:marginal:parameters:<cell>`` when a draw does not give its
+        location and exactly one spread, and
+        ``scan:marginal:family:<cell>`` when an observation's family
+        declares no Gaussian messages.
+    """
+    transition = _gaussian_term(
+        cell,
+        families[cell.block.morphism],
+        cell.block.args,
+        f"the transition of {cell.latent!r}",
+        cell.block,
+    )
     observations: list[GaussianObservation] = []
     for step in cell.block.scope:
         if not isinstance(step, ObserveStep):
@@ -599,52 +919,14 @@ def gaussian_chain(
                 f"declaring them, so that conditioning keeps the message Gaussian",
                 step,
             )
-        term = _gaussian_term(
-            cell, observed, step.args, f"the observation of {response!r}", step
-        )
-        reading = affinity(
-            term.location,
-            frozenset({cell.latent}),
-            lets,
-            lambda name: name in affine,
-        )
-        if reading.obstacle is not None:
-            _refuse(
-                "affine",
-                cell.name,
-                f"Gaussian messages need the location of the observation of "
-                f"{response!r} affine in the state {cell.latent!r}; "
-                f"{reading.obstacle.describe()} is not",
-                step,
-            )
-        if reads_any(term.location, previous, lets):
-            _refuse(
-                "affine",
-                cell.name,
-                f"Gaussian messages need the observation of {response!r} to read "
-                f"the state {cell.latent!r} alone; its location reads the previous "
-                f"state {cell.previous!r}",
-                step,
-            )
-        if reads_any(term.spread, states, lets):
-            _refuse(
-                "affine",
-                cell.name,
-                f"Gaussian messages need the spread of the observation of "
-                f"{response!r} to read no state",
-                step,
-            )
-        weight = _weight_expression(step)
-        if weight is not None and reads_any(weight, states, lets):
-            _refuse(
-                "affine",
-                cell.name,
-                f"Gaussian messages need the weight of the observation of "
-                f"{response!r} to read no state",
-                step,
-            )
         observations.append(
-            GaussianObservation(response=response, term=term, weight=weight)
+            GaussianObservation(
+                response=response,
+                term=_gaussian_term(
+                    cell, observed, step.args, f"the observation of {response!r}", step
+                ),
+                weight=_weight_expression(step),
+            )
         )
     return GaussianChain(transition=transition, observations=tuple(observations))
 
@@ -741,10 +1023,7 @@ def _draw_expression(cell: MarkovCell, argument: DrawArg, what: str) -> LetExprN
     if isinstance(argument, DrawArgIndex):
         return LetExprIndex(
             array=LetExprVar(name=argument.name, line=argument.line, col=argument.col),
-            indices=tuple(
-                LetExprVar(name=index, line=argument.line, col=argument.col)
-                for index in argument.indices
-            ),
+            indices=argument.indices,
             line=argument.line,
             col=argument.col,
         )

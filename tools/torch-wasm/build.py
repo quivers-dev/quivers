@@ -14,7 +14,9 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from time import sleep
 import tomllib
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
 
@@ -118,6 +120,22 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
     return deps
 
 
+def _download(url: str) -> bytes:
+    """Retry transient HTTP failures before checking the pinned digest."""
+    request = Request(url, headers={"User-Agent": "quivers-wasm-build"})
+    for delay in (2, 8, 32, 0):
+        try:
+            with urlopen(request, timeout=120) as response:
+                return response.read()
+        except HTTPError as error:
+            if not delay or error.code not in (429, 500, 502, 503, 504):
+                raise
+            error.close()
+            print(f"HTTP {error.code} for {url}, retrying in {delay}s", flush=True)
+            sleep(delay)
+    raise AssertionError("the final request must return or raise")
+
+
 def fetch(cache: Path, offline: bool, *, test=False) -> list[Path]:
     """Verify cached files too, before unpacking or compiling anything."""
     cache.mkdir(parents=True, exist_ok=True)
@@ -128,10 +146,7 @@ def fetch(cache: Path, offline: bool, *, test=False) -> list[Path]:
         if not path.exists():
             if offline:
                 raise FileNotFoundError(path)
-            with urlopen(
-                Request(url, headers={"User-Agent": "quivers-wasm-build"}), timeout=120
-            ) as response:
-                data = response.read()
+            data = _download(url)
             if hashlib.sha256(data).hexdigest() != expected:
                 raise ValueError(f"Unexpected digest for {url}")
             path.write_bytes(data)

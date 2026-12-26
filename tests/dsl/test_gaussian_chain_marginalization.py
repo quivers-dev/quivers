@@ -47,6 +47,7 @@ LEARNED = """
 object Driver : Real 1
 object State : Real 2
 object Obs : Real 2
+object Scale : Real 1
 
 morphism transition : Driver * State -> State [role=function]
 morphism emission : State -> Obs [role=function]
@@ -60,7 +61,7 @@ program step(u_t, s_prev) : Driver * State -> State
 
 define chain = scan(step{REVERSE})
 
-program ssm : Driver -> State
+program ssm : Driver -> Scale
     let q <- sample HalfNormal(scale=1.0)
     let r <- sample HalfNormal(scale=1.0)
     let path <- apply chain [q, r]

@@ -546,7 +546,7 @@ class TestEncoderBodyEndToEnd:
                 Seq : object [dim=4]
                 A : data [dim=4]
             constructors
-                Nil  :        -> Seq
+                Nil  :        Seq
                 Cons : A, Seq -> Seq
         encoder C : Seq
             dim Seq = 4
@@ -569,7 +569,7 @@ class TestEncoderBodyEndToEnd:
                 Seq : object [dim=4]
                 A : data [dim=4]
             constructors
-                Nil  :        -> Seq
+                Nil  :        Seq
                 Cons : A, Seq -> Seq
         encoder C : Seq
             dim Seq = 4
@@ -591,7 +591,7 @@ class TestEncoderBodyEndToEnd:
                 Seq : object [dim=8]
                 A : data [dim=8]
             constructors
-                Nil  :        -> Seq
+                Nil  :        Seq
                 Cons : A, Seq -> Seq
         encoder C : Seq
             dim Seq = 8
@@ -613,7 +613,7 @@ class TestEncoderBodyEndToEnd:
                 Seq : object [dim=8]
                 A : data [dim=8]
             constructors
-                Nil  :        -> Seq
+                Nil  :        Seq
                 Cons : A, Seq -> Seq
         encoder C : Seq
             dim Seq = 8

@@ -308,7 +308,7 @@ def random_term(
             rest = random_term(rng, (*context, argument), target, size - 1)
             return Term(op="Bind", args=(computation, rest))
     if variables and rng.random() < 0.5:
-        return bound_var(rng.choice(variables))
+        return bound_var("Term", rng.choice(variables))
     if constants and rng.random() < 0.5:
         return Term(op="Const", args=(rng.choice(constants),))
     if target.op == "Arr":
@@ -335,7 +335,7 @@ def random_term(
             return Term(op="Bind", args=(computation, rest))
         return Term(op="Ret", args=(random_term(rng, context, inner, size - 1),))
     if variables:
-        return bound_var(rng.choice(variables))
+        return bound_var("Term", rng.choice(variables))
     if constants:
         return Term(op="Const", args=(rng.choice(constants),))
     return Term(
@@ -531,7 +531,7 @@ class HandInference:
         """
         op, args = term.op, term.args
         if op == "BoundVar":
-            index = args[0]
+            index = args[1]
             assert isinstance(index, int)
             return context[-1 - index] if index < len(context) else None
         if op == "Const":

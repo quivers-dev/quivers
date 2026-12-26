@@ -355,15 +355,20 @@ def test_guard_binding_refuses_a_different_body_with_the_same_identity(
         (
             "i : Int, k : Int, j : Int",
             "i : Int, k : Int, j : Int, extra : Int",
-            "matched Int coordinates in telescope order",
+            "takes 4 values, and the rule matches 3 in telescope order",
         ),
         (
             "i : Int, k : Int, j : Int",
             "i : Real, k : Int, j : Int",
-            "Bool computation of Ints",
+            "of type Real, whose equality a guard cannot decide",
         ),
-        ("return i > j", "forward(i, k, j)", "without named calls or handlers"),
-        ("return i > j", "return log(-1.0) < 0.0", "only scalar Int and Bool"),
+        (
+            "return i > j",
+            "never(i, k, j)",
+            "calls 'never' in a cycle with no decrease \\(never -> never\\)",
+        ),
+        ("return i > j", "return log(-1.0) < 0.0", "of type Real, whose equality"),
+        ("return i > j", "return i % 2 == 0", "which is not total"),
     ],
 )
 def test_guard_rejects_unavailable_names_or_carriers(old, new, message):

@@ -21,6 +21,11 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
+    from quivers.dsl.modules.signature_laws import (
+        LawName,
+        LawNameRole,
+        SignatureLawText,
+    )
     from quivers.dsl.modules.errors import (
         ModuleDiagnostic,
         ModuleError,
@@ -63,6 +68,7 @@ if TYPE_CHECKING:
         NestedModule,
         ParameterModule,
         SealedModule,
+        StatedSignature,
     )
     from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface
     from quivers.dsl.modules.interpret import (
@@ -141,6 +147,9 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "LawName",
+    "LawNameRole",
+    "SignatureLawText",
     "QUOTED_NAME_POSITIONS",
     "NameParameter",
     "NameParameters",
@@ -228,6 +237,7 @@ __all__ = [
     "NestedModule",
     "ParameterModule",
     "SealedModule",
+    "StatedSignature",
     "ALLOCATING_EFFECTS",
     "PROGRAM_INSTANCES",
     "allocation",

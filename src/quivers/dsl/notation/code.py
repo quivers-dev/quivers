@@ -70,6 +70,7 @@ from quivers.dsl.ast_nodes import (
     QiecPatternSynonymDecl,
     QiecPerformComputation,
     QiecProductType,
+    QiecSumType,
     QiecPureBinding,
     QiecReturnComputation,
     QiecShapeIndex,
@@ -93,7 +94,10 @@ from quivers.dsl.ast_nodes.axes import (
     QiecTensorType,
 )
 from quivers.dsl.ast_nodes.rows import (
+    LetExprInjection,
     LetExprProjection,
+    LetExprRecord,
+    LetExprRecordField,
     QiecRecordType,
     QiecVariantType,
 )
@@ -439,11 +443,47 @@ class _Writer:
                 self.seq(tuple(self.value(f) for f in constructed.fields)),
                 self.type_(node.type_expr),
             )
+        if isinstance(node, QiecAnnotatedValue):
+            return self.node(
+                "ValueAscribe", self.value(node.value), self.type_(node.type_expr)
+            )
         if isinstance(node, LetExprLambda):
             return self.node(
                 "ValueLambda", self.string(node.param), self.value(node.body)
             )
+        if isinstance(node, LetExprRecord):
+            fields = self.record_fields(node.fields)
+            if node.base is None:
+                return self.node("ValueRecord", fields)
+            return self.node("ValueExtend", self.value(node.base), fields)
+        if isinstance(node, LetExprInjection):
+            payload = (
+                self.node("ValueUnit")
+                if node.payload is None
+                else self.value(node.payload)
+            )
+            return self.node("ValueInject", self.string(node.label), payload)
         raise self.refuse(f"the value form {node.kind}")
+
+    def record_fields(self, fields: tuple[LetExprRecordField, ...]) -> LetExprNode:
+        """Quote the fields of a record value.
+
+        Parameters
+        ----------
+        fields : tuple[LetExprRecordField, ...]
+            The fields, in order.
+
+        Returns
+        -------
+        LetExprNode
+            The ``Seq[SynLabeledValue]`` that builds them.
+        """
+        return self.seq(
+            tuple(
+                self.node("LabeledValue", self.string(f.label), self.value(f.value))
+                for f in fields
+            )
+        )
 
     # -- types -----------------------------------------------------------
 
@@ -462,7 +502,11 @@ class _Writer:
             )
         if isinstance(node, QiecProductType):
             return self.node(
-                "TypeProduct", self.seq(tuple(self.type_(c) for c in node.components))
+                "TypeProduct", self.seq(tuple(self.static(c) for c in node.components))
+            )
+        if isinstance(node, QiecSumType):
+            return self.node(
+                "TypeSum", self.seq(tuple(self.static(c) for c in node.summands))
             )
         if isinstance(node, QiecFunctionType):
             if node.row is None:
@@ -568,6 +612,18 @@ class _Writer:
             if node.type_expr is not None:
                 raise self.refuse("a typed name pattern")
             return self.node("PatternName", self.string(node.name))
+        if isinstance(node, QiecConstructorPattern) and node.positions:
+            if len(node.positions) != 1 or len(node.arguments) != 1:
+                raise self.refuse(
+                    "an injection pattern of other than one position and one payload"
+                )
+            return self.node(
+                "PatternInjection",
+                LetExprLiteral(
+                    value=node.positions[0], integral=True, line=self.line, col=self.col
+                ),
+                self.pattern(node.arguments[0]),
+            )
         if isinstance(node, QiecConstructorPattern):
             return self.node(
                 "PatternConstructor",

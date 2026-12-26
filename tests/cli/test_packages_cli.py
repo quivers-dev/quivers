@@ -12,6 +12,7 @@ import pytest
 from quivers.cli import main
 
 from tests.packages._support import (
+    as_released_compiler,
     bare_clone,
     commit_all,
     git,
@@ -139,6 +140,7 @@ def test_publish_commits_an_index_entry(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    as_released_compiler(monkeypatch)
     _root, url = project
     bare = tmp_path / "index.git"
     git(tmp_path, "init", "--quiet", "--bare", str(bare))
@@ -267,6 +269,7 @@ def test_publish_workspace_member_and_consume_it_from_git_index(
     git(tmp_path, "init", "--quiet", "--bare", str(bare))
     git(tmp_path, "clone", "--quiet", str(bare), str(index))
     monkeypatch.chdir(working)
+    as_released_compiler(monkeypatch)
     assert main(["publish", str(index)]) == 0
     entry = (index / "worlds" / "1.0.0.toml").read_text()
     assert 'subdir = "packages/worlds"' in entry

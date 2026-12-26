@@ -4,9 +4,9 @@
 builder checked the same entries against the same constraint. These tests
 show the refusals stay: a bad parameter is refused whether the builder or
 the distribution checks it, and a tensor that only shares storage with a
-checked one is checked again. A location check that refuses only NaN is
-read from the closed-form density, which a NaN location makes NaN; the
-refusal and its message are those of the direct check.
+checked one is checked again. A finite Normal density discharges the
+location check. A nonfinite density causes the builder to check the
+location and name the offending site.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import torch
 import torch.distributions as D
 from torch.distributions import constraints
 
+from quivers._domain_errors import ParameterDomainError
 from quivers._positions import RefusedRunError, map_runs
 import quivers.continuous.param_transforms as parameter_domains
 from quivers.continuous import inline
@@ -121,9 +122,8 @@ def _shifted_joint(v: float) -> torch.Tensor:
 def test_a_nan_location_is_refused_through_the_density() -> None:
     assert torch.isfinite(_shifted_joint(1.0)).all()
     with pytest.raises(
-        ValueError,
-        match=r"^Expected parameter loc of distribution Normal to satisfy the "
-        r"constraint Real\(\), but found invalid values$",
+        ParameterDomainError,
+        match="^at site 'x', Normal loc must be a finite real number, not nan$",
     ):
         _shifted_joint(math.inf)
 
@@ -131,5 +131,26 @@ def test_a_nan_location_is_refused_through_the_density() -> None:
 def test_the_location_check_is_the_deferred_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(inline, "_check_deferred", lambda dist, names: None)
-    assert torch.isnan(_shifted_joint(math.inf)).all()
+    checks: list[torch.Tensor] = []
+    original = inline.demand_parameter
+
+    def record(
+        value: torch.Tensor,
+        family: str,
+        parameter: str,
+        constraint: str,
+        precision: torch.dtype | None = None,
+        *,
+        rejects: bool = False,
+    ) -> None:
+        if family == "Normal" and parameter == "loc":
+            checks.append(value)
+        original(value, family, parameter, constraint, precision, rejects=rejects)
+
+    monkeypatch.setattr(inline, "demand_parameter", record)
+    assert torch.isfinite(_shifted_joint(1.0)).all()
+    assert not checks
+    with pytest.raises(ParameterDomainError, match="Normal loc"):
+        _shifted_joint(math.inf)
+    assert len(checks) == 1
+    assert torch.isnan(checks[0]).all()

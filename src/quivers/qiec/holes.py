@@ -17,6 +17,7 @@ which lists every hole of the module, not only the first.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Literal
 
 import didactic.api as dx
@@ -64,6 +65,28 @@ def is_type_hole(family: FamilyDecl) -> bool:
         can.
     """
     return split_module(family.name)[1].startswith(HOLE_SIGIL)
+
+
+type NameWriter = Callable[[str, int], str]
+"""Writes a stored name as a report about a line writes it."""
+
+
+def _stored(name: str, line: int) -> str:
+    """A name as it is stored, whatever the line.
+
+    Parameters
+    ----------
+    name : str
+        The name.
+    line : int
+        The line.
+
+    Returns
+    -------
+    str
+        The name.
+    """
+    return name
 
 
 class HoleSite(ValueModel):
@@ -186,13 +209,16 @@ def type_holes_in(datum: HeldValue) -> tuple[FamilyDecl, ...]:
     return tuple(found)
 
 
-def hole_sites(datum: HeldValue) -> tuple[HoleSite, ...]:
+def hole_sites(datum: HeldValue, write: NameWriter = _stored) -> tuple[HoleSite, ...]:
     """Every typed hole of a QIEC datum, as refusals list them.
 
     Parameters
     ----------
     datum : HeldValue
         A module or any part of one.
+    write : NameWriter
+        How a site writes a stored name at its line; as it is stored by
+        default.
 
     Returns
     -------
@@ -214,11 +240,14 @@ def hole_sites(datum: HeldValue) -> tuple[HoleSite, ...]:
         if key in seen:
             continue
         seen.add(key)
+        line = hole.origin.line or 0 if hole.origin is not None else 0
         sites.append(
             HoleSite(
-                name=hole.name,
+                name=write(hole.name, line),
                 kind="value",
-                goal=render_static(hole.type),
+                goal=render_static(
+                    hole.type, lambda name, line=line: write(name, line)
+                ),
                 origin=hole.origin,
             )
         )
@@ -271,7 +300,7 @@ class HoleError(ValueError):
         )
 
 
-def refuse_holes(datum: HeldValue, *, action: str) -> None:
+def refuse_holes(datum: HeldValue, *, action: str, write: NameWriter = _stored) -> None:
     """Refuse a module, or any part of one, that contains a typed hole.
 
     Every path that leaves the reference machine calls this first: a hole
@@ -284,6 +313,9 @@ def refuse_holes(datum: HeldValue, *, action: str) -> None:
         The module, or the declaration or term about to be exported.
     action : str
         What is being refused, as a noun phrase that names the path.
+    write : NameWriter
+        How the refusal writes a stored name at a line; as it is stored by
+        default, for a module with no source at hand.
 
     Raises
     ------
@@ -291,7 +323,7 @@ def refuse_holes(datum: HeldValue, *, action: str) -> None:
         If the datum contains a hole; the message lists every hole with its
         goal and position.
     """
-    holes = hole_sites(datum)
+    holes = hole_sites(datum, write)
     if holes:
         raise HoleError(action, holes)
 

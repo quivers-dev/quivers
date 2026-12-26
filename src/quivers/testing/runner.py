@@ -27,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from fractions import Fraction
 from itertools import product
+from functools import partial
 from pathlib import Path
 import random
 import time
@@ -34,6 +35,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers.dsl.modules.elaborate import name_writer, written_message
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.literate.tangle import LITERATE_SUFFIX
 from quivers.dsl.notation.rendering import shown_value
@@ -41,11 +43,16 @@ from quivers.literate.examples import literate_source
 from quivers.qiec.names import shown_names
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.dsl import (
-    Compiler,
+    CheckedFlatProgram,
     CompileError,
     LawReport,
     ParseError,
-    check_signature_laws,
+    check_flat_program,
+)
+from quivers.dsl.loading import located_error, refuse_unfilled
+from quivers.dsl._effect_law_declarations import (
+    AssumedEffectInterchange,
+    AssumedEffectLaw,
 )
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
@@ -72,9 +79,12 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.modules import (
     ChainLoader,
     FileSystemLoader,
+    ModuleDiagnostic,
     ModuleError,
     FlatProgram,
     ModuleSource,
+    SourceLocation,
+    SourceMap,
     SourceModule,
     StandardLibraryLoader,
     interpret,
@@ -84,7 +94,7 @@ from quivers.dsl.modules.quoted_names import NameResolver, module_name_resolver
 from quivers.packages.workspace import load_package_file
 from quivers.qiec.module import QiecModule
 from quivers.qiec.numbers import NumberDomain
-from quivers.qiec.types import TypeExpr
+from quivers.qiec.types import TypeExpr, render_static
 from quivers.testing.cache import (
     RUNNER_PREFIX,
     ResultCache,
@@ -103,8 +113,9 @@ from quivers.testing.terms import (
     TermEvaluator,
     _structure_mismatch,
     values_equal,
+    values_within,
 )
-from quivers.testing.values import TestValue, canonical, render
+from quivers.testing.values import TestValue, canonical, read_value, render
 
 type Numbers = Literal["exact", "float64", "float32"]
 """The number domain a test runs in."""
@@ -305,6 +316,9 @@ class TestResult(dx.Model):
         Its title.
     line
         Its source line.
+    file
+        The file that declares it, for a test of a functor's body; empty for
+        a test the tested file declares.
     status
         ``passed``, ``failed`` (an expectation did not hold) or ``error``
         (the test could not be evaluated).
@@ -338,6 +352,7 @@ class TestResult(dx.Model):
     name: str
     line: int
     status: Status
+    file: str = ""
     subject: str = ""
     numbers: str = "exact"
     message: str = ""
@@ -407,6 +422,11 @@ class ModuleReport(dx.Model):
     laws
         The laws of the signatures the module's modules match, each
         checked or tested before the tests ran.
+    assumed_effect_laws
+        The effect laws the module takes as assumed, never checked.
+    assumed_effect_interchanges
+        The handler interchanges the module takes as assumed, never
+        checked.
     """
 
     path: str
@@ -414,6 +434,8 @@ class ModuleReport(dx.Model):
     results: tuple[TestResult, ...] = ()
     error: str = ""
     laws: tuple[LawReport, ...] = ()
+    assumed_effect_laws: tuple[AssumedEffectLaw, ...] = ()
+    assumed_effect_interchanges: tuple[AssumedEffectInterchange, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -432,7 +454,8 @@ class ModuleReport(dx.Model):
         Returns
         -------
         dict
-            Its path, digest, verdict, error, results, and laws.
+            Its path, digest, verdict, error, results, laws, and
+            assumptions.
         """
         data: dict[str, str | bool | list] = {
             "path": self.path,
@@ -442,6 +465,14 @@ class ModuleReport(dx.Model):
         }
         if self.laws:
             data["laws"] = [item.model_dump() for item in self.laws]
+        if self.assumed_effect_laws:
+            data["assumed_effect_laws"] = [
+                item.model_dump() for item in self.assumed_effect_laws
+            ]
+        if self.assumed_effect_interchanges:
+            data["assumed_effect_interchanges"] = [
+                item.model_dump() for item in self.assumed_effect_interchanges
+            ]
         if self.error:
             data["error"] = self.error
         return data
@@ -552,39 +583,6 @@ def _has_real(value: TestValue) -> bool:
     return False
 
 
-def _within(left: TestValue, right: TestValue, tolerance: Fraction | float) -> bool:
-    """Equality up to an absolute tolerance, componentwise.
-
-    Parameters
-    ----------
-    left : TestValue
-        One value.
-    right : TestValue
-        The other.
-    tolerance : Fraction | float
-        The largest admitted absolute difference.
-
-    Returns
-    -------
-    bool
-        Whether every pair of numbers differs by at most ``tolerance`` and
-        everything else is equal.
-    """
-    if isinstance(left, tuple) and isinstance(right, tuple):
-        return len(left) == len(right) and all(
-            _within(a, b, tolerance) for a, b in zip(left, right, strict=True)
-        )
-    numbers = (Fraction, float, int)
-    if (
-        isinstance(left, numbers)
-        and isinstance(right, numbers)
-        and not isinstance(left, bool)
-        and not isinstance(right, bool)
-    ):
-        return abs(float(left) - float(right)) <= float(tolerance)
-    return values_equal(left, right)
-
-
 class _Body:
     """Evaluate one test body under an assignment of its variables.
 
@@ -653,7 +651,7 @@ class _Body:
         results: list[ExpectationResult] = []
         for step in self.test.steps:
             if isinstance(step, TestLet):
-                scope[step.name] = self.evaluator.evaluate(step.value, scope)
+                scope[step.name] = self.evaluator.bind(step.name, step.value, scope)
                 continue
             if not isinstance(step, TestExpect):
                 raise TermError(f"unknown test step {step.kind!r}")
@@ -707,7 +705,7 @@ class _Body:
                         tolerance, bool
                     ):
                         raise TermError("a tolerance is a number", step.line, step.col)
-                    equal = _within(left, right, tolerance)
+                    equal = values_within(left, right, tolerance)
                     relation = f"{subject.op} (within {self._render(tolerance)})"
                 else:
                     if not step.exact and (_has_real(left) or _has_real(right)):
@@ -799,12 +797,16 @@ class CheckedModule(ValueModel):
         parameters are its variables.
     digest
         The content hash of the module's code, tests excluded.
+    laws
+        The laws its check decided or tested: each equation of each model's
+        theory, then each law of each signature a module matches.
     """
 
     path: str
     parsed: Module
     checked: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     digest: str
+    laws: tuple[LawReport, ...] = ()
 
     def binder_types(self, test: TestDecl) -> tuple[TypeExpr, ...]:
         """The checked types of a property's variables.
@@ -827,15 +829,170 @@ class CheckedModule(ValueModel):
         return tuple(parameter.type for parameter in computation.parameters)
 
 
-def check_module(parsed: Module, path: str) -> CheckedModule:
-    """Check a parsed module for its tests.
+def _flat_of(program: FlatProgram | Module, path: str) -> FlatProgram:
+    """A flat program, as a module given on its own reads.
 
     Parameters
     ----------
+    program : FlatProgram or Module
+        An interpreted module graph, or one module that imports nothing and
+        has no module layer, which is then the whole flat program.
+    path : str
+        Its file, for diagnostics.
+
+    Returns
+    -------
+    FlatProgram
+        ``program`` itself, or the flat program whose only module it is.
+    """
+    if isinstance(program, FlatProgram):
+        return program
+    return FlatProgram(
+        module=program,
+        root=SourceModule(path=(Path(path).stem,)),
+        source_map=SourceMap(),
+    )
+
+
+def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
+    """Check a module's flat program as every entry point checks it.
+
+    The run-time program is the module after its meta phase, with one
+    computation per property whose parameters are its variables, so the
+    variables' types are checked in the module's own scope.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
     parsed : Module
-        The parsed module. Its meta phase runs first, so the properties a
-        splice generates are among the tests and the declarations it
-        generates are checked with the module.
+        Its run-time program after the meta phase, tests included.
+    path : str
+        The module's file, for diagnostics.
+
+    Returns
+    -------
+    CheckedFlatProgram
+        The verdict of `quivers.dsl.check_flat_program`.
+
+    Raises
+    ------
+    ModuleError, CompileError, QiecDiagnosticError
+        As `quivers.dsl.check_flat_program` raises them.
+    """
+    extended = parsed.with_(
+        statements=(*parsed.statements, *_binder_declarations(parsed)),
+        tests=(),
+        experiments=(),
+    )
+    return check_flat_program(
+        flat.with_(module=extended), module_name=flat.root_name, file_path=path
+    )
+
+
+def _tested(
+    flat: FlatProgram, parsed: Module, judged: CheckedFlatProgram, path: str
+) -> CheckedModule:
+    """A checked module, ready for its tests.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    parsed : Module
+        Its run-time program after the meta phase, tests included.
+    judged : CheckedFlatProgram
+        Its verdict.
+    path : str
+        The module's file, for diagnostics.
+
+    Returns
+    -------
+    CheckedModule
+        The module with the run-time program's checked core.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` if the program needs a hole no link
+        fills, so it has no run-time program to run tests in.
+    ValueError
+        If the module has no checked QIEC part to run.
+    """
+    refuse_unfilled(flat, path)
+    checked = judged.runtime
+    if checked is None:
+        raise ValueError(f"{path} has no computations, programs, or data to test")
+    module = CheckedModule(
+        path=path,
+        parsed=parsed,
+        checked=checked,
+        digest=code_digest(checked),
+        laws=judged.laws,
+    )
+    _require_generators(module)
+    return module
+
+
+def _require_generators(module: CheckedModule) -> None:
+    """Refuse an application a functor's property has no values to run at.
+
+    Parameters
+    ----------
+    module : CheckedModule
+        The checked module.
+
+    Raises
+    ------
+    ModuleError
+        With code ``module-application``, at the application, if a variable
+        of one of the functor's properties ranges over a type the
+        application gives no generated values.
+    """
+    evaluator = TermEvaluator(
+        module.checked,
+        RunSettings(numbers=NumberDomain.exact(), fuel=1, seed=0),
+        syntax=module.parsed,
+        file_path=module.path,
+    )
+    for test in module.parsed.tests:
+        applied = test.instance
+        if applied is None or not test.binders:
+            continue
+        for binder, type_ in zip(test.binders, module.binder_types(test), strict=True):
+            if binder.domain:
+                continue
+            try:
+                generator_for(type_, evaluator)
+            except GenerationError as error:
+                spell = partial(
+                    name_writer(module.parsed.spellings), line=applied.flat_line
+                )
+                raise ModuleError(
+                    ModuleDiagnostic(
+                        code="module-application",
+                        message=f"{test.kind} {test.name!r} at {applied.file}:"
+                        f"{test.line} ranges over {binder.name!r} of type "
+                        f"{render_static(type_, spell)}, which "
+                        f"{applied.application} gives no values to test: "
+                        f"{_test_text(str(error), test, module)}",
+                        location=SourceLocation(
+                            file=module.path, line=applied.line, column=applied.col
+                        ),
+                    )
+                ) from error
+
+
+def check_module(program: FlatProgram | Module, path: str) -> CheckedModule:
+    """Check a module for its tests, as every entry point checks it.
+
+    Parameters
+    ----------
+    program : FlatProgram or Module
+        The module's interpreted module graph (`load_program`), or a module
+        that imports nothing and has no module layer. Its meta phase runs
+        first, so the properties a splice generates are among the tests and
+        the declarations it generates are checked with the module.
     path : str
         Its file, for diagnostics.
 
@@ -846,21 +1003,19 @@ def check_module(parsed: Module, path: str) -> CheckedModule:
 
     Raises
     ------
+    ModuleError
+        From the module layer or a signature's laws, or with code
+        ``hole-unfilled`` if the program needs a hole no link fills.
+    CompileError
+        If a statement, theory, view, model, or semiring is refused.
+    QiecDiagnosticError
+        If the QIEC core does not check.
     ValueError
         If the module has no checked QIEC part to run.
     """
-    parsed = expand_meta(parsed, module_name=Path(path).stem, file_path=path).module
-    extended = Module(
-        statements=(*parsed.statements, *_binder_declarations(parsed)),
-        imported=parsed.imported,
-    )
-    compiler = Compiler(extended, module_name=Path(path).stem, file_path=path)
-    checked = compiler.qiec_module
-    if checked is None:
-        raise ValueError(f"{path} has no computations, programs, or data to test")
-    return CheckedModule(
-        path=path, parsed=parsed, checked=checked, digest=code_digest(checked)
-    )
+    flat = _flat_of(program, path)
+    parsed = expand_meta(flat.module, module_name=flat.root_name, file_path=path).module
+    return _tested(flat, parsed, _judged(flat, parsed, path), path)
 
 
 def _assignments(
@@ -1017,6 +1172,7 @@ def run_test(
         "kind": test.kind,
         "name": test.name,
         "line": test.line,
+        "file": "" if test.instance is None else test.instance.file,
         "subject": test.subject,
         "digest": digest,
     }
@@ -1038,6 +1194,8 @@ def run_test(
         RunSettings(
             numbers=_DOMAINS[settings.numbers], fuel=settings.fuel, seed=settings.seed
         ),
+        syntax=module.parsed,
+        file_path=module.path,
     )
     names = {item.id: item.name for item in module.checked.constructors}
     body = _Body(test, evaluator, names)
@@ -1046,6 +1204,27 @@ def run_test(
     if cache is not None and result.status == "passed":
         cache.record(*key)
     return result
+
+
+def _test_text(text: str, test: TestDecl, module: CheckedModule) -> str:
+    """What a test reports, each name written as the test writes it.
+
+    Parameters
+    ----------
+    text : str
+        The report, with names as they are stored.
+    test : TestDecl
+        The test, whose scope writes the names.
+    module : CheckedModule
+        The module, which holds how its scopes write names.
+
+    Returns
+    -------
+    str
+        The report (`written_message`), with hidden members reworded.
+    """
+    line = test.line if test.instance is None else test.instance.flat_line
+    return shown_names(written_message(text, line, module.parsed.spellings))
 
 
 def _evaluate(
@@ -1083,7 +1262,7 @@ def _evaluate(
             return TestResult(
                 status="failed",
                 numbers=settings.numbers,
-                message=failure.results[-1].describe(),
+                message=_test_text(failure.results[-1].describe(), test, module),
                 expectations=failure.results,
                 cases=1,
                 **placeholder,
@@ -1092,7 +1271,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=shown_names(str(error)),
+                message=_test_text(str(error), test, module),
                 cases=1,
                 **placeholder,
             )
@@ -1106,14 +1285,17 @@ def _evaluate(
     names = [binder.name for binder in test.binders]
     try:
         types = module.binder_types(test)
+        evaluator.declare(dict(zip(names, types, strict=True)))
         generators: list[Generator] = []
         for binder, type_ in zip(test.binders, types, strict=True):
             if binder.domain:
                 generators.append(
                     ListedGenerator(
                         [
-                            evaluator.machine_argument(
-                                evaluator.evaluate(item, {}, type_), type_, item
+                            read_value(
+                                evaluator.machine_argument(
+                                    evaluator.evaluate(item, {}, type_), type_, item
+                                )
                             )
                             for item in binder.domain
                         ]
@@ -1126,7 +1308,7 @@ def _evaluate(
         return TestResult(
             status="error",
             numbers=settings.numbers,
-            message=shown_names(str(error)),
+            message=_test_text(str(error), test, module),
             **placeholder,
         )
     checked = 0
@@ -1142,7 +1324,7 @@ def _evaluate(
             return TestResult(
                 status="failed",
                 numbers=settings.numbers,
-                message=failure.results[-1].describe(),
+                message=_test_text(failure.results[-1].describe(), test, module),
                 expectations=failure.results,
                 cases=checked,
                 exhaustive=exhaustive,
@@ -1157,7 +1339,7 @@ def _evaluate(
             return TestResult(
                 status="error",
                 numbers=settings.numbers,
-                message=shown_names(str(error)),
+                message=_test_text(str(error), test, module),
                 cases=checked,
                 exhaustive=exhaustive,
                 counterexample={
@@ -1527,88 +1709,55 @@ def run_module(
         return ModuleReport(path=str(path), error=shown_names(str(error)))
     try:
         parsed = expand_meta(
-            flat.module, module_name=path.stem, file_path=str(path)
+            flat.module, module_name=flat.root_name, file_path=str(path)
         ).module
+    except (CompileError, QiecDiagnosticError) as error:
+        return ModuleReport(path=str(path), error=_reported(located_error(error, flat)))
     except Exception as error:  # noqa: BLE001 - every meta-phase failure is reported
-        return ModuleReport(path=str(path), error=_reported(error, flat))
+        return ModuleReport(path=str(path), error=_reported(error))
+    try:
+        # a module is checked as every entry point checks it, whether or
+        # not it has tests, so a module that does not load does not pass
+        judged = _judged(flat, parsed, str(path))
+    except Exception as error:  # noqa: BLE001 - every compile failure is reported
+        return ModuleReport(path=str(path), error=_reported(error))
     tests = tuple(test for test in parsed.tests if select is None or select(test))
     if not tests:
-        return ModuleReport(path=str(path))
+        return ModuleReport(
+            path=str(path),
+            laws=judged.laws,
+            assumed_effect_laws=judged.assumed_effect_laws,
+            assumed_effect_interchanges=judged.assumed_effect_interchanges,
+        )
     try:
-        checked = check_module(parsed, str(path))
-        # a module that loads checks the laws of the signatures its modules
-        # match, so a module whose instances break them has no tests to run
-        laws = check_signature_laws(flat, checked.checked)
-    except Exception as error:  # noqa: BLE001 - every compile failure is reported
-        return ModuleReport(path=str(path), error=_reported(error, flat))
+        checked = _tested(flat, parsed, judged, str(path))
+    except (ModuleError, ValueError) as error:
+        return ModuleReport(path=str(path), error=_reported(error))
     return ModuleReport(
         path=str(path),
         digest=checked.digest,
         results=tuple(run_test(checked, test, cache) for test in tests),
-        laws=laws,
+        laws=checked.laws,
+        assumed_effect_laws=judged.assumed_effect_laws,
+        assumed_effect_interchanges=judged.assumed_effect_interchanges,
     )
 
 
-def _reported(error: Exception, flat: FlatProgram) -> str:
-    """A failure to load a module, located, with hidden members reworded.
+def _reported(error: Exception) -> str:
+    """A failure to load a module, with hidden members reworded.
 
     Parameters
     ----------
     error : Exception
-        The failure.
-    flat : FlatProgram
-        The program whose load failed.
+        The failure, already at the file and line it concerns.
 
     Returns
     -------
     str
-        `_located`'s report, through `quivers.qiec.names.shown_names`.
+        The failure's kind and message, through
+        `quivers.qiec.names.shown_names`.
     """
-    return shown_names(_located(error, flat))
-
-
-def _located(error: Exception, flat: FlatProgram) -> str:
-    """A failure to load a module, at the file and line it concerns.
-
-    The flat program holds every module of the graph, so a diagnostic's
-    line is a flat line; one in an imported module is reported at that
-    module's file and line through the program's source map, and one in the
-    root module keeps its file and line.
-
-    Parameters
-    ----------
-    error : Exception
-        The failure.
-    flat : FlatProgram
-        The module graph the failure arose in.
-
-    Returns
-    -------
-    str
-        The failure as a report shows it.
-    """
-    name = type(error).__name__
-    if isinstance(error, QiecDiagnosticError):
-        line, column = error.line, error.column
-    elif isinstance(error, CompileError):
-        line, column = error.line, error.col
-    else:
-        return f"{name}: {error}"
-    located = flat.source_map.locate(line, column)
-    if located is None or flat.source_map.module_at(line) == flat.root:
-        return f"{name}: {error}"
-    if isinstance(error, QiecDiagnosticError):
-        moved = QiecDiagnosticError(
-            error.message,
-            code=error.code,
-            file=located.file,
-            line=located.line,
-            column=located.column,
-            program=error.program,
-        )
-        return f"{name}: {moved}"
-    message = str(error).removeprefix(f"line {line}, col {column}: ")
-    return f"{name}: {located.file}:{located.line}:{located.column}: {message}"
+    return shown_names(f"{type(error).__name__}: {error}")
 
 
 def run_paths(

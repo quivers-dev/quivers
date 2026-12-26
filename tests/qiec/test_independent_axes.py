@@ -279,7 +279,9 @@ def test_mixed_parameter_batch_ownership_retains_pointwise_axes_and_gradients():
     source = """object Row : FinSet 2
 object A : FinSet 2
 object B : FinSet 3
-program p(x:Real[Fin Row, Fin A, Fin B],s:Real[Fin Row, Fin B]) : Row -> Row
+object Values : Real 1
+
+program p(x:Real[Fin Row, Fin A, Fin B],s:Real[Fin Row, Fin B]) : Row -> Values
     observe y : Row <- Independent(base=Normal(loc=x,scale=s),reinterpreted_batch_ndims=1)
     return y
 export p
@@ -335,7 +337,9 @@ def test_source_latent_partial_batch_uses_the_same_parameter_packing():
     source = """object Row : FinSet 2
 object A : FinSet 2
 object B : FinSet 3
-program p(x:Real[Fin Row, Fin A, Fin B],s:Real[Fin Row, Fin B]) : Row -> Row
+object Values : Real 1
+
+program p(x:Real[Fin Row, Fin A, Fin B],s:Real[Fin Row, Fin B]) : Row -> Values
     let y : Row <- sample Independent(base=Normal(loc=x,scale=s),reinterpreted_batch_ndims=1)
     return y
 export p
@@ -371,7 +375,9 @@ export p
 def test_recorded_event_queries_use_the_effective_scalar_event_partition():
     source = """object Row : FinSet 2
 object Coordinate : FinSet 3
-program p(x:Real[Fin Row, Fin Coordinate],y:Real[Fin Row, Fin Coordinate]) : Row -> Row
+object Values : Real 1
+
+program p(x:Real[Fin Row, Fin Coordinate],y:Real[Fin Row, Fin Coordinate]) : Row -> Values
     observe y : Row <- Independent(base=Normal(loc=x,scale=0.8),reinterpreted_batch_ndims=0) [trunc_lower=-1.0,trunc_upper=1.0]
     return y
 export p
@@ -412,7 +418,9 @@ def test_model_binding_infers_rows_without_consuming_the_reserved_event_axis():
     from quivers.modeling import Model
 
     source = """object Coordinate : FinSet 3
-program vectors[n:Nat](x:Real[Fin n, Fin Coordinate],y:Real[Fin n, Fin Coordinate]) : n -> n
+object Values : Real 1
+
+program vectors[n:Nat](x:Real[Fin n, Fin Coordinate],y:Real[Fin n, Fin Coordinate]) : n -> Values
     observe y : n <- Independent(base=Normal(loc=x,scale=0.8),reinterpreted_batch_ndims=1)
     return y
 export vectors
@@ -448,7 +456,7 @@ def test_empty_partial_independent_arrays_keep_batch_axes_and_zero_gradients(
         family,
         torch.empty(0, *array_shape, 3),
         array_shape=array_shape,
-        array_is_batch=True,
+        array_batch_ndims=len(array_shape),
     )
     actual = observation.log_prob_pointwise(torch.empty(0, 1))
     assert actual.shape == (0, *array_shape)

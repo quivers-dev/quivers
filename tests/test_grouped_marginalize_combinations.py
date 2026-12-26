@@ -41,7 +41,9 @@ class TestSurfaceCombinations:
         object K_outer : FinSet 2
         object K_inner : FinSet 2
 
-        program nested_prod : Resp -> Resp
+        object Values : Real 1
+
+        program nested_prod : Resp -> Values
             let probs_outer : K_outer <- sample HalfNormal(scale=1.0)
             let probs_inner : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_outer) [over=Item]
@@ -67,7 +69,9 @@ class TestSurfaceCombinations:
         object K_outer : FinSet 2
         object K_inner : FinSet 2
 
-        program mixed_reds : Resp -> Resp
+        object Values : Real 1
+
+        program mixed_reds : Resp -> Values
             let probs_outer : K_outer <- sample HalfNormal(scale=1.0)
             let probs_inner : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_outer) [over=Item, reduction=logsumexp]
@@ -96,7 +100,9 @@ class TestSurfaceCombinations:
         object K_b : FinSet 2
         object K_c : FinSet 2
 
-        program three_with_cont : Resp -> Resp
+        object Values : Real 1
+
+        program three_with_cont : Resp -> Values
             let mu_shift <- sample Normal(loc=0.0, scale=1.0)
             let probs_a : K_a <- sample HalfNormal(scale=1.0)
             let probs_b : K_b <- sample HalfNormal(scale=1.0)
@@ -135,7 +141,9 @@ class TestRuntimeCombinations:
         object K_b : FinSet 2
         object K_c : FinSet 2
 
-        program three_with_cont : Resp -> Resp
+        object Values : Real 1
+
+        program three_with_cont : Resp -> Values
             let mu_shift <- sample Normal(loc=0.0, scale=1.0)
             let probs_a : K_a <- sample HalfNormal(scale=1.0)
             let probs_b : K_b <- sample HalfNormal(scale=1.0)
@@ -173,7 +181,9 @@ class TestRuntimeCombinations:
         object K_outer : FinSet 2
         object K_inner : FinSet 2
 
-        program nested_prod : Resp -> Resp
+        object Values : Real 1
+
+        program nested_prod : Resp -> Values
             let probs_outer : K_outer <- sample HalfNormal(scale=1.0)
             let probs_inner : K_inner <- sample HalfNormal(scale=1.0)
             marginalize outer : K_outer <- Categorical(probs=probs_outer) [over=Item]

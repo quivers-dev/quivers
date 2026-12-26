@@ -18,8 +18,8 @@ with kinds, constraints, and edge rules for QVR. Its vertices fall into these gr
 
 | Group | Kinds |
 |---|---|
-| Finite sets | `finset`, `product_set`, `coproduct_set`, `free_monoid`, `empty_set`, `enum_set`, `free_residuated` |
-| Spaces | `euclidean`, `simplex`, `positive_reals`, `product_space` |
+| Sets | one kind for each variant of [`SetObject`](../api/core/objects.md), named by its `kind` field: `finset`, `enum_set`, `product_set`, `coproduct_set`, `free_monoid`, `string_set`, `value_set`, `free_residuated`, `empty_set` |
+| Spaces | one kind for each variant of [`ContinuousSpace`](../api/continuous/spaces.md), named likewise: `euclidean`, `complex_euclidean`, `simplex`, `covariance`, `product_space`, and the rest |
 | Declarations | `object_decl`, `space_decl`, a kind for each morphism role, `output_decl`, `schema_decl` |
 | Declarations of the Quivers Indexed Effect Core (QIEC) | `effect_decl`, `operation`, `instance_decl`, `handler_decl`, `handler_clause`, `handler_parameter`, `computation_decl`, `computation_parameter` |
 | Entry points | `program_entry`, `program_parameter`, `program_site` |
@@ -27,7 +27,9 @@ with kinds, constraints, and edge rules for QVR. Its vertices fall into these gr
 
 Edges record membership in the module, the binding of declarations to values, the components of
 products, generators, the domains and codomains of morphisms, and the selected output. Constraints
-record names, cardinalities, dimensions, families, roles, and bounds.
+record names, cardinalities, dimensions, families, roles, and bounds. Every field of a set or a space
+is recorded, and an edge to a component carries its position, so `A * B` and `B * A` have different
+schemas.
 
 The QIEC group mirrors the checked [`QiecModule`](../api/qiec/module.md) that the compiler keeps as
 [`Compiler.qiec_module`](../api/dsl/compiler.md), with one vertex for each effect interface and each
@@ -56,7 +58,7 @@ so a module that mixes them has one call graph.
 ## 2. Extraction
 
 `extract_program_schema(compiler)` reads a compiled `Compiler` and returns a `panproto.Schema` with the
-protocol name `qvr_program`.
+protocol name `qvr_program_3`.
 [`extract_deduction_schema`](../api/dsl/program_theory.md#quivers.dsl.program_theory.extract_deduction_schema)`(compiler)`
 returns a schema in the
 `qvr_deduction` protocol, with a vertex for each deduction, each of its rules, and each premise and
@@ -78,7 +80,11 @@ selected metadata of the declarations, and the call, request, and handler struct
 body. Learned tensors, observations, optimizer state, distribution objects, and executable bodies are
 not in it: they belong to the compiled model and its serialization.
 
-`panproto.diff_schemas(a, b)` finds structural changes between two schemas. Changing a Normal site to a
+[`diff_program_schemas`](../api/dsl/program_theory.md#quivers.dsl.program_theory.diff_program_schemas)`(a, b)`
+finds structural changes between two schemas. A schema carries the name of its protocol, and the name
+identifies the form the schema is written in. Two schemas in different protocols are refused, since their
+diff would mix changes of form with changes to the program; extract both again from their sources.
+`panproto.diff_schemas` compares any two schemas without this check. Changing a Normal site to a
 Gamma site changes the family recorded in the schema. Changing only the learned location of a Normal
 site leaves the schema the same, while it changes the model's predictions. Equal schemas thus show equal
 shape, not equal denotations.

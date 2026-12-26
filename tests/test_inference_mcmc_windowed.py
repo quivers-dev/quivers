@@ -409,7 +409,7 @@ def test_windowed_step_size_is_retuned_under_the_final_metric() -> None:
 def _location_scale_model() -> MonadicProgram:
     return loads(
         "object Obs : FinSet 20\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram p : Obs -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let tau <- sample HalfNormal(scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
@@ -540,7 +540,7 @@ def test_fixed_seed_tolerance_rejects_a_changed_adaptation_target() -> None:
 def _normal_normal_model() -> MonadicProgram:
     return loads(
         "object Obs : FinSet 20\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram p : Obs -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"

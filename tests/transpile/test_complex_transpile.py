@@ -21,8 +21,9 @@ import pytest
 import torch
 
 from quivers.dsl import loads, parse
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.transpile._entry import transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 DTYPE = torch.float64
@@ -296,6 +297,13 @@ _LATENTS = (
 )
 
 
+def test_real_matrix_literals_are_checked_in_the_complex_family() -> None:
+    """Real entries embed into complex matrices but still require symmetry."""
+    loads(_FAMILY)
+    with pytest.raises(QiecDiagnosticError, match="complex symmetric matrix"):
+        loads(_FAMILY.replace("[0.1, -0.2]", "[0.6, -0.2]"))
+
+
 def _family_score(z: torch.Tensor) -> float:
     """The compiled runtime's log joint of `_FAMILY` at ``z``, ``y = 1.5``.
 
@@ -416,6 +424,9 @@ def test_target_scores_complex_programs_as_the_runtime_does(
     _equivalence.assert_log_density_match(
         expected,
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(
+            target, parse(source), transpile(parse(source), target=target)
+        ),
         atol=_equivalence.adaptive_atol(n_obs=1),
         context=f"{target}@complex-{case}",
     )

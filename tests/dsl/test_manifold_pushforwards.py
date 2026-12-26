@@ -120,7 +120,9 @@ program observed(y : {value_type}, m : Real[Fin D]) : D -> D
     let s <- sample Normal(loc=0.0, scale=1.0)
     observe y <- Transformed(base={base}, transforms={transform})
     return s
-program drawn(m : Real[Fin D]) : D -> D
+object Values : Real 1
+
+program drawn(m : Real[Fin D]) : D -> Values
     let q <- sample Transformed(base={base}, transforms={transform})
     return q
 export observed

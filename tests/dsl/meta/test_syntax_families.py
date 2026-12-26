@@ -108,7 +108,7 @@ def test_derived_hash_combines_the_sort_hash() -> None:
 
 PAIRS = """
 family Pair : Type deriving (Eq, Ord)
-    constructor Two : Lambda.Term * Lambda.Term -> Pair
+    constructor Two : Lambda.Term, Lambda.Term -> Pair
 
 define pair_eq(a : Lambda.Term, b : Lambda.Term) : Bool !{} =
     let left = (Two(a, b) : Pair)

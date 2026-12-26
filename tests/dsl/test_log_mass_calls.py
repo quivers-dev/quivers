@@ -98,7 +98,9 @@ def test_mass_reuses_checked_registry_without_claiming_a_real_primitive():
 
 def test_direct_program_density_query_reuses_the_checked_raw_constructor():
     source = """object One : FinSet 1
-program model : One -> One
+object Values : Real 1
+
+program model : One -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let base = Normal(loc=a, scale=1.0)
     let raw = Restrict(base=base, low=-1.0, high=2.0)
@@ -128,7 +130,9 @@ def test_structural_queries_share_completion_catalogues_without_real_overloads()
 
 def test_authored_program_let_uses_the_same_checked_mass_lowering():
     source = """object One : FinSet 1
-program model : One -> One
+object Values : Real 1
+
+program model : One -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let total = log_mass(Restrict(base=Normal(loc=a, scale=1.0), low=-1.0, high=2.0))
     return a

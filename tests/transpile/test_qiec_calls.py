@@ -33,7 +33,9 @@ define noisy(x : Real) : Real !{random, score} =
 instance random : Random
 instance score : Score
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- noisy(a)
     let d <- noisy(c)
@@ -52,7 +54,9 @@ define scale(x : Real, k : Int) : Real !{} =
         let rest <- scale(x * 2.0, k - 1)
         return rest
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let c <- scale(a, 3)
     observe y : Obs <- Normal(loc=c, scale=0.5)
@@ -62,7 +66,9 @@ export prog
 
 SCORE = """\
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     score penalty = x * x
     return x
@@ -72,9 +78,11 @@ export prog
 CASE_TABLE = """\
 object Class : FinSet 3
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let p <- sample Beta(concentration1=1.0, concentration0=1.0)
-    let leaf = factor cls : Class in { 0 -> log(p), 1 -> log(1.0 - p), 2 -> 0.0, }
+    let leaf = factor cls : Class in { 0 => log(p), 1 => log(1.0 - p), 2 => 0.0, }
     let head = leaf[0]
     observe y : Obs <- Normal(loc=head, scale=0.5)
     return p
@@ -173,7 +181,9 @@ def test_gen_marginalizes_through_a_traced_factor() -> None:
     source = """\
 object Item : FinSet 8
 object Comp : FinSet 4
-program prog : Item -> Item
+object Values : Real 1
+
+program prog : Item -> Values
     let probs <- sample Dirichlet(concentration=1.0) [over=Comp]
     marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         observe r : Item <- Normal(loc=0.0, scale=1.0) [via=idx]
@@ -200,7 +210,9 @@ def test_julia_targets_read_a_scalar_binding_as_one_value() -> None:
     source = """\
 object Resp : FinSet 5
 object K : FinSet 3
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let mu : K <- sample Normal(loc=0.0, scale=1.0)
     let m0 = mu[0]
     observe y : Resp <- Normal(loc=m0, scale=0.5)

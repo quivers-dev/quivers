@@ -24,6 +24,7 @@ and the trace; for a fit, the posterior draws and their summaries.
 
 from __future__ import annotations
 
+from functools import partial
 import json
 import math
 import time
@@ -38,6 +39,7 @@ from uuid import uuid4
 import didactic.api as dx
 import torch
 
+from quivers.dsl.modules.elaborate import name_writer
 from quivers import __version__
 from quivers._document_evidence import RunRef, literate_code_digest
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
@@ -740,10 +742,11 @@ def _fit_outputs(
             retain=True,
         )
     except UnsizedObjectError as error:
+        write = partial(name_writer(plan.model.syntax.spellings), line=error.line)
         raise ExperimentError(
             "experiment-data-read",
             f"no datum of {plan.program} determines the size of the open "
-            f"{_objects(error.objects)} it reaches; supply data whose shape or "
+            f"{_objects(tuple(map(write, error.objects)))} it reaches; supply data whose shape or "
             "index range determines it, or replace `FinSet _` with an explicit "
             "size",
             file=plan.file,

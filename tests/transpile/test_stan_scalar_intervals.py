@@ -13,11 +13,11 @@ from quivers.qiec import run_program
 from quivers.transpile import UnsupportedConstruct, transpile
 from tests.transpile._tools import find_tool, run_tool
 
-_DOMAIN = "object Row : FinSet 3\n"
+_DOMAIN = "object Row : FinSet 3\nobject Values : Real 1\n"
 
 
 def _stan(steps: str, *, parameters: str = "location : Real") -> str:
-    source = _DOMAIN + f"export program model({parameters}) : Row -> Row\n" + steps
+    source = _DOMAIN + f"export program model({parameters}) : Row -> Values\n" + steps
     return transpile(parse(source), target="stan").decode()
 
 
@@ -41,7 +41,7 @@ def _stanc(rendered: str) -> None:
         ("marginalize z <- Bernoulli(probs=0.4)", "select(z, location, 0.0)", 2),
         (
             "marginalize z : Row <- Categorical(probs=[0.2, 0.3, 0.5])",
-            "location + real(z)",
+            "location + real(int(z))",
             1,
         ),
     ],
@@ -109,7 +109,7 @@ def test_truncated_score_and_authored_function_share_one_functions_block() -> No
         + """define square(x : Real) : Real !{} =
     return x * x
 
-export program model(reading : Real) : Row -> Row
+export program model(reading : Real) : Row -> Values
     let raw <- sample Normal(loc=0.0, scale=1.0)
     let centre <- square(raw)
     let interval = TruncatedNormal(mu=centre, sigma=1.0, low=0.0, high=1.0)
@@ -149,7 +149,7 @@ def test_checked_truncated_normal_scores_and_differentiates_with_tensor_backend(
 ):
     source = (
         _DOMAIN
-        + """export program model(location : Real) : Row -> Row
+        + """export program model(location : Real) : Row -> Values
     observe measured <- TruncatedNormal(mu=location, sigma=1.0, low=0.0, high=1.0)
     return measured
 """

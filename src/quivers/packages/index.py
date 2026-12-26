@@ -110,6 +110,9 @@ class IndexEntry(dx.Model):
         The version.
     quivers : str
         Runtime version specifiers, or the empty string when unrestricted.
+    language : str
+        The language surface the version's modules are written at, or the
+        empty string for an entry that names none.
     url : str
         The repository holding its source.
     commit : str
@@ -140,6 +143,7 @@ class IndexEntry(dx.Model):
     documentation: str = ""
     subdir: str = ""
     quivers: str = ""
+    language: str = ""
 
 
 def documentation_url(url: str) -> str:
@@ -202,6 +206,8 @@ def render_entry(entry: IndexEntry) -> str:
     ]
     if entry.quivers:
         lines.append(f"quivers = {_string(entry.quivers)}")
+    if entry.language:
+        lines.append(f"language = {_string(entry.language)}")
     if entry.subdir:
         lines.append(f"subdir = {_string(entry.subdir)}")
     if entry.documentation:
@@ -321,6 +327,7 @@ def parse_entry(text: str, *, where: str) -> IndexEntry:
             else ""
         ),
         quivers=quivers,
+        language=(_text(package, "language", where) if "language" in package else ""),
         subdir=subdir,
         dependencies=tuple(requirements),
         modules=tuple(modules),

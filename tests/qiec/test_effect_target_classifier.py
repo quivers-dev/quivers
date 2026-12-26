@@ -205,20 +205,22 @@ def test_classifier_rechecks_complete_named_claims_including_unresolved():
     observed = tuple((item.name, item.status) for item in pyro.claims.claims)
     assert observed == (
         ("read_after_write", "checked"),
-        ("independent_cells", "unresolved"),
-        ("state_choice", "refuted"),
+        ("returned_value", "checked"),
+        ("independent_cells", "checked"),
+        (None, "refuted"),
         (None, "unresolved"),
     )
-    assert pyro.claims.claims[0].declared_evidence is not None
+    assert pyro.claims.claims[1].declared_evidence is not None
     assert (
-        pyro.claims.claims[1].reason and "8 assignments" in pyro.claims.claims[1].reason
+        pyro.claims.claims[4].reason and "8 assignments" in pyro.claims.claims[4].reason
     )
     assert pyro.helpers is not None and pyro.helpers.helpers
     assert all(row.claims.claims == pyro.claims.claims for row in rows.values())
     assert owner.verify_target_claim_evidence(loads(dumps(pyro.claims))) == pyro.claims
 
     changed = _owner(
-        source.replace("right=write_return", "right=write_false"),
+        source,
+        returned="write_false",
         max_assignments=7,
         max_work=112,
         fuel=4096,
@@ -227,6 +229,6 @@ def test_classifier_rechecks_complete_named_claims_including_unresolved():
         row for row in changed.classify_targets() if row.emission.target == "pyro"
     )
     assert amended.emission.artifact_digest == pyro.emission.artifact_digest
-    assert amended.claims.claims[0].status == "refuted"
+    assert amended.claims.claims[1].status == "refuted"
     with pytest.raises(ValueError, match="complete checked request"):
         changed.verify_target_claim_evidence(loads(dumps(pyro.claims)))

@@ -7,10 +7,13 @@ deduction's item terms, such as ``fork(x, y) => fork(plain, x, y)``. Each
 equation ``l = r`` becomes a *law* between the template images of its two
 sides, and the laws generate a congruence on item terms.
 
-Every law is *permutative*: its two sides contain the same multiset of
-operations and the same multiset of variables. An equivalence class is then
-finite, and all its members have the same size. This module computes with
-the classes without enumerating them.
+A law is *permutative* when its two sides contain the same multiset of
+operations and the same multiset of variables. The classes of the
+permutative laws are finite, and all members of a class have the same size.
+A law is a *unit law* when one side is a variable ``x`` and the other the
+image of a binary operation applied to ``x`` and to the image of a constant,
+the *unit*: ``f(e, x) = x`` or ``f(x, e) = x``. No other law is admitted. This
+module computes with the classes without enumerating them.
 
 * A *top decomposition* of a class is an operation and the classes of its
   arguments, ``(f, C1, ..., Ck)``, such that ``f(c1, ..., ck)`` is a member
@@ -37,8 +40,25 @@ the classes without enumerating them.
   so the least member is the least ``tau_f(min C1, ..., min Ck)`` over the
   decompositions, enumerated up to the class limit with every step
   charged to the metering run.
+* A unit law is read as the reduction of ``f(e, x)`` to ``x``. The reductions
+  terminate, since each removes one operation, and a term has one *reduced*
+  form, in which no unit law applies. The canonical member of a class is the
+  canonical member, modulo the permutative laws, of its reduced form. This is
+  one term per class exactly when the reductions respect the permutative
+  laws, which `StructuralQuotient.incoherence` decides: every law, under
+  every assignment of units to its variables, reduces to two terms equal
+  modulo the permutative laws, and a left and a right unit of one operation
+  are one constant.
+* A *match* modulo unit laws need not decompose a class through units, which
+  would not end. A pattern has finitely many *unit instances*: at each place
+  where some assignment of constants to its variables makes a unit law apply,
+  either the variables take those constants and the pattern reduces, or they
+  do not. A reduced class is matched against the reduced pattern of each
+  instance modulo the permutative laws, and a match that takes an excluded
+  assignment is dropped, so each match arises from one instance.
 * An *occurrence* is a subterm in a hole of an operation image that is not
-  itself an image. `StructuralQuotient.label` tags each occurrence of a term
+  itself an image. The image of a constant is an image, so it is no
+  occurrence, and inserting or removing a unit moves no occurrence. `StructuralQuotient.label` tags each occurrence of a term
   with a distinct `Occurrence`, and laws move tags with their subterms. Two
   sequences of law applications are identified exactly when they produce the
   same labelled term: a swap followed by its inverse is the empty sequence,
@@ -109,6 +129,7 @@ __all__ = [
     "StructuralQuotient",
     "StructuralStep",
     "StructuralStepError",
+    "UnitIncoherence",
     "Term",
     "TermPattern",
     "ITEM_ROOT",
@@ -209,6 +230,75 @@ class _Structure(QiecModel):
     commutativity: str | None = None
     first: tuple[int, ...] = ()
     second: tuple[int, ...] = ()
+
+
+class _Unit(QiecModel):
+    """A unit law of a binary operation, oriented to remove the unit.
+
+    Parameters
+    ----------
+    law : str
+        The law's flat name.
+    removal : Direction
+        The direction that rewrites ``f(e, x)`` or ``f(x, e)`` to ``x``.
+    variable : str
+        The law's variable.
+    operation : str
+        The operation.
+    slot : int
+        The input that holds the unit, 0 or 1.
+    term : Term
+        The unit, the image of a constant.
+    """
+
+    law: str
+    removal: Direction
+    variable: str
+    operation: str
+    slot: int
+    term: Term = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+type _Removal = tuple[tuple[int, ...], _Unit, Term | TermPattern]
+"""A unit removed from a term: where, by which law, and the argument kept."""
+
+
+class _UnitInstance(QiecModel):
+    """A pattern with constants assigned to some variables, reduced by the unit laws.
+
+    Parameters
+    ----------
+    pattern : TermPattern
+        The reduced pattern.
+    assigned : tuple of tuple of str and Term
+        The variables it assigns, with their constants.
+    excluded : tuple of tuple of tuple of str and Term
+        Assignments under which a unit law would still apply. A match that
+        takes one of them whole belongs to another instance.
+    """
+
+    pattern: TermPattern = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    assigned: tuple[tuple[str, Term], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    excluded: tuple[tuple[tuple[str, Term], ...], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class UnitIncoherence(QiecModel):
+    """A law that the unit laws do not respect.
+
+    Parameters
+    ----------
+    law : str
+        The law's flat name.
+    reason : str
+        What the unit laws make of it.
+    """
+
+    law: str
+    reason: str
 
 
 class StructuralClassLimit(ValueError):
@@ -384,6 +474,9 @@ class StructuralMatch(QiecModel):
     ----------
     member : Term
         The pattern instantiated with the canonical members of its bindings.
+    reduced : TermPattern
+        The pattern of the unit instance the match arises from; the premise
+        pattern itself without unit laws.
     bindings : tuple of tuple of str and Term
         The canonical member bound to each variable, in order of first
         occurrence.
@@ -397,6 +490,7 @@ class StructuralMatch(QiecModel):
     """
 
     member: Term = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    reduced: TermPattern = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     bindings: tuple[tuple[str, Term], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -601,6 +695,104 @@ def _hole_paths(
             yield from _hole_paths(item, (*prefix, index))
 
 
+def _leaf(variable: str) -> str:
+    """A leaf that stands for a law's variable and is no term of a deduction.
+
+    Parameters
+    ----------
+    variable : str
+        The variable.
+
+    Returns
+    -------
+    str
+        The leaf.
+    """
+    return f"\0{variable}"
+
+
+def _rendered(term: Term) -> str:
+    """A term as a diagnostic writes it.
+
+    Parameters
+    ----------
+    term : Term
+        A term, in which a law's variable may stand as a leaf.
+
+    Returns
+    -------
+    str
+        The term as an application, its atoms and variables by name.
+    """
+    if isinstance(term, Occurrence):
+        return _rendered(term.content)
+    if not isinstance(term, tuple):
+        return str(term).removeprefix("\0")
+    if len(term) == 2 and term[0] == "atom":
+        return _rendered(term[1])
+    return f"{_rendered(term[0])}({', '.join(_rendered(item) for item in term[1:])})"
+
+
+def _assign(pattern: TermPattern, values: Mapping[str, Term]) -> TermPattern:
+    """A pattern with some of its variables replaced by terms.
+
+    Parameters
+    ----------
+    pattern : TermPattern
+        The pattern.
+    values : Mapping of str to Term
+        The replaced variables' terms.
+
+    Returns
+    -------
+    TermPattern
+        The pattern; variables without a value stay.
+    """
+    if isinstance(pattern, PatternHole):
+        return cast(TermPattern, values.get(pattern.name, pattern))
+    if isinstance(pattern, tuple):
+        return tuple(_assign(item, values) for item in pattern)
+    return pattern
+
+
+def _instance_assignment(
+    side: TermPattern, pattern: TermPattern, assignment: dict[str, Term]
+) -> dict[str, Term] | None:
+    """The least assignment of ground terms that makes a pattern an instance of a side.
+
+    Parameters
+    ----------
+    side : TermPattern
+        A linear pattern with one variable, which any subpattern instantiates.
+    pattern : TermPattern
+        The pattern, whose variables are assigned.
+    assignment : dict of str to Term
+        The assignments so far, extended in place.
+
+    Returns
+    -------
+    dict of str to Term or None
+        The assignment, or ``None`` when no assignment does.
+    """
+    if isinstance(side, PatternHole):
+        return assignment
+    if isinstance(pattern, PatternHole):
+        if _holes(side):
+            return None
+        value = _instantiate(side, {})
+        return (
+            assignment if assignment.setdefault(pattern.name, value) == value else None
+        )
+    if isinstance(side, tuple) and isinstance(pattern, tuple):
+        if len(side) != len(pattern):
+            return None
+        for part, item in zip(side, pattern, strict=True):
+            if _instance_assignment(part, item, assignment) is None:
+                return None
+        return assignment
+    return assignment if side == pattern else None
+
+
 def _heads(pattern: TermPattern) -> set[int | str]:
     """The heads of the applications in a pattern.
 
@@ -769,7 +961,7 @@ def _replaced(term: Term, position: tuple[int, ...], value: Term) -> Term:
 
 
 class StructuralQuotient:
-    """Canonical members, matches and conversions modulo permutative laws.
+    """Canonical members, matches and conversions modulo structural laws.
 
     The caches memoize functions of terms alone (canonical members,
     decompositions, conversion paths, labelled classes, order keys), so
@@ -797,7 +989,9 @@ class StructuralQuotient:
     Raises
     ------
     ValueError
-        If two templates share a head and could match one term.
+        If the template of an operation with inputs is not an application
+        headed by a constant, or a law with a variable as a side is no
+        unit law.
     """
 
     def __init__(
@@ -810,7 +1004,12 @@ class StructuralQuotient:
             Term, list[tuple[str, TermPattern, tuple[str, ...]]]
         ] = {}
         self._templates: dict[str, tuple[TermPattern, tuple[str, ...]]] = {}
+        self._constants: dict[Term, str] = {}
         for name, template, holes in operations:
+            if not holes:
+                self._constants[_instantiate(template, {})] = name
+                self._templates[name] = (template, holes)
+                continue
             if not isinstance(template, tuple) or not template:
                 raise ValueError(f"the template of {name!r} is not an application")
             head = template[0]
@@ -818,12 +1017,28 @@ class StructuralQuotient:
                 raise ValueError(f"the head of {name!r} is not a constant")
             self._operations.setdefault(head, []).append((name, template, holes))
             self._templates[name] = (template, holes)
-        self._laws = tuple(laws)
-        self._by_name = {name: (lhs, rhs) for name, lhs, rhs in self._laws}
+        self._laws = tuple(
+            law
+            for law in laws
+            if not any(isinstance(side, PatternHole) for side in law[1:])
+        )
+        self._units: dict[str, tuple[_Unit, ...]] = {}
+        for law in laws:
+            if law not in self._laws:
+                unit = self._read_unit(*law)
+                self._units[unit.operation] = (
+                    *self._units.get(unit.operation, ()),
+                    unit,
+                )
+        self._by_name = {name: (lhs, rhs) for name, lhs, rhs in laws}
         self._variables = {
             name: tuple(dict.fromkeys((*_holes(lhs), *_holes(rhs))))
-            for name, lhs, rhs in self._laws
+            for name, lhs, rhs in laws
         }
+        self._reductions: dict[
+            TermPattern | Occurrence, tuple[Term | TermPattern, tuple[_Removal, ...]]
+        ] = {}
+        self._instances: dict[TermPattern, tuple[_UnitInstance, ...]] = {}
         self.class_limit = class_limit
         self._spend: Callable[[], None] | None = None
         self._keys: dict[Term, OrderKey] = {}
@@ -842,6 +1057,381 @@ class StructuralQuotient:
         self._multisets: dict[Term, tuple[tuple[Term, ...], tuple[Term, ...]]] = {}
         self.largest_class = 0
         self._structures = self._recognize()
+
+    # -- unit laws ----------------------------------------------------------
+
+    def _read_unit(self, name: str, lhs: TermPattern, rhs: TermPattern) -> _Unit:
+        """Read a law with a variable as a side as a unit law.
+
+        Parameters
+        ----------
+        name : str
+            The law's flat name.
+        lhs, rhs : TermPattern
+            Its sides.
+
+        Returns
+        -------
+        _Unit
+            The unit law.
+
+        Raises
+        ------
+        ValueError
+            If the other side is not a binary operation of the variable and
+            the image of a constant.
+        """
+        removal: Direction = "forward" if isinstance(rhs, PatternHole) else "backward"
+        kept, applied = (rhs, lhs) if removal == "forward" else (lhs, rhs)
+        assert isinstance(kept, PatternHole)
+        if isinstance(applied, tuple) and applied:
+            for operation, template, holes in self._operations.get(applied[0], ()):
+                arguments = _template_arguments(template, applied)
+                if arguments is None or len(holes) != 2:
+                    continue
+                for slot in (0, 1):
+                    unit, other = arguments[holes[slot]], arguments[holes[1 - slot]]
+                    if other == kept and unit in self._constants:
+                        return _Unit(
+                            law=name,
+                            removal=removal,
+                            variable=kept.name,
+                            operation=operation,
+                            slot=slot,
+                            term=cast(Term, unit),
+                        )
+        raise ValueError(
+            f"the structural law {name!r} has a variable as a side and is no unit law"
+        )
+
+    def _reduction(
+        self, term: TermPattern | Occurrence
+    ) -> tuple[Term | TermPattern, tuple[_Removal, ...]]:
+        """A term with every unit removed, and where each was.
+
+        Parameters
+        ----------
+        term : TermPattern or Occurrence
+            A term, labelled or not, or a pattern, whose variables are read
+            as leaves.
+
+        Returns
+        -------
+        tuple of Term or TermPattern and tuple of _Removal
+            The reduced form, and the removals that lead to it, the
+            innermost first.
+        """
+        if not self._units or not isinstance(term, (tuple, Occurrence)):
+            return term, ()
+        found = self._reductions.get(term)
+        if found is not None:
+            return found
+        self._tick()
+        reduced: Term | TermPattern
+        if isinstance(term, Occurrence):
+            content, removals = self._reduction(cast(TermPattern, term.content))
+            reduced = Occurrence(label=term.label, content=cast(Term, content))
+        else:
+            children: list[TermPattern] = []
+            removals = ()
+            for index, item in enumerate(term):
+                child, inner = self._reduction(item)
+                children.append(cast(TermPattern, child))
+                removals += tuple(
+                    ((index - 1, *position), unit, kept)
+                    for position, unit, kept in inner
+                )
+            reduced = tuple(children)
+            image = self.image(cast(Term, reduced))
+            for unit in () if image is None else self._units.get(image[0], ()):
+                assert image is not None
+                if image[1][unit.slot] == unit.term:
+                    reduced = image[1][1 - unit.slot]
+                    removals += (((), unit, reduced),)
+                    break
+        self._reductions[term] = reduced, removals
+        return reduced, removals
+
+    def _reduced(self, term: Term) -> tuple[Term, tuple[StructuralStep, ...]]:
+        """A term's reduced form, with the unit-law steps that lead to it.
+
+        Parameters
+        ----------
+        term : Term
+            The term.
+
+        Returns
+        -------
+        tuple of Term and tuple of StructuralStep
+            The reduced form and the steps from the term to it.
+        """
+        reduced, removals = self._reduction(cast(TermPattern, term))
+        return cast(Term, reduced), tuple(
+            StructuralStep(
+                law=unit.law,
+                direction=unit.removal,
+                substitution=((unit.variable, cast(Term, kept)),),
+                position=position,
+            )
+            for position, unit, kept in removals
+        )
+
+    def _redexes(self, pattern: TermPattern) -> Iterator[dict[str, Term]]:
+        """The assignments of constants under which a unit law applies in a pattern.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            A reduced pattern.
+
+        Yields
+        ------
+        dict of str to Term
+            For each application in the pattern and each unit law, the least
+            assignment that makes the application an instance of the law's
+            side with the unit, if there is one.
+        """
+        if not isinstance(pattern, tuple) or not pattern:
+            return
+        for units in self._units.values():
+            for unit in units:
+                template, holes = self._templates[unit.operation]
+                assignment = _instance_assignment(
+                    _assign(template, {holes[unit.slot]: unit.term}),
+                    pattern,
+                    {},
+                )
+                if assignment:
+                    yield assignment
+        for item in pattern:
+            yield from self._redexes(item)
+
+    def _unit_instances(self, pattern: TermPattern) -> tuple[_UnitInstance, ...]:
+        """The unit instances of a pattern, which partition its instances.
+
+        Every assignment of reduced terms to the pattern's variables extends
+        exactly one unit instance, and the reduced form of the instantiated
+        pattern is then the instantiated reduced pattern.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            The pattern.
+
+        Returns
+        -------
+        tuple of _UnitInstance
+            The instances, those with fewer constants last.
+        """
+        if not self._units:
+            return (_UnitInstance(pattern=pattern),)
+        found = self._instances.get(pattern)
+        if found is not None:
+            return found
+        instances: list[_UnitInstance] = []
+        pending = [_UnitInstance(pattern=pattern)]
+        while pending:
+            self._tick()
+            instance = pending.pop()
+            reduced = cast(TermPattern, self._reduction(instance.pattern)[0])
+            redex = next(
+                (
+                    assignment
+                    for assignment in self._redexes(reduced)
+                    if not any(
+                        set(barred) <= set(assignment.items())
+                        for barred in instance.excluded
+                    )
+                ),
+                None,
+            )
+            if redex is None:
+                instances.append(instance.with_(pattern=reduced))
+                continue
+            pending.append(
+                instance.with_(
+                    pattern=reduced,
+                    excluded=(*instance.excluded, tuple(redex.items())),
+                )
+            )
+            # An exclusion the assignment meets in part bars the rest of
+            # itself, and one it contradicts bars nothing.
+            excluded = tuple(
+                tuple(pair for pair in barred if pair[0] not in redex)
+                for barred in instance.excluded
+                if all(redex.get(name, value) == value for name, value in barred)
+            )
+            assert all(excluded)
+            pending.append(
+                _UnitInstance(
+                    pattern=_assign(reduced, redex),
+                    assigned=(*instance.assigned, *redex.items()),
+                    excluded=excluded,
+                )
+            )
+        result = tuple(instances)
+        self._instances[pattern] = result
+        return result
+
+    def unit_patterns(self, pattern: TermPattern) -> tuple[TermPattern, ...]:
+        """The reduced forms of a pattern under each assignment of units.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            The pattern.
+
+        Returns
+        -------
+        tuple of TermPattern
+            The reduced pattern of each unit instance; the pattern alone
+            without unit laws. The reduced form of every instance of the
+            pattern is an instance of one of these.
+        """
+        return tuple(instance.pattern for instance in self._unit_instances(pattern))
+
+    def incoherence(self) -> UnitIncoherence | None:
+        """A law the reductions by the unit laws do not respect, if there is one.
+
+        Two terms equal modulo the permutative laws have reduced forms equal
+        modulo those laws exactly when this holds of the two sides of each
+        law under each assignment of units to its variables. The other
+        variables stay leaves: a reduction reads an argument only to compare
+        it with a unit, so any term that is no unit behaves as a leaf. With a
+        left unit ``e`` and a right unit ``d`` of one operation, ``f(e, d)``
+        reduces to both, so they must be one constant. No proper subterm of
+        an operation's template may be reducible, or a reduction could turn
+        an operation's image into a term that is no image.
+
+        Returns
+        -------
+        UnitIncoherence or None
+            The first law that fails, with the reason; ``None`` when every
+            class has one canonical member.
+        """
+        if not self._units:
+            return None
+        for operation, units in self._units.items():
+            for unit in units:
+                broken = self._broken_template(unit)
+                if broken is not None:
+                    return UnitIncoherence(
+                        law=unit.law,
+                        reason=f"the image of {broken!r} contains an application of "
+                        f"{operation!r} that the law may reduce, after which it is "
+                        f"no image of {broken!r}",
+                    )
+                nested = self._nested_image(unit.term)
+                if nested is not None:
+                    return UnitIncoherence(
+                        law=unit.law,
+                        reason=f"its unit {_rendered(unit.term)} contains the image "
+                        f"{_rendered(nested)}, which the laws may rewrite",
+                    )
+                for other in units:
+                    if other.slot != unit.slot and other.term != unit.term:
+                        return UnitIncoherence(
+                            law=other.law,
+                            reason=f"{operation!r} has the unit {_rendered(unit.term)} "
+                            f"on one side by {unit.law!r} and "
+                            f"{_rendered(other.term)} on the other, so the "
+                            "operation applied to the two reduces to both",
+                        )
+        constants = tuple(
+            dict.fromkeys(unit.term for units in self._units.values() for unit in units)
+        )
+        for name, lhs, rhs in self._laws:
+            variables = self._variables[name]
+            for choice in product((None, *constants), repeat=len(variables)):
+                binding = {
+                    variable: _leaf(variable) if value is None else value
+                    for variable, value in zip(variables, choice, strict=True)
+                }
+                left, right = (
+                    self._reduced(_instantiate(side, binding))[0] for side in (lhs, rhs)
+                )
+                if self.canonical(left) == self.canonical(right):
+                    continue
+                units_taken = ", ".join(
+                    f"{variable} := {_rendered(value)}"
+                    for variable, value in zip(variables, choice, strict=True)
+                    if value is not None
+                )
+                return UnitIncoherence(
+                    law=name,
+                    reason=(f"with {units_taken}, " if units_taken else "")
+                    + f"the unit laws reduce its sides to {_rendered(left)} and "
+                    f"{_rendered(right)}, which the other laws do not equate",
+                )
+        return None
+
+    def _broken_template(self, unit: _Unit) -> str | None:
+        """An operation whose template holds a subterm a unit law may reduce.
+
+        Parameters
+        ----------
+        unit : _Unit
+            The unit law.
+
+        Returns
+        -------
+        str or None
+            The first operation with a proper subterm of its template that
+            some assignment of its variables makes the law's side.
+        """
+        template, holes = self._templates[unit.operation]
+        side = _assign(template, {holes[unit.slot]: unit.term})
+
+        def reducible(pattern: TermPattern) -> bool:
+            """Whether a subterm of a template may become the law's side.
+
+            Parameters
+            ----------
+            pattern : TermPattern
+                The subterm.
+
+            Returns
+            -------
+            bool
+                Whether it, or a subterm of it, has an instance of the side.
+            """
+            if not isinstance(pattern, tuple):
+                return False
+            return _instance_assignment(side, pattern, {}) is not None or any(
+                reducible(item) for item in pattern
+            )
+
+        return next(
+            (
+                name
+                for name, (image, _) in self._templates.items()
+                if isinstance(image, tuple) and any(reducible(item) for item in image)
+            ),
+            None,
+        )
+
+    def _nested_image(self, term: Term) -> Term | None:
+        """An operation image properly inside a term, if there is one.
+
+        Parameters
+        ----------
+        term : Term
+            A term.
+
+        Returns
+        -------
+        Term or None
+            The first such subterm.
+        """
+        if not isinstance(term, tuple):
+            return None
+        for item in term[1:]:
+            if self.image(item) is not None:
+                return item
+            found = self._nested_image(item)
+            if found is not None:
+                return found
+        return None
 
     # -- recognized structure ---------------------------------------------
 
@@ -1485,6 +2075,9 @@ class StructuralQuotient:
             The operation and the subterms in its holes, or ``None`` when the
             term is no operation's image.
         """
+        constant = self._constants.get(term) if self._constants else None
+        if constant is not None:
+            return constant, ()
         if not isinstance(term, tuple) or not term:
             return None
         for name, template, holes in self._operations.get(term[0], ()):
@@ -1524,7 +2117,8 @@ class StructuralQuotient:
         Returns
         -------
         Term
-            The least member of its class.
+            The least member of its reduced form's class modulo the
+            permutative laws.
 
         Raises
         ------
@@ -1535,17 +2129,18 @@ class StructuralQuotient:
         if found is not None:
             return found
         self._tick()
-        if isinstance(term, Occurrence):
-            result: Term = Occurrence(
-                label=term.label, content=self.canonical(term.content)
-            )
+        reduced = cast(Term, self._reduction(cast(TermPattern, term))[0])
+        if reduced != term:
+            result: Term = self.canonical(reduced)
+        elif isinstance(term, Occurrence):
+            result = Occurrence(label=term.label, content=self.canonical(term.content))
         elif not isinstance(term, tuple):
             result = term
         else:
             inner = tuple(self.canonical(item) for item in term)
             image = self.image(inner)
             structure = None if image is None else self._structures.get(image[0])
-            if image is None:
+            if image is None or not image[1]:
                 result = inner
             elif structure is not None:
                 result = self._sorted(structure, image[1])
@@ -1641,7 +2236,7 @@ class StructuralQuotient:
         """
         canonical = self.canonical(term)
         image = self.image(canonical)
-        if image is None or image[0] in self._structures:
+        if image is None or not image[1] or image[0] in self._structures:
             return (canonical,)
         return tuple(
             self.build(*decomposition)
@@ -1852,7 +2447,7 @@ class StructuralQuotient:
         if not isinstance(term, tuple):
             return
         image = self.image(term)
-        if image is None:
+        if image is None or not image[1]:
             if len(term) != len(pattern):
                 return
             for extended, witnesses in self._children(
@@ -2221,15 +2816,7 @@ class StructuralQuotient:
         StructuralClassLimit
             If a class reached has more decompositions than the limit.
         """
-        return tuple(
-            StructuralMatch(
-                member=_instantiate(pattern, erased),
-                bindings=tuple(erased.items()),
-                labelled=values,
-                witness=witness,
-            )
-            for values, erased, witness in self._distinct_matches(pattern, term)
-        )
+        return tuple(self._class_matches(pattern, term))
 
     def member_terms(self, pattern: TermPattern, term: Term) -> tuple[Term, ...]:
         """The member of each match of a pattern against the class of a term.
@@ -2252,10 +2839,55 @@ class StructuralQuotient:
         StructuralClassLimit
             If a class reached has more decompositions than the limit.
         """
-        return tuple(
-            _instantiate(pattern, erased)
-            for _values, erased, _witness in self._distinct_matches(pattern, term)
-        )
+        return tuple(match.member for match in self._class_matches(pattern, term))
+
+    def _class_matches(
+        self, pattern: TermPattern, term: Term
+    ) -> Iterator[StructuralMatch]:
+        """The matches of a pattern against a term's class, by unit instance.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            The pattern.
+        term : Term
+            A term without tags.
+
+        Yields
+        ------
+        StructuralMatch
+            Each distinct match, once: a match belongs to the one unit
+            instance whose constants its variables take and none of whose
+            exclusions they meet.
+        """
+        for instance in self._unit_instances(pattern):
+            assigned = dict(instance.assigned)
+            for values, erased, witness in self._distinct_matches(
+                instance.pattern, term
+            ):
+                if any(
+                    all(erased[name] == value for name, value in barred)
+                    for barred in instance.excluded
+                ):
+                    continue
+                kept = iter(values)
+                holes = _holes(pattern)
+                bindings = {
+                    name: assigned[name] if name in assigned else erased[name]
+                    for name in holes
+                }
+                yield StructuralMatch(
+                    member=_instantiate(pattern, bindings),
+                    reduced=instance.pattern,
+                    bindings=tuple(bindings.items()),
+                    # Reducing a pattern drops constants alone, so its
+                    # variables are the unassigned ones, in order.
+                    labelled=tuple(
+                        assigned[name] if name in assigned else next(kept)
+                        for name in holes
+                    ),
+                    witness=witness,
+                )
 
     def _distinct_matches(
         self, pattern: TermPattern, term: Term
@@ -2351,11 +2983,14 @@ class StructuralQuotient:
         # A variable is bound to the canonical member of its value without
         # labels, and the order of labelled terms can pick another member, so
         # each hole is converted from its erased value.
-        for path in _hole_paths(pattern, ()):
+        for path in _hole_paths(match.reduced, ()):
             found.extend(
                 step.with_(position=(*path, *step.position))
                 for step in self._to_canonical(erase(_subterm(current, path)))
             )
+        # The member is the reduced instance with the units its match takes.
+        removals = self._reduced(match.member)[1]
+        found.extend(step.inverse() for step in reversed(removals))
         steps = tuple(
             step.with_(
                 substitution=tuple(
@@ -2421,6 +3056,11 @@ class StructuralQuotient:
         found = self._paths.get(term)
         if found is not None:
             return found
+        reduced, removals = self._reduced(term)
+        if removals:
+            result = (*removals, *self._to_canonical(reduced))
+            self._paths[term] = result
+            return result
         if isinstance(term, Occurrence):
             result = self._to_canonical(term.content)
             self._paths[term] = result
@@ -2435,7 +3075,7 @@ class StructuralQuotient:
             current[index] = self.canonical(term[index])
         node: Term = tuple(current)
         start = self.image(node)
-        if start is not None:
+        if start is not None and start[1]:
             start = (start[0], tuple(self.canonical(item) for item in start[1]))
             structure = self._structures.get(start[0])
             steps.extend(

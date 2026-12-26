@@ -19,8 +19,8 @@ define start(x : Rows, mask : Bool[Fin 3], i : Int) : History !{} =
 define write(history : History, row : Real[Fin 2, Fin 1, Fin 4], active : Bool) : {updated : History, accepted : Bool} !{} =
     let slot = history.slot
     if slot >= 0 && slot < 3 then
-        let bank = for b : Fin 2, i : Fin 3, j : Fin 4. select(i == slot,row[b,0,j],history.bank[b,i,j])
-        let valid = for i : Fin 3. (i == slot && active) || (i != slot && history.valid[i])
+        let bank = for b : Fin 2, i : Fin 3, j : Fin 4. select(int(i) == slot,row[b,0,j],history.bank[b,i,j])
+        let valid = for i : Fin 3. (int(i) == slot && active) || (int(i) != slot && history.valid[i])
         return {updated={bank=bank,valid=valid,slot=slot+1},accepted=true}
     else
         return {updated=history,accepted=false}
@@ -169,7 +169,7 @@ define choose(x : Real[Fin 3], y : Real[Fin 3], flag : Bool) : {chosen:Real[Fin 
 def test_out_of_range_slot_retains_zero_row_derivative():
     p = loads("""
 define write(x : Real[Fin 2,Fin 3,Fin 4], row : Real[Fin 2,Fin 1,Fin 4], slot : Int) : {y:Real[Fin 2,Fin 3,Fin 4]} !{} =
-    return {y=for b : Fin 2, i : Fin 3, j : Fin 4. select(i == slot,row[b,0,j],x[b,i,j])}
+    return {y=for b : Fin 2, i : Fin 3, j : Fin 4. select(int(i) == slot,row[b,0,j],x[b,i,j])}
 """)
     write = p.compile_tensor("write")
     x = torch.arange(24, dtype=torch.float64).reshape(2, 3, 4)

@@ -2,7 +2,9 @@
 # predictor `eta` is one log-odds per `Trial` row, scored without passing
 # through a sigmoid, so a saturated row keeps its precision.
 object Trial : FinSet 5
-program logit : Trial -> Trial
+object Flags : Bool
+
+program logit : Trial -> Flags
     let a <- sample Normal(loc=0.0, scale=5.0)
     let b <- sample Normal(loc=0.0, scale=5.0)
     let eta = a + b * x

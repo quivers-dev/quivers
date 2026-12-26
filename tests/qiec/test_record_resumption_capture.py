@@ -152,7 +152,9 @@ object Target : FinSet 2
 define centered(center : Real) : Sampleable[Real] !{} =
     return Normal(loc=center, scale=1.0)
 
-program lands(laws : (Sampleable[Real])[Fin 2], observed : Real) : Trial -> Trial
+object Values : Real 1
+
+program lands(laws : (Sampleable[Real])[Fin 2], observed : Real) : Trial -> Values
     marginalize target : Target <- Categorical(logits=[0.0, 0.0])
         let law = laws[target]
         observe observed <- law

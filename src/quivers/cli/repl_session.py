@@ -117,7 +117,7 @@ from quivers.dsl.qiec_tooling import (
     qiec_binding_map,
     qiec_bindings,
     qiec_env_kinds,
-    qiec_module_name,
+    root_module_name,
     qiec_surface_values,
     qualified_operation_signature,
     render_effect,
@@ -450,7 +450,7 @@ class ReplSession:
         if analysis is None:
             analysis = analyze_module(
                 module,
-                module_name=qiec_module_name(source_path),
+                module_name=root_module_name(module, source_path),
                 file_path=str(source_path) if source_path is not None else "<repl>",
                 members=self._members,
             )
@@ -569,7 +569,7 @@ class ReplSession:
             return None
         analysis = analyze_module(
             combined,
-            module_name=qiec_module_name(self._loaded_path),
+            module_name=root_module_name(combined, self._loaded_path),
             file_path=str(self._loaded_path) if self._loaded_path else "<repl>",
             members=self._members,
         )
@@ -2279,7 +2279,7 @@ class ReplSession:
         """
         c = Compiler(
             self._module,
-            module_name=qiec_module_name(self._loaded_path),
+            module_name=root_module_name(self._module, self._loaded_path),
             file_path=str(self._loaded_path) if self._loaded_path else "<repl>",
         )
         if self._qiec_module is not None:

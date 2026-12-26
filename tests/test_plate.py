@@ -111,16 +111,26 @@ class TestPrimitives:
         per_row = Euclidean(name="row", dim=2)
         family = ConditionalNormal(domain, per_row)
         plate = PlateDraw(index_size=5, family=family, domain=domain)
-        # Plate draws are batch-invariant: the latent is a global
-        # model parameter shared across every row of an observed
-        # plate, not replicated per program-input batch row.
-        sample = plate.rsample(torch.zeros(3, 1))
+        # One conditioning row is shared by every element of the plate.
+        sample = plate.rsample(torch.zeros(1, 1))
         assert sample.shape == (5, 2)
-        lp = plate.log_prob(torch.zeros(3, 1), sample)
+        lp = plate.log_prob(torch.zeros(1, 1), sample)
         # Scalar log-density wrapped in a length-1 tensor so it
         # broadcasts cleanly against the response plate downstream.
         assert lp.shape == (1,)
         assert torch.isfinite(lp).all()
+
+    @pytest.mark.parametrize("rows", [2, 3, 10])
+    def test_plate_draw_refuses_rows_of_another_count(self, rows):
+        from quivers.continuous.plate import PlateDraw
+        from quivers.continuous.families import ConditionalNormal
+        from quivers.continuous.spaces import Euclidean
+
+        domain = Euclidean(name="in", dim=1)
+        family = ConditionalNormal(domain, Euclidean(name="row", dim=2))
+        plate = PlateDraw(index_size=5, family=family, domain=domain)
+        with pytest.raises(ValueError, match="neither one row for each element"):
+            plate.rsample(torch.zeros(rows, 1))
 
     def test_vectorized_observe_log_prob(self):
         from quivers.continuous.plate import VectorisedObserve
@@ -174,7 +184,9 @@ class TestDSLSurface:
         src = """
         object Subj : FinSet 5
 
-        program demo : Subj -> Subj
+        object Values : Real 1
+
+        program demo : Subj -> Values
             let coefs : Subj <- sample Normal(loc=0.0, scale=1.0)
             let z = coefs
             return z
@@ -205,7 +217,9 @@ class TestDSLSurface:
         src = """
         object Resp : FinSet 20
 
-        program demo : Resp -> Resp
+        object Values : Real 1
+
+        program demo : Resp -> Values
             let mu : Resp <- sample Normal(loc=0.0, scale=1.0)
             observe r : Resp <- Normal(loc=0.0, scale=1.0)
             return mu
@@ -220,7 +234,9 @@ class TestDSLSurface:
         object Item : FinSet 5
         object Cls : FinSet 3
 
-        program demo : Item -> Item
+        object Values : Real 1
+
+        program demo : Item -> Values
             let probs : Cls <- sample Dirichlet(concentration=1.0) [over=Cls]
             marginalize cls : Cls <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
                 observe y : Item <- Categorical(probs=probs) [via=item_idx]
@@ -239,12 +255,14 @@ class TestDSLSurface:
         object SubjCloze : FinSet 7
         object Verb : FinSet 3
 
+        object Values : Real 1
+
         program random_intercepts[G : FinSet](scale : Real) : G -> Real 1
             let sigma <- sample HalfNormal(scale=scale)
             let v : G <- sample Normal(loc=0.0, scale=sigma)
             return v
 
-        program demo : SubjCloze -> SubjCloze
+        program demo : SubjCloze -> Values
             let by_subj <- program random_intercepts[SubjCloze](1.0)
             let by_verb <- program random_intercepts[Verb](1.0)
             return by_subj
@@ -284,7 +302,7 @@ class TestDSLSurface:
             let v : G <- apply prior
             return v
 
-        program demo : Subj -> Subj
+        program demo : Subj -> UnitSpace
             let by_subj <- program with_prior[Subj, my_prior]()
             return by_subj
 
@@ -305,7 +323,7 @@ object R : FinSet 5
 
 morphism net : F -> T [param_source=linear] ~ Normal
 
-program p : R -> R
+program p : R -> F
     observe y : R <- net(x)
     return y
 

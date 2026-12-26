@@ -1,9 +1,10 @@
 """Generate typed finite proof queries for Boolean deductions that request them.
 
 A deduction ``D`` provides its finite witness surface, the families
-``D.Certificate``, ``D.CertificatePath`` and ``D.WitnessResult`` with the
-constructors and computations below them, only when the program names one of
-those members. Every member lies below one of the three family names, so no
+``D.Certificate``, ``D.CertificatePath``, ``D.StructuralPosition``,
+``D.StructuralSubstitution`` and ``D.WitnessResult`` with the constructors and
+computations below them, only when the program names one of those members.
+Every member lies below one of these family names, so no
 atom or constructor of ``D``, whose name is a single segment, can coincide
 with a generated name, and a deduction whose surface no one names elaborates
 to the checked core it has without the surface.
@@ -29,6 +30,7 @@ from quivers.qiec._deduction_witness import (
     QUERY_MEMBERS,
     WITNESS_FAMILIES,
     WITNESS_MODES,
+    budget_refusal,
     weighted_items_family,
     witness_layout,
     witness_refusal,
@@ -267,13 +269,16 @@ def witness_queries(
         _declare_requested_facts(elaborator, system)
         return ()
 
-    def refuse(reason: str) -> NoReturn:
+    def refuse(reason: str, code: str = WITNESS_CODE) -> NoReturn:
         """Report the demanded surface and why the deduction cannot provide it.
 
         Parameters
         ----------
         reason : str
             What about the deduction rules the surface out.
+        code : str
+            The diagnostic code: the witnesses' own, or the one the kernel
+            refused the deduction under.
 
         Raises
         ------
@@ -287,7 +292,7 @@ def witness_queries(
             system.decl if node is None else node,
             f"deduction {system.decl.name!r} cannot provide "
             f"{', '.join(map(repr, demanded))}: {reason}",
-            code=WITNESS_CODE,
+            code=code,
         )
 
     presented = system.presentation_cell[0]
@@ -319,7 +324,11 @@ def witness_queries(
         item_type=system.item,
         item_constructors=system.term_labels,
         data_types=system.data_label_types,
+        budgets=presented.budgets,
     )
+    budgets = budget_refusal(adapter)
+    if budgets is not None:
+        refuse(budgets)
     try:
         layout = witness_layout(
             adapter,
@@ -328,7 +337,7 @@ def witness_queries(
             elaborator.registry.families,
         )
     except KernelError as error:
-        refuse(str(error))
+        refuse(str(error), error.code)
     facts = weighted_items_family(module, system.decl.name)
     existing = elaborator.families.get(facts.name)
     new_facts = existing is None
@@ -384,7 +393,7 @@ def witness_queries(
         semantics = adapter if mode == adapter.mode else adapter.with_(mode=mode)
         member = QUERY_MEMBERS[mode]
         effect_name = member_name(system.decl.name, CERTIFICATE, f"{member}_effect")
-        effect_id = EffectId.derive(module, "effect", effect_name)
+        effect_id = EffectId.owned(module, effect_name, "effect", effect_name)
         scope = (
             (IndexBinder(name="n", sort=NAT),)
             if mode == "check_step" or lexicon
@@ -402,6 +411,7 @@ def witness_queries(
                     if mode == "check_certificate"
                     else ("item_limit", "work_limit")
                 ),
+                *(f"uses_{name}" for name in adapter.budget_names),
             )
         )
         operation = OperationDef(

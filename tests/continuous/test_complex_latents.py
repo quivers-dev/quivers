@@ -70,7 +70,9 @@ def test_hermitian_coordinates_refuse_a_non_square_count() -> None:
 
 _VECTOR = """object Dim : FinSet 2
 object One : FinSet 1
-program spectral(w : Complex[Fin Dim], mu : Complex[Fin Dim]) : One -> One
+object ComplexValues : Complex 1
+
+program spectral(w : Complex[Fin Dim], mu : Complex[Fin Dim]) : One -> ComplexValues
     let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[1.0, 0.0], [0.0, 1.0]]) [over=Dim]
     observe w <- ComplexNormal(loc=z, covariance_matrix=[[0.5, 0.0], [0.0, 0.5]]) [over=Dim]
     return z
@@ -90,7 +92,9 @@ def test_the_mode_of_a_complex_normal_latent_is_its_posterior_mean() -> None:
 
 _WISHART = """object Dim : FinSet 2
 object One : FinSet 1
-program spectral(scale : Complex[Fin Dim, Fin Dim]) : One -> One
+object ComplexValues : Complex 1
+
+program spectral(scale : Complex[Fin Dim, Fin Dim]) : One -> ComplexValues
     let w <- sample ComplexWishart(df=4.5, covariance_matrix=scale) [over=[Dim, Dim]]
     return w
 export spectral

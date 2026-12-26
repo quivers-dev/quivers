@@ -8,7 +8,7 @@ import pytest
 
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from quivers.dsl.ast_nodes.let_expressions import LetExprBinOp, LetExprVar
+from quivers.dsl.ast_nodes.let_expressions import LetExprBinOp, LetExprCall, LetExprVar
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.program_runtime import run_program
 from quivers.transpile.ir import (
@@ -38,7 +38,9 @@ from tests.transpile._gallery_data import (
 
 REGRESSION = """\
 object Resp : FinSet 5
-program prog : Resp -> Resp
+object Values : Real 1
+
+program prog : Resp -> Values
     let alpha <- sample Normal(loc=0.0, scale=5.0)
     let beta <- sample Normal(loc=0.0, scale=5.0)
     let mu = alpha + beta * x
@@ -51,7 +53,9 @@ export prog
 GROUPED = """\
 object Item : FinSet 8
 object Comp : FinSet 4
-program prog : Item -> Item
+object Values : Real 1
+
+program prog : Item -> Values
     let probs <- sample Dirichlet(concentration=1.0) [over=Comp]
     marginalize z : Comp <- Categorical(probs=probs) [over=Item, reduction=logsumexp]
         observe r : Item <- Normal(loc=0.0, scale=1.0) [via=idx]
@@ -230,7 +234,11 @@ def test_categorical_logits_keep_the_target_parameterization(
 
 def test_categorical_morphism_init_keeps_its_named_parameterization() -> None:
     ir = Lower().forward(parse(CATEGORICAL_LOGITS_MORPHISM))
-    observe = ir.body[0]
+    guard, observe, returned = ir.body
+    assert isinstance(guard, IRDeterministic)
+    assert isinstance(guard.expr, LetExprCall)
+    assert guard.expr.func == "finite_position"
+    assert isinstance(returned, IRReturn)
     assert isinstance(observe, IRObserve)
     assert observe.arg_names == ("logits",)
     assert observe.args == (
@@ -429,7 +437,9 @@ define noisy(x : Real) : Real !{random} =
 
 instance random : Random
 
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- shift(a, 2.0)
     let c <- noisy(b)

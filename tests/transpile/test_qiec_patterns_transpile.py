@@ -15,9 +15,9 @@ from __future__ import annotations
 import pytest
 import torch
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads, parse
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
-from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec import validate_module
 from quivers.qiec.program_runtime import run_program
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
@@ -34,7 +34,7 @@ family Term : Type
     constructor Var : Int -> Term
     constructor Name : String -> Term
     constructor Lam : Term -> Term
-    constructor App : Term * Term -> Term
+    constructor App : Term, Term -> Term
 
 instance score : Score
 """
@@ -208,7 +208,7 @@ def test_reference_machine_agrees_with_the_oracle(encoding: str) -> None:
 @pytest.mark.parametrize("encoding", sorted(_SOURCES))
 def test_compiled_runtime_agrees_with_the_oracle(encoding: str) -> None:
     program = loads(_SOURCES[encoding]).morphism
-    assert isinstance(program, CheckedProgram)
+    assert isinstance(program, MonadicProgram)
     for point in _POINTS:
         joint = program.log_joint(
             torch.zeros(1, 1),
@@ -218,6 +218,26 @@ def test_compiled_runtime_agrees_with_the_oracle(encoding: str) -> None:
             },
         )
         assert float(joint[0]) == pytest.approx(_oracle(point["mu"]), rel=1e-6)
+
+
+def test_inlined_constructor_patterns_read_the_payload_as_text() -> None:
+    """An inlined string comparison sees the payload of each Name."""
+    source = (
+        _SOURCES["nested"]
+        .replace('if s == "c" then', 'if s + "!" != "x!" then')
+        .replace('shape(Lam(Name("x")), 2)', 'shape(Name("x"), 2)')
+    )
+    program = loads(source).morphism
+    assert isinstance(program, MonadicProgram)
+    mu = 0.3
+    joint = program.log_joint(
+        torch.zeros(1, 1),
+        {
+            "y": torch.tensor(_DATA["y"], dtype=torch.float64),
+            "mu": torch.tensor(mu, dtype=torch.float64),
+        },
+    )
+    assert float(joint[0]) == pytest.approx(_oracle(mu), rel=1e-6)
 
 
 @pytest.mark.parametrize("target", ["pyro", "pymc"])

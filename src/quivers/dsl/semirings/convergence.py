@@ -22,6 +22,13 @@ conclusion) and then the item's size (a conclusion that contains every
 variable of a premise at least as often, and more constructors, is
 larger).
 
+Under structural laws an item stands for its class, whose size is that of
+its members without units: the permutative laws keep the constructors and
+variables that a size counts, and a unit law removes some. A variable that
+may be a unit thus makes a pattern stand for items of several shapes, so
+each rule is first replaced by its *unit instances* (`unit_instances`),
+which partition its instances by the variables that take a unit.
+
 References
 ----------
 Abo Khamis, M., Ngo, H. Q., Pichler, R., Suciu, D., & Wang, Y. R. (2022).
@@ -33,12 +40,17 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, cast
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
-from quivers.dsl.ast_nodes import DeductionDecl, ObjectExpr, TypeName
+from quivers.dsl.ast_nodes import (
+    DeductionDecl,
+    ObjectEffectApply,
+    ObjectExpr,
+    TypeName,
+)
 from quivers.dsl.compiler._deduction_positions import (
     PositionSlots,
     has_lexicon,
@@ -47,7 +59,13 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_symbol,
 )
 from quivers.dsl.compiler._options import find_option
+from quivers.dsl.deduction_structure import merge_structures
 from quivers.dsl.semirings.instances import SemiringError
+from quivers.qiec.structural_laws import (
+    PatternHole,
+    StructuralQuotient,
+    TermPattern,
+)
 from quivers.stochastic.agenda import Wildcard
 
 type Pattern = tuple[HeldValue, ...] | Wildcard | HeldValue
@@ -124,16 +142,127 @@ def structural_heads(decl: DeductionDecl) -> frozenset[str]:
     Returns
     -------
     frozenset of str
-        The head of each operation's image under a view whose theory
-        states at least one law; empty for a deduction taken modulo no
-        law.
+        The head of the image of each operation with inputs under a view
+        whose theory states at least one law; empty for a deduction taken
+        modulo no law.
     """
     return frozenset(
         operation.template.effect
         for structure in decl.structure
         if structure.laws
         for operation in structure.operations
+        if operation.holes and isinstance(operation.template, ObjectEffectApply)
     )
+
+
+def _with_holes(pattern: Pattern) -> TermPattern:
+    """A pattern spelled as a structural quotient reads patterns.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        The pattern.
+
+    Returns
+    -------
+    TermPattern
+        The pattern with each `Wildcard` a `PatternHole`.
+    """
+    if isinstance(pattern, Wildcard):
+        return PatternHole(name=pattern.name)
+    if isinstance(pattern, tuple):
+        return tuple(_with_holes(item) for item in pattern)
+    return cast(TermPattern, pattern)
+
+
+def _with_wildcards(pattern: TermPattern) -> Pattern:
+    """A quotient's pattern spelled as this module's patterns.
+
+    Parameters
+    ----------
+    pattern : TermPattern
+        The pattern.
+
+    Returns
+    -------
+    Pattern
+        The pattern with each `PatternHole` a `Wildcard`.
+    """
+    if isinstance(pattern, PatternHole):
+        return Wildcard(name=pattern.name)
+    if isinstance(pattern, tuple):
+        return tuple(_with_wildcards(item) for item in pattern)
+    return cast(Pattern, pattern)
+
+
+def unit_instances(
+    decl: DeductionDecl, rules: Sequence[RulePattern]
+) -> tuple[RulePattern, ...]:
+    """The rules under each choice of the variables that take a unit.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        The deduction, as composed.
+    rules : Sequence of RulePattern
+        Its rules.
+
+    Returns
+    -------
+    tuple of RulePattern
+        The rules themselves without unit laws. With them, one rule per
+        unit instance of each rule
+        (`quivers.qiec.structural_laws.StructuralQuotient.unit_patterns`),
+        its patterns reduced, so that an instance whose other variables take
+        terms without units is a step between members without units.
+    """
+    operations, laws = merge_structures(decl.structure)
+    if not any(
+        isinstance(side, TypeName) for law in laws for side in (law.lhs, law.rhs)
+    ):
+        return tuple(rules)
+    atoms = frozenset(decl.atoms)
+    fresh = [0]
+
+    def read(expr: ObjectExpr) -> TermPattern:
+        """A template or a law's side as the quotient reads it.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The term.
+
+        Returns
+        -------
+        TermPattern
+            The pattern, spelled as the rules' patterns are.
+        """
+        return _with_holes(_pattern(expr, atoms, fresh))
+
+    quotient = StructuralQuotient(
+        tuple(
+            (operation.name, read(operation.template), operation.holes)
+            for operation in operations
+        ),
+        tuple((law.name, read(law.lhs), read(law.rhs)) for law in laws),
+    )
+    found: list[RulePattern] = []
+    for rule in rules:
+        # A variable is one term throughout the rule, so the rule's patterns
+        # are reduced together.
+        joint: TermPattern = (
+            "",
+            *(_with_holes(item) for item in (rule.conclusion, *rule.premises)),
+        )
+        for instance in quotient.unit_patterns(joint):
+            assert isinstance(instance, tuple)
+            conclusion, *premises = (_with_wildcards(item) for item in instance[1:])
+            found.append(
+                RulePattern(
+                    name=rule.name, premises=tuple(premises), conclusion=conclusion
+                )
+            )
+    return tuple(found)
 
 
 def rule_patterns(decl: DeductionDecl) -> tuple[RulePattern, ...]:
@@ -542,9 +671,10 @@ def cycle_reason(
     Under structural laws one step follows another when the first's
     conclusion and the second's premise have a common instance modulo
     the laws, which the comparison reads by abstracting the subterms the
-    laws rewrite. The measures are unchanged: a structural law is
-    permutative, so it keeps the operations and variable occurrences
-    that the size of an item counts.
+    laws rewrite. The measures are unchanged: a permutative law keeps the
+    operations and variable occurrences that the size of an item counts,
+    and the rules of a deduction with unit laws are its unit instances
+    (`unit_instances`).
 
     Parameters
     ----------
@@ -615,7 +745,7 @@ def require_convergence(
     """
     if convergent or find_option(decl.options, STOP_OPTION) is not None:
         return
-    rules = rule_patterns(decl)
+    rules = unit_instances(decl, rule_patterns(decl))
     lexical = has_lexicon(decl) and all(rule.premises for rule in rules)
     reason = cycle_reason(rules, slots, lexical, structural_heads(decl))
     if reason is None:

@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.qiec import (
     EffectRankedObservationRequest,
     EffectTargetRankedEvidence,
@@ -88,15 +89,15 @@ def test_same_value_distinguishes_actual_ranked_and_ordinary_artifacts(monkeypat
         )
 
     # Pin the checked source from before ranked emission.
-    assert sha256(dumps(plan.bundle.module).encode()).hexdigest() == (
+    assert encoding_digest(plan.bundle.module) == (
         "5bca2d56f93606b5ab56e5bf68b178b2ddb876c8f90ef655c2e7cebd09960510"
     )
     receipt = plan.target_evidence("pyro")
     assert receipt.artifact_digest == sha256(ordinary).hexdigest()
     # The receipt covers the whole Pyro artifact, including mask routing
-    # and the Python bridge's complex primitive helpers.
-    assert sha256(dumps(receipt).encode()).hexdigest() == (
-        "ef46574c6bcff0c8a6d9f6f6b9a66ff186eb75096442fd1e4d3a41e63b0f3d41"
+    # and the Python bridge's finite-position and complex primitive helpers.
+    assert encoding_digest(receipt) == (
+        "adf8b33e537b45129db8f3fc9ad8041cb7c3ed9d7033e0957d60759bb6606044"
     )
 
 

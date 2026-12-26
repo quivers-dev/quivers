@@ -92,7 +92,9 @@ def _standard_normal(y: float) -> float:
 WEIGHTS_ROOT = """\
 import std.weights as weights
 
-program unit_score(x : Real) : Unit -> Unit
+object Line : Real 1
+
+program unit_score(x : Real) : Unit -> Line
     score s = x
     return x
 

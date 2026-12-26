@@ -39,6 +39,7 @@ from quivers.qiec.terms import (
     LetValue,
     LiteralValue,
     Local,
+    PrimitiveApplication,
     Projection,
     TupleValue,
     Value,
@@ -74,7 +75,15 @@ _DEFAULT_LIMIT = 65_536
 _VALUE_TERMS = tuple(
     item for item in Value.__value__.__args__ if isinstance(item, type)
 )
-_FINITE_TERMS = (Var, LiteralValue, TupleValue, Projection, ConditionalValue, LetValue)
+_FINITE_TERMS = (
+    Var,
+    LiteralValue,
+    TupleValue,
+    Projection,
+    ConditionalValue,
+    LetValue,
+    PrimitiveApplication,
+)
 _TYPE_TERMS = (TypeVariable, TypeApplication, FunctionType, EqualityType)
 
 
@@ -286,7 +295,10 @@ def _check_body(body: Computation) -> None:
             )
         if isinstance(term, (LiteralValue, Local)):
             _shape(term.type)
-        elif isinstance(term, (Call, EffectRequest)):
+        elif isinstance(term, (Call, EffectRequest, PrimitiveApplication)):
+            # A primitive is a deterministic function the reference machine
+            # computes exactly; on finite carriers, with every argument a
+            # finite value checked here in turn, it is decidable.
             _shape(term.result_type)
         pending.extend(_children(term))
 

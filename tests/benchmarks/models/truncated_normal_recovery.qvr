@@ -9,7 +9,9 @@
 # the unit-interval support (sigmoid for mu) and whose likelihood
 # evaluation must use the correct truncated log-density.
 object Obs : FinSet 60
-program truncated_normal_recovery : Obs -> Obs
+object Values : Real 1
+
+program truncated_normal_recovery : Obs -> Values
     let mu <- sample Uniform(low=0.0, high=1.0)
     observe y : Obs <- TruncatedNormal(mu=mu, sigma=0.2, low=0.0, high=1.0)
     return mu

@@ -20,7 +20,7 @@ from quivers.testing.runner import ModuleReport, run_module
 LIBRARY = """\
 export family Category : Type deriving (Eq)
     constructor Atom : String -> Category
-    constructor Over : Category * Category -> Category
+    constructor Over : Category, Category -> Category
 
 meta define core_quote : Morph !{} =
     let s = MorphClause("Categorial.S", ValueCall("Atom", SeqCons(ValueString("S"), SeqNil)))

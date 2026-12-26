@@ -961,6 +961,8 @@ def span_grammar(presentation: RulePresentation) -> SpanGrammar:
             raise SpanRefused(f"{rule.name}: a premise has hypotheses")
         if rule.scopes:
             raise SpanRefused(f"{rule.name}: it scopes a variable")
+        if rule.views:
+            raise SpanRefused(f"{rule.name}: it matches through a view")
         reads_positions: set[str] = set()
         if not rule.premises:
             conclusion = rule.conclusion

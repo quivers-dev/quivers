@@ -28,23 +28,25 @@ from quivers.qiec.execution import run_named
 from quivers.qiec.program_runtime import run_program, sample_program
 
 SOURCE = """object Row : FinSet 3
-program expo(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program expo(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=1.0), transforms=Exp)
     return mu
-program shifted(y : Real[Fin Row], t0 : Real) : Row -> Row
+program shifted(y : Real[Fin Row], t0 : Real) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Gamma(concentration=2.0, rate=1.5), transforms=Affine(loc=t0, scale=1.0))
     return mu
-program chain(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Row
+program chain(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=Normal(loc=mu, scale=0.5), transforms=[Exp, Affine(loc=x, scale=2.0)])
     return mu
-program wald(y : Real[Fin Row], t0 : Real) : Row -> Row
+program wald(y : Real[Fin Row], t0 : Real) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- Transformed(base=InverseGaussian(mu=0.8, shape=2.5), transforms=Affine(loc=t0, scale=1.0))
     return mu
-program draw() : Row -> Row
+program draw() : Row -> Values
     let v <- sample Transformed(base=Normal(loc=0.4, scale=0.3), transforms=[Exp, Affine(loc=1.0, scale=2.0)])
     return v
 export expo
@@ -223,7 +225,9 @@ export bad
 
 
 CENSORED = """object Row : FinSet 4
-program p(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Values
     let a <- sample Normal(loc=0.0, scale=2.0)
     observe y : Row <- Transformed(base=Normal(loc=a, scale=1.0), transforms=[Exp, Affine(loc=0.5, scale=2.0)]) [cens=c, cens_upper=u]
     return a
@@ -273,6 +277,31 @@ def test_recorded_events_score_the_pushforward_tails() -> None:
     assert float(compiled.log_joint.sum()) == pytest.approx(expected, rel=1e-6)
 
 
+@pytest.mark.parametrize("exact", [True, False])
+def test_below_the_image_exact_rows_are_impossible_and_right_tails_are_certain(
+    exact: bool,
+) -> None:
+    """The final affine map shifts the lower endpoint of exp to 0.5."""
+    data = {
+        "y": (0.1, 0.2, 0.3, 0.4),
+        "c": (1, 0, 1, 0) if exact else (1, 1, 1, 1),
+        "u": (0.1, 0.2, 0.3, 0.4),
+    }
+    a = torch.tensor(1.8834308093613288, dtype=torch.float64, requires_grad=True)
+    lowered = lower_flat_to_qiec(
+        interpret_source(CENSORED), module_name="c", file_path="c.qvr"
+    )
+    reference = run_program(lowered, "p", data=data, sites={"a": a.item()})
+    expected = -math.inf if exact else float(_normal(a.item(), 0.0, 2.0))
+    assert float(reference.log_joint) == pytest.approx(expected)
+    trace = Model(CENSORED, entry="p").bind(data).trace({"a": a})
+    assert trace.log_joint is not None
+    score = trace.log_joint.sum()
+    assert score.item() == pytest.approx(expected)
+    (gradient,) = torch.autograd.grad(score, a)
+    torch.testing.assert_close(gradient, -a / 4)
+
+
 PURE = """define pushed_density(t : Real, y : Real) : LogWeight !{} =
     return log_prob(Transformed(base=Normal(loc=0.0, scale=1.0), transforms=[Exp, Affine(loc=t, scale=2.0)]), y)
 export pushed_density
@@ -293,10 +322,12 @@ def test_a_pure_definition_scores_a_pushforward() -> None:
 
 SIMPLEX = """object K : FinSet 3
 object One : FinSet 1
-program draw() : One -> One
+object Values : Real 1
+
+program draw() : One -> Values
     let w <- sample Transformed(base=MultivariateNormal(loc=[0.3, -0.4], scale_tril=[[1.0, 0.0], [0.5, 0.8]]), transforms=StickBreaking)
     return w
-program score(y : Real[Fin K]) : One -> One
+program score(y : Real[Fin K]) : One -> Values
     observe y <- Transformed(base=MultivariateNormal(loc=[0.3, -0.4], scale_tril=[[1.0, 0.0], [0.5, 0.8]]), transforms=StickBreaking)
     return y
 export draw
@@ -335,3 +366,21 @@ def test_a_bijection_that_changes_the_event_shape_compiles_at_its_image() -> Non
     )
     reference = run_program(lowered, "score", data={"y": y}, sites={})
     assert float(reference.log_joint) == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "point", [(0.375, 0.625, 0.25), (0.1, 0.2, 0.3), (0.0, 0.5, 0.5)]
+)
+def test_stick_breaking_has_no_density_off_the_open_simplex(point) -> None:
+    """An impossible observation must not add an infinite Jacobian to -inf."""
+    y = torch.tensor(point, dtype=torch.float64, requires_grad=True)
+    compiled = Model(SIMPLEX, entry="score").bind({"y": y}).trace({})
+    assert compiled.log_joint is not None
+    assert compiled.log_joint.item() == -math.inf
+    (grad,) = torch.autograd.grad(compiled.log_joint.sum(), y)
+    assert torch.equal(grad, torch.zeros_like(y))
+    lowered = lower_flat_to_qiec(
+        interpret_source(SIMPLEX), module_name="s", file_path="s.qvr"
+    )
+    reference = run_program(lowered, "score", data={"y": y.detach()}, sites={})
+    assert float(reference.log_joint) == -math.inf

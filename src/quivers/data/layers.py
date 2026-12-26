@@ -14,7 +14,6 @@ from quivers.data.encoding import MissingPolicy
 from quivers.data.schema import DatasetSchema
 from quivers.dsl import lower_flat_to_qiec
 from quivers.dsl.modules import interpret, load_file_graph
-from quivers.dsl.qiec_tooling import qiec_module_name
 from quivers.experiments._data_sources import CHECKED_READERS
 from quivers.experiments._layers_data import checked_snapshot_value, layers_type
 from quivers.layers import (
@@ -394,8 +393,9 @@ def project_layers(
         path = Path(source)
         package = load_package_file(path)
         graph = package if package is not None else load_file_graph(path)
+        flat = interpret(graph)
         module = lower_flat_to_qiec(
-            interpret(graph), module_name=qiec_module_name(path), file_path=str(path)
+            flat, module_name=flat.root_name, file_path=str(path)
         )
     computation = next(
         (item for item in module.computations if item.name == entry), None

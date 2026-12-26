@@ -7,6 +7,7 @@ import pytest
 
 from quivers.dsl import Compiler, parse
 from quivers.dsl import loads as load_source
+from quivers.dsl._effect_law_declarations import _check_effect_interchanges
 from quivers.dsl.ast_nodes import QiecEffectLawDecl, QiecHandlerInterchangeDecl
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.parser import ParseError
@@ -120,7 +121,8 @@ def test_compiler_plan_keeps_each_interchange_status_and_refusal():
 
 
 _AUTHORED = """effect_law independent_cells [interchange=[cells_lr, cells_rl]]
-effect_law state_choice [interchange=[state_first, choice_first]]
+"""
+_REFUTED = """effect_law state_choice [interchange=[state_first, choice_first]]
 """
 _LEGACY_LAW = """
 define write_read(new : Bool) : Bool !{left_cell} =
@@ -138,18 +140,17 @@ effect_law read_after_write [instance=left_cell, operations=[put, get], left=wri
 def test_source_declares_named_checks_alongside_legacy_and_host_observations():
     source = _source() + _LEGACY_LAW
     syntax = parse(source + _AUTHORED)
-    first, second = syntax.statements[-2:]
+    first = syntax.statements[-1]
     assert isinstance(first, QiecHandlerInterchangeDecl)
-    assert isinstance(second, QiecHandlerInterchangeDecl)
-    assert (first.name, first.left, first.right) == (
+    assert (first.name, first.left, first.right, first.assumed) == (
         "independent_cells",
         "cells_lr",
         "cells_rl",
+        False,
     )
-    assert isinstance(syntax.statements[-3], QiecEffectLawDecl)
+    assert isinstance(syntax.statements[-2], QiecEffectLawDecl)
     emitted = module_to_source(syntax)
     assert _AUTHORED.splitlines()[0] in emitted
-    assert _AUTHORED.splitlines()[1] in emitted
 
     plain = Compiler(parse(source), module_name="authored-interchange")
     compiler = Compiler(parse(emitted), module_name="authored-interchange")
@@ -158,17 +159,18 @@ def test_source_declares_named_checks_alongside_legacy_and_host_observations():
     module = reference.qiec_module
     assert module is not None
     host = _statement(module, "cells_rl", "cells_lr")
-    plan = reference.effect_plan("cells_lr", interchanges=(host,))
-    by_name = {report.name: report for report in plan.interchanges}
+    contrary = _statement(module, "state_first", "choice_first")
+    plan = reference.effect_plan("cells_lr", interchanges=(host, contrary))
     assert tuple((report.name, report.status) for report in plan.interchanges) == (
         ("independent_cells", "checked"),
-        ("state_choice", "refuted"),
         (None, "checked"),
+        (None, "refuted"),
     )
-    assert by_name[None].statement == host
-    positive = by_name["independent_cells"].decision
+    authored, requested, refuted = plan.interchanges
+    assert requested.statement == host and refuted.statement == contrary
+    positive = authored.decision
     assert positive is not None and positive.checked == 8
-    negative = by_name["state_choice"].decision
+    negative = refuted.decision
     assert negative is not None and negative.counterexample is not None
     witness = negative.counterexample
     assert (witness.arguments, witness.left, witness.right) == ((False,), True, False)
@@ -178,42 +180,109 @@ def test_source_declares_named_checks_alongside_legacy_and_host_observations():
     assert plan.discharge == plain_plan.discharge
     assert plan.stages == plain_plan.stages
     assert dumps(plan.bundle.module) == dumps(plain_plan.bundle.module)
-    assert loads(dumps(by_name["independent_cells"].statement)) == (
-        by_name["independent_cells"].statement
-    )
+    assert loads(dumps(authored.statement)) == authored.statement
+    emitted_module = compiler.qiec_module
+    assert emitted_module is not None
     assert (
         compiler.effect_plan(
             "cells_lr",
-            interchanges=(_statement(compiler.qiec_module, "cells_rl", "cells_lr"),),
+            interchanges=(
+                _statement(emitted_module, "cells_rl", "cells_lr"),
+                _statement(emitted_module, "state_first", "choice_first"),
+            ),
         ).interchanges
         == plan.interchanges
     )
 
-    bounded = reference.effect_plan("cells_lr", max_assignments=7)
+    # The request's bounds apply to the interchanges it asks for; the
+    # declared one reports the judgement compilation made of it.
+    bounded = reference.effect_plan("cells_lr", interchanges=(host,), max_assignments=7)
     assert tuple((report.name, report.status) for report in bounded.interchanges) == (
-        ("independent_cells", "unresolved"),
-        ("state_choice", "refuted"),
+        ("independent_cells", "checked"),
+        (None, "unresolved"),
     )
-    assert "8 assignments" in bounded.interchanges[0].reason
+    reason = bounded.interchanges[1].reason
+    assert reason is not None and "8 assignments" in reason
 
 
-def test_source_interchange_leaves_a_value_equal_wrong_installation_unresolved():
+@pytest.mark.parametrize("marker", ("", ", assumed"))
+def test_a_refuted_interchange_is_refused_marked_or_not(marker):
+    """The finite method refutes ``state_choice``; ``assumed`` never weakens
+    a decided check."""
+    declaration = _REFUTED.replace("]]", f"]{marker}]")
+    compiler = Compiler(
+        parse(_source() + _AUTHORED + declaration), module_name="refuted-interchange"
+    )
+    with pytest.raises(QiecDiagnosticError, match="is refuted") as error:
+        _ = compiler.qiec_module
+    assert error.value.code == "qiec-effect-interchange"
+    assert "`state_choice` of `state_first` and `choice_first`" in str(error.value)
+    assert error.value.line == len((_source() + _AUTHORED).splitlines()) + 1
+    # Control: the module without the refuted claim compiles.
+    assert Compiler(parse(_source() + _AUTHORED), module_name="refuted-interchange")
+
+
+def test_a_marked_interchange_the_method_decides_is_still_checked():
+    """``assumed`` on an interchange the method checks records nothing."""
+    source = _source() + _AUTHORED.replace("]]", "], assumed]")
+    compiler = Compiler(parse(source), module_name="checked-assumed-interchange")
+    module = compiler.qiec_module
+    assert module is not None
+    assert _check_effect_interchanges(parse(source), module, "x.qvr") == ()
+    (report,) = compiler.effect_plan("cells_lr").interchanges
+    assert report.status == "checked" and report.reason is None
+
+
+def _wrong_installation() -> str:
+    """The example with ``cells_rl`` installing ``left_cell`` at ``b``."""
     prefix, suffix = _source().split("define cells_rl", 1)
-    mutated = (
+    return (
         prefix
         + "define cells_rl"
         + suffix.replace(
             "handle left_cell with state(a)", "handle left_cell with state(b)", 1
         )
     )
+
+
+def test_an_undecidable_interchange_is_refused_unless_assumed():
+    """A pair outside the finite fragment is not a checked interchange."""
     compiler = Compiler(
-        parse(mutated + _AUTHORED), module_name="wrong-interchange-scope"
+        parse(_wrong_installation() + _AUTHORED), module_name="wrong-interchange-scope"
+    )
+    with pytest.raises(
+        QiecDiagnosticError,
+        match="cannot be decided by the finite method: interchange sides change "
+        "a handler installation; an interchange the compiler cannot decide may "
+        "be stated as an axiom by adding `assumed` to its options",
+    ) as error:
+        _ = compiler.qiec_module
+    assert error.value.code == "qiec-effect-interchange"
+
+
+def test_source_interchange_leaves_a_value_equal_wrong_installation_assumed():
+    """Marked ``assumed``, the undecidable pair is recorded, not checked."""
+    source = _wrong_installation() + _AUTHORED.replace("]]", "], assumed]")
+    compiler = Compiler(parse(source), module_name="wrong-interchange-scope")
+    module = compiler.qiec_module
+    assert module is not None
+    (record,) = _check_effect_interchanges(parse(source), module, "x.qvr")
+    assert (record.name, record.left, record.right, record.reason) == (
+        "independent_cells",
+        "cells_lr",
+        "cells_rl",
+        "interchange sides change a handler installation",
+    )
+    assert (record.file, record.line) == (
+        "x.qvr",
+        len(_wrong_installation().splitlines()) + 1,
     )
     plan = compiler.effect_plan("cells_lr")
-    original, contrary = plan.interchanges
+    (original,) = plan.interchanges
     assert original.name == "independent_cells" and original.status == "unresolved"
-    assert original.reason == "interchange sides change a handler installation"
-    assert contrary.name == "state_choice" and contrary.status == "refuted"
+    assert original.reason == (
+        "assumed by its declaration: interchange sides change a handler installation"
+    )
     for arguments in product((False, True), repeat=3):
         left, right = (
             host_value(run_named(plan.bundle.module, name, arguments).value)

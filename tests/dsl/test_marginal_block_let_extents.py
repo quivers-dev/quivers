@@ -30,6 +30,8 @@ CHAIN = """\
 object Symbol : FinSet 2
 object States : FinSet 2
 
+object Values : Real 1
+
 program switch_step(symbol, z_prev) : Symbol * States -> States
     marginalize z : States <- Categorical(probs=transition[z_prev])
         let row = emission[z]
@@ -38,7 +40,7 @@ program switch_step(symbol, z_prev) : Symbol * States -> States
 
 define chain = scan(switch_step, init=start)
 
-program switching(initial : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Symbol -> Symbol
+program switching(initial : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin 2]) : Symbol -> Values
     let path <- apply chain [transition, emission, start = initial]
     let level = sum(initial)
     return level

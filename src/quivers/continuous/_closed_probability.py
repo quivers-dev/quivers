@@ -46,20 +46,27 @@ from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
 
 from quivers._positions import demand
+from quivers._simplex import demand_simplex
 from quivers._count_capacity import _MAX_EXACT_COUNT, _check_scalar_count_capacity
 from quivers.continuous._bernoulli_score import _qvr_bernoulli_log_score
 from quivers.continuous._count_cdf import _CountCDF
 
 
 class _ValidatedCategorical(_CountCDF, D.Categorical):
-    """Validate raw category weights before torch normalizes their signs away.
+    """Refuse category probabilities off the simplex before torch reads them.
 
     Parameters
     ----------
     probs : torch.Tensor or None
-        Finite nonnegative category weights, with a positive total per row.
+        A point of the probability simplex per row: finite nonnegative
+        entries whose sum is one within the bound `quivers._simplex`
+        derives for the tensor's dtype. A row off the simplex is refused,
+        not renormalized.
     logits : torch.Tensor or None
         Alternative unnormalized log weights. Supply only one representation.
+    precision : torch.dtype or None
+        The floating dtype ``probs`` was computed in, when the caller has
+        widened it since; ``None`` reads the dtype of ``probs``.
     validate_args : bool or None
         Torch sample and normalized-parameter validation policy. Raw probability
         validation is mandatory under either policy.
@@ -84,24 +91,10 @@ class _ValidatedCategorical(_CountCDF, D.Categorical):
             self._param, value, logits=self._param is not self.__dict__.get("probs")
         )
 
-    def __init__(self, probs=None, logits=None, validate_args=None):
+    def __init__(self, probs=None, logits=None, precision=None, validate_args=None):
         if probs is not None:
             probs = torch.as_tensor(probs)
-            if probs.ndim < 1 or probs.shape[-1] == 0:
-                raise ValueError("Categorical probs require a nonempty category axis")
-            demand(
-                torch.isfinite(probs) & (probs >= 0),
-                lambda: ValueError("Categorical probs must be finite and nonnegative"),
-            )
-            largest = probs.amax(-1, keepdim=True)
-            demand(
-                largest > 0,
-                lambda: ValueError(
-                    "Categorical probs must have a positive total in every row"
-                ),
-            )
-            # Rescaling also keeps sums of valid finite weights from overflowing.
-            probs = probs / largest
+            demand_simplex(probs, "Categorical", "probs", precision)
         super().__init__(probs=probs, logits=logits, validate_args=validate_args)
 
     def log_prob(self, value):

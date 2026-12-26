@@ -15,6 +15,7 @@ import didactic.api as dx
 import torch
 import torch.distributions as td
 
+from quivers.continuous._low_rank_normal import LowRankMultivariateNormal
 from quivers.continuous._closed_probability import ClosedGeometric
 import torch.distributions.constraints as c
 from torch.distributions.distribution import Distribution
@@ -56,6 +57,7 @@ from quivers.continuous._additive_log_ratio import AdditiveLogRatioNormal
 from quivers.continuous._closed_probability import _ValidatedCategorical
 from quivers.continuous._discrete_weibull import DiscreteWeibull
 from quivers.continuous._wiener import Wiener
+from quivers.continuous._von_mises import VonMises
 from quivers.continuous._zero_inflated_asymmetric_laplace import (
     ZeroInflatedAsymmetricLaplace,
 )
@@ -140,7 +142,6 @@ from quivers.continuous.families import (
     ConditionalVonMises,
     ConditionalWeibull,
     ConditionalWishart,
-    LKJCorrelationFactor,
     Truncated,
 )
 from quivers.continuous._zip_hurdle import (
@@ -280,7 +281,7 @@ class HalfStudentT(Distribution):
         "df": c.positive,
         "scale": c.positive,
     }
-    support: c.Constraint = c.positive
+    support: c.Constraint = c.nonnegative
     has_rsample: bool = True
 
     def __init__(
@@ -446,24 +447,6 @@ class _Mixture(Distribution):
     ) -> None:
         self.weights = weights
         self.component = component
-        super().__init__(validate_args=validate_args)
-
-
-class _LKJCorrelationFactor(Distribution):
-    """LKJ on the full correlation matrix (non-Cholesky form)."""
-
-    arg_constraints: dict[str, c.Constraint] = {
-        "concentration": c.positive,
-    }
-    support: c.Constraint = c.positive_definite
-    has_rsample: bool = False
-
-    def __init__(
-        self,
-        concentration: torch.Tensor,
-        validate_args: bool | None = None,
-    ) -> None:
-        self.concentration = concentration
         super().__init__(validate_args=validate_args)
 
 
@@ -870,20 +853,14 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "pymc": "HalfCauchy",
             "edward2": "HalfCauchy",
             "turing": "truncated",
-            "gen": "cauchy",
+            "gen": "half_cauchy",
             "church": "cauchy",
-            "webppl": "Cauchy",
+            "webppl": "HalfCauchy",
             "bugs": "dt",
             "jags": "dt",
         },
         arg_aliases={
             "pymc": {"scale": "beta"},
-            # WebPPL renders HalfCauchy as ``Cauchy({location: 0,
-            # scale: scale})``; the renderer prepends a ``loc=0``
-            # argument before this alias map is consulted, so the
-            # keyword for the injected zero is renamed `loc ->
-            # location` here.
-            "webppl": {"scale": "scale", "loc": "location"},
             # JAGS / BUGS `dt(mu, tau, k)` parameterise by precision
             # and degrees of freedom; the renderer prepends ``loc=0``
             # and the `_APPEND_DF_ONE` injection appends ``k=1`` after
@@ -906,19 +883,14 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "pymc": "HalfNormal",
             "edward2": "HalfNormal",
             "turing": "truncated",
-            "gen": "normal",
+            "gen": "half_normal",
             "church": "gaussian",
-            "webppl": "Gaussian",
+            "webppl": "HalfNormal",
             "bugs": "dnorm",
             "jags": "dnorm",
         },
         arg_aliases={
             "pymc": {"scale": "sigma"},
-            # WebPPL renders HalfNormal as ``Gaussian({mu: 0, sigma:
-            # scale})``; the renderer prepends a `loc=0` argument
-            # before this alias map is consulted, so the keyword for
-            # the injected zero is renamed `loc -> mu` here.
-            "webppl": {"scale": "sigma", "loc": "mu"},
             # JAGS / BUGS `dnorm(mu, tau)` parameterise by precision;
             # the renderer prepends ``loc=0`` and this alias renames
             # ``scale -> tau`` (triggering the inv_square arithmetic
@@ -1158,7 +1130,7 @@ FAMILY_META: dict[str, FamilyMeta] = {
     "LowRankMVN": FamilyMeta(
         qvr_name="LowRankMVN",
         event_rank=1,
-        distribution_class=td.LowRankMultivariateNormal,
+        distribution_class=LowRankMultivariateNormal,
         quivers_class=ConditionalLowRankMVN,
         target_names={
             "numpyro": "LowRankMultivariateNormal",
@@ -1471,7 +1443,7 @@ FAMILY_META: dict[str, FamilyMeta] = {
     ),
     "VonMises": FamilyMeta(
         qvr_name="VonMises",
-        distribution_class=td.VonMises,
+        distribution_class=VonMises,
         quivers_class=ConditionalVonMises,
         target_names={
             "stan": "von_mises",
@@ -1530,7 +1502,7 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "numpyro": "LKJCholesky",
             "pyro": "LKJCorrCholesky",
             "pymc": "LKJCholesky",
-            "edward2": "LKJ",
+            "edward2": "CholeskyLKJ",
             "turing": "LKJCholesky",
             "gen": "lkj_cholesky",
             "webppl": "LKJCholesky",
@@ -1670,18 +1642,6 @@ FAMILY_META: dict[str, FamilyMeta] = {
         qvr_name="PointMass",
         distribution_class=PointMass,
         target_names={},
-    ),
-    "LKJCorrelationFactor": FamilyMeta(
-        qvr_name="LKJCorrelationFactor",
-        event_rank=2,
-        distribution_class=_LKJCorrelationFactor,
-        quivers_class=LKJCorrelationFactor,
-        target_names={
-            "pymc": "LKJCorr",
-            "stan": "lkj_corr",
-            "numpyro": "LKJ",
-            "pyro": "LKJ",
-        },
     ),
     # ----- compound / shim families -----
     "BetaBinomial": FamilyMeta(

@@ -19,6 +19,28 @@ def runner(monkeypatch):
         sys.modules.pop("report", None)
 
 
+def test_build_retries_transient_responses_only(monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    from unittest.mock import Mock
+
+    directory = Path(__file__).resolve().parents[1] / "tools/torch-wasm"
+    monkeypatch.syspath_prepend(str(directory))
+    download = runpy.run_path(str(directory / "build.py"))["_download"]
+    url = "https://example.org/test.whl"
+    wait = Mock()
+    busy = HTTPError(url, 503, "Busy", {}, None)
+    missing = HTTPError(url, 404, "Missing", {}, None)
+    get = Mock(side_effect=[busy, io.BytesIO(b"wheel"), missing])
+    monkeypatch.setitem(download.__globals__, "urlopen", get)
+    monkeypatch.setitem(download.__globals__, "sleep", wait)
+    assert download(url) == b"wheel"
+    with pytest.raises(HTTPError, match="404"):
+        download(url)
+    wait.assert_called_once_with(2)
+    assert get.call_count == 3
+
+
 def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
     nodes = [f"tests/test_a.py::test_a[{i}]" for i in range(1801)]
     other = ["tests/test_b.py::test_b"]
@@ -178,6 +200,49 @@ def test_comparison_uses_only_the_assigned_host(monkeypatch, tmp_path):
     argv = probe_command("panproto-test-stan", tmp_path, "probe.py", isolated=True)
     assert "PYTHONDONTWRITEBYTECODE=1" in argv
     assert "--network=none" in argv
+
+
+def test_language_probe_reads_node_from_stdin(monkeypatch):
+    from tests.transpile import _docker, _tools
+
+    def probe(request):
+        assert request["args"] == ["-"]
+        assert request["files"] == {}
+        assert request["input"] == "console.log(42)"
+        return json.dumps(dict(returncode=0, stdout="42", stderr="", files={}))
+
+    monkeypatch.setattr(_docker, "_measure_target", probe)
+    result = _tools._language(
+        ["node", "-"],
+        input="console.log(42)",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == "42"
+
+
+def test_a_refused_position_is_distinct_from_a_broken_probe(tmp_path, monkeypatch):
+    import subprocess
+
+    from tests.transpile import _docker, _container
+
+    script = Path(_docker.__file__).parent / "probes" / "_scripts" / "numpyro.py"
+    (tmp_path / "probe.py").write_bytes(script.read_bytes())
+
+    def measure(request):
+        return json.dumps(_container.measure(request, ["numpyro"]))
+
+    monkeypatch.setattr(_docker, "_measure_target", measure)
+    for status, error in [(1, RuntimeError), (125, subprocess.CalledProcessError)]:
+
+        def run(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, status, "", "bad position")
+
+        monkeypatch.setattr(_container.subprocess, "run", run)
+        with pytest.raises(error):
+            _docker._comparison("panproto-test-numpyro", script, tmp_path, "py", 10)
+        assert not (tmp_path / "result.json").exists()
 
 
 def test_language_probe_keeps_jags_data_and_outputs_together(tmp_path, monkeypatch):

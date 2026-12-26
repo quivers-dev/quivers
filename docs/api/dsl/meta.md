@@ -10,6 +10,8 @@ and the [semantics](../../semantics/meta.md) defines this reflection and evaluat
 
 ::: quivers.dsl.meta.reflect
 
+::: quivers.dsl.meta.rule_sets
+
 ::: quivers.dsl.meta.universe
 
 ::: quivers.dsl.meta.library

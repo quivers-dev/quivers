@@ -24,7 +24,7 @@ from quivers.inference import (
 def _normal_normal_model():
     return loads(
         "object Obs : FinSet 12\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram p : Obs -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"
@@ -156,7 +156,7 @@ def _plate_model():
     return loads(
         "object Subj : FinSet 4\n"
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = by_subj[subj_idx]\n"
@@ -319,7 +319,7 @@ def _discrete_program(family: str, arguments: str):
         "object Resp : FinSet 6\n"
         "object Cat : FinSet 3\n"
         "object Cut : FinSet 2\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\nprogram p : Resp -> Values\n"
         "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let cuts <- sample Normal(loc=0.0, scale=2.0) [over=Cut]\n"
         "    let pc : Cat <- sample Dirichlet(concentration=1.0)\n"

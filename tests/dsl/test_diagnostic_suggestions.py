@@ -201,7 +201,11 @@ export p
     ),
     (
         "grouped marginalize observe without via",
-        _GROUPED.replace(" [via=token_idx]", ""),
+        _GROUPED.replace(" [via=token_idx]", "")
+        .replace("observe w : Token", "observe w : Word")
+        .replace(
+            "object Mix : Real 2\n", "object Mix : Real 2\nobject Word : FinSet 6\n"
+        ),
         [
             (
                 "observe r : N <- Normal(loc=mu[c], scale=1.0) [via=idx]",

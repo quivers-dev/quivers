@@ -2,9 +2,9 @@ import std.data
 open std.data
 
 export family Tree : Type
-    constructor Leaf : Int * Int * Bool -> Tree
+    constructor Leaf : Int, Int, Bool -> Tree
     constructor Unary : Tree -> Tree
-    constructor Binary : Tree * Tree -> Tree
+    constructor Binary : Tree, Tree -> Tree
 
 record Visit {position : Int, slot : Int, depth : Int}
 record Word {parent : Visit, leaf : Visit}

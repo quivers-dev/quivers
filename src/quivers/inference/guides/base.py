@@ -46,6 +46,7 @@ from quivers.effects.subsample import active_subsets, subsampled_rows
 from quivers.inference.registry import LatentRegistry, LatentSite
 
 # A structure-only recording lets laws without draws answer with a placeholder.
+from quivers.qiec.host_values import host_observations
 from quivers.inference._latent_recording import latent_structure_recording
 
 # Module lookup bypasses the package's same-named function export and
@@ -168,7 +169,9 @@ class Guide(nn.Module, ABC):
         if x is None:
             return LatentRegistry.from_model(model, observed_names)
         with torch.random.fork_rng(devices=[]), latent_structure_recording():
-            recorded = _trace.trace(model, x, observations=dict(observations or {}))
+            recorded = _trace.trace(
+                model, x, observations=host_observations(observations)
+            )
         return LatentRegistry.from_trace(model, recorded)
 
     @property

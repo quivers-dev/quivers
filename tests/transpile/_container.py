@@ -150,12 +150,21 @@ def measure(request, allowed):
         argv = probe_command(
             "panproto-test-" + name, scratch, entry, ext, isolated=True
         )
-        subprocess.run(
+        completed = subprocess.run(
             argv,
             timeout=min(float(request["timeout"]), 1800),
-            stdout=sys.stderr,
-            check=True,
+            capture_output=True,
+            text=True,
         )
+        # A program can reject a datum. Preserve that outcome across
+        # the worker boundary, separately from transport or runner failures.
+        if completed.returncode == 1:
+            return {
+                "probe_exit": 1,
+                "stderr": completed.stderr,
+                "stdout": completed.stdout,
+            }
+        completed.check_returncode()
         result = scratch / "result.json"
         if result.is_symlink() or not result.is_file():
             raise RuntimeError("Expected a regular probe result file")

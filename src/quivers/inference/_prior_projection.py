@@ -270,10 +270,13 @@ def _project(model, selected, *, keep_return):
     )
     for attribute in (
         "host_data_types",
+        "host_held_types",
         "input_contract",
         "host_index_bounds",
         "host_data_shared",
         "host_data_notes",
+        "host_entry",
+        "host_registry",
         "site_plates",
     ):
         setattr(projected, attribute, getattr(model, attribute))

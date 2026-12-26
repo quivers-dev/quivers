@@ -382,31 +382,38 @@ export groups
 
 
 @pytest.mark.parametrize(
-    ("source", "diagnostic"),
+    ("source", "diagnostic", "code"),
     [
-        (GRAMMAR.replace("sentence, classify", "sentence, missing"), "monomorphic"),
+        (
+            GRAMMAR.replace("sentence, classify", "sentence, missing"),
+            "monomorphic",
+            "qiec-deduction-outcomes",
+        ),
         (
             GRAMMAR.replace("classify(item : Mix.Item)", "classify(item : Int)"),
             "taking one Mix.Item argument",
+            "qiec-deduction-outcomes",
         ),
         (
             GRAMMAR.replace(
                 "classify(item : Mix.Item) : Key", "classify(item : Mix.Item) : Real"
             ),
             "exact structural equality",
+            "qiec-type",
         ),
         (
             GRAMMAR.replace("constructor Number : Int", "constructor Number : Real"),
             "exact structural equality",
+            "qiec-type",
         ),
     ],
 )
 def test_typed_keys_refuse_unknown_incompatible_and_inexact_projectors(
-    source: str, diagnostic: str
+    source: str, diagnostic: str, code: str
 ) -> None:
     with pytest.raises(QiecDiagnosticError, match=diagnostic) as error:
         load_source(source)
-    assert error.value.code == "qiec-deduction-outcomes"
+    assert error.value.code == code
 
 
 def test_a_closed_selector_cannot_hide_a_locally_handled_effect() -> None:

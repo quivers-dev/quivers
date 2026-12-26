@@ -6,10 +6,10 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 instance cell : State[Int]
@@ -83,8 +83,6 @@ handler run_state[S : Type, A : Type] for State[S] : A -> A [coverage=total]
         (qiec_type_kind)))
     (qiec_operation_decl
       (identifier)
-      (qiec_type_name
-        (identifier))
       (qiec_type_name
         (identifier)))
     (qiec_operation_decl
@@ -721,7 +719,7 @@ Parameterized handler
 ================================================================================
 
 effect State[S : Type]
-    get : Unit -> S
+    get : S
     put : S -> Unit
 
 handler cell[S : Type, A : Type] for State[S] : A -> A with (s : S) [coverage=total, implementation=authored]
@@ -753,8 +751,6 @@ define counted(seed : Int) : Int !{} =
         (qiec_type_kind)))
     (qiec_operation_decl
       (identifier)
-      (qiec_type_name
-        (identifier))
       (qiec_type_name
         (identifier)))
     (qiec_operation_decl
@@ -942,7 +938,7 @@ Contextual weighted total and ordinary total calls
 ==================
 
 effect Branch
-    pick : Bool * Bool * Bool -> Bool
+    pick : Bool, Bool, Bool -> Bool
 
 handler fold for Branch : Bool -> Bool [coverage=total]
     pick(w0 : Bool, w1 : Bool, w2 : Bool) resumes omega =>

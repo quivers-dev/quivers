@@ -21,15 +21,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from quivers._values import HeldValue
+from quivers.qiec._ground_values import MalformedTerm, ground_application
 from quivers.qiec.axes import constructor_field_types
-from quivers.qiec._boolean_chart import _application
 from quivers.qiec.checking import KernelError
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ConstructorId, FamilyId
-from quivers.qiec.kinds import NAT, TEXT, IndexBinder
+from quivers.qiec.kinds import TEXT, IndexBinder
 from quivers.qiec.names import member_name
 from quivers.qiec.numbers import NumberDomain, host_index
+from quivers.qiec.phrases import mention_static, phrase
 from quivers.qiec.rules import (
     Ground,
     Rule,
@@ -48,15 +49,12 @@ from quivers.qiec.types import (
     IndexVariable,
     TypeApplication,
     TypeExpr,
+    scalar_sort_type,
 )
 
 
 #: The judgment form a bare term of the item family is read as.
 TERM_FORM = "_term"
-
-
-class MalformedTerm(ValueError):
-    """A runtime value is not a term of the deduction at the type expected."""
 
 
 class DeductionTerms:
@@ -95,10 +93,14 @@ class DeductionTerms:
         self.item_type = item_type
         self.by_name = dict(item_constructors)
         if len(self.by_name) != len(item_constructors):
-            raise KernelError("a deduction's term labels repeat a label")
+            raise KernelError(
+                "a deduction's term labels repeat a label", "qiec-duplicate"
+            )
         data = dict(data_types)
         if len(data) != len(data_types) or not set(data) <= set(self.by_name):
-            raise KernelError("a deduction's data labels do not match its labels")
+            raise KernelError(
+                "a deduction's data labels do not match its labels", "qiec-foreign"
+            )
         self.types: dict[str, TypeApplication] = {
             label: data.get(label, item_type) for label in self.by_name
         }
@@ -110,7 +112,8 @@ class DeductionTerms:
             family = None if declaration is None else families.get(declaration.family)
             if declaration is None or family is None:
                 raise KernelError(
-                    f"the deduction term {label!r} names no checked constructor"
+                    f"the deduction term {label!r} names no checked constructor",
+                    "qiec-unbound",
                 )
             self.declarations[label] = declaration
             self.family_of[label] = family
@@ -120,7 +123,8 @@ class DeductionTerms:
             if key in self.by_value:
                 raise KernelError(
                     f"the deduction terms {self.by_value[key]!r} and {label!r} "
-                    "name one constructor at one type"
+                    "name one constructor at one type",
+                    "qiec-duplicate",
                 )
             self.by_value[key] = label
         self._fields: dict[str, tuple[TypeExpr, ...]] = {}
@@ -188,8 +192,10 @@ class DeductionTerms:
         The item labels must be exactly the item family's constructors,
         each named for the deduction and holding integers, items and
         data. Each data type must be a family applied without indices,
-        every one of whose constructors at that type has a label, with
-        fields that are integers or data again.
+        every one of whose constructors at that type has a label. A field of
+        either holds an integer, a string or a term: an item or data. The
+        family of a declared sort may hold items, since its terms and the
+        items are built from each other.
 
         Parameters
         ----------
@@ -209,19 +215,23 @@ class DeductionTerms:
             or TypeApplication(constructor=item_family.type_constructor, arguments=())
             != self.item_type
         ):
-            raise KernelError("invalid deduction item family")
+            raise KernelError("invalid deduction item family", "qiec-foreign")
         items = {
             identity
             for label, identity in self.by_name.items()
             if label not in self.data
         }
         if items != set(item_family.constructors):
-            raise KernelError("the deduction's item labels must be its whole family")
+            raise KernelError(
+                "the deduction's item labels must be its whole family", "qiec-foreign"
+            )
         reached: dict[TypeApplication, set[ConstructorId]] = {}
         for label, declaration in self.declarations.items():
             family = self.family_of[label]
             if declaration.telescope or declaration.result_indices:
-                raise KernelError(f"the deduction term {label!r} binds or refines")
+                raise KernelError(
+                    f"the deduction term {label!r} binds or refines", "qiec-foreign"
+                )
             if label in self.data:
                 type_ = self.types[label]
                 if (
@@ -230,19 +240,22 @@ class DeductionTerms:
                     or len(type_.arguments) != len(family.parameters)
                 ):
                     raise KernelError(
-                        f"the data term {label!r} is not a constructor of its type"
+                        f"the data term {label!r} is not a constructor of its type",
+                        "qiec-foreign",
                     )
                 reached.setdefault(type_, set()).add(declaration.id)
-                allowed = {INT, STRING, *(self.types[other] for other in self.data)}
-            else:
-                if declaration.name != member_name(owner, label):
-                    raise KernelError(f"invalid deduction item constructor {label!r}")
-                allowed = {INT, STRING, self.item_type}
-                allowed.update(self.types[other] for other in self.data)
-            if any(field not in allowed for field in self.fields(label)):
+            elif declaration.name != member_name(owner, label):
+                raise KernelError(
+                    f"invalid deduction item constructor {label!r}", "qiec-foreign"
+                )
+            if any(
+                field not in (INT, STRING) and not self.is_term_type(field)
+                for field in self.fields(label)
+            ):
                 raise KernelError(
                     f"the deduction term {label!r} has a field of a type its "
-                    "terms do not hold"
+                    "terms do not hold",
+                    "qiec-foreign",
                 )
         for type_, identities in reached.items():
             family = next(
@@ -252,7 +265,11 @@ class DeductionTerms:
             )
             if identities != set(family.constructors):
                 raise KernelError(
-                    f"the deduction's data labels omit a constructor of {type_!r}"
+                    phrase(
+                        "the deduction's data labels omit a constructor of ",
+                        mention_static(type_),
+                    ),
+                    "qiec-foreign",
                 )
 
     def check_presentation(self, presentation: RulePresentation) -> None:
@@ -278,13 +295,14 @@ class DeductionTerms:
                 (self.item_type,) if form.name == TERM_FORM else self._known(form.name)
             )
             if len(fields) != len(binders) or any(
-                (binder.sort == NAT) != (field == INT)
-                or (binder.sort == TEXT) != (field == STRING)
+                scalar_sort_type(binder.sort)
+                != (field if field in (INT, STRING) else None)
                 or (field not in (INT, STRING) and not self.is_term_type(field))
                 for binder, field in zip(binders, fields, strict=True)
             ):
                 raise KernelError(
-                    f"the judgment {form.name!r} disagrees with its constructor"
+                    f"the judgment {form.name!r} disagrees with its constructor",
+                    "qiec-foreign",
                 )
             expected_of[form.id] = fields
         for rule in presentation.rules:
@@ -296,6 +314,10 @@ class DeductionTerms:
                     judgment.arguments, expected_of[judgment.family], strict=True
                 ):
                     self._check_term(argument, expected)
+            for view in rule.views:
+                self._check_term(
+                    view.pattern, presentation.view_computation(view).type.result
+                )
 
     def variable_types(
         self, presentation: RulePresentation, rule: Rule
@@ -341,7 +363,8 @@ class DeductionTerms:
             if isinstance(term, IndexVariable):
                 if found.setdefault(term.name, expected) != expected:
                     raise KernelError(
-                        f"the variable {term.name!r} fills positions of two types"
+                        f"the variable {term.name!r} fills positions of two types",
+                        "qiec-type",
                     )
             elif isinstance(term, IndexInstantiation):
                 walk(term.body, expected)
@@ -358,6 +381,8 @@ class DeductionTerms:
             fields = (self.item_type,) if name == TERM_FORM else self._known(name)
             for argument, field in zip(judgment.arguments, fields, strict=True):
                 walk(argument, field)
+        for view in rule.views:
+            walk(view.pattern, presentation.view_computation(view).type.result)
         return found
 
     def _known(self, label: str) -> tuple[TypeExpr, ...]:
@@ -379,7 +404,9 @@ class DeductionTerms:
             If no constructor has the label.
         """
         if label not in self.by_name:
-            raise KernelError(f"the deduction declares no term {label!r}")
+            raise KernelError(
+                f"the deduction declares no term {label!r}", "qiec-unbound"
+            )
         return self.fields(label)
 
     def _parameter_type(self, label: str) -> TypeExpr:
@@ -404,7 +431,8 @@ class DeductionTerms:
         fields = self._known(label)
         if label not in self.data or fields != (INT,):
             raise KernelError(
-                f"the instantiation parameter {label!r} is not a variable of a syntax"
+                f"the instantiation parameter {label!r} is not a variable of a syntax",
+                "qiec-type",
             )
         return self.types[label]
 
@@ -430,13 +458,16 @@ class DeductionTerms:
             return
         if isinstance(term, IndexSum):
             if expected != INT:
-                raise KernelError(f"the sum {term!r} is written where no number is")
+                raise KernelError(
+                    f"the sum {term!r} is written where no number is", "qiec-type"
+                )
             return
         if isinstance(term, IndexInstantiation):
             if not self.is_term_type(expected) or expected == self.item_type:
                 raise KernelError(
                     f"the instantiation {term!r} is written where a value of "
-                    "a syntax is not expected"
+                    "a syntax is not expected",
+                    "qiec-type",
                 )
             self._check_term(term.body, expected)
             for value, parameter in zip(term.values, term.parameters, strict=True):
@@ -445,25 +476,31 @@ class DeductionTerms:
         if isinstance(term, IndexLiteral):
             if isinstance(term.value, int):
                 if expected != INT:
-                    raise KernelError(f"the numeral {term.value} is not a term")
+                    raise KernelError(
+                        f"the numeral {term.value} is not a term", "qiec-type"
+                    )
                 return
             if term.sort == TEXT:
                 if expected != STRING:
                     raise KernelError(
                         f"the string {term.value!r} is written where a value of "
-                        "another type is expected"
+                        "another type is expected",
+                        "qiec-type",
                     )
                 return
             label, arguments = term.value, ()
         elif isinstance(term, IndexConstructor):
             label, arguments = term.name, term.arguments
         else:
-            raise KernelError(f"the rule term {term!r} is not a deduction term")
+            raise KernelError(
+                f"the rule term {term!r} is not a deduction term", "qiec-foreign"
+            )
         fields = self._known(label)
         if self.types[label] != expected or len(fields) != len(arguments):
             raise KernelError(
                 f"the term {label!r} is written where a value of another type "
-                "is expected"
+                "is expected",
+                "qiec-type",
             )
         for argument, field in zip(arguments, fields, strict=True):
             self._check_term(argument, field)
@@ -575,7 +612,7 @@ class DeductionTerms:
         RuntimeConstructor
             The value, at its label's type.
         """
-        label, arguments = _application(term)
+        label, arguments = ground_application(term)
         fields = self.fields(label)
         type_ = self.types[label]
         return RuntimeConstructor(

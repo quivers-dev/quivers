@@ -27,7 +27,7 @@ from quivers.qiec.terms import (
 
 _SOURCE = """
 effect BitChoice
-    pick : Unit -> Bool
+    pick : Bool
 
 instance coin : BitChoice
 

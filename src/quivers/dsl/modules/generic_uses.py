@@ -62,6 +62,7 @@ import didactic.api as dx
 from didactic.types._typing import FieldValue
 
 from quivers.dsl.ast_nodes import (
+    ITEM_SORT,
     LetExprBinOp,
     LetExprBool,
     LetExprCall,
@@ -145,9 +146,13 @@ from quivers.dsl.ast_nodes import (
     QiecWildcardPattern,
 )
 from quivers.dsl.deduction_reification import is_fixed_sort, sort_data_key
+from quivers.dsl.deduction_symbols import (
+    DeductionSymbols,
+    abstract_sort,
+    shown_sort,
+)
 from quivers.dsl.modules.errors import SourceLocation, module_error
 from quivers.dsl.modules.identity import ParameterModule, flat_name
-from quivers.qiec.names import source_spelling
 
 type Locate = Callable[[int, int], SourceLocation]
 """Map a flat-program line and column to the source location they come from."""
@@ -224,8 +229,7 @@ def _render_sort(sort: str, parameter: str) -> str:
         return "Int"
     if sort == "item":
         return f"{parameter}.Item"
-    key = sort_data_key(sort)
-    return sort if key is None else source_spelling(key)
+    return shown_sort(sort, parameter)
 
 
 def render_slots(sorts: tuple[str, ...]) -> str:
@@ -241,7 +245,7 @@ def render_slots(sorts: tuple[str, ...]) -> str:
     str
         The sorts, parenthesized and comma-separated.
     """
-    return f"({', '.join(sorts)})"
+    return f"({', '.join(map(shown_sort, sorts))})"
 
 
 class _Classes:
@@ -340,9 +344,8 @@ class _Classes:
 
 def _article(sort: str) -> str:
     """A sort with its article, as a conflict names it."""
-    key = sort_data_key(sort)
-    if key is not None:
-        return f"a value of {source_spelling(key)}"
+    if sort_data_key(sort) is not None:
+        return f"a value of {shown_sort(sort)}"
     return "an Int" if sort == "int" else "an item"
 
 
@@ -702,16 +705,26 @@ class _Resumption(dx.Model):
 
 
 class _Parameter:
-    """The constructors and item family one parameter's uses are read through."""
+    """The constructors and families one parameter's uses are read through."""
 
-    def __init__(
-        self, parameter: ParameterModule, symbols: Mapping[str, tuple[str, ...] | None]
-    ) -> None:
+    def __init__(self, parameter: ParameterModule, stated: DeductionSymbols) -> None:
         self.parameter = parameter
-        self.symbols = dict(symbols)
-        self.item = flat_name(parameter, "Item")
-        self.item_type = QiecTypeName(name=self.item)
-        self.names = {flat_name(parameter, symbol): symbol for symbol in symbols}
+        self.symbols = {symbol.name: symbol for symbol in stated.symbols}
+        self.sorts = {
+            flat_name(parameter, ITEM_SORT): "item",
+            **{
+                flat_name(parameter, sort): abstract_sort(sort) for sort in stated.sorts
+            },
+        }
+        self.types = {
+            sort: QiecTypeName(name=family) for family, sort in self.sorts.items()
+        }
+        self.names = {flat_name(parameter, symbol): symbol for symbol in self.symbols}
+
+    def sort(self, symbol: str) -> str:
+        """The slot sort holding what a constructor builds."""
+        result = self.symbols[symbol].result
+        return "item" if result == ITEM_SORT else abstract_sort(result)
 
 
 class _Declarations:
@@ -806,7 +819,11 @@ class _Scan:
             for parameter in parameters
             for name, symbol in parameter.names.items()
         }
-        self.items = {parameter.item for parameter in parameters}
+        self.families = {
+            family: sort
+            for parameter in parameters
+            for family, sort in parameter.sorts.items()
+        }
         self.classes = _Classes()
         self.slots: dict[tuple[ParameterModule, str, int], int] = {}
         self.signature_classes: dict[tuple[ParameterModule, str], int] = {}
@@ -941,12 +958,11 @@ class _Scan:
             self.classes.fix(node, sort, self.locate(line, column), f"{name!r}")
 
     def _sort_of(self, type_expr: QiecTypeExpr | None) -> str | None:
-        """``"int"`` or ``"item"`` where a type fixes a variable's sort."""
+        """The sort of a variable whose type is ``Int`` or a parameter's family."""
         if isinstance(type_expr, QiecTypeName):
             if type_expr.name == "Int":
                 return "int"
-            if type_expr.name in self.items:
-                return "item"
+            return self.families.get(type_expr.name)
         return None
 
     def _type_of(self, binding: _Binding) -> QiecTypeExpr | None:
@@ -1364,9 +1380,7 @@ class _Scan:
         sort = self.classes.fixed_sort(slot)
         if sort == "int":
             return _INT
-        if sort == "item":
-            return parameter.item_type
-        return None
+        return None if sort is None else parameter.types.get(sort)
 
     def _atom_value(
         self,
@@ -1388,7 +1402,7 @@ class _Scan:
         Returns
         -------
         QiecTypeExpr
-            The parameter's item type.
+            The family of the sort the constructor builds.
         """
         parameter, symbol = found
         core = self._arity(parameter, symbol, len(arguments), *_position(node))
@@ -1412,7 +1426,7 @@ class _Scan:
                 sort,
                 None if variable is None else variable.node,
             )
-        return parameter.item_type
+        return parameter.types[parameter.sort(symbol)]
 
     def _atom_pattern(
         self,
@@ -1479,9 +1493,9 @@ class _Scan:
             With code ``module-abstraction`` when the use gives an open
             atom another arity than an earlier one.
         """
-        core = parameter.symbols[symbol]
-        if core is not None:
-            return core
+        stated = parameter.symbols[symbol]
+        if not stated.open:
+            return stated.sorts
         where = self.locate(line, column)
         key = (parameter.parameter, symbol)
         first = self.uses.setdefault(key, (arity, where))
@@ -1568,16 +1582,15 @@ class _Scan:
     def _value_sort(
         self, parameter: _Parameter, actual: QiecTypeExpr | None
     ) -> str | None:
-        """``"item"`` or ``"int"`` where a value's type fixes its slot's sort."""
+        """The sort of a slot whose value is an ``Int`` or of a parameter's family."""
         if isinstance(actual, QiecTypeName):
             if actual.name == "Int":
                 return "int"
-            if actual.name == parameter.item:
-                return "item"
+            return parameter.sorts.get(actual.name)
         return None
 
     def _pattern_sort(self, parameter: _Parameter, argument: QiecPattern) -> str | None:
-        """``"item"`` or ``"int"`` where a pattern fixes its slot's sort."""
+        """The sort of a slot whose pattern fixes it, if it does."""
         if isinstance(argument, QiecAsPattern):
             return self._pattern_sort(parameter, argument.pattern)
         if isinstance(argument, QiecConstructorPattern | QiecNamePattern):
@@ -1588,7 +1601,8 @@ class _Scan:
             )
             found = self.constructors.get(name)
             if found is not None:
-                return "item" if found[0] is parameter else None
+                owner, symbol = found
+                return parameter.sort(symbol) if owner is parameter else None
             if isinstance(argument, QiecNamePattern):
                 bound = self._local(name)
                 if bound is not None:
@@ -2366,7 +2380,7 @@ def handled_kinds() -> dict[str, frozenset[type[dx.Model]]]:
 
 def infer_requirements(
     declarations: Iterable[dx.Model],
-    parameters: Mapping[ParameterModule, Mapping[str, tuple[str, ...] | None]],
+    parameters: Mapping[ParameterModule, DeductionSymbols],
     locate: Locate,
 ) -> dict[ParameterModule, dict[str, DeductionRequirement]]:
     """What generic code requires of the open atoms of its deduction parameters.
@@ -2375,10 +2389,9 @@ def infer_requirements(
     ----------
     declarations : Iterable[dx.Model]
         The checking program's declarations.
-    parameters : Mapping[ParameterModule, Mapping[str, tuple[str, ...] | None]]
-        Each ``Deduction extends S`` parameter, with its constructors: the
-        slot sorts ``S`` fixes (`quivers.dsl.deduction_reification.slot_classes`),
-        or ``None`` for an atom ``S``'s rules never mention.
+    parameters : Mapping[ParameterModule, DeductionSymbols]
+        Each ``Deduction extends S`` parameter, with the constructors and
+        declared sorts of ``S`` (`quivers.dsl.deduction_symbols`).
     locate : Locate
         Where a flat-program line and column come from.
 
@@ -2409,7 +2422,7 @@ def infer_requirements(
     roots = tuple(declarations)
     scan = _Scan(
         tuple(
-            _Parameter(parameter, symbols) for parameter, symbols in parameters.items()
+            _Parameter(parameter, stated) for parameter, stated in parameters.items()
         ),
         _Declarations(roots),
         locate,

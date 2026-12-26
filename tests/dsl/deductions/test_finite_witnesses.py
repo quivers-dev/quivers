@@ -105,7 +105,7 @@ object Token : FinSet 4
 
 deduction D[W = std.semiring.Boolean] : Token -> Token [start=answer, depth=3]
     atoms span, leaf, state, answer, nil
-    constructor hold : Int * Int * Item -> Item
+    constructor hold : Nat, Nat, Item -> Item
     rule push : span(I,J,leaf) |- state(hold(I,J,nil))
     rule grow : state(hold(I,J,X)), span(J,K,leaf) |- state(hold(J,K,hold(I,J,X)))
     rule finish : state(X) |- answer(X) #[guard=two]
@@ -495,8 +495,8 @@ define chart(tokens : String[Fin 2]) : D.WeightedItems !{} =
 @pytest.mark.parametrize(
     ("source", "expected"),
     (
-        (PLAIN, "c52bfd9d3fba17ee1bb2789a4f6821f8bd953a23bd60828ba82ec08a2000d7b8"),
-        (CHART, "01be21a94bcabc52ead2fdd4db29d75ac4fb0c4808091dd921661c3b66e5bd75"),
+        (PLAIN, "dc151b4de60160a09c4b6b21f1b1c59513c808824c85de238a27389595cc876b"),
+        (CHART, "fa49738648db741d2a6f3100c9c3f3537f7cb4ddfa15c19962de36922499bda3"),
     ),
 )
 def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
@@ -504,9 +504,9 @@ def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
 ):
     """A deduction whose witness surface no one names elaborates as before.
 
-    The fingerprints are those of the same sources elaborated by a kernel
-    without finite witnesses, with the deduction's helpers under their
-    hidden names. Mutation caught: generating the surface for
+    The expansion of each core is, up to local names and branch scopes, the
+    core of the same source elaborated by a kernel without finite witnesses,
+    with the deduction's helpers under their hidden names. Mutation caught: generating the surface for
     every eligible Boolean deduction.
     """
     module = _load(source)

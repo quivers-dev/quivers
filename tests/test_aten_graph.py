@@ -256,8 +256,10 @@ def test_an_in_place_update_of_an_input_is_refused() -> None:
         position.mul_(2.0)
         return (position,)
 
+    position = torch.ones(2)
     with pytest.raises(GraphRefused, match="in place"):
-        record_graph(function, [torch.ones(2)])
+        record_graph(function, [position])
+    assert torch.equal(position, torch.ones(2))
 
 
 def test_an_in_place_update_of_a_datum_is_refused() -> None:
@@ -269,6 +271,42 @@ def test_an_in_place_update_of_a_datum_is_refused() -> None:
 
     with pytest.raises(GraphRefused, match="in place"):
         record_graph(function, [torch.ones(2)])
+    assert torch.equal(datum, torch.zeros(2))
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_fallback_updates_an_external_view_and_draws_only_once(held: bool) -> None:
+    graphs = AtenGraphs()
+    datum = torch.zeros(4)
+    position = torch.zeros(4)
+    generator = torch.Generator().manual_seed(37)
+    reference = torch.Generator().manual_seed(37)
+
+    def function(x: torch.Tensor) -> tuple[torch.Tensor]:
+        view = (datum if held else x).view(2, 2)
+        noise = torch.rand(2, 2, generator=generator)
+        torch.add(view, noise, out=view)
+        return (view,)
+
+    expected = torch.zeros(2, 2)
+    for _ in range(2):
+        expected.add_(torch.rand(2, 2, generator=reference))
+        result = graphs.call("update", function, [position])
+        assert torch.equal(result[0], expected)
+        assert torch.equal(generator.get_state(), reference.get_state())
+        assert isinstance(graphs.entry("update"), str)
+
+
+def test_a_write_to_a_view_of_a_fresh_clone_stays_replayable() -> None:
+    def function(x: torch.Tensor) -> tuple[torch.Tensor]:
+        local = x.clone()
+        local.view(2, 2)[1].add_(3)
+        return (local,)
+
+    graph, _ = record_graph(function, [torch.zeros(4)])
+    replay = graph.run([torch.ones(4)])
+    assert replay is not None
+    assert torch.equal(replay[0], torch.tensor([1.0, 1.0, 4.0, 4.0]))
 
 
 def test_dependent_data_handed_to_numpy_is_refused() -> None:
@@ -315,7 +353,9 @@ _SOURCE = """
 object Row : FinSet 12
 object Column : FinSet 3
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+object Values : Real 1
+
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Values
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let mean = matmul(design, beta)

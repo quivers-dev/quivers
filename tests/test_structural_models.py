@@ -19,15 +19,15 @@ def test_context_preserves_nested_terms_and_embedding_gradients() -> None:
     inner = outer.push("Term", embedding * 2)
     assert outer.depth() == 1
     assert inner.depth() == 2
-    assert inner.var(1) is embedding
-    assert inner.type_of(1) == annotation
-    assert inner.type_of(1).args == (Term(op="A"), Term(op="B"))
+    assert inner.var("Term", 1) is embedding
+    assert inner.type_of("Term", 1) == annotation
+    assert inner.type_of("Term", 1).args == (Term(op="A"), Term(op="B"))
     updated = inner.with_(entries=inner.entries[1:])
     copied = copy.copy(updated)
     assert copied == outer
     assert hash(copied) == hash(outer)
-    assert copied.var(0) is embedding
-    inner.var(0).sum().backward()
+    assert copied.var("Term", 0) is embedding
+    inner.var("Term", 0).sum().backward()
     torch.testing.assert_close(embedding.grad, torch.tensor([2.0, 2.0]))
     different_tensor = outer.entries[0].with_(embedding=embedding.detach().clone())
     assert different_tensor != outer.entries[0]

@@ -1,6 +1,8 @@
 # Exercises a scalar (rank-0) family without any explicit AxisSpec.
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let theta <- sample Beta(concentration1=2.0, concentration0=2.0)
     return theta
 export prog

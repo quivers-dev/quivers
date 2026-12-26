@@ -31,6 +31,7 @@ from pathlib import Path
 
 import didactic.api as dx
 
+from quivers._values import ValueModel
 from quivers.dsl.ast_nodes import (
     MODULE_STATEMENT_TYPES,
     ExportDecl,
@@ -53,8 +54,10 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.modules.elaborate import (
     ast_children,
+    at_line,
     LawObligation,
     ModuleSystem,
+    merged_spellings,
     uses_module_language,
 )
 from quivers.dsl.modules.errors import SourceLocation, module_error
@@ -63,6 +66,7 @@ from quivers.dsl.modules.identity import (
     HoleModule,
     ModuleIdentity,
     flat_name,
+    module_display,
 )
 from quivers.dsl.modules.interface import ModuleInterface
 from quivers.dsl.modules.quoted_names import (
@@ -73,7 +77,12 @@ from quivers.dsl.modules.quoted_names import (
 )
 from quivers.dsl.modules.resolve import CheckedModule, Symbol
 from quivers.dsl.parser._registry import NameUse, NameView
-from quivers.dsl.ast_nodes.module import ImportedCode, LineSpan
+from quivers.dsl.ast_nodes.module import (
+    ImportedCode,
+    ImportedModule,
+    LineSpan,
+    Spellings,
+)
 from quivers.dsl.ast_nodes.notation import OpenNotationDecl
 from quivers.dsl.notation.elaborate import has_notation_surface
 from quivers.dsl.notation.scoping import (
@@ -82,7 +91,8 @@ from quivers.dsl.notation.scoping import (
     scope_module_notation,
 )
 from quivers.dsl.parser.core import walk_tree
-from quivers.qiec.names import member_name
+from quivers.dsl.syntax_extension import SyntaxExtensionError, compose_syntaxes
+from quivers.qiec.names import member_name, split_module
 
 
 class SourceSpan(dx.Model):
@@ -180,7 +190,7 @@ class CheckSite(dx.Model):
     location: SourceLocation
 
 
-class FlatProgram(dx.Model):
+class FlatProgram(ValueModel):
     """The module graph interpreted as one program.
 
     Attributes
@@ -244,6 +254,18 @@ class FlatProgram(dx.Model):
             if interface.identity == identity:
                 return interface
         raise KeyError(identity)
+
+    @property
+    def root_name(self) -> str:
+        """The root module's path, which its declarations' identities derive from.
+
+        Returns
+        -------
+        str
+            The dotted module path, the one an importer of the root names
+            it by.
+        """
+        return module_display(self.root)
 
     @property
     def root_interface(self) -> ModuleInterface:
@@ -359,8 +381,10 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
         The lines from the first after the root's to the last of the last
         imported module, with the head of every reference an imported
         module writes that names nothing the module declares, binds, or
-        resolves to a module-level name: the builtins its code names.
-        ``None`` when the root imports nothing.
+        resolves to a module-level name: the builtins its code names; and
+        the flat-name prefixes of the graph's source modules, the root's
+        first, with the lines of each and the modules it can reach. ``None``
+        when the root imports nothing.
     """
     if len(spans) < 2:
         return None
@@ -396,7 +420,53 @@ def _imported_code(graph: ModuleGraph, spans: list[SourceSpan]) -> ImportedCode 
             first=spans[1].first_line, last=last.first_line + last.line_count - 1
         ),
         builtins=tuple(sorted(builtins)),
+        sources=tuple(
+            module_display(identity)
+            for identity in (
+                graph.root,
+                *(item for item in graph.order if item != graph.root),
+            )
+        ),
+        modules=tuple(
+            ImportedModule(
+                name=module_display(span.module),
+                lines=LineSpan(
+                    first=span.first_line, last=span.first_line + span.line_count - 1
+                ),
+                imports=_reachable(graph, span.module),
+            )
+            for span in spans
+        ),
     )
+
+
+def _reachable(graph: ModuleGraph, identity: ModuleIdentity) -> tuple[str, ...]:
+    """The modules and holes a module's code can reach.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The checked graph.
+    identity : ModuleIdentity
+        A source module of it.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The paths of everything it imports, directly or not, sorted. What a
+        hole is filled with is not followed: the hole's own path stands for
+        it.
+    """
+    reached: set[ModuleIdentity] = set()
+    pending = list(graph.imports_of(identity))
+    while pending:
+        current = pending.pop()
+        if current in reached:
+            continue
+        reached.add(current)
+        if current in graph.checked:
+            pending.extend(graph.imports_of(current))
+    return tuple(sorted(module_display(item) for item in reached))
 
 
 class _Hygiene:
@@ -452,8 +522,8 @@ class _Hygiene:
             and "declared_payloads" not in self.names.computations
         ):
             # Before concatenating files, require the selector to denote
-            # a declaration of this file. A public computation in a
-            # dependency can mention instances private to that module.
+            # a computation this file's text declares: a public computation
+            # of a dependency can mention instances private to that module.
             for arg in statement.arguments:
                 if (
                     isinstance(arg, LetExprCall)
@@ -462,15 +532,7 @@ class _Hygiene:
                     and isinstance(arg.args[0], LetExprVar)
                 ):
                     source = self.graph.checked.get(self.identity)
-                    if source is None or not any(
-                        arg.args[0].name
-                        == (
-                            d.name
-                            if self.identity == self.graph.root
-                            else flat_name(self.identity, d.name)
-                        )
-                        for d in source.names.declarations
-                    ):
+                    if source is None or not self._declared_here(arg.args[0].name):
                         raise module_error(
                             "name-unknown",
                             "declared_payloads requires a computation declared in this file",
@@ -492,6 +554,29 @@ class _Hygiene:
                 self.graph, self.identity, self.line_offset
             )
         return resolve_quoted_names(statement, self._resolver, names=self.names)
+
+    def _declared_here(self, name: str) -> bool:
+        """Whether a flat name is declared by this file's text.
+
+        A member of the file, of a module the file declares, or of an
+        application of a functor the file declares is written in the file,
+        since an application's members are its functor's body.
+
+        Parameters
+        ----------
+        name : str
+            A resolved flat-program name.
+
+        Returns
+        -------
+        bool
+            Whether the declaration's text is in this file.
+        """
+        module, _ = split_module(name)
+        if module is None:
+            return self.identity == self.graph.root
+        home = module_display(self.identity)
+        return module == home or module.startswith(f"{home}.")
 
     def _anchor_table(self, statement: QiecRelationDecl) -> QiecRelationDecl:
         """A table-backed relation of a dependency, read beside its own file.
@@ -684,16 +769,63 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
     if spellings is not None:
         statements.append(spellings)
     return FlatProgram(
-        module=Module(
-            statements=tuple(statements),
-            tests=tests,
-            experiments=experiments,
-            imported=_imported_code(graph, spans),
+        module=_extended(
+            Module(
+                statements=tuple(statements),
+                tests=tests,
+                experiments=experiments,
+                imported=_imported_code(graph, spans),
+                spellings=file_spellings(graph, offsets),
+            ),
+            spans,
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
     )
+
+
+def _extended(module: Module, spans: list[SourceSpan]) -> Module:
+    """Compose the syntaxes of a flat program with those they extend.
+
+    Parameters
+    ----------
+    module : Module
+        The flat program.
+    spans : list[SourceSpan]
+        The lines of its modules.
+
+    Returns
+    -------
+    Module
+        The program with its extensions composed
+        (`quivers.dsl.syntax_extension.compose_syntaxes`).
+
+    Raises
+    ------
+    ModuleError
+        With code ``syntax-extension``, at the offending declaration, if an
+        extension is no signature over the syntaxes it extends; a
+        declaration it conflicts with is named in the message and listed
+        as related.
+    """
+    try:
+        return compose_syntaxes(module)
+    except SyntaxExtensionError as error:
+        source_map = SourceMap(spans=tuple(spans))
+
+        def place(line: int, column: int) -> SourceLocation:
+            found = source_map.locate(line, column)
+            if found is None:
+                raise TypeError(f"flat line {line} is in no module")
+            return found
+
+        raise module_error(
+            "syntax-extension",
+            error.describe(lambda line, column: place(line, column).render()),
+            place(error.line, error.col),
+            related=tuple(place(*position) for position, _ in error.related),
+        ) from error
 
 
 def _meta_declaration(statement: Statement) -> MetaDecl | None:
@@ -810,6 +942,28 @@ def _declared_names(statement: Statement) -> frozenset[str]:
     return frozenset({name}) if isinstance(name, str) else frozenset()
 
 
+def file_spellings(graph: ModuleGraph, offsets: dict[ModuleIdentity, int]) -> Spellings:
+    """How each file of a graph without module language writes what it reaches.
+
+    Parameters
+    ----------
+    graph : ModuleGraph
+        The loaded, checked graph.
+    offsets : dict[ModuleIdentity, int]
+        Each file's first flat line, less one.
+
+    Returns
+    -------
+    Spellings
+        One record per file, read from its scope as module elaboration
+        reads a file region's (`ModuleSystem.scope_spelling`).
+    """
+    system = ModuleSystem(graph, offsets)
+    return merged_spellings(
+        [system.scope_spelling(system.context(identity)) for identity in graph.order]
+    )
+
+
 def _interpret_module_language(
     graph: ModuleGraph,
     offsets: dict[ModuleIdentity, int],
@@ -842,9 +996,11 @@ def _interpret_module_language(
     for index, witness in enumerate(system.witnesses):
         line = next_line + index
         for generated in witness.statements:
-            statement = generated.with_(line=line)
-            if isinstance(statement, QiecComputationDecl):
-                statement = statement.with_(body=statement.body.with_(line=line))
+            statement = (
+                at_line(generated, line)
+                if isinstance(generated, QiecComputationDecl)
+                else generated.with_(line=line)
+            )
             if isinstance(statement, ProgramDecl):
                 programs.append(
                     statement.with_(
@@ -862,22 +1018,45 @@ def _interpret_module_language(
             CheckSite(line=line, message=witness.message, location=witness.location)
         )
     checking.extend(_assemble(graph, checking_files, phase_one, interfaces))
+    # An interpretation at an argument is checked after the one at the
+    # parameter it is an instance of, whose refusals name the clause.
+    for witness in system.interpretations:
+        line = next_line + len(checks)
+        checking.extend(at_line(statement, line) for statement in witness.statements)
+        checks.append(
+            CheckSite(line=line, message=witness.message, location=witness.location)
+        )
     checking = _place_programs(
         checking, [item for item in skolems if isinstance(item, ProgramDecl)]
     )
     checking.extend(programs)
+    spellings = system.spellings()
     return FlatProgram(
-        module=Module(
-            statements=tuple(runtime),
-            tests=system.tests,
-            experiments=system.experiments,
-            imported=_imported_code(graph, spans),
+        module=_extended(
+            Module(
+                statements=tuple(runtime),
+                tests=system.tests,
+                experiments=system.experiments,
+                imported=_imported_code(graph, spans),
+                specialized=tuple(system.specialized),
+                spellings=spellings,
+            ),
+            spans,
         ),
         root=graph.root,
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
-        checking=Module(
-            statements=tuple(checking), imported=_imported_code(graph, spans)
+        checking=_extended(
+            Module(
+                statements=tuple(checking),
+                imported=_imported_code(graph, spans),
+                checking=True,
+                spellings=spellings,
+                abstract=(*system.abstract, *system.bound_folds),
+                deduction_families=tuple(system.deduction_families),
+                bounds=tuple(system.bounds.values()),
+            ),
+            spans,
         ),
         checks=tuple(checks),
         laws=tuple(system.laws),

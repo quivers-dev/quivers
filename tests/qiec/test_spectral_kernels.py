@@ -108,6 +108,92 @@ def _value(compiled, name: str, *arguments) -> np.ndarray:
     return compiled.run(name, *arguments).value.detach().numpy()
 
 
+def test_compiled_product_uses_the_worker_adjoint_before_a_frequency_slice(monkeypatch):
+    from quivers.qiec import axis_kernels, loops, primitives
+
+    calls = []
+    product = axis_kernels._bounded_product
+    limit = 3 * 2 * 1024 * 8
+
+    def bounded(left, right):
+        result = product(left, right, limit=limit)
+        calls.append(type(result.grad_fn).__name__)
+        return result
+
+    monkeypatch.setattr(loops, "_BROADCAST_MUL", primitives._worker_product)
+    monkeypatch.setattr(axis_kernels, "_PRODUCT_TILE_BYTES", limit)
+    monkeypatch.setattr(axis_kernels, "_bounded_product", bounded)
+    monkeypatch.setattr(signal, "_RFFT_SCRATCH", limit)
+    model = _program("""
+object Row : FinSet 8
+object Samples : FinSet 1024
+object K : FinSet 3
+object One : FinSet 1
+program density(x : Real[Fin Row, Fin Samples], h : Real[Fin K, Fin Samples]) : One -> One
+    let s <- sample HalfNormal(scale=1.0)
+    let t = for k : Fin K, i : Fin Row, j : Fin Samples. x[i, j] * h[k, j]
+    let y = slice(rdft(t), 2, 4)
+    let p = matmul(y, adjoint(y))
+    let m = sum(abs(p[0] + p[1] + p[2]))
+    observe w : Row <- Normal(loc=m, scale=s)
+    return w
+export density
+""")
+    x = torch.randn(8, 1024, dtype=torch.float64, requires_grad=True)
+    h = torch.randn(3, 1024, dtype=x.dtype)
+    s, w = x.new_tensor(40.0), x.new_zeros(8)
+    y = torch.fft.rfft(x * h[:, None, :])[..., 2:6]
+    m = (y @ y.mH).sum(0).abs().sum(-1)
+    expected = torch.distributions.Normal(m, s).log_prob(w).sum()
+    expected += torch.distributions.HalfNormal(x.new_tensor(1.0)).log_prob(s)
+    (gradient,) = torch.autograd.grad(expected, x)
+    for _ in range(2):
+        calls.clear()
+        score = model.log_joint(x.new_zeros(1, 1), {"x": x, "h": h, "s": s, "w": w})
+        assert "_BroadcastProductBackward" in calls
+        torch.testing.assert_close(score.sum(), expected)
+        (actual,) = torch.autograd.grad(score.sum(), x)
+        torch.testing.assert_close(actual, gradient)
+
+
+def test_program_rdft_slice_bounds_the_cold_and_replayed_transforms(monkeypatch):
+    monkeypatch.setattr(signal, "_RFFT_SCRATCH", 2 * 64 * 16)
+    program = loads("""
+object Sensor : FinSet 8
+object One : FinSet 1
+program density(x : Real[Fin Sensor, Fin 64]) : One -> One
+    let scale <- sample HalfNormal(scale=1.0)
+    let band = slice(rdft(x), 2, 4)
+    let m = sum(abs(band))
+    observe y : Sensor <- Normal(loc=m, scale=scale)
+    return y
+export density
+""").morphism
+    assert isinstance(program, MonadicProgram)
+    x = torch.randn(8, 64, dtype=torch.float64, requires_grad=True)
+    scale = x.new_tensor(4.0)
+    y = x.new_zeros(8)
+    native = torch.fft.rfft
+    mean = native(x)[..., 2:6].abs().sum(-1)
+    expected = torch.distributions.Normal(mean, scale).log_prob(y).sum()
+    expected += torch.distributions.HalfNormal(scale.new_ones(())).log_prob(scale)
+    (gradient,) = torch.autograd.grad(expected, x)
+    rows = []
+
+    def bounded(value, *args, **kwargs):
+        rows.append(value.numel() // value.size(-1))
+        return native(value, *args, **kwargs)
+
+    monkeypatch.setattr(torch.fft, "rfft", bounded)
+    for _ in range(2):
+        rows.clear()
+        score = program.log_joint(x.new_zeros(1, 1), {"x": x, "scale": scale, "y": y})
+        assert sum(rows) == 8 and max(rows) <= 2
+        torch.testing.assert_close(score.sum(), expected)
+        (actual,) = torch.autograd.grad(score.sum(), x)
+        torch.testing.assert_close(actual, gradient)
+
+
 @pytest.mark.parametrize("width, start", [(16, 0), (17, 3), (12, 4)])
 def test_checked_rdft_band_uses_bounded_transforms(monkeypatch, width, start):
     compiled = loads(f"""
@@ -250,7 +336,9 @@ def test_compiled_squared_rows_preserve_rounding_and_gradients(monkeypatch):
     program = _program("""
 object One : FinSet 1
 object Row : FinSet 9
-program energy(x : Real[Fin Row, Fin 14001]) : One -> One
+object Values : Real 1
+
+program energy(x : Real[Fin Row, Fin 14001]) : One -> Values
     let m = sum(x * x)
     observe y : Row <- Normal(loc=m, scale=1.0)
     return y
@@ -313,7 +401,9 @@ define power(x : Real[Fin 32]) : Real !{{}} =
     let spectrum = rdft(filtfilt({_BL}, {_AL}, x))
     return log(sum(abs(spectrum) * abs(spectrum)))
 
-program p(x : Real[Fin 32]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin 32]) : One -> Values
     let m <- power(x)
     observe y <- Normal(loc=m, scale=1.0)
     return y

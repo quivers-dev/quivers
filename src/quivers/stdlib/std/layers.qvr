@@ -11,7 +11,7 @@ export family Value : Type
     constructor Boolean : Bool -> Value
     constructor Integer : Int -> Value
     constructor LargeInteger : String -> Value
-    constructor Decimal : Real * String -> Value
+    constructor Decimal : Real, String -> Value
     constructor LargeDecimal : String -> Value
     constructor Text : String -> Value
     constructor Array : Elements -> Value
@@ -24,14 +24,14 @@ export family Value : Type
 export family Elements : Type
     constructor ElementsEmpty : Elements
     constructor ElementsOne : Value -> Elements
-    constructor ElementsSplit : Int * Elements * Elements -> Elements
+    constructor ElementsSplit : Int, Elements, Elements -> Elements
 
 #! Object fields keyed by name, with lesser names in the left subtree.
 #! example "a field with value zero":
 #!     expect field(value=Fields(FieldEntry("count", Integer(0), FieldsEmpty, FieldsEmpty)), name="count") == D.Some(Integer(0))
 export family FieldsByName : Type
     constructor FieldsEmpty : FieldsByName
-    constructor FieldEntry : String * Value * FieldsByName * FieldsByName -> FieldsByName
+    constructor FieldEntry : String, Value, FieldsByName, FieldsByName -> FieldsByName
 
 #! The exact file digest, lexicon tree hash, optional source revision, and
 #! validated records keyed by AT-URI. Read the original tree with `records`
@@ -39,7 +39,7 @@ export family FieldsByName : Type
 #! example "an in-memory snapshot for a test":
 #!     expect digest(snapshot=BoundSnapshot("pin", "schema", D.None, FieldsEmpty)) == "pin"
 export family Snapshot : Type
-    constructor BoundSnapshot : String * String * D.Option[String] * FieldsByName -> Snapshot
+    constructor BoundSnapshot : String, String, D.Option[String], FieldsByName -> Snapshot
 
 #! The BLAKE3 content digest of the original portable file.
 #! example "the file digest of an in-memory fixture":
@@ -121,7 +121,7 @@ export record TokenSpace {snapshot : String, record_id : String, tokenization : 
 #! The source and target spaces named by a Layers token alignment, with the
 #! checked matches in both directions. Open it with `token_alignment`.
 export family TokenAlignment : Type
-    constructor ResolvedTokenAlignment : String * TokenSpace * TokenSpace * FieldsByName * FieldsByName -> TokenAlignment
+    constructor ResolvedTokenAlignment : String, TokenSpace, TokenSpace, FieldsByName, FieldsByName -> TokenAlignment
 
 #! Failures in opening an alignment or projecting a coordinate. Each starts
 #! with the requested alignment AT-URI. `UnresolvedAlignmentEndpoint` gives
@@ -132,10 +132,10 @@ export family AlignmentProblem : Type
     constructor MissingAlignment : String -> AlignmentProblem
     constructor UncheckedAlignment : String -> AlignmentProblem
     constructor MissingAlignmentEndpoints : String -> AlignmentProblem
-    constructor UnresolvedAlignmentEndpoint : String * D.Option[String] * D.Option[String] * D.Option[String * String] -> AlignmentProblem
-    constructor InvalidAlignment : String * String -> AlignmentProblem
-    constructor WrongTokenSpace : String * TokenSpace * TokenSpace -> AlignmentProblem
-    constructor InvalidTokenIndex : String * TokenSpace * Int -> AlignmentProblem
+    constructor UnresolvedAlignmentEndpoint : String, D.Option[String], D.Option[String], D.Option[String * String] -> AlignmentProblem
+    constructor InvalidAlignment : String, String -> AlignmentProblem
+    constructor WrongTokenSpace : String, TokenSpace, TokenSpace -> AlignmentProblem
+    constructor InvalidTokenIndex : String, TokenSpace, Int -> AlignmentProblem
 
 #! Open a checked token alignment by its original record AT-URI. The pinned
 #! reader resolves endpoints and validates link positions in their named

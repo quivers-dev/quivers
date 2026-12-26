@@ -158,7 +158,7 @@ def test_a_declared_shared_theory_must_be_included_by_two_summands() -> None:
 def test_a_diamond_of_includes_shares_the_common_theory_by_origin() -> None:
     layer = _layer(
         CARRIER
-        + "\ntheory Pointed\n  include Carrier\n  operations\n    point : -> S\n"
+        + "\ntheory Pointed\n  include Carrier\n  operations\n    point : S\n"
         + "\ntheory Doubled\n  include Carrier\n  operations\n    twice : S -> S\n"
         + "\ntheory Both\n  include Pointed\n  include Doubled\n"
     )
@@ -192,7 +192,7 @@ def test_a_reference_to_an_undeclared_theory_is_refused() -> None:
 def test_rules_are_checked_for_confluence_and_termination() -> None:
     source = (
         CARRIER
-        + "\ntheory Rewriting\n  include Carrier\n  operations\n    e : -> S\n"
+        + "\ntheory Rewriting\n  include Carrier\n  operations\n    e : S\n"
         + "    f : S, S -> S\n  equations\n    drop_unit : f(e, x) ~> x\n"
     )
     layer = _layer(source)
@@ -276,7 +276,7 @@ def test_an_instantiation_without_a_view_needs_an_including_theory() -> None:
     assert "'Bit' does not include 'Carrier'" in str(error)
     layer = _layer(
         MONOID
-        + "\ntheory Named\n  include Carrier\n  operations\n    origin : -> S\n"
+        + "\ntheory Named\n  include Carrier\n  operations\n    origin : S\n"
         + "\ntheory Good = Monoid[C := Named]\n"
     )
     good = layer.theories["Monoid[C := Named]"]
@@ -535,7 +535,7 @@ def test_inclusion_options_are_checked() -> None:
 def test_a_theory_imported_from_another_module_keeps_its_origin() -> None:
     library = (
         "export theory Carrier\n  sorts S\n\n"
-        "export theory Monoid\n  include Carrier\n  operations\n    unit : -> S\n"
+        "export theory Monoid\n  include Carrier\n  operations\n    unit : S\n"
         "    mul : S, S -> S\n  equations\n    assoc : mul(mul(x, y), z) = mul(x, mul(y, z))\n"
     )
     layer = _layer(

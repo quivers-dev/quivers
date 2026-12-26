@@ -31,10 +31,12 @@ import std.weights as Weights
 object Trial : FinSet 1
 object Coin : FinSet 2
 
-program guarded(y : Bool) : Trial -> Trial
+object Flags : Bool
+
+program guarded(y : Bool) : Trial -> Flags
     let law = [1.0, 0.0]
     marginalize c : Coin <- Categorical(probs=law)
-        let chance = 0.25 / real(1 - c)
+        let chance = 0.25 / real(1 - int(c))
         observe y <- Bernoulli(probs=chance)
     return y
 
@@ -54,11 +56,13 @@ THREE = """
 object Trial : FinSet 1
 object Item : FinSet 6
 
-program three(law : Real[Fin 6], y : Bool) : Trial -> Trial
+object Flags : Bool
+
+program three(law : Real[Fin 6], y : Bool) : Trial -> Flags
     marginalize a : Item <- Categorical({FORM})
         marginalize b : Item <- Categorical({FORM})
             marginalize c : Item <- Categorical({FORM})
-                let chance = 0.1 + 0.1 * real(a + b + c) / 15.0
+                let chance = 0.1 + 0.1 * real(int(a) + int(b) + int(c)) / 15.0
                 observe y <- Bernoulli(probs=chance)
     return y
 """

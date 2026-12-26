@@ -1,7 +1,9 @@
 # Hand-written Dirichlet fixture (vector family).
 object Obs : FinSet 4
 object Comp : FinSet 3
-program dirichlet_fixture : Obs -> Obs
+object Values : Real 1
+
+program dirichlet_fixture : Obs -> Values
     let probs <- sample Dirichlet(concentration=concentration) [over=Comp]
     return probs
 export dirichlet_fixture

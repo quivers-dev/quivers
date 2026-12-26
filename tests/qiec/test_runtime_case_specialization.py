@@ -20,13 +20,13 @@ family Measurement(position : Nat) : Type
     constructor measured[n : Nat] : Real -> Measurement(n)
 
 family Envelope[A : Type](position : Nat) : Type
-    constructor packed[visible : Nat, hidden : Nat] : A * Measurement(hidden) -> Envelope[A](visible)
+    constructor packed[visible : Nat, hidden : Nat] : A, Measurement(hidden) -> Envelope[A](visible)
 
 family Repacked(position : Nat) : Type
     constructor stored[visible : Nat, hidden : Nat] : Measurement(hidden) -> Repacked(visible)
 
 family Paired(first : Nat, second : Nat) : Type
-    constructor paired[i : Nat, j : Nat] : Repacked(i) * Repacked(j) -> Paired(i, j)
+    constructor paired[i : Nat, j : Nat] : Repacked(i), Repacked(j) -> Paired(i, j)
 
 define nested(left : Envelope[Real](1), right : Envelope[Bool](2)) : Paired(1, 2) !{} =
     case left motive (first : Nat) => Paired(first, 2)
@@ -95,4 +95,4 @@ def test_specialization_never_repairs_a_mistyped_checked_result() -> None:
         QiecDiagnosticError, match=r"returns Paired\[1, 2\].*Paired\[1, 1\]"
     ) as error:
         load_source(source)
-    assert error.value.code == "qiec-kind"
+    assert error.value.code == "qiec-type"

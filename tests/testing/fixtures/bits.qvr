@@ -2,7 +2,7 @@
 
 family Bits : Type
     constructor Empty : Bits
-    constructor Push : Bool * Bits -> Bits
+    constructor Push : Bool, Bits -> Bits
 
 family Light : Type
     constructor Red : Light

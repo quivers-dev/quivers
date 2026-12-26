@@ -266,7 +266,7 @@ def declare_relation_scores(elaborator: _Elaborator) -> tuple[_RelationScore, ..
                 output_type=result,
             )
         signature = ComputationSignature(
-            id=ComputationId.derive(module, "computation", name),
+            id=ComputationId.owned(module, name, "computation", name),
             name=name,
             telescope=(),
             parameters=(),

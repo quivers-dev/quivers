@@ -57,7 +57,7 @@ def test_analytic_reference_matches_every_compiled_site(index: int) -> None:
 
 @pytest.mark.parametrize("index", range(6))
 def test_analytic_reference_agrees_with_scalar_closed_form(index: int) -> None:
-    """Check the distribution calls against the density on (0, 1).
+    """Check both the analytic density and PyTorch against the scalar formula.
 
     Parameters
     ----------
@@ -90,6 +90,11 @@ def test_analytic_reference_agrees_with_scalar_closed_form(index: int) -> None:
         "y": math.fsum(likelihood),
     }
     terms = kumaraswamy_terms(fixture.dataset, point, dtype=torch.float64)
+    x, y = (torch.as_tensor(point.data[key], dtype=torch.float64) for key in ("x", "y"))
+    law = td.Kumaraswamy((g0 + g1 * x).exp(), y.new_tensor(b))
+    assert float(law.log_prob(y).sum()) == pytest.approx(
+        expected["y"], rel=1e-12, abs=1e-12
+    )
     for name, value in expected.items():
         assert float(terms[name]) == pytest.approx(value, rel=1e-12, abs=1e-12)
 

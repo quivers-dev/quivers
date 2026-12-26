@@ -27,7 +27,7 @@ _DECLARATIONS = b"""theory Carrier
 
 theory Monoid[C : Carrier]
   operations
-    unit : -> S
+    unit : S
     mul : S, S -> S
   equations
     assoc : mul(mul(x, y), z) = mul(x, mul(y, z))

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
+    DistributionSpec,
     QiecBijectorDecl,
     QiecComputationDecl,
     QiecDistributionDecl,
@@ -105,16 +106,42 @@ def with_declared_members(statements: Sequence[Statement]) -> tuple[Statement, .
     return tuple(expanded)
 
 
+def sampler_names(statements: Sequence[Statement]) -> frozenset[str]:
+    """The computations that are the samplers of declared distributions.
+
+    The role of a sampler states what it may perform: draws on the module's
+    ``Random`` instances. Its declared row is thus a bound, which a sampler
+    that draws nothing, as a point mass's does, meets with a smaller one.
+
+    Parameters
+    ----------
+    statements : Sequence[Statement]
+        A module's statements.
+
+    Returns
+    -------
+    frozenset[str]
+        The name of each ``sample`` member's computation.
+    """
+    return frozenset(
+        member_name(statement.name, member.name)
+        for statement in statements
+        if isinstance(statement, QiecDistributionDecl)
+        for member in statement.members
+        if member.name == "sample"
+    )
+
+
 def _options(
-    declaration: QiecDistributionDecl | QiecBijectorDecl,
+    declaration: QiecDistributionDecl | DistributionSpec | QiecBijectorDecl,
     keys: frozenset[str],
 ) -> dict[str, str]:
     """A declaration's options as names, refusing any it does not take.
 
     Parameters
     ----------
-    declaration : QiecDistributionDecl | QiecBijectorDecl
-        The declaration.
+    declaration : QiecDistributionDecl | DistributionSpec | QiecBijectorDecl
+        The declaration or specification.
     keys : frozenset[str]
         The option keys it takes: its supports and its parameters.
 
@@ -284,11 +311,75 @@ def declare_laws(elaborator: _Elaborator) -> None:
                 )
         except (TypeError, ValueError, dx.ValidationError) as error:
             elaborator._fail(declaration, str(error), code="qiec-declared-law")
+    for declaration in elaborator.statements:
+        if isinstance(declaration, DistributionSpec):
+            _match_contract(elaborator, declaration)
+
+
+def _match_contract(elaborator: _Elaborator, spec: DistributionSpec) -> None:
+    """Compare a specified header's contract with the one realizing it.
+
+    An option a header omits stands for the whole carrier of the declared
+    element, so a header that states the carrier agrees with one that omits
+    the option.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module's elaborator, which holds the declared families.
+    spec : DistributionSpec
+        The specification, naming the distribution that realizes it.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the header is malformed, or the support or a parameter's
+        constraint differs.
+    """
+    if spec.realization is None:
+        raise TypeError(f"specification {spec.name!r} names no distribution")
+    telescope = elaborator._lower_telescope(spec.binders)
+    names = tuple(parameter.name for parameter in spec.parameters)
+    try:
+        options = _options(spec, frozenset({"support", *names}))
+        required = declared_contract(
+            spec.name,
+            telescope,
+            tuple(
+                (
+                    parameter.name,
+                    elaborator._lower_type(parameter.type_expr, telescope),
+                    options.get(parameter.name),
+                )
+                for parameter in spec.parameters
+            ),
+            elaborator._lower_type(spec.result_type, telescope),
+            options.get("support"),
+        )
+    except (TypeError, ValueError, dx.ValidationError) as error:
+        elaborator._fail(spec, str(error), code="qiec-declared-law")
+    actual = elaborator.distribution_families[spec.realization]
+    differences = [
+        f"its {what} is {found}, and the signature specifies {wanted}"
+        for what, found, wanted in (
+            ("support", actual.support, required.support),
+            *(
+                (f"constraint on {wanted.name!r}", found.constraint, wanted.constraint)
+                for found, wanted in zip(
+                    actual.parameters, required.parameters, strict=True
+                )
+            ),
+        )
+        if found != wanted
+    ]
+    if differences:
+        elaborator._fail(spec, "; ".join(differences), code="qiec-declared-law")
 
 
 __all__ = [
     "declare_laws",
     "member_computations",
     "member_name",
+    "sampler_names",
     "with_declared_members",
 ]

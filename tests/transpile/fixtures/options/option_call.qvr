@@ -1,6 +1,8 @@
 # Exercises OptionCall (`key=func(args)`; used in loss `on=` attachments).
 object Resp : FinSet 4
-program prog : Resp -> Resp
+object Flags : Bool
+
+program prog : Resp -> Flags
     let x <- sample Bernoulli(probs=0.5)
     return x
 loss recon [weight=1.0, on=program(prog)]

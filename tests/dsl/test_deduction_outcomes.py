@@ -689,7 +689,11 @@ def test_private_deduction_sorts_are_scoped_and_outer_adapter_is_checked() -> No
     data = {"sentence": ("x", "y")}
     for name in ("keys", "other_keys"):
         assert run_program(module, name, data=data, sites={}).value == 2.0
-    assert tuple(sort.name for sort in module.index_sorts) == ("Term",)
+    assert tuple(sort.name for sort in module.index_sorts) == (
+        "Term",
+        "Mix.Term",
+        "Other.Term",
+    )
     handler = next(
         handler
         for handler in module.handlers

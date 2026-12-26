@@ -52,7 +52,7 @@ class TestBundleDecl:
         src = textwrap.dedent("""
             object Atoms : {NP, S}
             object Cat : FreeResiduated(Atoms, depth=1, ops=[slash])
-            schema fa[X, Y : Cat] : (X/Y) * Y -> X
+            schema fa[X Y : Cat] : (X/Y) * Y -> X
             bundle B : [fa]
         """)
         m = parse(textwrap.dedent(src))
@@ -65,8 +65,8 @@ class TestBundleDecl:
         src = textwrap.dedent("""
             object Atoms : {NP, S, VP}
             object Cat : FreeResiduated(Atoms, depth=2, ops=[slash])
-            schema fa[X, Y : Cat] : (X/Y) * Y -> X
-            schema ba[X, Y : Cat] : Y * (X\\Y) -> X
+            schema fa[X Y : Cat] : (X/Y) * Y -> X
+            schema ba[X Y : Cat] : Y * (X\\Y) -> X
             bundle CCG : [fa, ba]
         """)
         m = parse(textwrap.dedent(src))

@@ -103,7 +103,9 @@ def test_a_positive_definite_site_takes_log_cholesky_coordinates(batched: bool) 
 object Dim : FinSet 2
 object Group : FinSet 2
 
-program covariance_mean : Trial -> Trial
+object Values : Real 1
+
+program covariance_mean : Trial -> Values
     let covariance <- sample Wishart(df=4.0,scale_tril=[[1.0,0.0],[0.0,1.0]]) [over=[Dim,Dim]{iid}]
     let mu = covariance[{coordinate}1, 0]
     let sigma = sqrt(covariance[{coordinate}1, 1])
@@ -202,7 +204,9 @@ def test_each_program_simplex_in_a_batch_has_its_own_reference() -> None:
 object Group : FinSet 2
 object Class : FinSet 3
 
-program batched_simplex(trial_idx : Int[Fin Trial], means : Real[Fin Class]) : Trial -> Trial
+object Values : Real 1
+
+program batched_simplex(trial_idx : Int[Fin Trial], means : Real[Fin Class]) : Trial -> Values
     let weights : Group <- sample Dirichlet(concentration=[1.0, 1.0, 1.0]) [over=Class, iid_over=Group]
     let probabilities = weights[1]
     marginalize c : Class <- Categorical(probs=probabilities) [over=Trial, reduction=logsumexp]

@@ -203,7 +203,7 @@ class IRArgMatrix(IRArg):
 class IRArgFamilyRef(IRArg):
     """A reference to a morphism whose ``~ Family(...)`` init clause
     names the wrapped distribution (used by Truncated, Mixture,
-    Independent, Transformed, LKJCorrelationFactor)."""
+    Independent, Transformed)."""
     name: str
     kind: Literal["family_ref"] = "family_ref"
 ```

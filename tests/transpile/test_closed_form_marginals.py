@@ -4,7 +4,7 @@ hand-derived analytic.
 Tier 3 (`test_numeric_equivalence.py`) compares QVR-side log-density
 against transpiled-target log-density. If both sides share a bug
 that biases the joint by the same amount at every test point, the
-constant-spread check passes spuriously. The fix is to add an
+equivalence check passes spuriously. The fix is to add an
 independent third witness: the hand-derived joint log-density for
 a fixture whose joint sits in closed form.
 
@@ -19,7 +19,7 @@ For each fixture below:
    three probes: the QVR reference probe (in-process), the Stan
    probe (in-container via cmdstanpy), and the NumPyro probe
    (in-container via `numpyro.infer.util.log_density`).
-3. Pairwise constant-spread agreement is asserted between every
+3. Pairwise agreement is asserted between every
    available pairing: `(QVR, analytic)`, `(Stan, analytic)`,
    `(NumPyro, analytic)`. A failure on any pair pinpoints whether
    the discrepancy is QVR-side or transpile-side.
@@ -39,7 +39,7 @@ import torch.distributions as D
 
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.fixtures import _load
 from tests.transpile.probes._protocol import Point
 from tests.transpile.probes.qvr import QvrProbe
@@ -47,7 +47,7 @@ from tests.transpile.probes.qvr import QvrProbe
 
 _DOUBLE = torch.float64
 """All analytic / QVR-probe evaluations use float64. The
-constant-spread tolerance in
+equivalence tolerance in
 [`_equivalence._DEFAULT_ATOL`][tests.transpile._equivalence] is
 5e-4; per-fixture spreads sit comfortably below that floor in
 double precision."""
@@ -317,6 +317,7 @@ def test_three_way_closed_form_agreement(
     _equivalence.assert_log_density_match(
         lp_qvr,
         lp_analytic,
+        owed=0.0,
         context=f"qvr@{fixture_name} vs analytic",
     )
 
@@ -334,8 +335,9 @@ def test_three_way_closed_form_agreement(
             continue
         any_target_ran = True
         _equivalence.assert_log_density_match(
-            target_lps,
             lp_analytic,
+            target_lps,
+            owed=_offsets.owed_offset(backend, module, target_source),
             context=f"{backend}@{fixture_name} vs analytic",
         )
 

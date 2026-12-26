@@ -58,7 +58,7 @@ from quivers.transpile.renderers import PyroRenderer
 
 _SOURCE = """
 effect Counter
-    inspect_value : Unit -> Real
+    inspect_value : Real
     update_value : Real -> Real
     skip_value : Real -> Real
 
@@ -549,10 +549,10 @@ def test_companions_execute_through_the_generated_python_runtime(module):
 _CONSTRUCTOR_STATE = """
 family Path : Type
     constructor End : Path
-    constructor Step : Real * Real * Path -> Path
+    constructor Step : Real, Real, Path -> Path
 
 effect Cell
-    read : Unit -> Real
+    read : Real
     write : Real -> Unit
 
 instance cell : Cell

@@ -70,6 +70,6 @@ program seq2seq : TgtPos -> TgtPos
 
     let logits = factor p : TgtPos, t : Token in sum(factor d : Emb in O[p, d] * E[t, d])
     observe target : TgtPos <- Categorical(logits=logits)
-    return target
+    return int(target)
 
 export seq2seq

@@ -228,7 +228,9 @@ where
     define volatility(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
         return 0.0 * x + sigma
 
-program ou(ts : Real[Fin Time], x0 : Real[Fin 1]) : One -> One
+object Values : Real 1
+
+program ou(ts : Real[Fin Time], x0 : Real[Fin 1]) : One -> Values
     let sigma <- sample HalfNormal(scale=1.0)
     let z : Step <- sample Normal(loc=0.0, scale=1.0)
     let xs <- path(sigma, x0, ts, z)
@@ -346,7 +348,9 @@ object One : FinSet 1
 define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
     return x * (1.0 - x)
 
-program growth(ts : Real[Fin Time], x0 : Real[Fin 1]) : One -> One
+object Values : Real 1
+
+program growth(ts : Real[Fin Time], x0 : Real[Fin 1]) : One -> Values
     let xs = odeint(logistic, x0, ts, method="rk4", adaptive=false)
     let level = map(xs, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)

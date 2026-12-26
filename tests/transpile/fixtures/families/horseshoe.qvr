@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the Horseshoe family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program horseshoe_fixture : Obs -> Obs
+object Values : Real 1
+
+program horseshoe_fixture : Obs -> Values
     let theta <- sample Horseshoe(scale=1.5)
     return theta
 export horseshoe_fixture

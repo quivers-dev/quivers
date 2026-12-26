@@ -85,8 +85,8 @@ Example: substitution and equality are generated.
 
 ```qvr example
 expect Lambda.Term.eq(Lambda.Term.instantiate.Term(App(Lambda.Term.var(0), Lambda.Term.var(0)), Const("c", Base("e"))), App(Const("c", Base("e")), Const("c", Base("e"))))
-expect Lambda.Term.occurs(Lam(Lambda.Term.var(1)), 0)
-expect not Lambda.Term.occurs(Lam(Lambda.Term.var(0)), 0)
+expect Lambda.Term.occurs.Term(Lam(Lambda.Term.var(1)), 0)
+expect not Lambda.Term.occurs.Term(Lam(Lambda.Term.var(0)), 0)
 ```
 
 ## `LambdaNotation` (notation)

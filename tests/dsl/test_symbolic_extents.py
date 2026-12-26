@@ -439,7 +439,7 @@ _EFFECTS = """effect Writer
     tell : Int -> Unit
 
 effect Flip
-    flip : Unit -> Int
+    flip : Int
 
 instance w : Writer
 instance f : Flip
@@ -522,7 +522,7 @@ def test_a_continuation_captured_in_a_traversal_resumes_the_rest_of_it():
 
 
 _RESUMING = """effect Pick
-    pick : Unit -> Real
+    pick : Real
 
 handler each[n : Nat] for Pick : Real -> Real with (options : Real[Fin n]) [coverage=total, forwards=none, implementation=authored]
     return x =>

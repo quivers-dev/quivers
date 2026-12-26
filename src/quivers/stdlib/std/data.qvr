@@ -190,7 +190,7 @@ export define ord_real(a : Real, b : Real) : Int !{} =
 #!     expect List.map(A=Int, A_to=Option[Int], f=Some, x=Cons(1, Cons(2, Nil))) == Cons(Some(1), Cons(Some(2), Nil))
 export family List[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
     constructor Nil : List[A]
-    constructor Cons : A * List[A] -> List[A]
+    constructor Cons : A, List[A] -> List[A]
 
 #! The number of elements.
 #! example "three elements":
@@ -526,7 +526,7 @@ export define maximum[A : Type](ord_A : A * A -> Int !{}, xs : List[A]) : Option
 #!     expect NonEmpty.ord(A=Int, ord_A=ord_int, x=NonEmpty(2, Nil), y=NonEmpty(1, Cons(5, Nil))) == 1
 #!     expect NonEmpty.show(A=Int, show_A=show_int, x=NonEmpty(1, Nil)) == "NonEmpty(1, Nil)"
 export family NonEmpty[A : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
-    constructor NonEmpty : A * List[A] -> NonEmpty[A]
+    constructor NonEmpty : A, List[A] -> NonEmpty[A]
 
 #! The elements as a list.
 #! example "two elements":
@@ -728,7 +728,7 @@ export define option_to_result[E : Type, A : Type](error : E, o : Option[A]) : R
 #!     expect FiniteMap.show(K=Int, V=Bool, show_K=show_int, show_V=show_bool, x=MapCons(1, true, MapNil)) == "MapCons(1, true, MapNil)"
 export family FiniteMap[K : Type, V : Type] : Type deriving (Eq, Ord, Hash, Show, Fold, Map, Traverse)
     constructor MapNil : FiniteMap[K, V]
-    constructor MapCons : K * V * FiniteMap[K, V] -> FiniteMap[K, V]
+    constructor MapCons : K, V, FiniteMap[K, V] -> FiniteMap[K, V]
 
 #! The map with one entry.
 #! example "one entry":
@@ -925,7 +925,7 @@ export define map_filter[K : Type, V : Type](keep : K * V -> Bool !{| rho}, m : 
 #!     expect Set.show(K=Int, show_K=show_int, x=SetCons(1, SetNil)) == "SetCons(1, SetNil)"
 export family Set[K : Type] : Type deriving (Eq, Ord, Hash, Show, Fold)
     constructor SetNil : Set[K]
-    constructor SetCons : K * Set[K] -> Set[K]
+    constructor SetCons : K, Set[K] -> Set[K]
 
 #! The set of one element.
 #! example "one element":

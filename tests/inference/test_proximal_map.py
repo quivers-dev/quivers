@@ -420,7 +420,9 @@ def test_the_experiment_method_builds_the_estimator_from_its_options() -> None:
 
 
 _NORMAL_MEAN = """object Obs : FinSet 4
-export program mean(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program mean(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

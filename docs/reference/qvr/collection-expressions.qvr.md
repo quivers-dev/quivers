@@ -62,8 +62,11 @@ define center_all(xs : Real[Fin 3], mean : Real) : Real[Fin 3] !{} =
 expect center_all([1.0, 2.0, 3.0], 2.0) == [-1, 0, 1] exactly
 ```
 
-The lambda body is one call of a named computation, and the callee's
-[effect row](effects-and-handlers.md#effect-rows) joins the row of the enclosing computation. QIEC
+The lambda body is a call of a named computation, `center(x, mean)` or, with static arguments,
+`center_at[n](x, mean)`, and the callee's
+[effect row](effects-and-handlers.md#effect-rows) joins the row of the enclosing computation. A
+body that is any other expression is the value the item maps to; the pure calls it makes are bound
+before it, once per item. QIEC
 expands a collection of literal extent into calls and bindings in source order, which gives each
 call its own stable structural path.
 
@@ -230,14 +233,16 @@ define summarize(xs : Real[Fin 3], f : Real -> Real !{}) : Real !{} =
 
 A named computation given to `fold` or `scan` takes the accumulator and the item as its two
 parameters. A `fold` or `scan` applying a function value is one loop at any extent, the function
-applied once per step ([Loops](#loops)); a `map` or `logsumexp_over` applying one is expanded at its
-literal leading extent, one application per item, since the function is not known until the call.
-At an extent the data fixes, a static binder or an open `FinSet _` object, such a `map` is refused;
-`let ys <- traverse(xs, f)` applies the function once per item at any extent
-([data-sized collections](#data-sized-collections)), and `logsumexp(ys)` then takes the place of
-`logsumexp_over`. A lambda's body is a pure expression, so it cannot call a named computation:
-`map(xs, x -> f(x, c))` is refused, and the traversal `traverse(xs, x -> f(x, c))` is its form.
-A pure operation refuses a computation whose row is not empty, pointing to `traverse`.
+applied once per step ([Loops](#loops)). A `map` or `logsumexp_over` applying one is the traversal
+`traverse(xs, f)`, bound before the expression that reads it, so it is checked once and means the
+same at a literal extent, a static binder, or an open `FinSet _` object
+([data-sized collections](#data-sized-collections)); `logsumexp_over` takes the `logsumexp` of
+the traversal's results. A function value's body may call a named computation, with or without
+static arguments: `map(xs, x -> f(x, c))`, `map(xs, x -> g[n](x) + 1.0)` and
+`traverse(xs, x -> g[n](x))` each call it once per item. A call that is the whole body of a
+`traverse`, `fold` or `scan` function may perform effects, which the traversal or loop performs
+item by item; a call inside a larger expression, and every application `map` or `logsumexp_over`
+makes, is pure, and a computation whose row is not empty is refused there, pointing to `traverse`.
 
 ## Fold and derived reductions
 

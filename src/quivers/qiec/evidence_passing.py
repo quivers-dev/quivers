@@ -90,6 +90,7 @@ from quivers.qiec.terms import (
     Resume,
     Return,
     Value,
+    SumCase,
     VariantCase,
     VariantSplit,
     Var,
@@ -288,13 +289,14 @@ def _tail_reply(
             return None
         return body.with_(then=then, otherwise=otherwise)
     if isinstance(body, Case):
-        branches = []
-        for branch in body.branches:
-            reply = _tail_reply(branch.body, parameters)
+        replies: list[Computation] = []
+        for item in body.bodies:
+            reply = _tail_reply(item, parameters)
             if reply is None:
                 return None
-            branches.append(branch.with_(body=reply))
-        return body.with_(branches=tuple(branches))
+            replies.append(reply)
+        rewritten = iter(replies)
+        return body.with_bodies(lambda _: next(rewritten))
     return None
 
 
@@ -379,12 +381,8 @@ def _reply_typed(term: Computation, reply: TypeExpr) -> Computation:
         The computation with each tail case analysis returning ``reply``.
     """
     if isinstance(term, Case):
-        return term.with_(
-            motive=term.motive.with_(result_type=reply),
-            branches=tuple(
-                branch.with_(body=_reply_typed(branch.body, reply))
-                for branch in term.branches
-            ),
+        return term.with_bodies(lambda body: _reply_typed(body, reply)).with_(
+            motive=term.motive.with_(result_type=reply)
         )
     if isinstance(term, Bind):
         return term.with_(then=_reply_typed(term.then, reply))
@@ -880,13 +878,10 @@ class _Compiler:
                 otherwise=self._compile(term.otherwise, environment, fresh),
             )
         if isinstance(term, Case):
-            return term.with_(
-                branches=tuple(
-                    branch.with_(body=self._compile(branch.body, environment, fresh))
-                    for branch in term.branches
-                )
+            return term.with_bodies(
+                lambda body: self._compile(body, environment, fresh)
             )
-        if isinstance(term, VariantCase):
+        if isinstance(term, VariantCase | SumCase):
             return term.with_(
                 branches=tuple(
                     branch.with_(body=self._compile(branch.body, environment, fresh))
@@ -1067,7 +1062,12 @@ class _Compiler:
                         body=self._rescoped(branch.body),
                     )
                 )
-            return term.with_(branches=tuple(branches))
+            return term.with_(
+                branches=tuple(branches),
+                otherwise=None
+                if term.otherwise is None
+                else self._rescoped(term.otherwise),
+            )
         if isinstance(term, Bind):
             return term.with_(
                 first=self._rescoped(term.first), then=self._rescoped(term.then)

@@ -52,7 +52,10 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.compiler import Compiler
 from quivers.dsl.compiler._deduction_positions import PositionSlots, position_slots
-from quivers.dsl.compiler._deduction_presentation import deduction_guard_names
+from quivers.dsl.compiler._deduction_presentation import (
+    deduction_guard_names,
+    deduction_view_names,
+)
 from quivers.dsl.deduction_composition import compose_deductions
 from quivers.dsl.theories.values import Classification
 from quivers.stochastic.agenda import DeductionSystem
@@ -292,13 +295,14 @@ def classify_extension(
         )
     )
     if words:
-        if deduction_guard_names(deduction):
+        if deduction_guard_names(deduction) | deduction_view_names(deduction):
             if checked_env is None:
                 checked_env = Compiler(module).compile_env(defer_unresolved=True)
             extended = checked_env.get(deduction.name)
             if not isinstance(extended, DeductionSystem) or extended.reveal is not None:
                 return base.with_(
-                    reason="guarded witness search requires a checked unspecialized chart"
+                    reason="witness search through guards or views requires a "
+                    "checked unspecialized chart"
                 )
             # Keep the checked guard closures and their original Item type.
             # Rebuilding the source with fewer rules can change its vocabulary.
@@ -362,7 +366,7 @@ def classify_extensions(
     if checked_env is None and any(
         isinstance(statement, DeductionDecl)
         and statement.cores
-        and deduction_guard_names(statement)
+        and deduction_guard_names(statement) | deduction_view_names(statement)
         for statement in composed.statements
     ):
         checked_env = Compiler(composed).compile_env(defer_unresolved=True)

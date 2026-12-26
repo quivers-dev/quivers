@@ -8,8 +8,10 @@ instead of being silently treated as a leaf.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
-from typing import Protocol
+from collections.abc import Callable, Container, Iterator, Mapping
+from typing import Protocol, runtime_checkable
+
+import didactic.api as dx
 
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.ast_nodes.axes import LetExprReduction, LetExprTabulation
@@ -22,64 +24,61 @@ from quivers.dsl.ast_nodes.rows import (
 )
 
 
-class LetExprExtension(Protocol):
-    """Expose binder-free downstream expressions to canonical traversal.
+@runtime_checkable
+class SelfTraversingExpression(Protocol):
+    """A binder-free downstream expression that carries its own traversal.
 
-    An adapter lists every expression child in a stable order and rebuilds
-    its node over children in that same order. It preserves all other fields.
-    An extension cannot introduce a binder; binder scope and capture avoidance
-    are defined by the shared surface AST, independently of the downstream IR.
+    A node of a downstream IR, such as a checked kernel value or an affine
+    map, states its expression children and rebuilds itself over rewritten
+    ones, so every walk here covers it wherever it occurs, with no adapter
+    at the call site. It cannot introduce a binder; binder scope and capture
+    avoidance are defined by the shared surface AST.
     """
 
-    def children(
-        self, node: surface.LetExprNode
-    ) -> tuple[surface.LetExprNode, ...] | None:
-        """Read the direct children of a supported extension.
-
-        Parameters
-        ----------
-        node : LetExprNode
-            Expression that is not a canonical surface variant.
+    def let_children(self) -> tuple[surface.LetExprNode, ...]:
+        """Read the node's expression children.
 
         Returns
         -------
-        tuple[LetExprNode, ...] or None
-            All expression children in source order, or None for an unsupported
-            node. An empty tuple denotes a supported leaf.
+        tuple[LetExprNode, ...]
+            Every expression child, in a stable order; for a node that holds
+            its operands in a representation of its own, a variable for each
+            name it reads.
         """
         ...
 
-    def rebuild(
-        self, node: surface.LetExprNode, children: tuple[surface.LetExprNode, ...]
+    def with_let_children(
+        self, children: tuple[surface.LetExprNode, ...]
     ) -> surface.LetExprNode:
-        """Rebuild an extension without changing its non-expression metadata.
+        """Rebuild the node over rewritten children.
 
         Parameters
         ----------
-        node : LetExprNode
-            Supported extension previously read by children.
         children : tuple[LetExprNode, ...]
-            Rewritten operands in the same order and arity.
+            The rewritten form of each child `let_children` gives, in the
+            same order.
 
         Returns
         -------
         LetExprNode
-            The reconstructed extension, retaining its other fields.
+            The rebuilt node, its other fields unchanged.
+
+        Raises
+        ------
+        TypeError
+            If the node cannot hold a rewritten child, as a node that reads
+            names cannot hold an expression in place of a name.
         """
         ...
 
 
-def let_expr_children(
-    expr: surface.LetExprNode, *, extension: LetExprExtension | None = None
-) -> tuple[surface.LetExprNode, ...]:
+def let_expr_children(expr: surface.LetExprNode) -> tuple[surface.LetExprNode, ...]:
     """Return the immediate expression children of ``expr`` in source order.
 
     Parameters
     ----------
     expr : LetExprNode
         The expression to take apart.
-    extension : LetExprExtension or None
-        Child/rebuild adapter for binder-free nodes owned by a downstream IR.
 
     Returns
     -------
@@ -135,24 +134,20 @@ def let_expr_children(
         return tuple(branch.body for branch in expr.branches)
     if isinstance(expr, LetExprTabulation | LetExprReduction):
         return (expr.body,)
-    if extension is not None and (children := extension.children(expr)) is not None:
-        return children
+    if isinstance(expr, SelfTraversingExpression):
+        return expr.let_children()
     raise TypeError(
         f"let_expr_children: unsupported let-expression variant {type(expr).__name__}"
     )
 
 
-def walk_let_expr(
-    expr: surface.LetExprNode, *, extension: LetExprExtension | None = None
-) -> Iterator[surface.LetExprNode]:
+def walk_let_expr(expr: surface.LetExprNode) -> Iterator[surface.LetExprNode]:
     """Yield ``expr`` and all descendants in preorder.
 
     Parameters
     ----------
     expr : LetExprNode
         The root of the walk.
-    extension : LetExprExtension or None
-        Child/rebuild adapter for binder-free downstream IR nodes.
 
     Yields
     ------
@@ -165,15 +160,14 @@ def walk_let_expr(
         If the walk reaches an unsupported let-expression variant.
     """
     yield expr
-    for child in let_expr_children(expr, extension=extension):
-        yield from walk_let_expr(child, extension=extension)
+    for child in let_expr_children(expr):
+        yield from walk_let_expr(child)
 
 
 def map_let_expr(
     expr: surface.LetExprNode,
     transform: Callable[[surface.LetExprNode], surface.LetExprNode],
     *,
-    extension: LetExprExtension | None = None,
     descend: Callable[[surface.LetExprNode], bool] | None = None,
 ) -> surface.LetExprNode:
     """Rebuild ``expr`` bottom-up, applying ``transform`` at every node.
@@ -190,8 +184,6 @@ def map_let_expr(
         The root of the rewrite.
     transform : Callable[[LetExprNode], LetExprNode]
         The rewrite applied to each rebuilt node.
-    extension : LetExprExtension or None
-        Child/rebuild adapter for binder-free downstream IR nodes.
     descend : Callable[[LetExprNode], bool] or None
         Whether to rewrite a node's children before applying ``transform``.
         A false result leaves child traversal to the transform, for instance
@@ -301,8 +293,10 @@ def map_let_expr(
             )
         if isinstance(node, LetExprTabulation | LetExprReduction):
             return transform(node.with_(body=rebuild(node.body)))
-        if extension is not None and (children := extension.children(node)) is not None:
-            return transform(extension.rebuild(node, tuple(map(rebuild, children))))
+        if isinstance(node, SelfTraversingExpression):
+            return transform(
+                node.with_let_children(tuple(map(rebuild, node.let_children())))
+            )
         raise TypeError(
             f"map_let_expr: unsupported let-expression variant {type(node).__name__}"
         )
@@ -315,7 +309,6 @@ def free_let_names(
     *,
     bound: frozenset[str] = frozenset(),
     include_callees: bool = False,
-    extension: LetExprExtension | None = None,
 ) -> tuple[str, ...]:
     """Return free value names in first-use order.
 
@@ -333,8 +326,6 @@ def free_let_names(
         Names already bound around ``expr``, which are not free.
     include_callees : bool
         Whether the function name of a call counts as a free name.
-    extension : LetExprExtension or None
-        Child/rebuild adapter for binder-free downstream IR nodes.
 
     Returns
     -------
@@ -389,22 +380,133 @@ def free_let_names(
                     else local_bound | {branch.binder},
                 )
             return
-        for child in let_expr_children(node, extension=extension):
+        for child in let_expr_children(node):
             visit(child, local_bound)
 
     visit(expr, bound)
     return tuple(found)
 
 
+class GatherIndex(dx.Model):
+    """One index of a subscript, as far as it is a name in scope.
+
+    Parameters
+    ----------
+    name
+        The name the index reads, or ``None`` for any other expression.
+    position
+        Whether the index is the name's position, written ``int(name)``.
+    """
+
+    name: str | None = None
+    position: bool = False
+
+
+def gather_index(
+    index: surface.LetExprNode, bound: frozenset[str] = frozenset()
+) -> GatherIndex:
+    """Read an index as a name in scope or a name's position.
+
+    Parameters
+    ----------
+    index : LetExprNode
+        The index.
+    bound : frozenset of str
+        The names bound around it, which are not in the program's scope.
+
+    Returns
+    -------
+    GatherIndex
+        The name of ``x`` and of ``int(x)``; no name for another index.
+    """
+    if (
+        isinstance(index, surface.LetExprCall)
+        and index.func == "int"
+        and len(index.args) == 1
+    ):
+        inner = gather_index(index.args[0], bound)
+        return inner if inner.position else inner.with_(position=True)
+    if isinstance(index, surface.LetExprVar) and index.name not in bound:
+        return GatherIndex(name=index.name)
+    return GatherIndex()
+
+
+def positional_application(
+    expr: surface.LetExprNode,
+) -> surface.QiecCallComputation | None:
+    """An application of a name to positional arguments, as a call.
+
+    ``f(a, b)`` and ``f[S](a, b)`` are two forms of one application, the
+    second giving its static arguments. Which kind of declaration the
+    name is, a builtin, a constructor or a computation, is the reader's to
+    decide.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    QiecCallComputation | None
+        The call of the applied name with its static and value arguments,
+        or ``None`` when the expression is no application or names an
+        argument.
+    """
+    if isinstance(expr, surface.LetExprCall) and not expr.arg_names:
+        return surface.QiecCallComputation(
+            callee=expr.func, arguments=expr.args, line=expr.line, col=expr.col
+        )
+    if isinstance(expr, surface.QiecConstructorValue) and not expr.field_names:
+        return surface.QiecCallComputation(
+            callee=expr.constructor,
+            static_arguments=expr.static_arguments,
+            arguments=expr.fields,
+            line=expr.line,
+            col=expr.col,
+        )
+    return None
+
+
+def call_binding_name(call: surface.QiecCallComputation, taken: Container[str]) -> str:
+    """The name the result of a call written inside an expression is bound to.
+
+    The checked elaboration and the compiled runtime each bind such a call
+    before the expression that reads it. The name is a function of where
+    the call is written, so the runtime finds the checked binding of the
+    call it lowers.
+
+    Parameters
+    ----------
+    call : QiecCallComputation
+        The call.
+    taken : Container[str]
+        The names already bound, which the result does not take.
+
+    Returns
+    -------
+    str
+        ``f__call_<line>_<col>``, numbered when it is taken, as it is for
+        a program drawn from twice.
+    """
+    base = f"{call.callee.replace('.', '_')}__call_{call.line}_{call.col}"
+    name, repeat = base, 0
+    while name in taken:
+        repeat += 1
+        name = f"{base}_{repeat}"
+    return name
+
+
 def free_gathers(
     expr: surface.LetExprNode,
-) -> tuple[tuple[str, tuple[str | None, ...]], ...]:
+) -> tuple[tuple[str, tuple[GatherIndex, ...]], ...]:
     """Return the free names an expression subscripts, with their free indices.
 
     A subscript chain ``t[i, j][k]`` reads the free name ``t`` at the
-    flattened indices ``(i, j, k)``. An index that is a free name is given
-    by that name; any other index, or a name a lambda, factor, tabulation,
-    reduction or case branch binds around the subscript, is ``None``. A
+    flattened indices ``(i, j, k)``. An index that is a free name, or its
+    position ``int(i)``, is given by that name (`gather_index`); any other
+    index, or a name a lambda, factor, tabulation, reduction or case branch
+    binds around the subscript, has none. A
     chain whose base is bound inside the expression, or is not a name, is
     not listed, though the subscripts in its indices are.
 
@@ -415,7 +517,7 @@ def free_gathers(
 
     Returns
     -------
-    tuple[tuple[str, tuple[str | None, ...]], ...]
+    tuple[tuple[str, tuple[GatherIndex, ...]], ...]
         Each subscript chain over a free name, in document order, with the
         name and one entry per index.
 
@@ -424,7 +526,7 @@ def free_gathers(
     TypeError
         If the scan reaches an unsupported let-expression variant.
     """
-    found: list[tuple[str, tuple[str | None, ...]]] = []
+    found: list[tuple[str, tuple[GatherIndex, ...]]] = []
 
     def visit(node: surface.LetExprNode, local_bound: frozenset[str]) -> None:
         if isinstance(node, surface.LetExprIndex):
@@ -441,13 +543,7 @@ def free_gathers(
                 found.append(
                     (
                         array.name,
-                        tuple(
-                            index.name
-                            if isinstance(index, surface.LetExprVar)
-                            and index.name not in local_bound
-                            else None
-                            for index in indices
-                        ),
+                        tuple(gather_index(index, local_bound) for index in indices),
                     )
                 )
             else:
@@ -488,7 +584,6 @@ def free_let_callees(
     expr: surface.LetExprNode,
     *,
     bound: frozenset[str] = frozenset(),
-    extension: LetExprExtension | None = None,
 ) -> tuple[str, ...]:
     """Return the free callee names of calls in first-use order.
 
@@ -501,8 +596,6 @@ def free_let_callees(
         The expression to scan.
     bound : frozenset[str]
         Names already bound around ``expr``, which are not free.
-    extension : LetExprExtension or None
-        Child/rebuild adapter for binder-free downstream IR nodes.
 
     Returns
     -------
@@ -525,7 +618,7 @@ def free_let_callees(
             return
         elif isinstance(node, surface.LetExprFactor):
             inner = local_bound | {binder.var for binder in node.binders}
-            for child in let_expr_children(node, extension=extension):
+            for child in let_expr_children(node):
                 visit(child, inner)
             return
         elif isinstance(node, LetExprTabulation | LetExprReduction):
@@ -540,7 +633,7 @@ def free_let_callees(
                     else local_bound | {branch.binder},
                 )
             return
-        for child in let_expr_children(node, extension=extension):
+        for child in let_expr_children(node):
             visit(child, local_bound)
 
     visit(expr, bound)
@@ -553,7 +646,6 @@ def substitute_let_expr(
     *,
     callees: Mapping[str, str] | None = None,
     index_substitution: Mapping[str, surface.LetExprNode] | None = None,
-    extension: LetExprExtension | None = None,
 ) -> surface.LetExprNode:
     """Substitute expressions for free variables in ``expr`` without capture.
 
@@ -575,9 +667,6 @@ def substitute_let_expr(
         Optional overrides in the direct index positions of an indexing node.
         All other positions use ``substitution``. This preserves the separate
         value and index origins of a target language without a second walk.
-    extension : LetExprExtension or None
-        Child/rebuild adapter for binder-free downstream IR nodes. Extensions
-        add structural cases; scope and capture avoidance remain in this walk.
 
     Returns
     -------
@@ -596,23 +685,15 @@ def substitute_let_expr(
         else dict(substitution) | dict(index_substitution)
     )
 
-    def free_names(
-        node: surface.LetExprNode, *, include_callees: bool = False
-    ) -> tuple[str, ...]:
-        """Read free names through the same structural extension boundary."""
-        return free_let_names(
-            node, include_callees=include_callees, extension=extension
-        )
-
-    occupied = set(free_names(expr, include_callees=True))
+    occupied = set(free_let_names(expr, include_callees=True))
     replacement_maps = (
         (substitution,) if index_map is substitution else (substitution, index_map)
     )
     for replacements in replacement_maps:
         for replacement in replacements.values():
-            occupied.update(free_names(replacement, include_callees=True))
+            occupied.update(free_let_names(replacement, include_callees=True))
     occupied.update(callee_map.values())
-    for node in walk_let_expr(expr, extension=extension):
+    for node in walk_let_expr(expr):
         if isinstance(node, surface.LetExprLambda):
             occupied.add(node.param)
         elif isinstance(node, surface.LetExprFactor):
@@ -639,7 +720,7 @@ def substitute_let_expr(
         active_callees: Mapping[str, str],
         body: surface.LetExprNode,
     ) -> set[str]:
-        used_keys = set(free_names(body))
+        used_keys = set(free_let_names(body))
         replacements_by_slot = (
             (active,) if active_indices is active else (active, active_indices)
         )
@@ -647,9 +728,9 @@ def substitute_let_expr(
             name
             for replacements in replacements_by_slot
             for key in used_keys & replacements.keys()
-            for name in free_names(replacements[key], include_callees=True)
+            for name in free_let_names(replacements[key], include_callees=True)
         }
-        used_callees = set(free_names(body, include_callees=True))
+        used_callees = set(free_let_names(body, include_callees=True))
         names.update(
             active_callees[key] for key in used_callees & active_callees.keys()
         )
@@ -896,14 +977,84 @@ def substitute_let_expr(
                     )
                 )
             return node.with_(branches=tuple(branches))
-        if extension is not None and (children := extension.children(node)) is not None:
-            return extension.rebuild(node, tuple(map(rewrite, children)))
+        if isinstance(node, SelfTraversingExpression):
+            return node.with_let_children(tuple(map(rewrite, node.let_children())))
         raise TypeError(
             f"substitute_let_expr: unsupported let-expression variant "
             f"{type(node).__name__}"
         )
 
     return replace(expr, substitution, callee_map, index_map)
+
+
+def pattern_bound_names(
+    pattern: surface.QiecPattern,
+) -> tuple[surface.QiecLocalBinding | surface.QiecTypeName, ...]:
+    """The names a pattern may bind, as the parser sees them.
+
+    A bare name in a pattern is a variable unless the matched type
+    declares a nullary constructor of that name, which only elaboration
+    can tell; tools offer every bare name as a possible binder.
+
+    Parameters
+    ----------
+    pattern : surface.QiecPattern
+        The pattern.
+
+    Returns
+    -------
+    tuple[surface.QiecLocalBinding | surface.QiecTypeName, ...]
+        The value names as local bindings (with their annotations) and the
+        static names as type names, in source order.
+    """
+    if isinstance(pattern, surface.QiecNamePattern):
+        return (
+            surface.QiecLocalBinding(
+                name=pattern.name,
+                type_expr=pattern.type_expr,
+                line=pattern.line,
+                col=pattern.col,
+            ),
+        )
+    if isinstance(pattern, surface.QiecConstructorPattern):
+        return (
+            *pattern.static_binders,
+            *(name for item in pattern.arguments for name in pattern_bound_names(item)),
+        )
+    if isinstance(pattern, surface.QiecBinderPattern):
+        return (
+            *(
+                surface.QiecLocalBinding(name=name, line=pattern.line, col=pattern.col)
+                for name in pattern.binders
+            ),
+            *pattern_bound_names(pattern.body),
+        )
+    if isinstance(pattern, surface.QiecTuplePattern):
+        return tuple(
+            name for item in pattern.items for name in pattern_bound_names(item)
+        )
+    if isinstance(pattern, surface.QiecRecordPattern):
+        names: list[surface.QiecLocalBinding | surface.QiecTypeName] = []
+        for field in pattern.fields:
+            if field.pattern is None:
+                names.append(
+                    surface.QiecLocalBinding(
+                        name=field.label, line=field.line, col=field.col
+                    )
+                )
+            else:
+                names.extend(pattern_bound_names(field.pattern))
+        return tuple(names)
+    if isinstance(pattern, surface.QiecOrPattern):
+        return pattern_bound_names(pattern.alternatives[0])
+    if isinstance(pattern, surface.QiecAsPattern):
+        return (
+            *pattern_bound_names(pattern.pattern),
+            surface.QiecLocalBinding(
+                name=pattern.name, line=pattern.line, col=pattern.col
+            ),
+        )
+    return ()
 
 
 def _member_access(
@@ -935,11 +1086,14 @@ def _member_access(
 
 
 __all__ = [
-    "LetExprExtension",
+    "call_binding_name",
+    "SelfTraversingExpression",
     "free_let_callees",
     "free_let_names",
     "let_expr_children",
     "map_let_expr",
+    "pattern_bound_names",
+    "positional_application",
     "substitute_let_expr",
     "walk_let_expr",
 ]

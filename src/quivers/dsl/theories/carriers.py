@@ -25,11 +25,18 @@ from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.module import QiecModule
 from quivers.qiec.types import BOOL, UNIT, TypeApplication, TypeExpr, render_static
 
-type HostValue = bool | tuple[HostValue, ...] | RuntimeConstructor
-"""A value of a finite type as the reference machine holds it."""
+type HostValue = bool | RuntimeConstructor | None
+"""A value of a finite type as the reference machine holds it, ``None`` for
+the unit value."""
 
 type ResultValue = (
-    torch.Tensor | bool | int | str | RuntimeConstructor | tuple[ResultValue, ...]
+    torch.Tensor
+    | bool
+    | int
+    | str
+    | RuntimeConstructor
+    | tuple[ResultValue, ...]
+    | None
 )
 """A value the reference machine returns from a model's operation."""
 
@@ -50,10 +57,12 @@ def _result_value(value: HeldValue) -> ResultValue:
     Raises
     ------
     CarrierError
-        If it is none of a tensor, a boolean, an integer, a string, a data
-        value, or a tuple of these.
+        If it is none of a tensor, a boolean, an integer, a string, the
+        unit value, a data value, or a tuple of these.
     """
-    if isinstance(value, torch.Tensor | bool | int | str | RuntimeConstructor):
+    if value is None or isinstance(
+        value, torch.Tensor | bool | int | str | RuntimeConstructor
+    ):
         return value
     if isinstance(value, tuple):
         return tuple(_result_value(item) for item in value)
@@ -150,7 +159,7 @@ def finite_values(
     if type_ == BOOL:
         return (False, True)
     if type_ == UNIT:
-        return ((),)
+        return (None,)
     if isinstance(type_, TypeApplication):
         family = _family(type_, module)
         if family is not None:
@@ -239,7 +248,7 @@ def value_record(value: ResultValue, module: QiecModule) -> Value:
     Value
         A constructor value tagged by the constructor's source name, a
         boolean (a truth tensor included), an integer, a string, or a list
-        for a tuple.
+        for a tuple, empty for the unit value.
 
     Raises
     ------
@@ -256,6 +265,8 @@ def value_record(value: ResultValue, module: QiecModule) -> Value:
         if value.dtype.is_floating_point or value.dtype.is_complex:
             raise CarrierError(f"the real number {value.item()} is not finite data")
         return IntValue(value=int(value.item()))
+    if value is None:
+        return ListValue(items=())
     if isinstance(value, bool):
         return BoolValue(value=value)
     if isinstance(value, int):
@@ -287,8 +298,8 @@ def render_value(value: Value) -> str:
     -------
     str
         ``true``/``false``, a number, a string, a constructor applied to
-        its fields, a tuple, a map ``{k = v}`` (an element of a right
-        Kan extension), or ``null``.
+        its fields, a tuple, ``unit``, a map ``{k = v}`` (an element of a
+        right Kan extension), or ``null``.
 
     Raises
     ------
@@ -302,6 +313,8 @@ def render_value(value: Value) -> str:
     if isinstance(value, StrValue):
         return repr(value.value)
     if isinstance(value, ListValue):
+        if not value.items:
+            return "unit"
         return "(" + ", ".join(render_value(v) for v in value.items) + ")"
     if isinstance(value, ConstructorValue):
         if not value.args:

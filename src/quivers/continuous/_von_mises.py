@@ -7,6 +7,8 @@ import math
 import torch
 from torch import Tensor
 from torch.distributions import VonMises as _TorchVonMises
+from torch.distributions import constraints
+from torch.distributions.utils import lazy_property
 
 _LOG_TWO_PI = math.log(2.0 * math.pi)
 
@@ -29,9 +31,33 @@ class VonMises(_TorchVonMises):
     :math:`\log I_0` that :class:`torch.distributions.VonMises` uses
     (relative error near ``1e-7``). The second form keeps the
     density's dependence on :math:`\kappa` free of cancellation at
-    large concentrations. Sampling, moments and constraints are
-    those of :class:`torch.distributions.VonMises`.
+    large concentrations. At a concentration of zero the law is the
+    uniform one on the circle, of log density :math:`-\log(2\pi)`.
+    Sampling and moments are those of :class:`torch.distributions.VonMises`.
     """
+
+    arg_constraints = {
+        "loc": constraints.real,
+        "concentration": constraints.nonnegative,
+    }
+
+    @lazy_property
+    def _concentration(self) -> Tensor:
+        """The concentration the rejection sampler proposes at.
+
+        The proposal divides by the concentration. At the least normal
+        number it proposes, and accepts, every angle alike, as the uniform
+        law of concentration zero does.
+
+        Returns
+        -------
+        Tensor
+            The concentration in double precision, with that number in
+            place of zero.
+        """
+        return self.concentration.to(torch.float64).clamp_min(
+            torch.finfo(torch.float64).tiny
+        )
 
     def log_prob(self, value: Tensor) -> Tensor:
         """Log density at the given angles.

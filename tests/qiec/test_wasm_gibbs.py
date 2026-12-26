@@ -10,15 +10,14 @@ from tests.qiec.test_wasm import Engine
 
 CAT = """object Row : FinSet 3
 object Class : FinSet 3
-object Out : Real 1
-program p(t : Real[Fin Class]) : Row -> Out
+program p(t : Real[Fin Class]) : Row -> Class
     let z : Row <- sample Categorical(probs=t)
     return z
 export p
 """
 
 COIN = """object Row : FinSet 1
-object Out : Real 1
+object Out : Bool
 program p(y : Bool) : Row -> Out
     let z <- sample Bernoulli(probs=0.25)
     let chance = select(z, 0.9, 0.1)

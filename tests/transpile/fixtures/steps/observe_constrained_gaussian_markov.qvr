@@ -1,6 +1,8 @@
 object Unit : FinSet 1
 object Feature : FinSet 2
-program model : Unit -> Unit
+object Values : Real 1
+
+program model : Unit -> Values
     let m <- sample Normal(loc=0.0, scale=1.0)
     let loc = m * [0.0, 1.0]
     observe z <- GaussianMarkov(loc=loc, rows=[0, 1], cols=[0, 1], values=[2.0, 4.0], constraint_matrix=[[1.0, 0.0]], constraint_value=[0.25]) [over=Feature]

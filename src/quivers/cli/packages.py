@@ -81,6 +81,7 @@ from quivers.packages.project import dependency_edit, scaffold, workspace_edit
 from quivers.packages.projects import find_workspace_root, workspace_members
 from quivers.packages.registry import registry_entry, registry_info, search
 from quivers.packages.resolve import ResolutionError
+from quivers.packages.surface import require_released_surface
 from quivers.packages.versions import Version, VersionError
 from quivers.packages.workspace import PackageError, Workspace
 
@@ -788,6 +789,8 @@ def publish_main(args: argparse.Namespace) -> int:
     cache = GitCache(Path(args.cache)) if args.cache else _cache(directory)
     target = args.index
     try:
+        if not args.dry_run:
+            require_released_surface()
         source = find_package_root(directory) or directory
         url, revision, subdir = publication_source(
             source,
@@ -832,6 +835,7 @@ def publish_main(args: argparse.Namespace) -> int:
     if args.dry_run:
         if entry.quivers:
             print(f"quivers        {entry.quivers}")
+        print(f"language       {entry.language}")
         if entry.documentation:
             print(f"documentation  {entry.documentation}")
         for requirement in entry.dependencies:
@@ -857,6 +861,7 @@ def _publish_workspace_main(args: argparse.Namespace) -> int:
             publisher = f"at://{did}"
         repository = connect_repository(publisher)
     else:
+        require_released_surface()
         repository = connect_owned_repository(args.publisher)
     result = publish_workspace(
         repository,

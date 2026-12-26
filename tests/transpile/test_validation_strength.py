@@ -729,23 +729,16 @@ def test_point_set_defaults_are_pinned() -> None:
     )
 
 
-def test_single_point_comparison_is_vacuous() -> None:
-    """Show that a one-point constant-spread comparison always passes.
-
-    With one difference, subtracting its mean produces zero regardless of
-    the two input values.
-    """
+def test_a_single_point_settles_the_constant_owed() -> None:
+    """One point rejects a constant the target does not owe."""
     qvr, target = _diff_pair([1.0e6])
-    constant = _equivalence.assert_log_density_match(
-        qvr,
-        target,
-        context="vacuity-demonstration",
-    )
-    assert constant == pytest.approx(1.0e6), (
-        "the one-point comparison should absorb the entire "
-        "discrepancy into the constant, which is precisely why it "
-        "cannot reject anything."
-    )
+    with pytest.raises(AssertionError, match="is not the constant owed"):
+        _equivalence.assert_log_density_match(
+            qvr, target, owed=0.0, context="one-point"
+        )
+    assert _equivalence.assert_log_density_match(
+        qvr, target, owed=1.0e6, context="one-point"
+    ) == pytest.approx(1.0e6)
 
 
 def test_min_points_rejects_a_collapsed_point_set() -> None:
@@ -755,6 +748,7 @@ def test_min_points_rejects_a_collapsed_point_set() -> None:
         _equivalence.assert_log_density_match(
             qvr,
             target,
+            owed=1.0e6,
             context="collapsed",
             min_points=2,
         )
@@ -768,6 +762,7 @@ def test_min_points_rejects_a_collapsed_point_set() -> None:
         _equivalence.assert_log_density_match(
             [],
             [],
+            owed=0.0,
             context="empty",
             min_points=2,
         )
@@ -782,8 +777,7 @@ def test_min_points_rejects_a_collapsed_point_set() -> None:
     assert "min_points=2" in source, (
         "the gallery equivalence module no longer passes "
         "`min_points=2` to `assert_log_density_match`. Without it a "
-        "collapsed point set passes unconditionally, which is exactly "
-        "how this check decayed before."
+        "collapsed point set shows no term that varies."
     )
 
 
@@ -1005,7 +999,7 @@ def test_every_quantified_coordinate_varies(
             assert distinct >= 2, (
                 f"{example.stem!r} at seed {seed}: latent site {name!r} takes "
                 f"a single value across all {len(points)} points, so the "
-                f"constant-spread check says nothing about how the "
+                f"equivalence check says nothing about how the "
                 f"backend scores that coordinate. Give the site a "
                 f"support the perturber can step in, or, if it truly "
                 f"cannot move, record the argument in "
@@ -1087,6 +1081,7 @@ def test_point_set_exposes_a_planted_coordinate_defect(
             _equivalence.assert_log_density_match(
                 reference,
                 planted,
+                owed=constant,
                 context=f"planted@{example.stem}:s{seed}:{name}",
                 labels=labels,
                 min_points=2,
@@ -1103,6 +1098,7 @@ def test_point_set_exposes_a_planted_coordinate_defect(
         assert _equivalence.assert_log_density_match(
             reference,
             [value + constant for value in reference],
+            owed=constant,
             context=f"constant-only@{example.stem}:s{seed}:{name}",
             labels=labels,
             min_points=2,
@@ -1357,6 +1353,7 @@ def test_wider_excursion_detects_a_nonlinear_defect(
     assert _equivalence.assert_log_density_match(
         reference,
         planted,
+        owed=constant + magnitude * sum(default_profile) / len(default_profile),
         context=f"nonlinear-invisible@{example.stem}:s{seed}",
         labels=_gallery_data.perturbation_labels(len(default.points)),
         min_points=2,
@@ -1382,6 +1379,7 @@ def test_wider_excursion_detects_a_nonlinear_defect(
         _equivalence.assert_log_density_match(
             wide_reference,
             wide_planted,
+            owed=constant,
             context=f"nonlinear-detected@{example.stem}:s{seed}",
             labels=wide_labels,
             min_points=2,
@@ -1400,6 +1398,7 @@ def test_wider_excursion_detects_a_nonlinear_defect(
     assert _equivalence.assert_log_density_match(
         wide_reference,
         [value + constant for value in wide_reference],
+        owed=constant,
         context=f"nonlinear-constant-only@{example.stem}:s{seed}",
         labels=wide_labels,
         min_points=2,
@@ -1515,35 +1514,34 @@ def test_wide_excursion_gain_covers_the_corpus() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_spread_accepts_a_genuinely_constant_offset() -> None:
-    """A constant additive offset is accepted, and reported as `c`.
+def test_a_constant_difference_passes_when_it_is_owed() -> None:
+    """A constant difference passes at the constant owed and fails at zero.
 
-    This is the permissive half of Theorem 4.1 and it is not
-    negotiable: a backend may legitimately differ from the reference
-    by a fixed constant (a Jacobian term from a different
-    parameterisation, a normaliser one framing drops), and the
-    equivalence relation quotients that out. A check that rejected a
-    constant offset would fail correct transpilations, which is the
-    mirror-image failure of the vacuity this module guards against.
+    A target that drops a normalizer whose arguments no point varies
+    leaves exactly this difference, with no spread at all.
     """
     offset = 12.3456789
     qvr, target = _diff_pair([offset] * 6)
     constant = _equivalence.assert_log_density_match(
         qvr,
         target,
+        owed=offset,
         context="constant-offset",
         min_points=2,
     )
+    with pytest.raises(AssertionError, match="constant but is not the constant owed"):
+        _equivalence.assert_log_density_match(qvr, target, owed=0.0, min_points=2)
     assert constant == pytest.approx(offset, abs=1e-12)
 
     # The same offset must still be accepted when the reference joints
-    # are far apart: the statistic is a deviation from the mean, so it
+    # are far apart: the statistic is a deviation at one point, so it
     # may not grow with the magnitude of the values being differenced.
     wide_qvr = [-1.0e4, -1.0, 5.0e3, 12.5, -7.5e3, 0.25]
     wide_target = [value + offset for value in wide_qvr]
     assert _equivalence.assert_log_density_match(
         wide_qvr,
         wide_target,
+        owed=offset,
         context="constant-offset-wide",
         min_points=2,
     ) == pytest.approx(offset, abs=1e-9)
@@ -1569,11 +1567,12 @@ def test_spread_rejects_a_non_constant_offset() -> None:
         _equivalence.assert_log_density_match(
             qvr,
             target,
+            owed=7.0,
             context="drifting-offset",
             min_points=2,
         )
     message = str(exc_info.value)
-    assert "spread" in message, (
+    assert "varies across the points" in message, (
         f"the rejection must report the spread statistic so the "
         f"failure is diagnosable; got {message!r}"
     )
@@ -1595,10 +1594,9 @@ def test_spread_rejects_a_single_deviating_point() -> None:
     This is the shape a partially-correct backend produces: it agrees
     with the reference wherever the perturbation did not reach the
     broken term, and disagrees at the one point that moved the
-    coordinate the term depends on. Because the mean absorbs `1/n` of
-    a lone deviation, the surviving spread is `(n-1)/n` of it, so a
-    1e-2 outlier over six points still leaves 8.3e-3, more than an
-    order of magnitude above tolerance. A check that smoothed a lone
+    coordinate the term depends on. The deviation is
+    measured from the constant owed, so a lone 1e-2 outlier counts in
+    full, twenty times the tolerance. A check that smoothed a lone
     outlier away would pass exactly the backends whose error is
     confined to one section of the point space.
     """
@@ -1611,6 +1609,7 @@ def test_spread_rejects_a_single_deviating_point() -> None:
             _equivalence.assert_log_density_match(
                 qvr,
                 target,
+                owed=-2.5,
                 context=f"outlier-{outlier_index}",
                 labels=_gallery_data.perturbation_labels(6),
                 min_points=2,
@@ -1626,26 +1625,23 @@ def test_spread_rejects_a_single_deviating_point() -> None:
 def test_spread_boundary_matches_the_pinned_tolerance() -> None:
     """The accept / reject boundary sits at the pinned tolerance.
 
-    The statistic is `max_i |d_i - mean(d)|` compared against `atol`,
-    so a sequence engineered to a known spread must be accepted just
+    The statistic is `max_i |d_i - owed|` compared against `atol`,
+    so a sequence engineered to a known deviation must be accepted just
     below the floor and rejected just above it. Pinning both sides
     keeps a change to the comparison itself, a `>=` turned into a `>`,
-    a spread computed before the mean subtraction, from passing as a
+    a deviation computed before the constant is taken out, from passing as a
     refactor.
     """
     n = 6
     for factor, should_pass in ((0.5, True), (0.9, True), (2.0, False)):
-        # A lone deviation of `delta` over `n` points leaves a spread
-        # of `delta * (n - 1) / n` after the mean subtraction.
-        target_spread = factor * _PINNED_DEFAULT_ATOL
-        delta = target_spread * n / (n - 1)
         diffs = [4.0] * n
-        diffs[2] += delta
+        diffs[2] += factor * _PINNED_DEFAULT_ATOL
         qvr, target = _diff_pair(diffs)
         if should_pass:
             _equivalence.assert_log_density_match(
                 qvr,
                 target,
+                owed=4.0,
                 context=f"boundary-{factor}",
                 min_points=2,
             )
@@ -1654,6 +1650,7 @@ def test_spread_boundary_matches_the_pinned_tolerance() -> None:
                 _equivalence.assert_log_density_match(
                     qvr,
                     target,
+                    owed=4.0,
                     context=f"boundary-{factor}",
                     min_points=2,
                 )
@@ -1676,6 +1673,7 @@ def test_spread_rejects_degenerate_sequences() -> None:
         _equivalence.assert_log_density_match(
             qvr,
             target,
+            owed=1.0,
             context="non-finite",
             min_points=2,
         )
@@ -1686,6 +1684,7 @@ def test_spread_rejects_degenerate_sequences() -> None:
         _equivalence.assert_log_density_match(
             both_infinite,
             list(both_infinite),
+            owed=0.0,
             context="both-outside-support",
             min_points=2,
         )
@@ -1694,6 +1693,7 @@ def test_spread_rejects_degenerate_sequences() -> None:
         _equivalence.assert_log_density_match(
             [1.0, 2.0],
             [1.0, 2.0, 3.0],
+            owed=0.0,
             context="length",
             min_points=2,
         )

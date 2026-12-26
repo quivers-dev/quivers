@@ -17,6 +17,7 @@ import torch.distributions as D
 from quivers.cli import main
 from quivers.continuous.programs import MonadicProgram
 from quivers.modeling import Model
+from quivers.qiec.execution import ExecutionFailure
 
 SOURCE = """record Rec {x : Real, w : Real}
 
@@ -107,11 +108,13 @@ def test_nested_and_one_field_records_read_in_label_order() -> None:
     [({"x": 2.0}, "missing w"), ({"x": 2.0, "w": 0.5, "v": 1.0}, "unknown v")],
 )
 def test_a_record_datum_must_have_exactly_its_fields(record, detail) -> None:
-    bound = Model(SOURCE).bind({"recs": [RECS[0], record, RECS[2]]})
-    with pytest.raises(TypeError) as refusal:
-        bound.trace({"mu": torch.tensor([0.25])})
-    assert "$recs[1]" in str(refusal.value)
-    assert detail in str(refusal.value)
+    with pytest.raises(ExecutionFailure) as refusal:
+        Model(SOURCE).bind({"recs": [RECS[0], record, RECS[2]]})
+    assert refusal.value.diagnostic.code == "qiec-run-argument"
+    message = refusal.value.diagnostic.message
+    assert "parameter 'recs' of program 'fit'" in message
+    assert "$recs[1] does not read as {w : Real, x : Real}" in message
+    assert message.endswith(detail)
 
 
 def test_an_experiment_fits_a_tensor_of_records(tmp_path, capsys) -> None:

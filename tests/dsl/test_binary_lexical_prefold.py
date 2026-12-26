@@ -37,7 +37,7 @@ deduction Scope : Token -> Token [start=S]
         "pronouns" : Wrap(S) = lex
 
 effect Referent
-    read : Unit -> Real
+    read : Real
     write : Real -> Unit
 
 instance cell : Referent
@@ -305,7 +305,7 @@ def test_eager_duplicate_and_escaped_read_controls_have_distinct_addressed_runs(
         ),
         (
             _PREFOLD.replace("pre_fold=combine(Wrap,", "pre_fold=combine(S,"),
-            "qiec-kind",
+            "qiec-interpretation",
             "requires a unary lexical rule or a contiguous binary lexical rule",
         ),
         (

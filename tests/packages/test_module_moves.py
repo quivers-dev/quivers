@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from quivers.packages.migration import DependencyMigrator
+from quivers.packages.surface import running_surface
 from quivers.packages.versions import Version
 from quivers.packages.workspace import PackageError, Workspace
 from quivers.qiec.content_hash import module_hashes
@@ -138,7 +139,10 @@ MODULES = {
 
 def _shapes_manifest(version: str, modules: dict[str, str]) -> str:
     exposed = ", ".join(f'"{module}"' for module in sorted(modules))
-    return f'[package]\nname = "shapes"\nversion = "{version}"\nmodules = [{exposed}]\n'
+    return (
+        f'[package]\nname = "shapes"\nversion = "{version}"\nmodules = [{exposed}]\n'
+        f'language = "{running_surface()}"\n'
+    )
 
 
 def _app_manifest(url: str, rev: str) -> str:

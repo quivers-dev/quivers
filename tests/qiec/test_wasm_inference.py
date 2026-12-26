@@ -216,8 +216,7 @@ def test_bernoulli_scoring():
 def test_categorical(arg, t):
     p = loads(f"""object Row : FinSet 3
 object Class : FinSet 2
-object Out : Real 1
-program p(t : Real[Fin Class], y : Int[Fin Row]) : Row -> Out
+program p(t : Real[Fin Class], y : (Fin Class)[Fin Row]) : Row -> Class
     let z : Row <- sample Categorical({arg}=t)
     observe y : Row <- Categorical({arg}=t)
     return z
@@ -242,7 +241,7 @@ def test_classifier():
     p = loads("""object Row : FinSet 3
 object Class : FinSet 2
 object Out : Real 1
-program p(x: Real[Fin Row, Fin Class], y: Int[Fin Row]) : Row -> Out
+program p(x: Real[Fin Row, Fin Class], y: (Fin Class)[Fin Row]) : Row -> Out
     let b <- sample Normal(loc=0.0, scale=1.0)
     let logits = b*x
     observe y : Row <- Categorical(logits=logits)

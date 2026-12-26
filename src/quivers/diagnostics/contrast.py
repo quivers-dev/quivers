@@ -14,9 +14,18 @@ from quivers.diagnostics._coordinates import event_dimensions
 from quivers.diagnostics._numeric import real_samples
 from quivers.diagnostics.hypothesis import HypothesisSummary, hypothesis_summary
 from quivers.diagnostics.density import PointNullSpec
+from quivers.dsl import parse
 from quivers.dsl._value_expressions import _parse_value_expression
-from quivers.dsl.ast_nodes import LetExprVar, LetStep, ProgramDecl
+from quivers.dsl.ast_nodes import LetExprNode, LetExprVar, LetStep, ProgramDecl
 from quivers.dsl.let_expr_traversal import free_let_names, substitute_let_expr
+from quivers.dsl.program_elaboration import CODOMAIN_OBSERVER, CodomainFactor
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.qiec.module import QiecModule
+
+_RESULT_REFUSAL = (
+    "a contrast must return real or integer values, not a predicate or structured value"
+)
 
 
 class ContrastExpression(ValueModel):
@@ -98,6 +107,71 @@ def _carrier(value: torch.Tensor) -> str:
     )
 
 
+def _checked_contrast(header: str, node: LetExprNode) -> QiecModule:
+    """Check a contrast as a program that returns its value.
+
+    A program's codomain holds the values it returns, and the checker finds
+    whether a contrast is real or integer valued. The contrast is therefore
+    checked at the reals, and at the integers when the checker reports that
+    it returns them.
+
+    Parameters
+    ----------
+    header : str
+        The program's static binders and parameters as written.
+    node : LetExprNode
+        The contrast over the program's parameters.
+
+    Returns
+    -------
+    QiecModule
+        The checked module, whose program is ``retained_contrast``.
+
+    Raises
+    ------
+    TypeError
+        If the contrast returns neither reals nor integers.
+    QiecDiagnosticError
+        If the expression has no type.
+    """
+
+    def lowered(space: str) -> QiecModule:
+        """Check the program with a codomain of one space."""
+        # Only generated identifiers enter this header. The authored
+        # expression is parsed once, substituted structurally, and checked
+        # as its original AST.
+        module = parse(
+            f"object ContrastRun:Real 1\nobject ContrastOut:{space}\n"
+            f"program retained_contrast{header}:ContrastRun->ContrastOut\n"
+            "    let contrast_value=0.0\n"
+            "    return contrast_value\n"
+        )
+        return lower_qvr_to_qiec(
+            module.with_(
+                statements=tuple(
+                    statement.with_(draws=(LetStep(name="contrast_value", value=node),))
+                    if isinstance(statement, ProgramDecl)
+                    else statement
+                    for statement in module.statements
+                )
+            )
+        )
+
+    compared: list[CodomainFactor] = []
+    token = CODOMAIN_OBSERVER.set(compared.append)
+    try:
+        return lowered("Real 1")
+    except QiecDiagnosticError:
+        returned = [factor.element for factor in compared if not factor.fits]
+        if not returned:
+            raise
+        if returned != [("Int",)]:
+            raise TypeError(_RESULT_REFUSAL) from None
+    finally:
+        CODOMAIN_OBSERVER.reset(token)
+    return lowered("Int")
+
+
 def _contrast_plan(
     expression: ContrastExpression,
     samples: Mapping[str, torch.Tensor],
@@ -125,9 +199,7 @@ def _contrast_plan(
     ValueError, TypeError
         If bindings, nominal types, or expression capabilities disagree.
     """
-    from quivers.dsl import parse
     from quivers.dsl.compiler.programs import _ProgramsMixin
-    from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
     from quivers.qiec import INT, REAL
     from quivers.qiec.canonical import tensor_shape
     from quivers.qiec.types import IndexVariable
@@ -166,33 +238,15 @@ def _contrast_plan(
     static = (
         "[" + ",".join(f"{name}:Nat" for name in nominal.values()) + "]" if axes else ""
     )
-    # Only generated identifiers enter this header. The authored expression is
-    # parsed once, substituted structurally, and checked as its original AST.
-    module = parse(
-        "object ContrastOut:Real 1\n"
-        f"program retained_contrast{static}({','.join(arguments)}):ContrastOut->ContrastOut\n"
-        "    let contrast_value=0.0\n"
-        "    return contrast_value\n"
-    )
     node = substitute_let_expr(node, substitution)
-    module = module.with_(
-        statements=tuple(
-            statement.with_(draws=(LetStep(name="contrast_value", value=node),))
-            if isinstance(statement, ProgramDecl)
-            else statement
-            for statement in module.statements
-        )
-    )
-    checked = lower_qvr_to_qiec(module)
+    checked = _checked_contrast(f"{static}({','.join(arguments)})", node)
     computation = next(
         item for item in checked.computations if item.name == "retained_contrast"
     )
     type_ = computation.type.result
     result_shape = tensor_shape(type_)
     if (type_ if result_shape is None else result_shape[0]) not in (REAL, INT):
-        raise TypeError(
-            "a contrast must return real or integer values, not a predicate or structured value"
-        )
+        raise TypeError(_RESULT_REFUSAL)
     inverse = {value: key for key, value in nominal.items()}
     result_dims = tuple(
         inverse[axis.name]

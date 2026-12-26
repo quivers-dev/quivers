@@ -5,7 +5,9 @@ object A : FinSet 3
 object B : FinSet 2
 object Row : FinSet 4
 
-program p : Row -> Row
+object Values : Real 1
+
+program p : Row -> Values
     let a : A <- sample Normal(loc=0.0, scale=1.0)
     let b : B <- sample Normal(loc=0.0, scale=1.0)
     let table = factor i : A, j : B in a[i] * b[j]

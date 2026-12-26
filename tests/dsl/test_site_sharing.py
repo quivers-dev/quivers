@@ -25,6 +25,7 @@ from quivers.qiec.entries import invoke_entry
 from quivers.transpile import transpile
 
 MODEL = """object Obs : FinSet 4
+object Values : Real 1
 
 signature Prior
     define center() : Real !{}
@@ -34,7 +35,7 @@ module Zero : Prior
         return 0.0
 
 module Model(P : Prior)
-    export program fit(scale : Real) : Obs -> Obs
+    export program fit(scale : Real) : Obs -> Values
         let prior <- sample Normal(loc=0.0, scale=1.0)
         let theta <- sample Normal(loc=prior, scale=scale)
         return theta
@@ -42,7 +43,7 @@ module Model(P : Prior)
 module A = Model(Zero)
 module B = Model(Zero)
 {share}
-program joint : Obs -> Obs
+program joint : Obs -> Values
     let a <- program A.fit(0.5)
     let b <- program B.fit(0.5)
     observe y : Obs <- Normal(loc=a, scale=0.5)
@@ -179,7 +180,7 @@ def test_a_share_across_supports_is_refused_naming_both_sites() -> None:
     source = _source(TIE).replace(
         "module A = Model(Zero)",
         "module Other(P : Prior)\n"
-        "    export program fit(scale : Real) : Obs -> Obs\n"
+        "    export program fit(scale : Real) : Obs -> Values\n"
         "        let prior <- sample Exponential(rate=1.0)\n"
         "        let theta <- sample Normal(loc=prior, scale=scale)\n"
         "        return theta\n\n"

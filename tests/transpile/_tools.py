@@ -90,7 +90,7 @@ def _language(
         raise ValueError("The language probe needs captured outputs")
     tool, *args = argv
     files = {}
-    if "-e" not in args:
+    if "-e" not in args and not (tool == "node" and args == ["-"]):
         path = (Path(cwd or ".") / args[-1]).resolve()
         args[-1] = path.name
         files[path.name] = path.read_text()

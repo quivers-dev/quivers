@@ -1342,7 +1342,7 @@ def _probability_builtins_used(
 
     def expression(node: LetExprNode) -> None:
         if isinstance(node, LetExprCall):
-            if node.func in _PROBABILITY_BUILTINS or (
+            if node.func in (*_PROBABILITY_BUILTINS, FINITE_POSITION) or (
                 include_boolean and node.func == "select"
             ):
                 found.add(node.func)
@@ -1521,6 +1521,29 @@ BUILTIN_SPELLINGS: Mapping[str, Mapping[str, BuiltinSpelling]] = {
 }
 
 
+#: The check the planner applies to an input that holds a position of a finite
+#: type, over the position and the first and last position of the type. No
+#: source program calls it. Stan declares the range on the input, and JAGS and
+#: BUGS, whose relations raise nothing, state it as a relation of their own.
+FINITE_POSITION = "finite_position"
+
+_FINITE_POSITION_SPELLINGS: Mapping[str, NativeCall] = {
+    **{
+        target: _native("_qvr_finite_position")
+        for target in (
+            "pyro",
+            "numpyro",
+            "pymc",
+            "edward2",
+            "turing",
+            "gen",
+            "webppl",
+        )
+    },
+    "church": _native("qvr-finite_position"),
+}
+
+
 def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | None:
     """The target's spelling of a math builtin call.
 
@@ -1557,6 +1580,8 @@ def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | No
             import_path=spelling.import_path,
             import_alias=spelling.import_alias,
         )
+    if func == FINITE_POSITION:
+        return _FINITE_POSITION_SPELLINGS[target]
     if MATH_BUILTINS.get(func) != arity or target in (NEUTRAL_TARGET, RUNTIME_TARGET):
         return None
     table = BUILTIN_SPELLINGS.get(target)

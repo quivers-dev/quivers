@@ -1,7 +1,9 @@
 # Exercises a vector (rank-1) family with explicit `over=<event_axis>`.
 object Comp : FinSet 3
 object Obs : FinSet 4
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let probs <- sample Dirichlet(concentration=concentration) [over=Comp]
     return probs
 export prog

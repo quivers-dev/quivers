@@ -50,9 +50,9 @@ UNPACK = (
     SYNTAX
     + """
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int * FO.Derivation -> Item
-    constructor has : Int * FO.Derivation * FO.Formula -> Item
-    constructor assumed : Int * FO.Formula -> Item
+    constructor infer : Nat, FO.Derivation -> Item
+    constructor has : Nat, FO.Derivation, FO.Formula -> Item
+    constructor assumed : Nat, FO.Formula -> Item
     rule hypothesis : infer(N, FO.Derivation.var(I)), assumed(I, A) |- has(N, FO.Derivation.var(I), A)
     rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
     rule unpack_open : infer(N, Unpack(E, x h. P[x, h])) |- infer(N, E)
@@ -83,8 +83,8 @@ PACK = (
     SYNTAX
     + """
 deduction ND[W = std.semiring.Boolean] : Domain -> Domain
-    constructor infer : Int * FO.Derivation -> Item
-    constructor has : Int * FO.Derivation * FO.Formula -> Item
+    constructor infer : Nat, FO.Derivation -> Item
+    constructor has : Nat, FO.Derivation, FO.Formula -> Item
     rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
     rule pack_open : infer(N, Pack(x. M[x], T, P)) |- infer(N, P)
     rule pack[M : FO.Formula[N]] : infer(N, Pack(x. M[x], T, P)), has(N, P, M[T]) |- has(N, Pack(x. M[x], T, P), Exists(x. M[x]))
@@ -225,22 +225,32 @@ def _q(term: Ground) -> Ground:
     return (PRED, text_ground("q"), term)
 
 
+def _unallocated(count: int) -> int:
+    """Refuse a fresh metavariable: nothing here is pruned."""
+    raise AssertionError(f"asked for {count} fresh metavariables")
+
+
+def _unreported() -> None:
+    """Refuse a binding given up: every unifier here is decided."""
+    raise AssertionError("gave a binding up")
+
+
 def test_a_body_metavariable_is_scoped_as_its_abstraction():
     """A scope below one on a metavariable of level one admits its body's
     variable one, the abstraction's free variable zero, and lowers the scope
     of a metavariable inside its value by that metavariable's own level."""
     binders = Binders(_schematic_search._binder_sort(_presentation()))
-    unifier = Unifier(binders, {7: 1, 9: 1})
-    assert unifier.scope(7, 1)
-    assert unifier.scopes[7] == 2
-    assert unifier.copy().unify(metavariable(7), _q((VAR, 1)), 1)
-    assert not unifier.copy().unify(metavariable(7), _q((VAR, 2)), 1)
+    unifier = Unifier(binders, {7: (1,), 9: (1,)}, _unallocated, _unreported)
+    assert unifier.scope(7, 0, 1)
+    assert unifier.scopes[7] == {0: 2}
+    assert unifier.copy().unify(metavariable(7), _q((VAR, 1)), (1,))
+    assert not unifier.copy().unify(metavariable(7), _q((VAR, 2)), (1,))
     inner = unifier.copy()
-    assert inner.unify(metavariable(7), _q(metavariable(8)), 1)
-    assert inner.scopes[8] == 1
+    assert inner.unify(metavariable(7), _q(metavariable(8)), (1,))
+    assert inner.scopes[8] == {0: 1}
     deeper = unifier.copy()
-    assert deeper.unify(metavariable(7), _q(metavariable(9)), 1)
-    assert deeper.scopes[9] == 2
+    assert deeper.unify(metavariable(7), _q(metavariable(9)), (1,))
+    assert deeper.scopes[9] == {0: 2}
 
 
 def test_the_host_scope_check_counts_the_binder():

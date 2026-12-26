@@ -4,11 +4,13 @@
 object H : FinSet 3
 object Step : FinSet 2
 
-program p : Step -> Step
+object Values : Real 1
+
+program p : Step -> Values
     let h : H <- sample Normal(loc=0.0, scale=1.0)
     let c : H <- sample Normal(loc=0.0, scale=1.0)
     let s <- sample Normal(loc=0.0, scale=1.0)
-    let packed = concat(h, c, [s])
+    let packed = reindex_axis[Fin 7](concat(h, c, [s]))
     let back = slice(packed, 3, 3)
     let front = slice(packed, 1, 3)
     observe y : Step <- Normal(loc=s, scale=1.0)

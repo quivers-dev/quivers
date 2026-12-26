@@ -169,7 +169,9 @@ def test_dynamic_independent_zero_preserves_scalar_density_and_gradient():
 def test_indexed_dynamic_restriction_uses_declared_coefficient_axis(rows):
     source = loads(f"""object D:FinSet 2
 object Row:FinSet {rows}
-program model(scales:Real[Fin D]):Row->Row
+object Values : Real 1
+
+program model(scales:Real[Fin D]):Row->Values
     let b:D <- sample Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
     let center = sum(b)
     observe y:Row <- Normal(loc=center,scale=1.0)
@@ -213,7 +215,9 @@ def test_symbolic_outer_extent_keeps_one_constructor_comprehension():
     from quivers.dsl.parser import parse
     from quivers.qiec.serialization import to_data
 
-    source = """program model[n:Nat](scales:Real[Fin n]) : n -> n
+    source = """object Values : Real 1
+
+program model[n:Nat](scales:Real[Fin n]) : n -> Values
     let b : n <- sample Restrict(base=Normal(loc=0.0,scale=scales),low=-0.5,high=0.8)
     return b
 export model

@@ -123,7 +123,7 @@ def _normal_normal_model():
     """y_i ~ N(mu, 1) with mu ~ N(0, 1). Posterior: N(N*y_bar/(N+1), 1/(N+1))."""
     return loads(
         "object Obs : FinSet 20\n"
-        "program p : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram p : Obs -> Values\n"
         "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
         "    return mu\n"
@@ -933,7 +933,7 @@ def _plate_program():
     return loads(
         "object Subj : FinSet 4\n"
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    let by_subj : Subj <- sample Normal(loc=0.0, scale=sigma)\n"
         "    let mu = by_subj[subj_idx]\n"
@@ -1073,7 +1073,7 @@ def test_guide_initialisation_rejects_a_guide_without_the_batch_axis() -> None:
 def _regression_program():
     return loads(
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let b0 <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let b1 <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let mu = b0 + b1 * x_cov\n"
@@ -1086,7 +1086,7 @@ def _regression_program():
 def _count_program():
     return loads(
         "object Resp : FinSet 12\n"
-        "program p : Resp -> Resp\n"
+        "object Values : Real 1\n\nprogram p : Resp -> Values\n"
         "    let log_rate <- sample Normal(loc=0.0, scale=1.0)\n"
         "    let rate = exp(log_rate)\n"
         "    observe y : Resp <- Poisson(rate=rate)\n"

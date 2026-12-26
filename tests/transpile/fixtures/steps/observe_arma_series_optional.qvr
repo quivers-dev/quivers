@@ -1,6 +1,8 @@
 object Unit : FinSet 1
 object Feature : FinSet 4
-program model : Unit -> Unit
+object Values : Real 1
+
+program model : Unit -> Values
     let loc = [0.0, 0.0, 0.0, 0.0]
     let observed = [true, false, true, true]
     let first = [true, false, false, true]

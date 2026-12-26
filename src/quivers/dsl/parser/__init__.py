@@ -9,10 +9,11 @@ This package's submodules group the walker logic by topic:
 * `._registry` for the panproto registry singleton, ``ParseError``,
   and the ``_Tree`` view that every walker reads from.
 * `._helpers` for the low-level helpers ``_required_text``,
-  ``_required_field``, ``_field_text``, and ``_walk_draw_arg``.
+  ``_required_field`` and ``_field_text``.
 * `.options` for the ``[k=v, ...]`` option-block walkers.
 * `.expressions` for type / space / morphism-expression / let-arith walkers.
-* `.program_steps` for program-block step walkers.
+* `.program_steps` for program-block step walkers and ``_walk_draw_arg``.
+* `.rule_patterns` for the premises and conclusions of rules.
 * `.statements` for the top-level ``_walk_statement`` dispatcher and
   every per-declaration walker (object, morphism, deduction,
   contraction, signature, encoder, decoder, loss, ...).
@@ -91,7 +92,7 @@ if TYPE_CHECKING:
     )
     from quivers.dsl.parser.module_language import (
         MODULE_LANGUAGE_KINDS,
-        StatementWalker,
+        BodyWalker,
         walk_module_expr,
         walk_module_language_statement,
         walk_signature_expr,
@@ -112,8 +113,8 @@ if TYPE_CHECKING:
         walk_deduction_body,
         walk_deduction_signature_decl,
         walk_lexicon_decl,
-        walk_rule_pattern,
     )
+    from quivers.dsl.parser.rule_patterns import walk_rule_pattern
     from quivers.dsl.parser.notation import (
         NOTATION_STATEMENT_KINDS,
         walk_notation_items,
@@ -215,7 +216,7 @@ __all__ += [
     "walk_tabulation",
     "walk_tensor_type",
     "MODULE_LANGUAGE_KINDS",
-    "StatementWalker",
+    "BodyWalker",
     "walk_module_expr",
     "walk_module_language_statement",
     "walk_signature_expr",

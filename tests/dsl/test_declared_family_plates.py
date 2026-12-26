@@ -39,9 +39,11 @@ distribution Evidence(model : Real) : Real[Fin 2]
 _LITERAL = """
 object Participant : FinSet {N}
 
-program frequencies(log_frequency : Real[Fin 2], log_evidence : Real[Fin {N}, Fin 2]) : Participant -> Participant
+object Values : Real 1
+
+program frequencies(log_frequency : Real[Fin 2], log_evidence : Real[Fin {N}, Fin 2]) : Participant -> Values
     marginalize z : Model <- Categorical(logits=log_frequency) [over=Participant, reduction=logsumexp]
-        let code = real(z)
+        let code = real(int(z))
         observe log_evidence : Participant <- Evidence(model=code)
     return log_frequency
 
@@ -58,9 +60,11 @@ test "grouped" [numbers=float64] =
 """
 
 _STATIC = """
-program frequencies[Participant : Nat](log_frequency : Real[Fin 2], log_evidence : Real[Fin Participant, Fin 2]) : Participant -> Participant
+object Values : Real 1
+
+program frequencies[Participant : Nat](log_frequency : Real[Fin 2], log_evidence : Real[Fin Participant, Fin 2]) : Participant -> Values
     marginalize z : Model <- Categorical(logits=log_frequency) [over=Participant, reduction=logsumexp]
-        let code = real(z)
+        let code = real(int(z))
         observe log_evidence : Participant <- Evidence(model=code)
     return log_frequency
 
@@ -171,7 +175,9 @@ distribution Spread[n : Nat](loc : Real[Fin n]) : Real[Fin n]
     define log_density(row : Real[Fin n]) : Real !{} =
         return -0.5 * sum((row - loc) * (row - loc))
 
-program spread(loc : Real[Fin 3], y : Real[Fin 3]) : Trial -> Trial
+object Values : Real 1
+
+program spread(loc : Real[Fin 3], y : Real[Fin 3]) : Trial -> Values
     observe y : Item <- Spread(loc=loc)
     return y
 

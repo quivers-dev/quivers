@@ -1,12 +1,12 @@
 """Checked binary sparse operation semantics and operand ownership."""
 
 from fractions import Fraction
-from hashlib import sha256
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.algebras import LOG_PROB, MARKOV
 from quivers.core.relations import RelationLimitError
 from quivers.qiec import (
@@ -123,5 +123,5 @@ def test_unary_request_wire_bytes_are_preserved(algebra, original_sha):
         relation=spec, words=((0,),), max_states=32, max_work=48
     )
     encoded = dumps(request)
-    assert sha256(encoded.encode()).hexdigest() == original_sha
+    assert encoding_digest(request) == original_sha
     assert loads(encoded) == request

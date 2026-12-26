@@ -13,23 +13,23 @@ relation perceive [algebra=markov]
     output Sigma
     state q
     initial q [weight=1.0]
-    for x in Sigma when x in Vowels
+    for x : Sigma when x in Vowels
         arc q -> q [labels=(x, x), weight=copy_vowel]
         arc q -> q [labels=(x, eps), weight=delete_vowel]
-    for x in Sigma when x in Consonants
+    for x : Sigma when x in Consonants
         arc q -> q [labels=(x, x), weight=copy_consonant]
         arc q -> q [labels=(x, eps), weight=delete_consonant]
     arc q -> q [labels=("#", "#"), weight=copy_boundary]
     arc q -> q [labels=("#", eps), weight=delete_boundary]
-    for x in Sigma, y in Sigma when x in Vowels && y in Vowels && x != y && ((x in QualityA && y in QualityA) || (x in QualityI && y in QualityI))
+    for x : Sigma, y : Sigma when x in Vowels && y in Vowels && x != y && ((x in QualityA && y in QualityA) || (x in QualityI && y in QualityI))
         arc q -> q [labels=(x, y), weight=substitute_tone]
-    for x in Sigma, y in Sigma when x in Vowels && y in Vowels && x != y && ((x in Low && y in Low) || (x in High && y in High))
+    for x : Sigma, y : Sigma when x in Vowels && y in Vowels && x != y && ((x in Low && y in Low) || (x in High && y in High))
         arc q -> q [labels=(x, y), weight=substitute_quality]
-    for x in Sigma, y in Sigma when (x in Low && y in High && ((x in QualityA && y in QualityI) || (x in QualityI && y in QualityA))) || (x in High && y in Low && ((x in QualityA && y in QualityI) || (x in QualityI && y in QualityA)))
+    for x : Sigma, y : Sigma when (x in Low && y in High && ((x in QualityA && y in QualityI) || (x in QualityI && y in QualityA))) || (x in High && y in Low && ((x in QualityA && y in QualityI) || (x in QualityI && y in QualityA)))
         arc q -> q [labels=(x, y), weight=substitute_both]
-    for x in Sigma, y in Sigma when x in Consonants && y in Consonants && x != y
+    for x : Sigma, y : Sigma when x in Consonants && y in Consonants && x != y
         arc q -> q [labels=(x, y), weight=substitute_consonant]
-    for y in Sigma
+    for y : Sigma
         arc q -> q [labels=(eps, y), weight=insert]
     final q [weight=stop]
 

@@ -12,6 +12,10 @@ from quivers.qiec.effects import (
     HandlerDef,
     RowEntry,
 )
+from quivers.qiec.handler_instances import (
+    HandlerInstantiationError,
+    handler_at_instance,
+)
 from quivers.qiec.identifiers import (
     ComputationId,
     HandlerId,
@@ -497,11 +501,24 @@ def _checked_probes(
         raise unsupported(
             "effect equation names an unknown or mismatched nominal instance"
         )
+    roots = {item.id: item for item in module.computations}
+    lhs, rhs = roots.get(equation.left), roots.get(equation.right)
+    if lhs is None or rhs is None:
+        raise unsupported("effect equation names an unknown computation")
     target = registry.handlers.get(handler)
+    if target is None:
+        raise unsupported("effect equation names an unknown handler")
+    source = module
+    if target.telescope:
+        # A generic handler is checked at the instantiation every
+        # installation for the instance runs.
+        try:
+            target = handler_at_instance(target, instance.effect, lhs.type.result)
+        except HandlerInstantiationError as error:
+            raise unsupported(str(error)) from error
+        module = module.with_(handlers=(*module.handlers, target))
     if (
-        target is None
-        or target.effect != instance.effect
-        or target.telescope
+        target.effect != instance.effect
         or target.implementation != "authored"
         or not target.total
         or target.introduced != EMPTY_ROW
@@ -509,10 +526,6 @@ def _checked_probes(
         raise unsupported(
             "effect equation needs a matching closed authored total handler"
         )
-    roots = {item.id: item for item in module.computations}
-    lhs, rhs = roots.get(equation.left), roots.get(equation.right)
-    if lhs is None or rhs is None:
-        raise unsupported("effect equation names an unknown computation")
     if tuple(local.type for local in lhs.parameters) != tuple(
         local.type for local in rhs.parameters
     ):
@@ -528,7 +541,7 @@ def _checked_probes(
             "effect equation's performed operations do not match its nominal declaration"
         )
 
-    binding = _fingerprint(module, equation, handler, method)
+    binding = _fingerprint(source, equation, handler, method)
     left = _probe(equation, lhs, rhs, target, "left")
     right = _probe(equation, rhs, lhs, target, "right")
     parameters = tuple(parameter.type for parameter in left.parameters)

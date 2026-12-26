@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import bisect
 import ctypes
+import re
 import subprocess
-import warnings
 
 import didactic.api as dx
-import panproto
 from panproto._native import AstParserRegistry
 
 from quivers._grammar_build import _parser_artifacts
@@ -31,6 +30,23 @@ _GRAMMAR_LIBRARY: ctypes.CDLL | None = None
 
 
 def _registry() -> AstParserRegistry:
+    """The registry that holds the current grammar, built on first use.
+
+    It is panproto's bare registry. The grammars of the languages programs
+    are translated to come from a companion package, which only the
+    translation loads.
+
+    Returns
+    -------
+    AstParserRegistry
+        The registry, with the grammar under the name ``qvr``.
+
+    Raises
+    ------
+    ParseError
+        If the packaged parser is missing, fails its integrity check, or
+        does not load.
+    """
     global _GRAMMAR_LIBRARY, _REGISTRY
     if _REGISTRY is None:
         try:
@@ -48,9 +64,7 @@ def _registry() -> AstParserRegistry:
         language_ptr = language_factory()
         if not language_ptr:
             raise ParseError("the packaged qvr parser returned a null language")
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            registry = panproto.AstParserRegistry()
+        registry = AstParserRegistry()
         registry.override_grammar(
             name="qvr",
             extensions=["qvr"],
@@ -138,6 +152,9 @@ class ParseTree:
         self._use_list: list[NameUse] = []
         self._opened: tuple[NameUse, ...] = ()
         self.line_offset = 0
+        # The byte offset each line starts at.
+        self._line_starts = [0]
+        self._line_starts.extend(match.end() for match in re.finditer(rb"\n", source))
         self._parents: dict[str, str] | None = None
 
     def set_view(self, view: NameView) -> None:
@@ -224,6 +241,24 @@ class ParseTree:
             return self.source[int(sb) : int(eb)].decode("utf-8")
         return ""
 
+    def written(self, vid: str) -> str:
+        """The source text of a vertex, its names as the file spells them.
+
+        Parameters
+        ----------
+        vid : str
+            The vertex.
+
+        Returns
+        -------
+        str
+            The text at its span.
+        """
+        span = self.consts(vid)
+        return self.source[int(span["start-byte"]) : int(span["end-byte"])].decode(
+            "utf-8"
+        )
+
     def _resolved_text(self, start: int, end: int) -> str:
         """The source text of a span with every resolved name substituted."""
         first = bisect.bisect_left(self._use_starts, start)
@@ -252,12 +287,21 @@ class ParseTree:
         return self.line_col_at(int(sb))
 
     def line_col_at(self, byte: int) -> tuple[int, int]:
-        """1-based line and 0-based column of a byte offset in the source."""
-        prefix = self.source[:byte]
-        line = prefix.count(b"\n") + 1 + self.line_offset
-        last_nl = prefix.rfind(b"\n")
-        col = (byte - last_nl - 1) if last_nl >= 0 else byte
-        return line, col
+        """The line and column of a byte offset in the source.
+
+        Parameters
+        ----------
+        byte : int
+            The offset.
+
+        Returns
+        -------
+        tuple[int, int]
+            The line, from 1 and past the view's line offset, and the
+            column, from 0 in bytes. Only a line feed ends a line.
+        """
+        line = bisect.bisect_right(self._line_starts, byte)
+        return line + self.line_offset, byte - self._line_starts[line - 1]
 
     def _sort_key(self, vid: str) -> int:
         sb = self.consts(vid).get("start-byte")

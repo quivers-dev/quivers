@@ -52,12 +52,14 @@ export define weight(w : World) : Real !{} =
 export define scaled(x : Real) : Real !{} =
     return x * 2.0
 
-export program model(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+export program model(scale : Real) : Obs -> Values
     let prior <- sample Normal(loc=0.0, scale=1.0)
     let theta <- sample Normal(loc=prior, scale=scale)
     return theta
 
-export program fit : Obs -> Obs
+export program fit : Obs -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return mu

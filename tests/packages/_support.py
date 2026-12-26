@@ -8,9 +8,11 @@ from pathlib import Path
 
 import pytest
 
+from quivers.cli import packages as packages_cli
 from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, IndexRequirement, render_entry
 from quivers.packages.release import publish
+from quivers.packages.surface import running_surface
 from quivers.packages.versions import Version
 
 LIBRARY = """export define value() : Real !{{}} =
@@ -27,6 +29,7 @@ def package_manifest(
     *,
     modules: tuple[str, ...] = (),
     extra: str = "",
+    language: str | None = None,
 ) -> str:
     """A manifest's text.
 
@@ -42,6 +45,9 @@ def package_manifest(
         Its exposed modules; ``<name>.lib`` when empty.
     extra : str
         Further tables, verbatim.
+    language : str | None
+        The language surface it names; the running compiler's when ``None``,
+        and none when empty.
 
     Returns
     -------
@@ -50,6 +56,9 @@ def package_manifest(
     """
     exposed = ", ".join(f'"{module}"' for module in (modules or (f"{name}.lib",)))
     text = f'[package]\nname = "{name}"\nversion = "{version}"\nmodules = [{exposed}]\n'
+    named = running_surface() if language is None else language
+    if named:
+        text += f'language = "{named}"\n'
     if dependencies:
         text += f"\n[dependencies]\n{dependencies}"
     if indexes:
@@ -57,6 +66,17 @@ def package_manifest(
     if extra:
         text += f"\n{extra}"
     return text
+
+
+def as_released_compiler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the publishing commands run as in a released compiler.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        The test's monkeypatch.
+    """
+    monkeypatch.setattr(packages_cli, "require_released_surface", lambda: None)
 
 
 def isolate_git(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

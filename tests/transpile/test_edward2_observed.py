@@ -18,7 +18,9 @@ from tests.transpile.fixtures import _load
 
 READS_OBSERVATION = """
 object Item : FinSet 4
-program prog : Item -> Item
+object Values : Real 1
+
+program prog : Item -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Item <- Normal(loc=mu, scale=1.0)
     let resid = y - mu
@@ -64,7 +66,9 @@ def _relaxed_source(parameterization, row_temperature):
     return f"""
 object Row : FinSet 2
 object Category : FinSet 3
-program prog : Row -> Row
+object Values : Real 1
+
+program prog : Row -> Values
 {prefix}    observe v : Row <- RelaxedOneHotCategorical(temperature={temperature}, {parameterization}) [over=Category]
     return v
 export prog

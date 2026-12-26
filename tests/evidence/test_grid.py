@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Callable
 
 import pytest
 
@@ -13,9 +14,11 @@ from tests.evidence.checks import roadmap
 from tests.evidence.grid import (
     COLUMNS,
     CONSUMER_COLUMNS,
+    HOST_TYPE_ERROR,
     LEDGERED,
     ROWS,
     cells,
+    diagnostic,
     recorded_refusals,
     refusal,
 )
@@ -27,7 +30,7 @@ GRID = cells(PASSING)
 REFUSED = sorted(
     f"{row}/{column}"
     for (row, column), cell in GRID.items()
-    if cell.status == "refuses"
+    if cell.status in ("refuses", HOST_TYPE_ERROR)
 )
 
 
@@ -68,8 +71,19 @@ def test_every_ledger_cell_names_entries() -> None:
 
 
 def test_the_recorded_refusals_are_the_refusing_cells() -> None:
-    """Require one recorded diagnostic per refusing cell and no other."""
+    """Require one recorded text per cell that does not answer, and no other."""
     assert sorted(recorded_refusals()) == REFUSED
+
+
+def test_only_a_diagnostic_is_a_refusal() -> None:
+    """Require a refusing cell to raise a message of the package's own."""
+    recorded = recorded_refusals()
+    for (row, column), cell in GRID.items():
+        if cell.status in ("refuses", HOST_TYPE_ERROR):
+            text = recorded[f"{row}/{column}"]
+            assert text.startswith(f"{HOST_TYPE_ERROR}: ") == (
+                cell.status == HOST_TYPE_ERROR
+            ), (row, column, text)
 
 
 @pytest.mark.parametrize("cell", REFUSED)
@@ -85,12 +99,67 @@ def test_a_refusing_cell_refuses_exactly(cell: str) -> None:
     assert refusal(row, column) == recorded_refusals()[cell]
 
 
-def test_cells_move_to_pass_only() -> None:
-    """Require every cell that passed when pinned to pass now."""
+def test_the_passing_cells_are_the_pinned_ones() -> None:
+    """Require the pinned passing cells and no other.
+
+    A cell that starts to pass changes the pins too, so that the change is
+    reviewed: it is a repaired defect or a refusal that was lost.
+    """
     pinned = set(json.loads(PINS.read_text())["passing cells"])
     now = {
         f"{row}/{column}"
         for (row, column), cell in GRID.items()
         if cell.status == "pass"
     }
-    assert pinned <= now, sorted(pinned - now)
+    assert not pinned - now, sorted(pinned - now)
+    assert not now - pinned, sorted(now - pinned)
+
+
+def _refuse_here(message: str) -> None:
+    raise ValueError(message)
+
+
+def _refuse_there(message: str) -> None:
+    raise ValueError(message)
+
+
+def _pinned(refuse: Callable[[str], None], message: str) -> str:
+    """The recorded text of a refusal.
+
+    Parameters
+    ----------
+    refuse : Callable[[str], None]
+        Raises the message.
+    message : str
+        The message.
+
+    Returns
+    -------
+    str
+        The text.
+    """
+    with pytest.raises(ValueError) as caught:
+        refuse(message)
+    return diagnostic(caught.value)
+
+
+def test_a_refusal_is_recorded_by_what_it_says() -> None:
+    """Pin the whole message, whichever function raises it."""
+    message = f"<source>:3:4: [qiec-kind] {'x' * 200} is no type"
+    here = _pinned(_refuse_here, message)
+    assert here == f"ValueError: {message}"
+    assert _pinned(_refuse_there, message) == here
+    assert _pinned(_refuse_here, message.replace("qiec-kind", "qiec-type")) != here
+    assert _pinned(_refuse_here, message.replace("3:4", "3:5")) != here
+    assert _pinned(_refuse_here, message.replace("no type", "no term")) != here
+
+
+def test_an_error_without_a_message_of_its_own_is_recorded_by_its_line() -> None:
+    """Pin the line that called a compiled function which raised."""
+    with pytest.raises(TypeError) as caught:
+        len(3)  # type: ignore[arg-type]
+    assert diagnostic(caught.value) == (
+        "host type error: TypeError at test_grid.py:"
+        "test_an_error_without_a_message_of_its_own_is_recorded_by_its_line "
+        "in `len(3) # type: ignore[arg-type]`"
+    )

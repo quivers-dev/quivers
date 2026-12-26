@@ -2,7 +2,8 @@
 
 A `SignatureDecl` declares a module type: its items are declarations, and
 the specification forms `QiecFamilySpec`, `QiecComputationSpec`,
-`DeductionSpec`, `ProgramSpec`, and `ModuleSpec` state an item by its kind,
+`DeductionSpec`, `ProgramSpec`, `DistributionSpec`, and `ModuleSpec` state an
+item by its kind,
 type, or header alone, and `SignatureInclude` makes another signature's
 items its own. A `ModuleDecl`
 declares a structure (a body), a functor (parameters and a body), or a
@@ -23,10 +24,11 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
+from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
-from quivers.dsl.ast_nodes.structural import EquationDecl
+from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.ast_nodes.qiec import (
     QiecBinder,
     QiecEffectRow,
@@ -39,7 +41,11 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 
 
-class SharingConstraint(dx.Model):
+class SignatureConstraint(dx.TaggedUnion, discriminator="kind"):
+    """A sharing constraint refining a signature."""
+
+
+class SharingConstraint(SignatureConstraint):
     """``with family T = U``: an abstract family of a signature made manifest.
 
     Attributes
@@ -50,12 +56,37 @@ class SharingConstraint(dx.Model):
         The type it equals.
     line, col : int
         The location of the constraint.
+    kind : str
+        The discriminator; always ``"sharing_constraint"``.
     """
 
     name: str
     type_expr: QiecTypeExpr
     line: int = 0
     col: int = 0
+    kind: Literal["sharing_constraint"] = "sharing_constraint"
+
+
+class AlphabetSharing(SignatureConstraint):
+    """``with alphabet A = B``: an alphabet of a signature made the alphabet a path names.
+
+    Attributes
+    ----------
+    name : str
+        The alphabet item of the refined signature.
+    alphabet : str
+        The path of the alphabet it equals, as written.
+    line, col : int
+        The location of the constraint.
+    kind : str
+        The discriminator; always ``"alphabet_sharing"``.
+    """
+
+    name: str
+    alphabet: str
+    line: int = 0
+    col: int = 0
+    kind: Literal["alphabet_sharing"] = "alphabet_sharing"
 
 
 class SignatureExpr(dx.Model):
@@ -74,8 +105,8 @@ class SignatureExpr(dx.Model):
     semiring : DeductionSemiring | None
         For ``Deduction[W = I] extends S``, the semiring parameter fixing
         the weights; ``None`` otherwise.
-    constraints : tuple[SharingConstraint, ...]
-        The ``with family`` constraints, in order.
+    constraints : tuple[SignatureConstraint, ...]
+        The ``with family`` and ``with alphabet`` constraints, in order.
     line, col : int
         The location of the reference.
     """
@@ -83,7 +114,7 @@ class SignatureExpr(dx.Model):
     base: str = ""
     core: str = ""
     semiring: DeductionSemiring | None = None
-    constraints: tuple[SharingConstraint, ...] = ()
+    constraints: tuple[SignatureConstraint, ...] = ()
     line: int = 0
     col: int = 0
 
@@ -190,6 +221,41 @@ class ModuleParameter(dx.Model):
     col: int = 0
 
 
+class LawDecl(dx.Model):
+    """A law of a signature: ``name : lhs = rhs [when guard] [within tolerance]``.
+
+    The sides, the guard and the tolerance are value expressions in the
+    signature's scope. A bare name that no declaration in scope has is a
+    variable of the law, which holds at every value of its variables that
+    the guard admits. A law without a guard and a tolerance is an equation;
+    one with a guard is a conditional equation; one with a tolerance states
+    that the sides are close and no equation.
+
+    Attributes
+    ----------
+    name : str
+        The law's name.
+    left, right : LetExprNode
+        Its sides.
+    guard : LetExprNode | None
+        The truth value that admits an assignment of the variables, or
+        ``None`` for a law that holds at every assignment.
+    tolerance : LetExprNode | None
+        The largest absolute difference of two corresponding numbers of the
+        sides, or ``None`` for an equality.
+    line, col : int
+        The location of the law.
+    """
+
+    name: str
+    left: LetExprNode
+    right: LetExprNode
+    guard: LetExprNode | None = None
+    tolerance: LetExprNode | None = None
+    line: int = 0
+    col: int = 0
+
+
 class SignatureDecl(Statement):
     """``signature S`` with items, or ``signature S = T with ...``.
 
@@ -201,7 +267,7 @@ class SignatureDecl(Statement):
         Its items, in order.
     definition : SignatureExpr | None
         The refined signature it abbreviates, for the ``=`` form.
-    equations : tuple[EquationDecl, ...]
+    equations : tuple[LawDecl, ...]
         The laws of its ``equations`` blocks.
     docs : tuple[str, ...]
         Doc-comment lines.
@@ -212,7 +278,7 @@ class SignatureDecl(Statement):
     name: str
     items: tuple[Statement, ...] = ()
     definition: SignatureExpr | None = None
-    equations: tuple[EquationDecl, ...] = ()
+    equations: tuple[LawDecl, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -237,6 +303,10 @@ class ModuleDecl(Statement):
         The bound module expression, for the ``=`` form.
     body : tuple[Statement, ...]
         The body's statements, for a structure or a functor.
+    tests : tuple[TestDecl, ...]
+        The tests the body declares, which run at each application of the
+        module, and the examples in its doc comments, each with the
+        declaration it documents as its `TestDecl.subject`.
     docs : tuple[str, ...]
         Doc-comment lines.
     line, col : int
@@ -249,6 +319,7 @@ class ModuleDecl(Statement):
     sealed: bool = False
     definition: ModuleExpr | None = None
     body: tuple[Statement, ...] = ()
+    tests: tuple[TestDecl, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -383,6 +454,50 @@ class QiecComputationSpec(Statement):
     kind: Literal["computation_spec"] = "computation_spec"
 
 
+class DistributionSpec(Statement):
+    """``distribution NAME[binders](params) [options] : TYPE`` and its members.
+
+    A signature specifies a distribution by its header: its static binders,
+    its parameters with their constraints, the type of one value, and its
+    support. The members are headers, each stating a computation the
+    distribution must have besides its ``log_density``.
+
+    Attributes
+    ----------
+    name : str
+        The distribution's name.
+    binders : tuple[QiecBinder, ...]
+        The static telescope, which sizes tensor parameters and the event.
+    parameters : tuple[QiecValueParameter, ...]
+        The parameters, in positional order.
+    result_type : QiecTypeExpr
+        The type of one value the distribution samples.
+    options : tuple[OptionEntry, ...]
+        The support and each parameter's constraint, by name.
+    members : tuple[QiecComputationSpec, ...]
+        The headers of the required members.
+    realization : str | None
+        In a match's witness, the declared distribution compared with this
+        header; ``None`` for a specification the source states.
+    docs : tuple[str, ...]
+        Doc-comment lines.
+    line, col : int
+        The location of the declaration.
+    """
+
+    name: str
+    binders: tuple[QiecBinder, ...] = ()
+    parameters: tuple[QiecValueParameter, ...] = ()
+    result_type: QiecTypeExpr
+    options: tuple[OptionEntry, ...] = ()
+    members: tuple[QiecComputationSpec, ...] = ()
+    realization: str | None = None
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["distribution_spec"] = "distribution_spec"
+
+
 class DeductionSpec(Statement):
     """``deduction G : A -> B`` without a body.
 
@@ -501,6 +616,7 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
     RelationSpec,
     QiecComputationSpec,
     DeductionSpec,
+    DistributionSpec,
     ProgramSpec,
     ModuleSpec,
     SignatureInclude,
@@ -512,6 +628,7 @@ __all__ = [
     "AlphabetSpec",
     "RelationSpec",
     "DeductionSpec",
+    "DistributionSpec",
     "ImplicitDecl",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
     "ModuleApplication",
@@ -524,7 +641,9 @@ __all__ = [
     "ProgramSpec",
     "QiecComputationSpec",
     "QiecFamilySpec",
+    "AlphabetSharing",
     "SharingConstraint",
+    "SignatureConstraint",
     "SignatureDecl",
     "SignatureExpr",
     "SignatureInclude",

@@ -215,6 +215,50 @@ class Euclidean(ContinuousSpace):
         return f"Euclidean({self.name!r}, {self.dim}{bounds})"
 
 
+class ComplexEuclidean(ContinuousSpace):
+    """The complex coordinate space :math:`\\mathbb{C}^d`.
+
+    A point is a vector of ``dim`` complex numbers. The space has no
+    bounds and no uniform measure.
+
+    Parameters
+    ----------
+    name : str
+        Carrier label.
+    dim : int
+        The number of complex coordinates in one event.
+    kind : Literal["complex_euclidean"]
+        Tagged-union discriminator.
+    """
+
+    name: str
+    dim: int
+    kind: Literal["complex_euclidean"] = "complex_euclidean"
+
+    def contains(self, x: torch.Tensor) -> torch.Tensor:
+        """Check that each event is a vector of finite complex numbers.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Points whose last axis has ``dim`` entries.
+
+        Returns
+        -------
+        torch.Tensor
+            Boolean membership over the leading batch axes: a point is
+            in the space when its tensor is complex, its last axis has
+            ``dim`` entries, and every entry is finite.
+        """
+        batch_shape = x.shape[:-1] if x.ndim else x.shape
+        if not x.is_complex() or x.ndim == 0 or x.shape[-1] != self.dim:
+            return torch.zeros(batch_shape, dtype=torch.bool, device=x.device)
+        return torch.isfinite(x).all(dim=-1)
+
+    def __str__(self) -> str:
+        return f"ComplexEuclidean({self.name!r}, {self.dim})"
+
+
 def UnitInterval(name: str, dim: int = 1) -> Euclidean:
     """Create a :math:`[0, 1]^d` bounded Euclidean space."""
     return Euclidean(name=name, dim=dim, low=0.0, high=1.0)
@@ -731,6 +775,22 @@ class Stiefel(ContinuousSpace):
     cols: int
     kind: Literal["stiefel"] = "stiefel"
 
+    @dx.model_validator()
+    def _validate_frame(self) -> None:
+        """Require no more frame vectors than ambient dimensions.
+
+        Raises
+        ------
+        ValueError
+            If ``cols`` exceeds ``rows``.
+        """
+        if self.cols > self.rows:
+            raise ValueError(
+                f"Stiefel: cols={self.cols} must not exceed rows={self.rows}; "
+                f"a Stiefel manifold needs at least as many ambient "
+                f"dimensions as frame vectors"
+            )
+
     @property
     def dim(self) -> int:
         return self.rows
@@ -861,6 +921,7 @@ class Diagonal(ContinuousSpace):
 __all__ = [
     "Ball",
     "CholeskyFactor",
+    "ComplexEuclidean",
     "ContinuousSpace",
     "Correlation",
     "Covariance",

@@ -33,7 +33,7 @@ entries:
 | `Dirichlet(α)` | `ddirich(α)` | BUGS writes `ddirch` |
 | `Gamma(α, β)` | `dgamma(α, β)` | as in BUGS |
 | `Bernoulli(p)` | `dbern(p)` | as in BUGS |
-| `Bernoulli(logits=l)` | refused as `family:Bernoulli:logits` | `dbern` takes no log odds, so write `probs` |
+| `Bernoulli(logits=l)` | the log mass written from `l`, scored with the zeros trick | `dbern` takes no log odds, and `ilogit(l)` rounds to one for a large `l` |
 | `Categorical(probs=p)` | `dcat(p)` at the code `y_code <- y + 1`, which the `data` block binds, and a drawn class is read back as `code - 1` | $y \mapsto y + 1$ |
 | `Normal(μ, σ)` | `dnorm(μ, 1/σ²)` | precision |
 | `FisherSnedecor(d_1, d_2)` | `df(n, m)` | BUGS has no mapping |
@@ -56,6 +56,11 @@ categorical mixtures BUGS accepts.
 **`score`, `let`.** A score uses the zeros trick, as in BUGS, and a `let` is a deterministic node `<-`. The
 Poisson rate of the zeros trick must be nonnegative, so the constant it carries must exceed the score on the
 whole domain of the parameters.
+
+**Densities written out.** For a family JAGS lacks, such as `Kumaraswamy`, the renderer scores the written
+density with the zeros trick and adds a row `ones ~ dbern(inside)`, where `inside` is one on the support and
+zero off it. The formula can be finite at a value outside the support, and the row gives such an observation
+no mass.
 
 ## Evidence
 

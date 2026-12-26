@@ -23,6 +23,7 @@ import torch
 from quivers._positions import demand, depends_on_position
 from quivers._traced import opaque_call
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.continuous.literal_precision import run_literal_dtype
 from quivers.core._directed_tree import directed_tree_log_partition
 from quivers.core._dpp import dpp_log_prob
 from quivers.core._projective import projective_tree_partition
@@ -86,6 +87,18 @@ class _MatrixVector(torch.autograd.Function):
         (gradient,) = cotangents
         vector_gradient = torch.mv(matrix.t(), gradient)
         return torch.outer(gradient, vector), vector_gradient
+
+
+def _working_dtype() -> torch.dtype:
+    """The floating dtype an integer or truth value is read as a real in.
+
+    Returns
+    -------
+    torch.dtype
+        The working precision of the run under way, or torch's default
+        dtype outside a run.
+    """
+    return run_literal_dtype() or torch.get_default_dtype()
 
 
 def _large_product(matrix: torch.Tensor, vector: torch.Tensor) -> torch.Tensor:
@@ -411,7 +424,7 @@ def _complex_parts(
     for item in tensors[1:]:
         dtype = torch.promote_types(dtype, item.dtype)
     if not dtype.is_floating_point:
-        dtype = torch.get_default_dtype()
+        dtype = _working_dtype()
     device = tensors[0].device
     return (
         torch.as_tensor(first, device=device).to(dtype=dtype),
@@ -496,11 +509,7 @@ def _eager_part(
     """
     if isinstance(value, torch.Tensor):
         if not value.is_complex():
-            real = (
-                value
-                if value.is_floating_point()
-                else value.to(torch.get_default_dtype())
-            )
+            real = value if value.is_floating_point() else value.to(_working_dtype())
             value = torch.complex(real, torch.zeros_like(real))
         return tensor(value)
     return host(complex(value))
@@ -623,7 +632,7 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
     "conj": lambda a: _eager_part(a, torch.conj_physical, complex.conjugate),
     "arg": lambda a: _eager_part(a, torch.angle, cmath.phase),
     "real": lambda a: (
-        a.to(dtype=torch.get_default_dtype())
+        (a if a.is_floating_point() else a.to(dtype=_working_dtype()))
         if isinstance(a, torch.Tensor)
         else float(a)
     ),
@@ -1086,6 +1095,13 @@ HOST_ONLY_BUILTINS: frozenset[str] = frozenset(
 PURE_BUILTINS: frozenset[str] = frozenset(
     name for name, spec in BUILTIN_REGISTRY.items() if spec.qiec_form != "host-only"
 )
+
+#: String operations retain their host operands in an inlined computation.
+STRING_PRIMITIVES: Mapping[LetBinaryOperator, str] = {
+    operator: by_type[STRING]
+    for operator, by_type in _BINARY_PRIMITIVES.items()
+    if STRING in by_type
+}
 
 #: The operator each binary primitive reads back as.
 PRIMITIVE_OPERATORS: Mapping[str, LetBinaryOperator] = {

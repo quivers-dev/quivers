@@ -85,7 +85,6 @@ def _source(items: int, keys: int, depth: int) -> str:
     # The unreachable rule declares the form field on a lexical span.
     return f"""\
 object Token : FinSet 1
-object Result : Real 1
 
 deduction Groups : Token -> Token
     atoms {", ".join(atoms)}
@@ -122,11 +121,11 @@ define isolated(rows : Groups.classify.Outcomes) : Groups.classify.Outcomes !{{}
     handle Groups.classify.outcome_grouping with Groups.classify.group_outcomes in
         perform Groups.classify.outcome_grouping.group(rows, true)
 
-program grouped : Token -> Result
+program grouped : Token -> Groups.classify.Outcomes
     let rows = parse_normalized_outcomes(Groups, sentence, classify)
     return rows
 
-program raw : Token -> Result
+program raw : Token -> Groups.Outcomes
     let rows = parse_outcomes(Groups, sentence, "item")
     return rows
 

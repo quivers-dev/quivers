@@ -33,7 +33,9 @@ DTYPE = torch.float64
 
 _OBSERVED = """object Dim : FinSet 2
 object One : FinSet 1
-program p(w : Complex[Fin Dim], mu : Complex[Fin Dim]) : One -> One
+object ComplexValues : Complex 1
+
+program p(w : Complex[Fin Dim], mu : Complex[Fin Dim]) : One -> ComplexValues
     let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[1.0, 0.0], [0.0, 1.0]]) [over=Dim]
     observe w <- ComplexNormal(loc=z, covariance_matrix=[[0.5, 0.0], [0.0, 0.5]]) [over=Dim]
     return z
@@ -42,7 +44,9 @@ export p
 
 _FACTORED = """object Dim : FinSet 2
 object One : FinSet 1
-program p(w : Complex[Fin Dim], mu : Complex[Fin Dim], factor : Complex[Fin Dim, Fin Dim], relation : Complex[Fin Dim, Fin Dim], noise : Complex[Fin Dim, Fin Dim]) : One -> One
+object ComplexValues : Complex 1
+
+program p(w : Complex[Fin Dim], mu : Complex[Fin Dim], factor : Complex[Fin Dim, Fin Dim], relation : Complex[Fin Dim, Fin Dim], noise : Complex[Fin Dim, Fin Dim]) : One -> ComplexValues
     let z <- sample ComplexNormal(loc=mu, scale_tril=factor, pseudo_covariance=relation) [over=Dim]
     observe w <- ComplexNormal(loc=z, covariance_matrix=noise) [over=Dim]
     return z
@@ -52,7 +56,9 @@ export p
 _BATCHED = """object Dim : FinSet 2
 object G : FinSet 3
 object One : FinSet 1
-program p(mu : Complex[Fin G, Fin Dim], noise : Complex[Fin Dim, Fin Dim]) : One -> One
+object Values : Real 1
+
+program p(mu : Complex[Fin G, Fin Dim], noise : Complex[Fin Dim, Fin Dim]) : One -> Values
     let z:G <- sample ComplexNormal(loc=mu, covariance_matrix=noise) [over=Dim,iid_over=G]
     let m = sum(abs(z))
     observe y <- Normal(loc=m, scale=1.0)

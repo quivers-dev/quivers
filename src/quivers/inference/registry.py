@@ -236,7 +236,9 @@ class LatentSite(ValueModel):
     plate_index_size : int
         ``|A|`` for a plate site, ``0`` otherwise.
     spec_index : int
-        Position in ``model.steps``.
+        Position in ``model.steps``; ``-1`` for a site no step of the model
+        states, as every site of a program that runs its checked
+        computation is.
     flat_offset : int
         Index of this site's first element in the registry's
         flat unconstrained vector.
@@ -747,7 +749,8 @@ def _latent_site(
     ------
     ValueError
         If the site is the response of a marginalized block, which has no
-        coordinates of its own: the block's score holds its density.
+        coordinates of its own: the block's score holds its density; or if
+        the site is discrete, which no bijector maps a vector onto.
     """
     if isinstance(morphism, MarginalizedFactor):
         raise ValueError(
@@ -758,6 +761,13 @@ def _latent_site(
     support, constrained_dim, plate_index_size, plate_shape, event_shape = (
         _site_geometry(morphism, names)
     )
+    if support.is_discrete:
+        raise ValueError(
+            f"the latent site {name!r} is discrete, and a posterior over a "
+            "continuous vector of latents has no coordinate for it; marginalize "
+            "it in the model, or sample it by MCMC with a GibbsKernel in a "
+            "CycleKernel or MixtureKernel"
+        )
     unconstrained_dim = _unconstrained_event_dim(support, constrained_dim)
     flat_length = (
         plate_index_size * unconstrained_dim if is_plate else unconstrained_dim
@@ -1036,7 +1046,7 @@ class LatentRegistry:
             excluded. A finite term has no Euclidean coordinates for this
             registry's continuous estimators.
         """
-        reached = _reaching_steps(model)
+        reached = {} if model.no_steps is not None else _reaching_steps(model)
         sites: dict[str, LatentSite] = {}
         observed: set[str] = set()
         flat_cursor = 0

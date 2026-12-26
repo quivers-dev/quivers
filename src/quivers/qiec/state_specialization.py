@@ -1231,13 +1231,9 @@ class _Specialization:
                     "or static pattern arguments"
                 )
             self.spend(1)
-            return term.with_(
-                motive=term.motive.with_(result_type=self.result_type(result)),
-                branches=tuple(
-                    branch.with_(body=self.thread(branch.body, state, result, names))
-                    for branch in term.branches
-                ),
-            )
+            return term.with_bodies(
+                lambda body: self.thread(body, state, result, names)
+            ).with_(motive=term.motive.with_(result_type=self.result_type(result)))
         if isinstance(term, Perform):
             request = term.request
             if (

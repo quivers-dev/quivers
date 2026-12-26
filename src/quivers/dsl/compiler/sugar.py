@@ -42,6 +42,7 @@ from quivers.dsl.ast_nodes import (
     SampleStep,
 )
 from quivers.dsl.draw_args import bind_family_arguments
+from quivers.qiec.families import FAMILIES
 
 
 def _named(parameter: str, value: DrawArg) -> DrawArgNamed:
@@ -144,6 +145,14 @@ SUGAR_TABLE: dict[
 }
 
 
+for _half in ("HalfNormal", "HalfCauchy", "HalfStudentT"):
+    if FAMILIES[_half].support != "nonnegative":
+        raise ValueError(
+            f"{_half} is rewritten to a law restricted to the closed half line, "
+            f"and its declared support is {FAMILIES[_half].support!r}"
+        )
+
+
 # Canonical parameters consumed by each surface family before it is
 # rewritten into the operator algebra. Binding through the same shared
 # helper as ordinary compilation makes source order irrelevant here too.
@@ -196,7 +205,7 @@ def _desugar_arg(arg: DrawArg) -> DrawArg:
                 return DrawArgDist(family=new_family, args=new_args)
         return DrawArgDist(family=arg.family, args=inner_args)
     if isinstance(arg, DrawArgList):
-        return DrawArgList(items=tuple(_desugar_arg(item) for item in arg.items))
+        return arg.with_(items=tuple(_desugar_arg(item) for item in arg.items))
     return arg
 
 

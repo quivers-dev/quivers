@@ -47,7 +47,7 @@ from tests.test_qiec_fixture_corpus import (
     _sites,
     _source,
 )
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.probes import _protocol
 from tests.transpile.probes.church import ChurchProbe
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
@@ -209,6 +209,7 @@ def test_fixture_scores_the_reference_joint(
     _equivalence.assert_log_density_match(
         _reference(letter, points),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, parse(_source(letter)), source),
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA[letter]["y"])),
         context=f"{backend}@{letter}",
     )
@@ -225,6 +226,7 @@ def test_church_scores_the_reference_joint(letter: str, scratch: pathlib.Path) -
     _equivalence.assert_log_density_match(
         _reference(letter, points),
         result.log_densities,
+        owed=0.0,
         atol=_equivalence.adaptive_atol(n_obs=len(_DATA[letter]["y"])),
         context=f"church@{letter}",
     )

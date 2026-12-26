@@ -17,7 +17,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define length[A : Type, n : Nat](xs : Vec[A](n)) : Int !{} =
     case xs motive (m : Nat) => Int
@@ -50,7 +50,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define sum[n : Nat](xs : Vec[Real](n), acc : Real) : Real !{} =
     case xs motive (m : Nat) => Real
@@ -73,7 +73,7 @@ index Nat = Z | S(Nat)
 
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 
 define triple(a : Real, b : Real, c : Real) : Vec[Real](S(S(S(Z)))) !{} =
     let last = (Cons[Real, Z](c, (Nil[Real]() : Vec[Real](Z))) : Vec[Real](S(Z)))

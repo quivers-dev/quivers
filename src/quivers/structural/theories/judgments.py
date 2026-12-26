@@ -34,8 +34,8 @@ A `JudgmentSystem` gives a judgment three readings.
 
 A judgment has at most one argument of the context sort ``Context[T]``, a
 list of ``T`` values. The argument whose sort the signature binds variables
-of is *scoped* by it: its free variable ``i`` has the ``i``-th entry,
-counted from the innermost, as its ``T``. ``(ctx, x : A)`` extends a
+of is *scoped* by it: its free variable ``i`` of that sort has the ``i``-th
+entry, counted from the innermost, as its ``T``. ``(ctx, x : A)`` extends a
 context, and the built-in judgment ``lookup(ctx, i, A)`` (modes ``in``,
 ``in``, ``out``) reads an entry. A variable of the scoped sort ``S`` is
 matched by the pattern ``S.var(i)``.
@@ -79,7 +79,7 @@ from quivers.structural.patterns import (
     render_pattern,
     resolve,
 )
-from quivers.structural.signature import DataLeaf, Signature, Term, bound_var
+from quivers.structural.signature import DataLeaf, Signature, Term, variable_of
 from quivers.stochastic.agenda import Bindings, InferenceRule, run_agenda
 from quivers.stochastic.semiring import ChartSemiring
 
@@ -311,6 +311,7 @@ class _State:
         """
         problem = UnificationProblem(self.problem.signature, self.problem.sorts)
         problem.solved = dict(self.problem.solved)
+        problem.free_sorts = dict(self.problem.free_sorts)
         problem._fresh_meta = self.problem._fresh_meta
         problem._fresh_free = self.problem._fresh_free
         return _State(problem, dict(self.terms), dict(self.contexts))
@@ -929,8 +930,7 @@ class JudgmentSystem:
         if not isinstance(index, Term) or index.op != BOUND_VAR:
             failure.note(depth, "lookup takes a variable index")
             return
-        position = index.args[0]
-        assert isinstance(position, int)
+        _, position = variable_of(index)
         if position >= len(context.entries):
             failure.note(
                 depth,
@@ -1146,9 +1146,7 @@ class JudgmentSystem:
         if isinstance(argument, VariablePattern):
             if value.op != BOUND_VAR:
                 return f"{show(value, self.signature)} is not a variable"
-            index = value.args[0]
-            assert isinstance(index, int)
-            state.terms[argument.index] = Solution(arity=0, body=bound_var(index))
+            state.terms[argument.index] = Solution(body=value)
             return None
         assert isinstance(argument, PatternApplication | Metavariable | PatternVariable)
         solved = match(argument, value, self.signature, state.terms)
@@ -1216,11 +1214,11 @@ class JudgmentSystem:
             )
         form = self._form(atom.judgment)
         scoped = self.scoped_position(form)
-        extension = 0
+        extension: tuple[str, ...] = ()
         for argument, declared in zip(atom.arguments, form.arguments, strict=True):
-            if declared.context:
+            if declared.context and scoped is not None:
                 assert isinstance(argument, ContextPattern)
-                extension = len(argument.names)
+                extension = (form.arguments[scoped].sort,) * len(argument.names)
         values: list[GoalArgument] = []
         for position, (argument, declared) in enumerate(
             zip(atom.arguments, form.arguments, strict=True)
@@ -1677,7 +1675,8 @@ def build_atom(
                 )
                 continue
             try:
-                resolved = resolve(argument, signature, scope)
+                bound = tuple((name, declared.sort) for name in scope)
+                resolved = resolve(argument, signature, bound)
             except PatternError as error:
                 raise JudgmentError(str(error)) from error
             if not isinstance(

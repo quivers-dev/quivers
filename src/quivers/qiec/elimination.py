@@ -4,7 +4,10 @@ Every backend is first order. A checked module may carry row-polymorphic
 computations, records and variants, function values, and local recursive
 definitions; the reference machine runs it as written. Before a module is
 compiled or exported it passes through :func:`eliminate`, which removes all
-of these by a total translation into the core every backend reads:
+of these by a translation into the core every backend reads. Every pass
+ranges over the module's *bodies* (`_Bodies`): that of each computation, of
+each return clause, and of each operation clause, a clause being read as a
+computation in the scope its handler gives it. The passes are:
 
 1. *Specialization of templates.* A static binder is *fixed* when it is a
    row binder or occurs in a function type, a row predicate, or a fixed
@@ -15,7 +18,9 @@ of these by a total translation into the core every backend reads:
    must be closed, and its effect rows; the copy keeps the template's
    other binders, and the call passes its other static arguments, which
    may be the caller's binders or skolems a pattern binds. After this
-   step every row is closed and every function type is closed.
+   step every row is closed and every function type is closed. A handler
+   is a template by the same rule, and an installation of one is
+   redirected as a call is.
 2. *Closure conversion.* Each function value becomes the constructor of a
    generated family, one family per function type, whose fields are the
    locals the function captures; its body becomes a generated computation
@@ -51,6 +56,7 @@ from __future__ import annotations
 
 import copy
 import weakref
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from typing import Literal, cast, get_args
 
@@ -58,7 +64,7 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.axes import erase_axes
+from quivers.qiec.axes import Declarations
 from quivers.qiec.checking import (
     CheckContext,
     KernelRegistry,
@@ -75,17 +81,29 @@ from quivers.qiec.coverage import (
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
     ComputationType,
+    HandlerDef,
     RowSubstitution,
 )
+from quivers.qiec.erasure import (
+    FiniteLayout,
+    ModuleFamilies,
+    erase_axes,
+    open_applications,
+)
+from quivers.qiec.handler_instances import substitute_handler
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
     FamilyId,
+    HandlerId,
+    OperationId,
     SourceOrigin,
     StaticScopeId,
     StaticVariableId,
 )
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kinds import (
+    NAT,
     DATA_ROW,
     TYPE,
     EffectBinder,
@@ -102,6 +120,7 @@ from quivers.qiec.module import (
     validate_module,
 )
 from quivers.qiec.rows import (
+    RowPredicate,
     combination_evidence,
     containment_evidence,
     entails_optional,
@@ -118,6 +137,8 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.terms import (
+    FromOrdinal,
+    Ordinal,
     TensorKernel,
     Apply,
     Bind,
@@ -133,12 +154,14 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     FieldProjection,
+    Handle,
     Lambda,
     LetBinding,
     LetRec,
     LetValue,
     LiteralValue,
     Local,
+    Perform,
     Projection,
     RecordConcat,
     RecordDefaults,
@@ -150,6 +173,7 @@ from quivers.qiec.terms import (
     TupleValue,
     Value,
     Var,
+    SumBranch,
     VariantBranch,
     VariantCase,
     VariantEmbed,
@@ -159,6 +183,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import (
     UNIT,
+    IndexLiteral,
     EffectVariable,
     FunctionType,
     IndexTerm,
@@ -217,10 +242,17 @@ class EliminationError(ValueError):
         Where in the source the refused term is written: the call, the
         function, or the computation; ``None`` when the refusal concerns
         no one term.
+    code : str
+        The stable diagnostic code of the condition.
     """
 
     def __init__(
-        self, message: str, computation: str, origin: SourceOrigin | None = None
+        self,
+        message: str,
+        computation: str,
+        origin: SourceOrigin | None = None,
+        *,
+        code: str = "qiec-first-order",
     ) -> None:
         location = _render_origin(origin)
         super().__init__(
@@ -230,6 +262,7 @@ class EliminationError(ValueError):
         self.reason = message
         self.computation = computation
         self.origin = origin
+        self.code = code
 
 
 def _render_origin(origin: SourceOrigin | None) -> str:
@@ -266,12 +299,12 @@ class Elimination(QiecModel):
     strategy : Strategy
         Whether statically known functions were specialized away.
     sources : tuple[tuple[str, str], ...]
-        For each computation the translation made, its name and the name
-        of the source code it came from: the template it specializes, or
+        For each computation or handler the translation made, its name and
+        the name of the source code it came from: the template it specializes, or
         the function it lifts. A dynamic address names the computation it
         is in; renaming by this table gives the reference machine's.
     templates : tuple[str, ...]
-        The templates, which have no first-order form of their own: each
+        The templates among the computations and handlers, which have no first-order form of their own: each
         is present only through its specializations.
     """
 
@@ -587,14 +620,354 @@ def free_locals(term: object) -> tuple[Local, ...]:
             bound.add(node.parameter)
         elif isinstance(node, RecursiveBinding):
             bound.add(node.binder)
-        elif isinstance(node, VariantBranch | VariantRest):
+        elif isinstance(node, VariantBranch | VariantRest | SumBranch):
             bound.add(node.binder)
     return tuple(sorted(read - bound, key=lambda local: local.name))
 
 
 # ---------------------------------------------------------------------------
+# the bodies of a module
+# ---------------------------------------------------------------------------
+
+
+class _Bodies:
+    """The bodies a translation ranges over, each as a computation.
+
+    A clause is checked with its handler's parameters and its own in scope,
+    answers the handler's output type, and performs at most what the
+    handler introduces, which is a computation's signature. A function
+    written in a clause cannot resume, so lifting one out of this
+    computation leaves every resumption of the clause in it.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module, whose interfaces name the operations clauses answer.
+    """
+
+    def __init__(self, module: QiecModule) -> None:
+        self.module = module
+        self.operations = {
+            operation.id: operation.name
+            for effect in module.effects
+            for operation in effect.operations
+        }
+
+    def of(
+        self,
+        computations: tuple[NamedComputation, ...],
+        handlers: tuple[HandlerDef, ...],
+    ) -> tuple[NamedComputation, ...]:
+        """Enumerate the bodies of a group of declarations.
+
+        Parameters
+        ----------
+        computations : tuple[NamedComputation, ...]
+            The computations, each its own body.
+        handlers : tuple[HandlerDef, ...]
+            The handlers.
+
+        Returns
+        -------
+        tuple[NamedComputation, ...]
+            The computations, then each handler's return clause and
+            operation clauses that state a body.
+        """
+        clauses: list[NamedComputation] = []
+        for handler in handlers:
+            returned = handler.return_clause
+            if returned is not None:
+                clauses.append(
+                    self._clause(handler, None, (returned.binder,), returned.body)
+                )
+            clauses.extend(
+                self._clause(handler, clause.operation, clause.parameters, clause.body)
+                for clause in handler.clauses
+                if clause.body is not None
+            )
+        return (*computations, *clauses)
+
+    def restore(
+        self, bodies: tuple[NamedComputation, ...], handlers: tuple[HandlerDef, ...]
+    ) -> tuple[tuple[NamedComputation, ...], tuple[HandlerDef, ...]]:
+        """Put rewritten bodies back in their declarations.
+
+        Parameters
+        ----------
+        bodies : tuple[NamedComputation, ...]
+            The rewritten bodies, with any computation a pass has added.
+        handlers : tuple[HandlerDef, ...]
+            The handlers the clauses among them were read from.
+
+        Returns
+        -------
+        tuple[tuple[NamedComputation, ...], tuple[HandlerDef, ...]]
+            The computations, and the handlers over their rewritten clauses.
+        """
+        by_id = {body.id: body.body for body in bodies}
+        clauses: set[ComputationId] = set()
+        restored: list[HandlerDef] = []
+        for handler in handlers:
+            returned = handler.return_clause
+            if returned is not None:
+                identity = _clause_id(handler, None)
+                clauses.add(identity)
+                returned = returned.with_(body=by_id[identity])
+            operations = []
+            for clause in handler.clauses:
+                if clause.body is not None:
+                    identity = _clause_id(handler, clause.operation)
+                    clauses.add(identity)
+                    clause = clause.with_(body=by_id[identity])
+                operations.append(clause)
+            restored.append(
+                handler.with_(return_clause=returned, clauses=tuple(operations))
+            )
+        return (
+            tuple(body for body in bodies if body.id not in clauses),
+            tuple(restored),
+        )
+
+    def _clause(
+        self,
+        handler: HandlerDef,
+        operation: OperationId | None,
+        parameters: tuple[Local, ...],
+        body: Computation,
+    ) -> NamedComputation:
+        """Read one clause as a computation.
+
+        Parameters
+        ----------
+        handler : HandlerDef
+            The handler.
+        operation : OperationId or None
+            The operation the clause answers, or ``None`` for the return
+            clause.
+        parameters : tuple[Local, ...]
+            What the clause binds.
+        body : Computation
+            Its body.
+
+        Returns
+        -------
+        NamedComputation
+            The computation, over the handler's binders and those of the
+            operation that the clause mentions.
+        """
+        name = "return" if operation is None else self.operations[operation]
+        origins = [node for node in nodes(body) if isinstance(node, SourceOrigin)]
+        origin = min(
+            origins,
+            key=lambda item: (item.line or 0, item.column or 0),
+            default=SourceOrigin(
+                module=self.module.module,
+                structural_path=(handler.name, name),
+                role="clause",
+                source_protocol=self.module.source_protocol,
+            ),
+        )
+        return NamedComputation(
+            id=_clause_id(handler, operation),
+            name=f"{handler.name}.{name}",
+            telescope=(
+                *handler.telescope,
+                *_other_binders(
+                    (parameters, body), {binder.name for binder in handler.telescope}
+                ),
+            ),
+            parameters=(*handler.parameters, *parameters),
+            body=body,
+            type=ComputationType(
+                result=handler.output_type, effects=handler.introduced
+            ),
+            origin=origin,
+        )
+
+
+def _clause_id(handler: HandlerDef, operation: OperationId | None) -> ComputationId:
+    """The identity of the computation a clause is read as.
+
+    Parameters
+    ----------
+    handler : HandlerDef
+        The handler.
+    operation : OperationId or None
+        The operation, or ``None`` for the return clause.
+
+    Returns
+    -------
+    ComputationId
+        An identity derived from both.
+    """
+    return ComputationId.derive(
+        "clause", handler.id, "return" if operation is None else operation
+    )
+
+
+def _other_binders(root: object, declared: set[str]) -> Telescope:
+    """The binders of a polymorphic operation that its clause mentions.
+
+    Parameters
+    ----------
+    root : object
+        The clause's parameters and body.
+    declared : set[str]
+        The names of the handler's own binders.
+
+    Returns
+    -------
+    Telescope
+        One binder for each other variable matched by name, in order of
+        first occurrence.
+    """
+    found: dict[str, TelescopeBinder] = {}
+    for node in nodes(root):
+        if (
+            isinstance(node, TypeVariable | IndexVariable | EffectVariable)
+            and node.identity is None
+            and node.name not in declared
+        ):
+            if isinstance(node, TypeVariable):
+                binder: TelescopeBinder = TypeBinder(name=node.name, kind=node.kind)
+            elif isinstance(node, IndexVariable):
+                binder = IndexBinder(name=node.name, sort=node.sort)
+            else:
+                binder = EffectBinder(name=node.name)
+            found.setdefault(node.name, binder)
+    return tuple(found.values())
+
+
+def _require_closed_operations(
+    module: QiecModule, bodies: tuple[NamedComputation, ...]
+) -> None:
+    """Refuse a use of an operation that states an open function type.
+
+    An operation keeps one signature at every request, since its identity
+    is what a request, a clause, and a runtime attachment agree on. A
+    function type in it that mentions a binder of the operation or of its
+    interface has no closure family, which exists for closed types only.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module, whose interfaces are read.
+    bodies : tuple[NamedComputation, ...]
+        The bodies that may request or answer an operation.
+
+    Raises
+    ------
+    EliminationError
+        With code ``qiec-open-operation``, at the first request of such an
+        operation.
+    """
+    opened = {
+        operation.id: (effect.ref.name, operation.name, function)
+        for effect in module.effects
+        for operation in effect.operations
+        for function in nodes(
+            (*(item.type for item in operation.arguments), operation.result_type)
+        )
+        if isinstance(function, FunctionType) and _static_variables(function)
+    }
+    if not opened:
+        return
+    for body in bodies:
+        for node in nodes(body.body):
+            if isinstance(node, Perform) and node.request.operation in opened:
+                effect, name, function = opened[node.request.operation]
+                raise EliminationError(
+                    f"requests operation `{name}` of effect `{effect}`, whose "
+                    f"signature states the function type {render_static(function)}; "
+                    "that type mentions a binder of the declaration, and a "
+                    "function has a first-order form at a closed type only. "
+                    "Declare the operation at the types it is used at",
+                    body.name,
+                    node.request.origin.origin,
+                    code="qiec-open-operation",
+                )
+
+
+# ---------------------------------------------------------------------------
 # 1. specialization of templates
 # ---------------------------------------------------------------------------
+
+
+type _TemplateId = ComputationId | HandlerId
+"""What a call or an installation names."""
+
+
+class _Owner(QiecModel):
+    """A declaration with binders and bodies, as specialization reads it.
+
+    Parameters
+    ----------
+    id : ComputationId or HandlerId
+        The declaration's identity.
+    telescope : Telescope
+        Its static binders.
+    types : tuple[StaticArgument, ...]
+        The types and interfaces its signature and its bodies' state.
+    bodies : tuple[Computation, ...]
+        Its bodies.
+    predicates : tuple[RowPredicate, ...]
+        The row predicates it assumes.
+    """
+
+    id: _TemplateId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    telescope: Telescope = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    types: tuple[StaticArgument, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    bodies: tuple[Computation, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    predicates: tuple[RowPredicate, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+def _owner(declaration: NamedComputation | HandlerDef, bodies: _Bodies) -> _Owner:
+    """Read a computation or a handler as an owner of bodies.
+
+    Parameters
+    ----------
+    declaration : NamedComputation or HandlerDef
+        The declaration.
+    bodies : _Bodies
+        The enumeration of a module's bodies.
+
+    Returns
+    -------
+    _Owner
+        Its binders, the types it states, and its bodies.
+    """
+    if isinstance(declaration, NamedComputation):
+        own = (declaration,)
+        types: tuple[StaticArgument, ...] = ()
+        predicates = declaration.predicates
+    else:
+        own = bodies.of((), (declaration,))
+        types = (
+            *(parameter.type for parameter in declaration.parameters),
+            declaration.effect,
+            declaration.input_type,
+            declaration.output_type,
+        )
+        predicates = ()
+    return _Owner(
+        id=declaration.id,
+        telescope=declaration.telescope,
+        types=(
+            *types,
+            *(
+                type_
+                for body in own
+                for type_ in (
+                    *(parameter.type for parameter in body.parameters),
+                    body.type.result,
+                )
+            ),
+        ),
+        bodies=tuple(body.body for body in own),
+        predicates=predicates,
+    )
 
 
 def _open_effect_rows(type_: object) -> bool:
@@ -640,15 +1013,20 @@ def _declared_names(root: object) -> frozenset[str]:
 
 
 def _templates(
-    computations: tuple[NamedComputation, ...],
-) -> dict[ComputationId, frozenset[str]]:
-    """The computations that have no first-order form of their own.
+    owners: tuple[_Owner, ...],
+    declarations: Declarations,
+    *,
+    elements: bool,
+) -> dict[_TemplateId, frozenset[str]]:
+    """The declarations that have no first-order form of their own.
 
     A closure family is keyed by a closed function type and a record or
     variant is erased at closed rows, so a static binder must be fixed
     before export exactly when it can reach one of them. A binder is
     *fixed* when it is a row binder, when it occurs in a function type of
     the computation's signature or body or in a row predicate it states,
+    when elements are to be held as ordinals and it decides whether a type
+    is (`_decides_layout`),
     or when it occurs in a static argument the computation passes at a
     fixed binder of a template it calls. Every other binder stays a
     binder of the first-order form: a value whose type mentions it is
@@ -657,63 +1035,70 @@ def _templates(
 
     A computation is a template when it has a fixed binder, states a row
     predicate, or has a parameter or result of a function type with an
-    open effect row.
+    open effect row. A handler is one by the same rule, read over its
+    interface, its input and output types, and its clauses; it is used
+    where it is installed, as a computation is where it is called.
 
     Parameters
     ----------
-    computations : tuple[NamedComputation, ...]
-        The module's computations.
+    owners : tuple[_Owner, ...]
+        The module's computations and handlers.
+    declarations : Declarations
+        The module's families, which say what types may be finite.
+    elements : bool
+        Whether elements of finite families and sums are to be held as
+        ordinals.
 
     Returns
     -------
-    dict[ComputationId, frozenset[str]]
+    dict[ComputationId | HandlerId, frozenset[str]]
         Each template's fixed binders, by name.
     """
-    fixed: dict[ComputationId, set[str]] = {}
-    by_rows: set[ComputationId] = set()
-    calls: dict[ComputationId, tuple[Call, ...]] = {}
-    for computation in computations:
-        names = {binder.name for binder in computation.telescope}
-        signature = (
-            *(parameter.type for parameter in computation.parameters),
-            computation.type.result,
-        )
+    layout = FiniteLayout(declarations)
+    fixed: dict[_TemplateId, set[str]] = {}
+    by_rows: set[_TemplateId] = set()
+    uses: dict[_TemplateId, tuple[Call | Handle, ...]] = {}
+    for owner in owners:
+        names = {binder.name for binder in owner.telescope}
+        stated = (*owner.types, *owner.bodies)
         found = {
             binder.name
-            for binder in computation.telescope
+            for binder in owner.telescope
             if isinstance(binder, TypeBinder) and binder.kind == DATA_ROW
         }
-        found |= names & _declared_names(computation.predicates)
+        found |= names & _declared_names(owner.predicates)
         found |= names & {
             name
-            for root in (*signature, computation.body)
+            for root in stated
             for node in nodes(root)
             if isinstance(node, FunctionType)
             for name in _declared_names(node)
         }
-        fixed[computation.id] = found
-        if computation.predicates or any(
-            _open_effect_rows(type_) for type_ in signature
-        ):
-            by_rows.add(computation.id)
-        calls[computation.id] = tuple(
-            node for node in nodes(computation.body) if isinstance(node, Call)
+        if names and elements:
+            found |= names & _decides_layout(stated, layout)
+        fixed[owner.id] = found
+        if owner.predicates or any(_open_effect_rows(type_) for type_ in owner.types):
+            by_rows.add(owner.id)
+        uses[owner.id] = tuple(
+            node for node in nodes(owner.bodies) if isinstance(node, Call | Handle)
         )
-    by_id = {computation.id: computation for computation in computations}
+    by_id = {owner.id: owner for owner in owners}
     changed = True
     while changed:
         changed = False
-        for computation in computations:
-            names = {binder.name for binder in computation.telescope}
-            for call in calls[computation.id]:
-                callee = by_id.get(call.callee)
-                if callee is None:
+        for owner in owners:
+            names = {binder.name for binder in owner.telescope}
+            for use in uses[owner.id]:
+                used = by_id.get(use.callee if isinstance(use, Call) else use.handler)
+                if used is None:
                     continue
                 reached = names & _declared_names(
-                    _fixed_arguments(callee, fixed[callee.id], call.static_arguments)
+                    _fixed_arguments(
+                        used.telescope, fixed[used.id], use.static_arguments
+                    )
                 )
-                if not reached <= fixed[computation.id]:
-                    fixed[computation.id] |= reached
+                if not reached <= fixed[owner.id]:
+                    fixed[owner.id] |= reached
                     changed = True
     return {
         identity: frozenset(names)
@@ -722,21 +1107,65 @@ def _templates(
     }
 
 
-def _fixed_arguments(
-    callee: NamedComputation,
-    fixed: frozenset[str] | set[str],
-    arguments: tuple[StaticArgument, ...],
-) -> tuple[StaticArgument, ...]:
-    """The static arguments of a call at its callee's fixed binders.
+def _decides_layout(root: object, layout: FiniteLayout) -> frozenset[str]:
+    """The static names whose instances decide how a type is held.
+
+    ``Option[A]`` is held as an ordinal where ``A`` is finite and as itself
+    elsewhere, and the position of an element of ``A`` is computed by what
+    ``A`` is, so a computation stating either has one first-order form per
+    instance.
 
     Parameters
     ----------
-    callee : NamedComputation
-        The callee.
+    root : object
+        A computation's signature and body.
+    layout : FiniteLayout
+        The layout of the module's finite types.
+
+    Returns
+    -------
+    frozenset[str]
+        The names occurring in a family or sum that some instance makes
+        finite, or in the element type of a position.
+    """
+    names: set[str] = set()
+    for application in open_applications(root):
+        variables = _declared_names(application)
+        smallest = StaticSubstitution(
+            types=tuple((name, UNIT) for name in variables),
+            # a size depends on an index only through the extent of a Fin
+            indices=tuple(
+                (node.name, IndexLiteral(value=1, sort=NAT))
+                for node in nodes(application)
+                if isinstance(node, IndexVariable) and node.sort == NAT
+            ),
+        )
+        if layout.size(substitute_type(application, smallest)) is not None:
+            names |= variables
+    for node in nodes(root):
+        if isinstance(node, Ordinal):
+            names |= _declared_names(node.axis)
+        elif isinstance(node, FromOrdinal):
+            shape = tensor_shape(node.result_type)
+            names |= _declared_names(node.result_type if shape is None else shape[0])
+    return frozenset(names)
+
+
+def _fixed_arguments(
+    telescope: Telescope,
+    fixed: frozenset[str] | set[str],
+    arguments: tuple[StaticArgument, ...],
+) -> tuple[StaticArgument, ...]:
+    """The static arguments of a use at its declaration's fixed binders.
+
+    Parameters
+    ----------
+    telescope : Telescope
+        The binders of the computation called or the handler installed.
     fixed : frozenset[str] or set[str]
         The names of its fixed binders.
     arguments : tuple[StaticArgument, ...]
-        The call's static arguments, one per binder of the callee.
+        The use's static arguments, one per binder.
 
     Returns
     -------
@@ -745,7 +1174,7 @@ def _fixed_arguments(
     """
     return tuple(
         argument
-        for binder, argument in zip(callee.telescope, arguments, strict=True)
+        for binder, argument in zip(telescope, arguments, strict=True)
         if binder.name in fixed
     )
 
@@ -772,6 +1201,30 @@ def annotated_type(value: Value) -> TypeExpr | None:
     return cast(TypeExpr, stated) if stated is not None else None
 
 
+class _Instantiation(QiecModel):
+    """A template at the arguments one use of it gives.
+
+    Parameters
+    ----------
+    key : tuple[object, ...]
+        The template, its fixed arguments, and its effect rows, which
+        identify the copy.
+    substitution : StaticSubstitution
+        The instantiation of its fixed binders and effect rows.
+    telescope : Telescope
+        Its other binders, which the copy keeps.
+    arguments : tuple[StaticArgument, ...]
+        The use's static arguments at those.
+    """
+
+    key: tuple[object, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    substitution: StaticSubstitution = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    telescope: Telescope = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    arguments: tuple[StaticArgument, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
 class _Specializer:
     """Copy each template once per closed instantiation a program reaches.
 
@@ -782,41 +1235,76 @@ class _Specializer:
 
     Parameters
     ----------
-    computations : tuple[NamedComputation, ...]
-        The module's computations.
+    module : QiecModule
+        The module.
+    bodies : _Bodies
+        The enumeration of its bodies.
+    elements : bool
+        Whether elements of finite families and sums are to be held as
+        ordinals, which fixes the binders deciding it.
     """
 
-    def __init__(self, computations: tuple[NamedComputation, ...]) -> None:
-        self.by_id = {computation.id: computation for computation in computations}
-        self.fixed = _templates(computations)
+    def __init__(
+        self,
+        module: QiecModule,
+        bodies: _Bodies,
+        *,
+        elements: bool,
+    ) -> None:
+        self.bodies = bodies
+        self.by_id = {item.id: item for item in module.computations}
+        self.handlers = {item.id: item for item in module.handlers}
+        self.fixed = _templates(
+            tuple(
+                _owner(item, bodies)
+                for item in (*module.computations, *module.handlers)
+            ),
+            ModuleFamilies(module),
+            elements=elements,
+        )
         self.templates = frozenset(self.fixed)
-        self.names = {computation.name for computation in computations}
+        self.names = {item.name for item in module.computations}
+        self.handler_names = {item.name for item in module.handlers}
         self.made: dict[tuple[object, ...], NamedComputation] = {}
-        self.pending: list[tuple[NamedComputation, tuple[tuple[object, ...], ...]]] = []
+        self.made_handlers: dict[tuple[object, ...], HandlerDef] = {}
+        self.pending: deque[
+            tuple[NamedComputation | HandlerDef, tuple[tuple[object, ...], ...]]
+        ] = deque()
         self.sources: list[tuple[str, str]] = []
+        self.copies: dict[ComputationId, ComputationId] = {}
 
-    def run(self) -> tuple[NamedComputation, ...]:
+    def run(self) -> tuple[tuple[NamedComputation, ...], tuple[HandlerDef, ...]]:
         """Specialize every template a non-template reaches.
 
         Returns
         -------
-        tuple[NamedComputation, ...]
-            The non-templates, then the specializations in the order they
-            were first reached.
+        tuple[tuple[NamedComputation, ...], tuple[HandlerDef, ...]]
+            The computations and the handlers: of each, the non-templates,
+            then the specializations in the order they were first reached.
         """
-        result: list[NamedComputation] = []
-        for computation in self.by_id.values():
-            if computation.id not in self.templates:
-                result.append(computation.with_(body=self._redirect(computation, ())))
+        computations: list[NamedComputation] = []
+        handlers: list[HandlerDef] = []
+        self.pending.extend(
+            (item, ())
+            for item in (*self.by_id.values(), *self.handlers.values())
+            if item.id not in self.templates
+        )
         while self.pending:
-            specialized, chain = self.pending.pop(0)
-            result.append(specialized.with_(body=self._redirect(specialized, chain)))
-        return tuple(result)
+            item, chain = self.pending.popleft()
+            own = ((item,), ()) if isinstance(item, NamedComputation) else ((), (item,))
+            redirected = tuple(
+                body.with_(body=self._redirect(body, chain))
+                for body in self.bodies.of(*own)
+            )
+            made, installed = self.bodies.restore(redirected, own[1])
+            computations.extend(made)
+            handlers.extend(installed)
+        return tuple(computations), tuple(handlers)
 
     def _redirect(
         self, computation: NamedComputation, chain: tuple[tuple[object, ...], ...]
     ) -> Computation:
-        """Redirect the template calls of a body to specializations.
+        """Redirect the uses of templates in a body to specializations.
 
         Parameters
         ----------
@@ -832,7 +1320,7 @@ class _Specializer:
         """
 
         def rule(original: object, node: object) -> object:
-            """Specialize a call whose callee is a template.
+            """Specialize a call or an installation of a template.
 
             Parameters
             ----------
@@ -844,10 +1332,12 @@ class _Specializer:
             Returns
             -------
             object
-                The call of the specialization or the incoming node.
+                The use of the specialization or the incoming node.
             """
             if isinstance(node, Call) and node.callee in self.templates:
                 return self._call(node, computation.name, chain)
+            if isinstance(node, Handle) and node.handler in self.templates:
+                return self._install(node, computation, chain)
             return node
 
         return rewrite(computation.body, rule)
@@ -872,6 +1362,88 @@ class _Specializer:
         Call
             The call of the specialization, at the static arguments of the
             template's other binders.
+        """
+        callee = self.by_id[call.callee]
+        at = self._instantiation(callee, call, caller, call.origin, chain)
+        specialized = self.made.get(at.key)
+        if specialized is None:
+            specialized = self._specialize(callee, at)
+            self.made[at.key] = specialized
+            self.pending.append((specialized, (*chain, at.key)))
+        return Call(
+            callee=specialized.id,
+            name=specialized.name,
+            static_arguments=at.arguments,
+            arguments=call.arguments,
+            result_type=call.result_type,
+            effects=call.effects,
+            origin=call.origin,
+        )
+
+    def _install(
+        self,
+        handle: Handle,
+        owner: NamedComputation,
+        chain: tuple[tuple[object, ...], ...],
+    ) -> Handle:
+        """Redirect one installation of a template.
+
+        Parameters
+        ----------
+        handle : Handle
+            The installation, at closed static arguments for the
+            template's fixed binders.
+        owner : NamedComputation
+            The body it is written in, for a refusal.
+        chain : tuple[tuple[object, ...], ...]
+            The specializations that body was reached through.
+
+        Returns
+        -------
+        Handle
+            The installation of the specialization, at the static
+            arguments of the template's other binders.
+        """
+        handler = self.handlers[handle.handler]
+        at = self._instantiation(handler, handle, owner.name, owner.origin, chain)
+        specialized = self.made_handlers.get(at.key)
+        if specialized is None:
+            name = _fresh_name(f"{handler.name}__at", self.handler_names)
+            self.sources.append((name, handler.name))
+            specialized = substitute_handler(
+                handler, at.substitution, at.telescope
+            ).with_(id=HandlerId.derive("specialized", *at.key), name=name)
+            self.made_handlers[at.key] = specialized
+            self.pending.append((specialized, (*chain, at.key)))
+        return handle.with_(handler=specialized.id, static_arguments=at.arguments)
+
+    def _instantiation(
+        self,
+        template: NamedComputation | HandlerDef,
+        use: Call | Handle,
+        caller: str,
+        origin: SourceOrigin,
+        chain: tuple[tuple[object, ...], ...],
+    ) -> _Instantiation:
+        """Read a template at the arguments of one use.
+
+        Parameters
+        ----------
+        template : NamedComputation or HandlerDef
+            The computation called or the handler installed.
+        use : Call or Handle
+            The call or the installation.
+        caller : str
+            The body the use is written in, for a refusal.
+        origin : SourceOrigin
+            Where it is written, for a refusal.
+        chain : tuple[tuple[object, ...], ...]
+            The specializations that body was reached through.
+
+        Returns
+        -------
+        _Instantiation
+            The copy the use needs, and the arguments it is used at.
 
         Raises
         ------
@@ -880,82 +1452,65 @@ class _Specializer:
             template is reached again at other fixed arguments while it is
             being specialized, which no finite set of copies can follow.
         """
-        callee = self.by_id[call.callee]
-        fixed = self.fixed[callee.id]
-        closing = _fixed_arguments(callee, fixed, call.static_arguments)
+        verb = "calls" if isinstance(use, Call) else "installs"
+        fixed = self.fixed[template.id]
+        closing = _fixed_arguments(template.telescope, fixed, use.static_arguments)
         if _static_variables(closing):
             fixed_names = ", ".join(
-                binder.name for binder in callee.telescope if binder.name in fixed
+                binder.name for binder in template.telescope if binder.name in fixed
             )
             raise EliminationError(
-                f"calls template {callee.name!r} at "
+                f"{verb} template {template.name!r} at "
                 f"[{', '.join(render_static(argument) for argument in closing)}] "
                 f"for its binders [{fixed_names}], which are not closed; a "
                 "function type or row mentions those binders, and its closure "
                 "family or erased form exists only at closed arguments",
                 caller,
-                call.origin,
+                origin,
             )
         substitution = instantiate_telescope(
-            tuple(binder for binder in callee.telescope if binder.name in fixed),
+            tuple(binder for binder in template.telescope if binder.name in fixed),
             closing,
         )
         rest = tuple(
             (binder, argument)
             for binder, argument in zip(
-                callee.telescope, call.static_arguments, strict=True
+                template.telescope, use.static_arguments, strict=True
             )
             if binder.name not in fixed
         )
-        actual = tuple(annotated_type(argument) for argument in call.arguments)
+        actual = tuple(annotated_type(argument) for argument in use.arguments)
         rows = RowSubstitution()
         if all(type_ is not None for type_ in actual):
             instantiation = instantiate_telescope(
-                callee.telescope, call.static_arguments
+                template.telescope, use.static_arguments
             )
             rows = match_function_rows(
                 tuple(
                     substitute_type(parameter.type, instantiation)
-                    for parameter in callee.parameters
+                    for parameter in template.parameters
                 ),
                 cast(tuple[TypeExpr, ...], actual),
             )
-        key: tuple[object, ...] = (callee.id, closing, rows)
+        key: tuple[object, ...] = (template.id, closing, rows)
         for earlier in chain:
-            if earlier[0] == callee.id and earlier != key:
+            if earlier[0] == template.id and earlier != key:
                 raise EliminationError(
-                    f"calls template {callee.name!r} at another row or type while "
+                    f"{verb} template {template.name!r} at another row or type while "
                     "it is being specialized; polymorphic recursion has no finite "
                     "specialization",
                     caller,
-                    call.origin,
+                    origin,
                 )
-        specialized = self.made.get(key)
-        if specialized is None:
-            specialized = self._specialize(
-                callee,
-                substitution.with_(effect_rows=rows),
-                tuple(binder for binder, _ in rest),
-                key,
-            )
-            self.made[key] = specialized
-            self.pending.append((specialized, (*chain, key)))
-        return Call(
-            callee=specialized.id,
-            name=specialized.name,
-            static_arguments=tuple(argument for _, argument in rest),
-            arguments=call.arguments,
-            result_type=call.result_type,
-            effects=call.effects,
-            origin=call.origin,
+        return _Instantiation(
+            key=key,
+            substitution=substitution.with_(effect_rows=rows),
+            telescope=tuple(binder for binder, _ in rest),
+            arguments=tuple(argument for _, argument in rest),
         )
 
     def _specialize(
-        self,
-        callee: NamedComputation,
-        substitution: StaticSubstitution,
-        telescope: Telescope,
-        key: tuple[object, ...],
+        self, callee: NamedComputation, at: _Instantiation
     ) -> NamedComputation:
         """Copy a template at one instantiation.
 
@@ -963,12 +1518,8 @@ class _Specializer:
         ----------
         callee : NamedComputation
             The template.
-        substitution : StaticSubstitution
-            The instantiation of its fixed binders and effect rows.
-        telescope : Telescope
-            Its other binders, which the copy keeps.
-        key : tuple[object, ...]
-            What identifies the instantiation.
+        at : _Instantiation
+            Its fixed binders' arguments, and the binders the copy keeps.
 
         Returns
         -------
@@ -977,10 +1528,13 @@ class _Specializer:
         """
         name = _fresh_name(f"{callee.name}__at", self.names)
         self.sources.append((name, callee.name))
+        identity = ComputationId.derive("specialized", *at.key)
+        substitution = at.substitution
+        self.copies[identity] = callee.id
         return NamedComputation(
-            id=ComputationId.derive("specialized", *key),
+            id=identity,
             name=name,
-            telescope=telescope,
+            telescope=at.telescope,
             parameters=tuple(
                 Local(
                     name=parameter.name,
@@ -1276,6 +1830,8 @@ def _branch_scopes(body: Computation, registry: KernelRegistry) -> _BranchScopes
                 stack.append(
                     (branch.body, (*given, *given_equations(refinement.givens)))
                 )
+            if node.otherwise is not None:
+                stack.append((node.otherwise, given))
             continue
         stack.extend(
             (child, given)
@@ -2171,9 +2727,26 @@ class _RowDesugarer:
             self._collect(value, embeds)
         if not embeds:
             return node
-        replacements: dict[int, Var] = {}
         prefix: list[tuple[Local, Computation]] = []
-        for embed in embeds:
+
+        def rule(_original: object, inner: object) -> object:
+            """Bind an embedding after any embeddings in its input.
+
+            Parameters
+            ----------
+            _original : object
+                The node before descent.
+            inner : object
+                The node over its rewritten children.
+
+            Returns
+            -------
+            object
+                The fresh local for an embedding, or the given node.
+            """
+            if not isinstance(inner, VariantEmbed):
+                return inner
+            embed = inner
             source = cast(VariantType, annotated_type(embed.variant))
             target = cast(VariantType, embed.result_type)
             containment_evidence(source.row, target.row)
@@ -2204,26 +2777,18 @@ class _RowDesugarer:
                     ),
                 )
             )
-            replacements[id(embed)] = Var(local=local)
+            return Var(local=local)
 
-        def rule(original: object, inner: object) -> object:
-            """Replace each collected widening with its assigned local.
-
-            Parameters
-            ----------
-            original : object
-                The node whose identity indexes the replacements.
-            inner : object
-                The node after its children were rewritten.
-
-            Returns
-            -------
-            object
-                The local read for a collected widening or the incoming node.
-            """
-            return replacements.get(id(original), inner)
-
-        result = cast(Computation, rewrite(node, rule, opaque=_COMPUTATIONS))
+        # A nested computation owns its own widenings. Rewrite this
+        # computation's fields, since the root is itself opaque.
+        children = _children(node)
+        values = rewrite(children, rule, opaque=_COMPUTATIONS)
+        result = cast(
+            Computation,
+            _rebuild(
+                node, {id(old): new for old, new in zip(children, values, strict=True)}
+            ),
+        )
         for local, first in reversed(prefix):
             result = Bind(binder=local, first=first, then=result)
         return result
@@ -2257,7 +2822,6 @@ class _RowDesugarer:
                         self.computation.origin,
                     )
                 embeds.append(item)
-                continue
             under = bound or isinstance(item, Comprehension | LetValue)
             stack.extend(
                 (child, under)
@@ -2579,8 +3143,9 @@ class _FunctionSpecializer:
         self.constructors = closure_constructors
         self.names = names
         self.sources = sources
+        self.copies: dict[ComputationId, ComputationId] = {}
         self.made: dict[tuple[object, ...], NamedComputation] = {}
-        self.pending: list[NamedComputation] = []
+        self.pending: deque[NamedComputation] = deque()
 
     def run(self) -> tuple[NamedComputation, ...]:
         """Simplify every computation and specialize the calls it reaches.
@@ -2595,7 +3160,7 @@ class _FunctionSpecializer:
             for computation in self.by_id.values()
         ]
         while self.pending:
-            specialized = self.pending.pop(0)
+            specialized = self.pending.popleft()
             result.append(specialized.with_(body=self._simplify(specialized.body)))
         return tuple(result)
 
@@ -2813,8 +3378,10 @@ class _FunctionSpecializer:
                 static_arguments=own,
                 fields=tuple(Var(local=local) for local in captured),
             )
+        identity = ComputationId.derive("with-functions", *key)
+        self.copies[identity] = callee.id
         return callee.with_(
-            id=ComputationId.derive("with-functions", *key),
+            id=identity,
             name=name,
             telescope=tuple(telescope),
             parameters=tuple(parameters),
@@ -2827,8 +3394,12 @@ class _FunctionSpecializer:
 # ---------------------------------------------------------------------------
 
 
-_CACHE: dict[int, tuple[weakref.ref[QiecModule], dict[str, Elimination]]] = {}
-"""Each live module's translations, by strategy, keyed by the module's identity.
+_CACHE: dict[
+    int, tuple[weakref.ref[QiecModule], dict[tuple[Strategy, bool], Elimination]]
+] = {}
+"""Each live module's translations, keyed by the module's identity.
+
+A translation is kept by its strategy and by whether elements become ordinals.
 
 Two equal modules are distinct objects whose callers may compare or mutate
 what they are given by identity, so a translation is never shared between
@@ -2837,7 +3408,7 @@ still be the module, and dropped when the module is collected.
 """
 
 
-def _translations(module: QiecModule) -> dict[str, Elimination]:
+def _translations(module: QiecModule) -> dict[tuple[Strategy, bool], Elimination]:
     """The cached translations of this very module object.
 
     Parameters
@@ -2847,8 +3418,8 @@ def _translations(module: QiecModule) -> dict[str, Elimination]:
 
     Returns
     -------
-    dict[str, Elimination]
-        Its translations by strategy, empty for a module not seen before.
+    dict[tuple[Strategy, bool], Elimination]
+        Its translations by strategy and `elements`, empty for a module not seen before.
     """
     key = id(module)
     entry = _CACHE.get(key)
@@ -2859,7 +3430,8 @@ def _translations(module: QiecModule) -> dict[str, Elimination]:
         reference: weakref.ref[QiecModule],
         key: int = key,
         cache: dict[
-            int, tuple[weakref.ref[QiecModule], dict[str, Elimination]]
+            int,
+            tuple[weakref.ref[QiecModule], dict[tuple[Strategy, bool], Elimination]],
         ] = _CACHE,
     ) -> None:
         """Drop the entry of a collected module, unless already replaced.
@@ -2878,12 +3450,14 @@ def _translations(module: QiecModule) -> dict[str, Elimination]:
         if current is not None and current[0] is reference:
             del cache[key]
 
-    translations: dict[str, Elimination] = {}
+    translations: dict[tuple[Strategy, bool], Elimination] = {}
     _CACHE[key] = (weakref.ref(module, forget), translations)
     return translations
 
 
-def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimination:
+def eliminate(
+    module: QiecModule, *, strategy: Strategy = "specialize", elements: bool = True
+) -> Elimination:
     """Translate a checked module to the first-order core.
 
     Parameters
@@ -2895,6 +3469,11 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         ``"defunctionalize"`` keeps every function value a constructor and
         every application a ``case``, which is the translation a dynamic
         function always gets.
+    elements : bool
+        Whether the translation's elements of finite families and sums are
+        to become ordinals (`quivers.qiec.erasure.erase_axes`). A generic
+        computation then has one form per instance when an instance decides
+        whether a type is finite; otherwise it keeps its generic form.
 
     Returns
     -------
@@ -2914,48 +3493,54 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         translation.
     """
     translations = _translations(module)
-    cached = translations.get(strategy)
+    cached = translations.get((strategy, elements))
     if cached is not None:
         return cached
-    if is_first_order(module):
-        result = Elimination(module=module, strategy=strategy)
-        translations[strategy] = result
-        return result
-    specializer = _Specializer(module.computations)
-    computations = specializer.run()
+    enumeration = _Bodies(module)
+    specializer = _Specializer(module, enumeration, elements=elements)
+    if is_first_order(module) and not specializer.templates:
+        # A first-order module is its own translation; the cache keeps no
+        # entry for it, since one would hold its own key alive.
+        return Elimination(module=module, strategy=strategy)
+    computations, handlers = specializer.run()
+    bodies = enumeration.of(computations, handlers)
+    _require_closed_operations(module, bodies)
     sources = list(specializer.sources)
+    copies = dict(specializer.copies)
     templates = tuple(
-        computation.name
-        for computation in module.computations
-        if computation.id in specializer.templates
+        item.name
+        for item in (*module.computations, *module.handlers)
+        if item.id in specializer.templates
     )
-    computations = tuple(
-        _RowDesugarer(computation).run() for computation in computations
-    )
-    names = {computation.name for computation in computations}
+    bodies = tuple(_RowDesugarer(body).run() for body in bodies)
+    names = {body.name for body in bodies}
     converter = _ClosureConverter(
         module.module, names, sources, declaration_registry(module)
     )
-    computations = tuple(converter.convert(computation) for computation in computations)
-    computations = (*computations, *converter.lifted)
-    computations = tuple(
-        converter.dispatch(computation) for computation in computations
-    )
+    bodies = tuple(converter.convert(body) for body in bodies)
+    bodies = tuple(converter.dispatch(body) for body in (*bodies, *converter.lifted))
+    # Erasure rewrites whole declarations, since a signature states types too.
+    computations, handlers = enumeration.restore(bodies, handlers)
     eraser = _Eraser(module.module, converter.families)
     computations = tuple(eraser.term(computation) for computation in computations)
+    handlers = tuple(eraser.term(handler) for handler in handlers)
     closure_constructors = {
         constructor.id: eraser.term(constructor)
         for family in converter.families.values()
         for constructor, _, _ in family.constructors
     }
     if strategy == "specialize":
-        computations = _FunctionSpecializer(
-            computations, closure_constructors, names, sources
-        ).run()
+        function_specializer = _FunctionSpecializer(
+            enumeration.of(computations, handlers), closure_constructors, names, sources
+        )
+        computations, handlers = enumeration.restore(
+            function_specializer.run(), handlers
+        )
+        copies.update(function_specializer.copies)
     original = {computation.id for computation in module.computations}
-    computations = _reachable(computations, original)
+    computations = _reachable(computations, original, enumeration.of((), handlers))
     families, constructors = _used_families(
-        computations,
+        (*computations, *handlers),
         (
             *(
                 (family.family, tuple(item for item, _, _ in family.constructors))
@@ -2978,17 +3563,18 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         ),
         effects=tuple(eraser.term(item) for item in module.effects),
         instances=tuple(eraser.term(item) for item in module.instances),
-        handlers=tuple(eraser.term(item) for item in module.handlers),
+        handlers=handlers,
         computations=computations,
         entries=tuple(eraser.term(item) for item in module.entries),
+        abstract=module.abstract_among(computations, copies),
     )
     first_order = _weakened(draft, original)
     validate_module(first_order)
     leftover = next(
         (
-            computation
-            for computation in first_order.computations
-            if _higher(computation)
+            body
+            for body in enumeration.of(first_order.computations, first_order.handlers)
+            if _higher(body)
         ),
         None,
     )
@@ -3004,17 +3590,20 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         sources=tuple(sources),
         templates=templates,
     )
-    translations[strategy] = result
+    translations[strategy, elements] = result
     return result
 
 
-def first_order_module(module: QiecModule) -> QiecModule:
+def first_order_module(module: QiecModule, *, elements: bool = True) -> QiecModule:
     """The first-order module every compiled or exported reader takes.
 
     Parameters
     ----------
     module : QiecModule
         A checked module.
+    elements : bool
+        Whether an element of a finite family or sum becomes its position,
+        as `erase_axes` states.
 
     Returns
     -------
@@ -3024,13 +3613,15 @@ def first_order_module(module: QiecModule) -> QiecModule:
         erased (`erase_axes`), so compiled and exported readers see
         positional arrays in canonical order.
     """
-    return eliminate(erase_axes(module)).module
+    return erase_axes(eliminate(module, elements=elements).module, elements=elements)
 
 
 def _reachable(
-    computations: tuple[NamedComputation, ...], roots: set[ComputationId]
+    computations: tuple[NamedComputation, ...],
+    roots: set[ComputationId],
+    clauses: tuple[NamedComputation, ...],
 ) -> tuple[NamedComputation, ...]:
-    """The computations a module's own computations reach.
+    """The computations a module's own computations and handlers reach.
 
     Parameters
     ----------
@@ -3038,15 +3629,23 @@ def _reachable(
         Every computation of the translation.
     roots : set[ComputationId]
         The module's own computations that survive.
+    clauses : tuple[NamedComputation, ...]
+        The clauses of the translation's handlers.
 
     Returns
     -------
     tuple[NamedComputation, ...]
-        The roots and every computation they call, transitively, in order.
+        The roots and every computation they or a clause call,
+        transitively, in order.
     """
     by_id = {computation.id: computation for computation in computations}
     found: set[ComputationId] = set()
     pending = [identity for identity in by_id if identity in roots]
+    pending.extend(
+        node.callee
+        for node in nodes(tuple(clause.body for clause in clauses))
+        if isinstance(node, Call) and node.callee in by_id
+    )
     while pending:
         identity = pending.pop()
         if identity in found:
@@ -3059,7 +3658,7 @@ def _reachable(
 
 
 def _used_families(
-    computations: tuple[NamedComputation, ...],
+    declarations: tuple[NamedComputation | HandlerDef, ...],
     generated: tuple[tuple[FamilyDecl, tuple[ConstructorDecl, ...]], ...],
     closure_constructors: Mapping[ConstructorId, ConstructorDecl],
     module: QiecModule,
@@ -3069,8 +3668,8 @@ def _used_families(
 
     Parameters
     ----------
-    computations : tuple[NamedComputation, ...]
-        The surviving computations.
+    declarations : tuple[NamedComputation | HandlerDef, ...]
+        The surviving computations and handlers.
     generated : tuple[tuple[FamilyDecl, tuple[ConstructorDecl, ...]], ...]
         Each generated family and its constructors.
     closure_constructors : Mapping[ConstructorId, ConstructorDecl]
@@ -3091,7 +3690,7 @@ def _used_families(
     }
     used: set[object] = set()
     pending: list[object] = [
-        *computations,
+        *declarations,
         *(eraser.term(item) for item in (*module.constructors, *module.effects)),
     ]
     while pending:

@@ -544,7 +544,12 @@ def _materialize(module: QiecModule, view: _WeightedView) -> QiecModule:
             origin("suffix", depth),
         )
     )
-    executable = module.with_(computations=tuple(definitions), entries=(), handlers=())
+    executable = module.with_(
+        computations=tuple(definitions),
+        entries=(),
+        handlers=(),
+        abstract=module.abstract_among(definitions),
+    )
     validate_module(executable)
     return executable
 

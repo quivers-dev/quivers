@@ -1,0 +1,521 @@
+==================
+Sum types, with product tighter than sum and sum tighter than arrow
+==================
+
+define f(x : Real[A + B], v : (A + B) + C, w : A + B * C) : A * B + C -> D !{} =
+    return g
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_application
+        (identifier)
+        (qiec_static_argument
+          (qiec_sum_type
+            (qiec_type_name
+              (identifier))
+            (qiec_type_name
+              (identifier))))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_sum_type
+        (qiec_type_paren
+          (qiec_sum_type
+            (qiec_type_name
+              (identifier))
+            (qiec_type_name
+              (identifier))))
+        (qiec_type_name
+          (identifier))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_sum_type
+        (qiec_type_name
+          (identifier))
+        (qiec_product_type
+          (qiec_type_name
+            (identifier))
+          (qiec_type_name
+            (identifier)))))
+    (qiec_function_type
+      (qiec_sum_type
+        (qiec_product_type
+          (qiec_type_name
+            (identifier))
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier)))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_var
+        (identifier)))))
+
+==================
+A parenthesized product is one factor
+==================
+
+define f(x : (A * B) * C, y : A * (B * C), z : A * B * C) : Int !{} =
+    return 0
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_product_type
+        (qiec_type_paren
+          (qiec_product_type
+            (qiec_type_name
+              (identifier))
+            (qiec_type_name
+              (identifier))))
+        (qiec_type_name
+          (identifier))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_product_type
+        (qiec_type_name
+          (identifier))
+        (qiec_type_paren
+          (qiec_product_type
+            (qiec_type_name
+              (identifier))
+            (qiec_type_name
+              (identifier))))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_product_type
+        (qiec_product_type
+          (qiec_type_name
+            (identifier))
+          (qiec_type_name
+            (identifier)))
+        (qiec_type_name
+          (identifier))))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_return_computation
+      (let_literal
+        (integer)))))
+
+==================
+Infix size terms in static arguments and Fin extents
+==================
+
+define f(v : Vec[A](n + 1), w : Real[Fin (2 * n + 1)]) : Real !{} =
+    let a <- g[n + 1](x)
+    let b <- g[(n + 1) * 2](x)
+    let c <- g[A + B, Fin 3 * Fin 2](x)
+    return a
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_application
+        (identifier)
+        (qiec_static_argument
+          (qiec_type_name
+            (identifier)))
+        (qiec_index_binary
+          (qiec_index_name
+            (identifier))
+          (qiec_index_literal
+            (integer)))))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_application
+        (identifier)
+        (qiec_static_argument
+          (qiec_fin_type
+            (qiec_index_paren
+              (qiec_index_binary
+                (qiec_index_binary
+                  (qiec_index_literal
+                    (integer))
+                  (qiec_index_name
+                    (identifier)))
+                (qiec_index_literal
+                  (integer))))))))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_bind_computation
+      (qiec_local_binding
+        (identifier))
+      (qiec_call_computation
+        (identifier)
+        (qiec_static_argument
+          (qiec_sum_type
+            (qiec_type_name
+              (identifier))
+            (qiec_index_literal
+              (integer))))
+        (let_var
+          (identifier)))
+      (qiec_bind_computation
+        (qiec_local_binding
+          (identifier))
+        (qiec_call_computation
+          (identifier)
+          (qiec_static_argument
+            (qiec_product_type
+              (qiec_type_paren
+                (qiec_sum_type
+                  (qiec_type_name
+                    (identifier))
+                  (qiec_index_literal
+                    (integer))))
+              (qiec_index_literal
+                (integer))))
+          (let_var
+            (identifier)))
+        (qiec_bind_computation
+          (qiec_local_binding
+            (identifier))
+          (qiec_call_computation
+            (identifier)
+            (qiec_static_argument
+              (qiec_sum_type
+                (qiec_type_name
+                  (identifier))
+                (qiec_type_name
+                  (identifier))))
+            (qiec_static_argument
+              (qiec_product_type
+                (qiec_fin_type
+                  (qiec_index_literal
+                    (integer)))
+                (qiec_fin_type
+                  (qiec_index_literal
+                    (integer)))))
+            (let_var
+              (identifier)))
+          (qiec_return_computation
+            (let_var
+              (identifier))))))))
+
+==================
+Program statics take size terms
+==================
+
+program p(x) : A -> B
+    let y <- program inner[2 * T * W]()
+    let u <- q[3](x)
+    return y
+
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (sample_step
+      (identifier)
+      (identifier)
+      (identifier)
+      (qiec_static_argument
+        (qiec_product_type
+          (qiec_product_type
+            (qiec_index_literal
+              (integer))
+            (qiec_type_name
+              (identifier)))
+          (qiec_type_name
+            (identifier)))))
+    (call_step
+      (identifier)
+      (qiec_call_computation
+        (identifier)
+        (qiec_static_argument
+          (qiec_index_literal
+            (integer)))
+        (let_var
+          (identifier))))
+    (return_step
+      (let_var
+        (identifier)))))
+
+==================
+Positional constructors and named arguments after statics
+==================
+
+define h(s : Int) : Int !{} =
+    let b = reindex_axis[Fin 6](x, axis=0)
+    let c = inj[1](k)
+    let p = case { inj[0](a) => 1.0, inj[1](b) => 2.0 }
+    case v
+        inj[0](a) =>
+            return 1
+        Cons[m](x, xs) =>
+            return 2
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (qiec_constructor_value
+        (identifier)
+        (qiec_static_argument
+          (qiec_fin_type
+            (qiec_index_literal
+              (integer))))
+        (let_var
+          (identifier))
+        (let_named_argument
+          (identifier)
+          (let_literal
+            (integer))))
+      (qiec_pure_binding
+        (qiec_local_binding
+          (identifier))
+        (qiec_constructor_value
+          (identifier)
+          (qiec_static_argument
+            (qiec_index_literal
+              (integer)))
+          (let_var
+            (identifier)))
+        (qiec_pure_binding
+          (qiec_local_binding
+            (identifier))
+          (let_case_value
+            (let_case_branch
+              (identifier)
+              (qiec_index_literal
+                (integer))
+              (identifier)
+              (let_literal
+                (float)))
+            (let_case_branch
+              (identifier)
+              (qiec_index_literal
+                (integer))
+              (identifier)
+              (let_literal
+                (float))))
+          (qiec_case_computation
+            (let_var
+              (identifier))
+            (qiec_case_branch
+              (qiec_constructor_pattern
+                (identifier)
+                (qiec_index_literal
+                  (integer))
+                (qiec_name_pattern
+                  (identifier)))
+              (qiec_return_computation
+                (let_literal
+                  (integer))))
+            (qiec_case_branch
+              (qiec_constructor_pattern
+                (identifier)
+                (qiec_case_static_binder
+                  (identifier))
+                (qiec_name_pattern
+                  (identifier))
+                (qiec_name_pattern
+                  (identifier)))
+              (qiec_return_computation
+                (let_literal
+                  (integer))))))))))
+
+==================
+Arities are comma lists and a constant is its sort
+==================
+
+family Pair : Type
+    constructor MkPair : A, B -> Pair
+    constructor Packed : A * B -> Pair
+    constructor Empty : Pair
+
+effect Cell
+    get : Int
+    put : Int -> Unit
+    apply : (Int -> Int), Int -> Int
+
+---
+
+(source_file
+  (indexed_family_decl
+    (identifier)
+    (qiec_type_kind)
+    (qiec_constructor_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier)))
+    (qiec_constructor_decl
+      (identifier)
+      (qiec_product_type
+        (qiec_type_name
+          (identifier))
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier)))
+    (qiec_constructor_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))))
+  (effect_decl
+    (identifier)
+    (qiec_operation_decl
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_operation_decl
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier)))
+    (qiec_operation_decl
+      (identifier)
+      (qiec_type_paren
+        (qiec_function_type
+          (qiec_type_name
+            (identifier))
+          (qiec_type_name
+            (identifier))))
+      (qiec_type_name
+        (identifier))
+      (qiec_type_name
+        (identifier)))))
+
+==================
+A program returns a value
+==================
+
+program p1(x) : A -> B
+    return 0
+
+program p2(x) : A -> B
+    return x + y
+
+program p3(x) : A -> B
+    return (effects: theta,)
+
+program p4(x) : A -> B
+    return (effects: theta, mean: mu)
+
+---
+
+(source_file
+  (program_decl
+    (identifier)
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (return_step
+      (let_literal
+        (integer))))
+  (program_decl
+    (identifier)
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (return_step
+      (let_binop
+        (let_var
+          (identifier))
+        (let_var
+          (identifier)))))
+  (program_decl
+    (identifier)
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (return_step
+      (return_labeled_tuple
+        (return_label_entry
+          (identifier)
+          (identifier)))))
+  (program_decl
+    (identifier)
+    (identifier)
+    (object_atom
+      (identifier))
+    (object_atom
+      (identifier))
+    (return_step
+      (return_labeled_tuple
+        (return_label_entry
+          (identifier)
+          (identifier))
+        (return_label_entry
+          (identifier)
+          (identifier))))))
+
+==================
+A size is not a type outside a static argument
+:error
+==================
+
+define f(x : 2) : Int !{} =
+    return 0
+
+---
+
+(ERROR)
+
+==================
+An object may be declared by the space Complex n
+==================
+
+object Obs : Complex 2
+object Grid : Complex n m
+
+---
+
+(source_file
+  (object_decl
+    (identifier)
+    (continuous_constructor
+      (integer)))
+  (object_decl
+    (identifier)
+    (continuous_constructor
+      (identifier)
+      (identifier))))

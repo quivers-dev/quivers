@@ -20,12 +20,12 @@ from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.spaces import Euclidean
 from quivers.dsl import loads
-from quivers.dsl.ast_nodes import DrawArgIndex, DrawArgNamed, DrawArgScalar
+from quivers.dsl.ast_nodes import DrawArgIndex, DrawArgNamed, DrawArgScalar, LetExprVar
 from quivers.qiec.entries import HostValue
 
 _HEAD = (
     "object Class : FinSet 3\nobject Dim : FinSet 2\nobject Row : FinSet 4\n"
-    "object Val : Real 1\nprogram p : Row -> Val\n"
+    "program p : Row -> Class\n"
 )
 _CLASSES = "    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])\n"
 _PROBS = torch.tensor([0.2, 0.3, 0.5])
@@ -160,7 +160,12 @@ def _gathered_normal(
     args = (
         DrawArgNamed(
             parameter="loc",
-            value=DrawArgIndex(name="mu", indices=indices, line=0, col=0),
+            value=DrawArgIndex(
+                name="mu",
+                indices=tuple(LetExprVar(name=index) for index in indices),
+                line=0,
+                col=0,
+            ),
             line=0,
             col=0,
         ),

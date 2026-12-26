@@ -3,9 +3,9 @@
 # exists in the meta phase only.
 
 #! A finite sequence of meta-phase data.
-family Seq[A : Type] : Type
+family Seq[A : Type] : Type deriving (Fold)
     constructor SeqNil : Seq[A]
-    constructor SeqCons : A * Seq[A] -> Seq[A]
+    constructor SeqCons : A, Seq[A] -> Seq[A]
 
 #! The result of a meta computation that may refuse with a message.
 family Outcome[A : Type] : Type
@@ -24,29 +24,30 @@ family SynSort : Type
 family SynBinder : Type
     constructor BindType : String -> SynBinder
     constructor BindEffect : String -> SynBinder
-    constructor BindIndex : String * SynSort -> SynBinder
+    constructor BindIndex : String, SynSort -> SynBinder
 
 #! An index term.
 family SynIndex : Type
     constructor IndexName : String -> SynIndex
     constructor IndexLiteral : Int -> SynIndex
-    constructor IndexApply : String * Seq[SynIndex] -> SynIndex
+    constructor IndexApply : String, Seq[SynIndex] -> SynIndex
     constructor IndexShape : Seq[SynIndex] -> SynIndex
 
 #! An effect row: its instances, and the row variable of an open row.
 family SynRow : Type
     constructor RowClosed : Seq[String] -> SynRow
-    constructor RowOpen : Seq[String] * String -> SynRow
+    constructor RowOpen : Seq[String], String -> SynRow
 
 #! A value type.
 family SynType : Type
     constructor TypeName : String -> SynType
-    constructor TypeApply : String * Seq[SynStatic] * Seq[SynIndex] -> SynType
-    constructor TypeProduct : Seq[SynType] -> SynType
-    constructor TypeFunction : SynType * SynType -> SynType
-    constructor TypeEffectful : SynType * SynType * SynRow -> SynType
+    constructor TypeApply : String, Seq[SynStatic], Seq[SynIndex] -> SynType
+    constructor TypeProduct : Seq[SynStatic] -> SynType
+    constructor TypeSum : Seq[SynStatic] -> SynType
+    constructor TypeFunction : SynType, SynType -> SynType
+    constructor TypeEffectful : SynType, SynType, SynRow -> SynType
     constructor TypeFin : SynIndex -> SynType
-    constructor TypeTensor : SynType * Seq[SynType] -> SynType
+    constructor TypeTensor : SynType, Seq[SynType] -> SynType
     constructor TypeRecord : SynTypeRow -> SynType
     constructor TypeVariant : SynTypeRow -> SynType
 
@@ -54,11 +55,11 @@ family SynType : Type
 #! alternatives of a variant type: closed, or open in a row variable.
 family SynTypeRow : Type
     constructor TypeRowClosed : Seq[SynLabeled] -> SynTypeRow
-    constructor TypeRowOpen : Seq[SynLabeled] * String -> SynTypeRow
+    constructor TypeRowOpen : Seq[SynLabeled], String -> SynTypeRow
 
 #! One entry of a row of types: its label and its type.
 family SynLabeled : Type
-    constructor LabeledType : String * SynType -> SynLabeled
+    constructor LabeledType : String, SynType -> SynLabeled
 
 #! A static argument: a type, or an index term.
 family SynStatic : Type
@@ -73,63 +74,72 @@ family SynValue : Type
     constructor ValueBool : Bool -> SynValue
     constructor ValueString : String -> SynValue
     constructor ValueUnit : SynValue
-    constructor ValueBinary : String * SynValue * SynValue -> SynValue
-    constructor ValueUnary : String * SynValue -> SynValue
-    constructor ValueCall : String * Seq[SynValue] -> SynValue
+    constructor ValueBinary : String, SynValue, SynValue -> SynValue
+    constructor ValueUnary : String, SynValue -> SynValue
+    constructor ValueCall : String, Seq[SynValue] -> SynValue
     constructor ValueTuple : Seq[SynValue] -> SynValue
-    constructor ValueProject : SynValue * Int -> SynValue
-    constructor ValueField : SynValue * String -> SynValue
-    constructor ValueConstruct : String * Seq[SynStatic] * Seq[SynValue] * SynType -> SynValue
-    constructor ValueLambda : String * SynValue -> SynValue
-    constructor ValueIndex : SynValue * Seq[SynValue] -> SynValue
-    constructor ValueReduce : String * Seq[SynParam] * SynValue -> SynValue
-    constructor ValueTabulate : Seq[SynParam] * SynValue -> SynValue
+    constructor ValueProject : SynValue, Int -> SynValue
+    constructor ValueField : SynValue, String -> SynValue
+    constructor ValueConstruct : String, Seq[SynStatic], Seq[SynValue], SynType -> SynValue
+    constructor ValueLambda : String, SynValue -> SynValue
+    constructor ValueIndex : SynValue, Seq[SynValue] -> SynValue
+    constructor ValueReduce : String, Seq[SynParam], SynValue -> SynValue
+    constructor ValueTabulate : Seq[SynParam], SynValue -> SynValue
+    constructor ValueRecord : Seq[SynLabeledValue] -> SynValue
+    constructor ValueExtend : SynValue, Seq[SynLabeledValue] -> SynValue
+    constructor ValueInject : String, SynValue -> SynValue
+    constructor ValueAscribe : SynValue, SynType -> SynValue
+
+#! One field of a record value: its label and its value.
+family SynLabeledValue : Type
+    constructor LabeledValue : String, SynValue -> SynLabeledValue
 
 #! A pattern of a case branch.
 family SynPattern : Type
-    constructor PatternConstructor : String * Seq[String] * Seq[SynPattern] -> SynPattern
+    constructor PatternConstructor : String, Seq[String], Seq[SynPattern] -> SynPattern
     constructor PatternName : String -> SynPattern
     constructor PatternWildcard : SynPattern
     constructor PatternLiteral : SynValue -> SynPattern
+    constructor PatternInjection : Int, SynPattern -> SynPattern
 
 #! A computation.
 family SynComp : Type
     constructor CompReturn : SynValue -> SynComp
-    constructor CompLet : String * SynValue * SynComp -> SynComp
-    constructor CompBind : String * SynComp * SynComp -> SynComp
-    constructor CompCall : String * Seq[SynStatic] * Seq[SynValue] -> SynComp
-    constructor CompPerform : String * String * Seq[SynStatic] * Seq[SynValue] -> SynComp
-    constructor CompIf : SynValue * SynComp * SynComp -> SynComp
-    constructor CompCase : SynValue * SynMotive * Seq[SynBranch] -> SynComp
-    constructor CompMatch : SynValue * Seq[SynBranch] -> SynComp
+    constructor CompLet : String, SynValue, SynComp -> SynComp
+    constructor CompBind : String, SynComp, SynComp -> SynComp
+    constructor CompCall : String, Seq[SynStatic], Seq[SynValue] -> SynComp
+    constructor CompPerform : String, String, Seq[SynStatic], Seq[SynValue] -> SynComp
+    constructor CompIf : SynValue, SynComp, SynComp -> SynComp
+    constructor CompCase : SynValue, SynMotive, Seq[SynBranch] -> SynComp
+    constructor CompMatch : SynValue, Seq[SynBranch] -> SynComp
 
 #! The motive of a case: the scrutinee's index binders and the result type.
 family SynMotive : Type
-    constructor Motive : Seq[SynBinder] * SynType -> SynMotive
+    constructor Motive : Seq[SynBinder], SynType -> SynMotive
 
 #! One branch of a case.
 family SynBranch : Type
-    constructor Branch : SynPattern * SynComp -> SynBranch
+    constructor Branch : SynPattern, SynComp -> SynBranch
 
 #! One value parameter of a computation.
 family SynParam : Type
-    constructor Param : String * SynType -> SynParam
+    constructor Param : String, SynType -> SynParam
 
 #! One constructor of a family: its telescope, field types, and result.
 family SynConstructor : Type
-    constructor ConstructorSig : String * Seq[SynBinder] * Seq[SynType] * SynType -> SynConstructor
+    constructor ConstructorSig : String, Seq[SynBinder], Seq[SynType], SynType -> SynConstructor
 
 #! One constructor of an index sort: its name and argument sorts.
 family SynIndexConstructor : Type
-    constructor IndexConstructorSig : String * Seq[SynSort] -> SynIndexConstructor
+    constructor IndexConstructorSig : String, Seq[SynSort] -> SynIndexConstructor
 
 #! A quoted declaration, spliced and then checked like a hand-written one.
 family SynDecl : Type
-    constructor DeclComputation : String * Seq[SynBinder] * Seq[SynParam] * SynType * SynRow * SynComp -> SynDecl
-    constructor DeclFamily : String * Seq[SynBinder] * Seq[SynBinder] * Seq[SynConstructor] -> SynDecl
-    constructor DeclProperty : String * Seq[SynParam] * SynValue -> SynDecl
-    constructor DeclIndex : String * Seq[SynIndexConstructor] -> SynDecl
-    constructor DeclPattern : String * Seq[String] * Seq[String] * SynPattern -> SynDecl
+    constructor DeclComputation : String, Seq[SynBinder], Seq[SynParam], SynType, SynRow, SynComp -> SynDecl
+    constructor DeclFamily : String, Seq[SynBinder], Seq[SynBinder], Seq[SynConstructor] -> SynDecl
+    constructor DeclProperty : String, Seq[SynParam], SynValue -> SynDecl
+    constructor DeclIndex : String, Seq[SynIndexConstructor] -> SynDecl
+    constructor DeclPattern : String, Seq[String], Seq[String], SynPattern -> SynDecl
 
 #! How a constructor field relates to its family: a recursive occurrence,
 #! an occurrence of the named type parameter, or any other type.
@@ -140,24 +150,24 @@ family FieldRole : Type
 
 #! One field of a constructor: its name, type, and role.
 family FieldDesc : Type
-    constructor FieldDesc : String * SynType * FieldRole -> FieldDesc
+    constructor FieldDesc : String, SynType, FieldRole -> FieldDesc
 
 #! One constructor: its name, local telescope, fields, result indices, and
 #! declared name. The name refers to the constructor wherever generated code
 #! is spliced; the declared name is the one its own module writes, without a
 #! module path, and is what a rendering of the constructor prints.
 family CtorDesc : Type
-    constructor CtorDesc : String * Seq[SynBinder] * Seq[FieldDesc] * Seq[SynIndex] * String -> CtorDesc
+    constructor CtorDesc : String, Seq[SynBinder], Seq[FieldDesc], Seq[SynIndex], String -> CtorDesc
 
 #! A family description, the code of a sum of products over a telescope:
 #! the family's name, parameters, indices, and constructors.
 family Desc : Type
-    constructor Desc : String * Seq[SynBinder] * Seq[SynBinder] * Seq[CtorDesc] -> Desc
+    constructor Desc : String, Seq[SynBinder], Seq[SynBinder], Seq[CtorDesc] -> Desc
 
 #! One clause of a signature morphism: a source constructor and the target
 #! term its image is, over the source constructor's field names.
 family MorphClause : Type
-    constructor MorphClause : String * SynValue -> MorphClause
+    constructor MorphClause : String, SynValue -> MorphClause
 
 #! A signature morphism, one clause per source constructor.
 family Morph : Type
@@ -214,6 +224,112 @@ define seq_contains(xs : Seq[String], name : String) : Bool !{} =
             else
                 let rest <- seq_contains(tail, name)
                 return rest
+
+#! The local names a quoted value reads that are neither in `scope` nor
+#! bound inside it, in reading order; a lambda, a reduction and a
+#! tabulation bind their parameters in their bodies.
+define value_unbound(v : SynValue, scope : Seq[String]) : Seq[String] !{} =
+    case v
+        ValueVar(name) =>
+            let known <- seq_contains(scope, name)
+            if known then
+                return SeqNil
+            else
+                return SeqCons(name, SeqNil)
+        ValueBinary(_, left, right) =>
+            let first <- value_unbound(left, scope)
+            let second <- value_unbound(right, scope)
+            let both <- seq_append[String](first, second)
+            return both
+        ValueUnary(_, operand) =>
+            let found <- value_unbound(operand, scope)
+            return found
+        ValueCall(_, arguments) =>
+            let found <- values_unbound(arguments, scope)
+            return found
+        ValueTuple(elements) =>
+            let found <- values_unbound(elements, scope)
+            return found
+        ValueProject(operand, _) =>
+            let found <- value_unbound(operand, scope)
+            return found
+        ValueField(operand, _) =>
+            let found <- value_unbound(operand, scope)
+            return found
+        ValueConstruct(_, _, arguments, _) =>
+            let found <- values_unbound(arguments, scope)
+            return found
+        ValueLambda(name, body) =>
+            let found <- value_unbound(body, SeqCons(name, scope))
+            return found
+        ValueIndex(operand, at) =>
+            let first <- value_unbound(operand, scope)
+            let second <- values_unbound(at, scope)
+            let both <- seq_append[String](first, second)
+            return both
+        ValueReduce(_, params, body) =>
+            let bound <- value_param_scope(params, scope)
+            let found <- value_unbound(body, bound)
+            return found
+        ValueTabulate(params, body) =>
+            let bound <- value_param_scope(params, scope)
+            let found <- value_unbound(body, bound)
+            return found
+        ValueRecord(fields) =>
+            let found <- labeled_values_unbound(fields, scope)
+            return found
+        ValueExtend(base, fields) =>
+            let first <- value_unbound(base, scope)
+            let second <- labeled_values_unbound(fields, scope)
+            let both <- seq_append[String](first, second)
+            return both
+        ValueInject(_, payload) =>
+            let found <- value_unbound(payload, scope)
+            return found
+        ValueAscribe(operand, _) =>
+            let found <- value_unbound(operand, scope)
+            return found
+        ValueInt(_) =>
+            return SeqNil
+        ValueReal(_) =>
+            return SeqNil
+        ValueBool(_) =>
+            return SeqNil
+        ValueString(_) =>
+            return SeqNil
+        ValueUnit =>
+            return SeqNil
+
+#! The names read by the values of a record's fields, in order.
+define labeled_values_unbound(fields : Seq[SynLabeledValue], scope : Seq[String]) : Seq[String] !{} =
+    case fields
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledValue(_, value), tail) =>
+            let here <- value_unbound(value, scope)
+            let rest <- labeled_values_unbound(tail, scope)
+            let both <- seq_append[String](here, rest)
+            return both
+
+#! The local names each quoted value reads outside `scope`, in order.
+define values_unbound(vs : Seq[SynValue], scope : Seq[String]) : Seq[String] !{} =
+    case vs
+        SeqNil =>
+            return SeqNil
+        SeqCons(head, tail) =>
+            let first <- value_unbound(head, scope)
+            let rest <- values_unbound(tail, scope)
+            let both <- seq_append[String](first, rest)
+            return both
+
+#! The parameters' names ahead of a scope.
+define value_param_scope(params : Seq[SynParam], scope : Seq[String]) : Seq[String] !{} =
+    case params
+        SeqNil =>
+            return scope
+        SeqCons(Param(name, _), tail) =>
+            let rest <- value_param_scope(tail, scope)
+            return SeqCons(name, rest)
 
 #! The declarations of the first sequence followed by those of the second
 #! whose names the first does not declare.
@@ -372,6 +488,9 @@ define type_head(t : SynType) : String !{refusal} =
         TypeProduct(_) =>
             let refused <- refuse[String]("a product type has no instances")
             return refused
+        TypeSum(_) =>
+            let refused <- refuse[String]("a sum type has no instances")
+            return refused
         TypeFunction(_, _) =>
             let refused <- refuse[String]("a function type has no instances")
             return refused
@@ -434,8 +553,11 @@ define rename_type(t : SynType, olds : Seq[String], news : Seq[String]) : SynTyp
             let indices2 <- rename_indices(indices, olds, news)
             return TypeApply(name, statics2, indices2)
         TypeProduct(components) =>
-            let components2 <- rename_types(components, olds, news)
+            let components2 <- rename_statics(components, olds, news)
             return TypeProduct(components2)
+        TypeSum(summands) =>
+            let summands2 <- rename_statics(summands, olds, news)
+            return TypeSum(summands2)
         TypeFunction(parameter, result) =>
             let parameter2 <- rename_type(parameter, olds, news)
             let result2 <- rename_type(result, olds, news)
@@ -581,15 +703,15 @@ define parameter_instance_type(parameter : String, arity : Int, result : SynType
     if arity == 1 then
         return TypeFunction(TypeName(parameter), result)
     else
-        let components <- repeated_type(TypeName(parameter), arity)
+        let components <- repeated_static(StaticType(TypeName(parameter)), arity)
         return TypeFunction(TypeProduct(components), result)
 
-define repeated_type(t : SynType, count : Int) : Seq[SynType] !{} =
+define repeated_static(s : SynStatic, count : Int) : Seq[SynStatic] !{} =
     if count <= 0 then
         return SeqNil
     else
-        let rest <- repeated_type(t, count - 1)
-        return SeqCons(t, rest)
+        let rest <- repeated_static(s, count - 1)
+        return SeqCons(s, rest)
 
 #! The instance-function parameters of a derived instance: one per type
 #! parameter of the family, in order.
@@ -655,6 +777,15 @@ define labeled_types(entries : Seq[SynLabeled]) : Seq[SynType] !{} =
         SeqCons(LabeledType(_, t), tail) =>
             let rest <- labeled_types(tail)
             return SeqCons(t, rest)
+
+#! Types as static arguments, each one `StaticType`.
+define types_as_statics(types : Seq[SynType]) : Seq[SynStatic] !{} =
+    case types
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let rest <- types_as_statics(tail)
+            return SeqCons(StaticType(t), rest)
 
 define static_types(statics : Seq[SynStatic]) : Seq[SynType] !{} =
     case statics
@@ -924,7 +1055,7 @@ define builtin_arbitrary(head : String) : SynDecl !{} =
     let value <- builtin_draw(head, integer)
     let name <- instance_name(head, "arbitrary")
     let params = SeqCons(Param("size", TypeName("Int")), SeqCons(Param("seed", TypeName("Int")), SeqNil))
-    let result = TypeProduct(SeqCons(TypeName(head), SeqCons(TypeName("Int"), SeqNil)))
+    let result = TypeProduct(SeqCons(StaticType(TypeName(head)), SeqCons(StaticType(TypeName("Int")), SeqNil)))
     let body = CompLet("bound", size, CompLet("next", next, CompReturn(ValueTuple(SeqCons(value, SeqCons(ValueVar("next"), SeqNil))))))
     return DeclComputation(name, SeqNil, params, result, RowClosed(SeqNil), body)
 

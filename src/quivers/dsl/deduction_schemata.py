@@ -38,20 +38,28 @@ take, so instances that agree on that index read one weight; its key is
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator, Mapping
 from itertools import product
+from types import MappingProxyType
 
 from quivers.qiec.names import split_module
 from quivers.dsl.ast_nodes import (
+    FormerClause,
     LetExprBinOp,
     LetExprBool,
+    LetExprCall,
     LetExprLiteral,
     LetExprNode,
     LetExprUnaryOp,
     LetExprVar,
+    ObjectCoproduct,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectFeatures,
+    ObjectNegated,
     ObjectOffset,
+    ObjectScope,
     ObjectSequence,
     ObjectSpine,
     OptionCall,
@@ -70,12 +78,17 @@ from quivers.dsl.ast_nodes import (
     SequentRule,
     TypeName,
 )
+from quivers.dsl.emit import _emit_object_expr
 
 type SchemaValue = int | bool | str
 """A value of a schema parameter: a numeral, a Boolean, or an index value."""
 
 SHARED_OPTION = "shared"
 """The option key naming a rule's shared weight family."""
+
+USES_OPTION = "uses"
+"""The rule pragma naming a budget that bounds the rule's uses per derivation
+branch; a query supplies the budget's value."""
 
 
 class SchemaError(ValueError):
@@ -119,7 +132,8 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     """The binders of a rule's telescope that declare scoped variables.
 
     A binder ``T : S[N]`` ranges over the terms of the sort ``S`` whose
-    free variables lie below the number ``N``, an infinite set that a
+    free variables lie below the number ``N``, one number for each sort of
+    variables such a term can hold, an infinite set that a
     variable bound by a premise picks from as the rule fires; it is a
     variable of the rule, never a parameter a ``rules`` line enumerates.
 
@@ -133,13 +147,15 @@ def scoped_binders(rule: SequentRule) -> tuple[QiecIndexBinder, ...]:
     tuple[QiecIndexBinder, ...]
         The binders whose sort carries a scope, in telescope order.
     """
-    return tuple(
-        binder
-        for binder in rule.parameters
-        if isinstance(binder, QiecIndexBinder)
-        and isinstance(binder.sort, QiecUserIndexSort)
-        and binder.sort.scope is not None
-    )
+    found: list[QiecIndexBinder] = []
+    for binder in rule.parameters:
+        if not isinstance(binder, QiecIndexBinder):
+            continue
+        sort = binder.sort
+        if not isinstance(sort, QiecUserIndexSort) or not sort.scopes:
+            continue
+        found.append(binder)
+    return tuple(found)
 
 
 def is_schema(rule: SequentRule) -> bool:
@@ -353,8 +369,8 @@ def evaluate_condition(
         if node.name in values:
             return node.name
         raise fail(
-            f"{node.name!r} is neither a parameter of the schema nor a value of "
-            "one of its index sorts"
+            f"{node.name!r} is neither a parameter or variable of the schema nor a "
+            "value of one of its index sorts"
         )
     if isinstance(node, LetExprUnaryOp):
         operand = evaluate_condition(node.operand, environment, values, where)
@@ -408,7 +424,6 @@ def assignments(
     rule: SequentRule,
     instantiation: RuleInstantiation,
     sorts: Mapping[str, QiecIndexDecl],
-    restrictions: tuple[SchemaConstraint, ...] = (),
 ) -> Iterator[tuple[SchemaValue, ...]]:
     """Every assignment of a schema's parameters an instantiation admits.
 
@@ -420,9 +435,6 @@ def assignments(
         The ``rules`` entry.
     sorts : Mapping[str, QiecIndexDecl]
         The module's index sorts.
-    restrictions : tuple[SchemaConstraint, ...]
-        Further constraints from an ``extends S[...]`` restriction; each
-        applies only when the schema has every parameter it mentions.
 
     Yields
     ------
@@ -450,15 +462,11 @@ def assignments(
         if unknown:
             raise SchemaError(
                 f"rules {instantiation.schema}: schema {rule.name!r} has no "
-                f"parameter {unknown[0]!r}; its parameters are {', '.join(names)}",
+                f"parameter or variable {unknown[0]!r}; its parameters are "
+                f"{', '.join(names)}",
                 *constraint_location(constraint, instantiation.line, instantiation.col),
             )
-    applicable = tuple(
-        constraint
-        for constraint in restrictions
-        if (constraint_names(constraint) - index_values(sorts)) <= set(names)
-    )
-    constraints = (*instantiation.constraints, *applicable)
+    constraints = instantiation.constraints
     domains: list[tuple[SchemaValue, ...]] = []
     for binder in parameters:
         domain = _domain(
@@ -545,6 +553,35 @@ def index_values(sorts: Mapping[str, QiecIndexDecl]) -> frozenset[str]:
     )
 
 
+def condition_names(node: LetExprNode) -> frozenset[str]:
+    """The names a condition mentions, applied heads included.
+
+    Parameters
+    ----------
+    node : LetExprNode
+        The condition, or a part of one.
+
+    Returns
+    -------
+    frozenset[str]
+        Each name once.
+    """
+    found: set[str] = set()
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, LetExprVar):
+            found.add(item.name)
+        elif isinstance(item, LetExprBinOp):
+            pending.extend((item.left, item.right))
+        elif isinstance(item, LetExprUnaryOp):
+            pending.append(item.operand)
+        elif isinstance(item, LetExprCall):
+            found.add(item.func)
+            pending.extend(item.args)
+    return frozenset(found)
+
+
 def constraint_names(constraint: SchemaConstraint) -> set[str]:
     """The names a constraint mentions.
 
@@ -561,17 +598,7 @@ def constraint_names(constraint: SchemaConstraint) -> set[str]:
     if isinstance(constraint, SchemaMembership):
         return {constraint.parameter}
     if isinstance(constraint, SchemaCondition):
-        found: set[str] = set()
-        stack: list[LetExprNode] = [constraint.condition]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, LetExprVar):
-                found.add(node.name)
-            elif isinstance(node, LetExprBinOp):
-                stack.extend((node.left, node.right))
-            elif isinstance(node, LetExprUnaryOp):
-                stack.append(node.operand)
-        return found
+        return set(condition_names(constraint.condition))
     return set()
 
 
@@ -590,24 +617,38 @@ def _names(pattern: ObjectExpr) -> set[str]:
         return {pattern.argument, pattern.length}
     if isinstance(pattern, ObjectOffset):
         return {pattern.variable}
+    if isinstance(pattern, ObjectCoproduct):
+        return set().union(*map(_names, pattern.components))
+    if isinstance(pattern, ObjectNegated):
+        return _names(pattern.value)
+    if isinstance(pattern, ObjectScope):
+        return set(pattern.names) | _names(pattern.body)
+    if isinstance(pattern, ObjectFeatures):
+        return {pattern.atom}.union(*map(_names, pattern.features))
     return set()
 
 
-def _spines(pattern: ObjectExpr) -> Iterator[ObjectSpine | ObjectSequence]:
+def spines(pattern: ObjectExpr) -> Iterator[ObjectSpine | ObjectSequence]:
     """Every slash spine and name sequence of a pattern."""
     if isinstance(pattern, ObjectSpine):
         yield pattern
-        yield from _spines(pattern.head)
+        yield from spines(pattern.head)
     elif isinstance(pattern, ObjectSequence):
         yield pattern
     elif isinstance(pattern, ObjectEffectApply):
         for argument in pattern.args:
-            yield from _spines(argument)
+            yield from spines(argument)
+    elif isinstance(pattern, ObjectScope):
+        yield from spines(pattern.body)
+    elif isinstance(pattern, ObjectFeatures):
+        for feature in pattern.features:
+            yield from spines(feature)
 
 
 def instantiate(
     rule: SequentRule,
     assignment: tuple[SchemaValue, ...],
+    formers: Mapping[str, Mapping[str, FormerClause]] = MappingProxyType({}),
 ) -> SequentRule:
     """The instance of a schema at one assignment.
 
@@ -617,6 +658,8 @@ def instantiate(
         The schema.
     assignment : tuple[SchemaValue, ...]
         One value per parameter, in telescope order.
+    formers : Mapping[str, Mapping[str, FormerClause]]
+        How a value names an operation in a pattern, by index sort and value.
 
     Returns
     -------
@@ -630,8 +673,9 @@ def instantiate(
         If a numeral or a Boolean heads an application or stands for a
         slash, a spine's or a name sequence's length is no numeral, two of
         them over one sequence variable differ in length, a name sequence
-        is not the first of an application's two arguments, or a sequence
-        variable's names would capture a name the rule already uses.
+        is not the first of an application's two arguments, a scope binds
+        a name of a parameter, or a sequence variable's names would capture
+        a name the rule already uses.
     """
     parameters = schema_parameters(rule)
     environment = {
@@ -642,7 +686,7 @@ def instantiate(
         used |= _names(pattern)
     lengths: dict[str, str] = {}
     for pattern in (*rule.premises, rule.conclusion):
-        for spine in _spines(pattern):
+        for spine in spines(pattern):
             known = lengths.setdefault(spine.argument, spine.length)
             if known != spine.length:
                 raise SchemaError(
@@ -682,6 +726,46 @@ def instantiate(
             )
         return value
 
+    selected: dict[str, FormerClause] = {}
+    for parameter in parameters:
+        if isinstance(parameter.sort, QiecUserIndexSort):
+            block = formers.get(parameter.sort.name)
+            if block is not None:
+                selected[parameter.name] = block[
+                    render_value(environment[parameter.name])
+                ]
+
+    def applied(
+        name: str, args: tuple[ObjectExpr, ...], line: int, col: int
+    ) -> ObjectExpr:
+        """Instantiate a derived operation without changing the index assignment."""
+        clause = selected.get(name)
+        if clause is None:
+            return ObjectEffectApply(
+                effect=atom(name, "the head of an application", line, col),
+                args=args,
+                line=line,
+                col=col,
+            )
+        if len(args) != len(clause.parameters):
+            raise SchemaError(
+                f"rule schema {rule.name!r}: {name!r} takes {len(args)} arguments "
+                f"here, but its former {clause.constructor!r} on line {clause.line} "
+                f"takes {len(clause.parameters)}",
+                line,
+                col,
+            )
+        holes = dict(zip(clause.parameters, args, strict=True))
+
+        def fill(term: ObjectExpr) -> ObjectExpr:
+            if isinstance(term, TypeName):
+                return holes.get(term.name, term)
+            if isinstance(term, ObjectEffectApply):
+                return term.with_(args=tuple(map(fill, term.args)))
+            return term
+
+        return fill(clause.body)
+
     def names_of(sequence: ObjectSpine | ObjectSequence) -> tuple[TypeName, ...]:
         """The names ``z_1`` through ``z_n`` a sequence variable stands for."""
         length = value_of(sequence.length, sequence.line, sequence.col)
@@ -709,6 +793,8 @@ def instantiate(
 
     def substitute(pattern: ObjectExpr) -> ObjectExpr:
         if isinstance(pattern, TypeName):
+            if pattern.name in selected:
+                return applied(pattern.name, (), pattern.line, pattern.col)
             if pattern.name in environment:
                 return pattern.with_(name=render_value(environment[pattern.name]))
             return pattern
@@ -728,9 +814,6 @@ def instantiate(
                 name=str(value + pattern.offset), line=pattern.line, col=pattern.col
             )
         if isinstance(pattern, ObjectEffectApply):
-            head = atom(
-                pattern.effect, "the head of an application", pattern.line, pattern.col
-            )
             for position, argument in enumerate(pattern.args):
                 if isinstance(argument, ObjectSequence) and (
                     position != 0 or len(pattern.args) != 2
@@ -748,21 +831,42 @@ def instantiate(
             if isinstance(first, ObjectSequence):
                 result = substitute(pattern.args[1])
                 for name in reversed(names_of(first)):
-                    result = pattern.with_(effect=head, args=(name, result))
+                    result = applied(
+                        pattern.effect, (name, result), pattern.line, pattern.col
+                    )
                 return result
+            return applied(
+                pattern.effect,
+                tuple(substitute(argument) for argument in pattern.args),
+                pattern.line,
+                pattern.col,
+            )
+        if isinstance(pattern, ObjectCoproduct):
+            return pattern.with_(components=tuple(map(substitute, pattern.components)))
+        if isinstance(pattern, ObjectNegated):
+            return pattern.with_(value=substitute(pattern.value))
+        if isinstance(pattern, ObjectScope):
+            taken = next((name for name in pattern.names if name in environment), None)
+            if taken is not None:
+                raise SchemaError(
+                    f"rule schema {rule.name!r}: the scope "
+                    f"`{_emit_object_expr(pattern)}` binds {taken!r}, which is a "
+                    "parameter of the schema; rename the bound variable",
+                    pattern.line,
+                    pattern.col,
+                )
+            return pattern.with_(body=substitute(pattern.body))
+        if isinstance(pattern, ObjectFeatures):
             return pattern.with_(
-                effect=head,
-                args=tuple(substitute(argument) for argument in pattern.args),
+                features=tuple(substitute(feature) for feature in pattern.features)
             )
         if isinstance(pattern, ObjectSpine):
-            slash = atom(pattern.slash, "a slash", pattern.line, pattern.col)
+            if pattern.slash not in selected:
+                atom(pattern.slash, "a slash", pattern.line, pattern.col)
             result = substitute(pattern.head)
             for name in names_of(pattern):
-                result = ObjectEffectApply(
-                    effect=slash,
-                    args=(result, name),
-                    line=pattern.line,
-                    col=pattern.col,
+                result = applied(
+                    pattern.slash, (result, name), pattern.line, pattern.col
                 )
             return result
         if isinstance(pattern, ObjectSequence):
@@ -783,6 +887,7 @@ def instantiate(
         name="_".join((rule.name, *(render_value(value) for value in assignment))),
         premises=tuple(substitute(premise) for premise in rule.premises),
         conclusion=substitute(rule.conclusion),
+        readable=rule.readable,
         guard=rule.guard,
         schema=rule.name,
         parameters=scoped_binders(rule),
@@ -803,6 +908,10 @@ def _plain_names(pattern: ObjectExpr) -> set[str]:
         return found
     if isinstance(pattern, ObjectSpine):
         return _plain_names(pattern.head)
+    if isinstance(pattern, ObjectScope):
+        return set(pattern.names) | _plain_names(pattern.body)
+    if isinstance(pattern, ObjectFeatures):
+        return {pattern.atom}.union(*map(_plain_names, pattern.features))
     return set()
 
 
@@ -911,6 +1020,12 @@ def family_parameter_key(key: str) -> str:
     )
 
 
+_PATTERN_TOKEN = re.compile(
+    r'"(?:[^"\\]|\\.)*"|(?P<name>[^\W\d][\w\']*(?:\.[^\W\d][\w\']*)*)'
+)
+"""A string, or an identifier."""
+
+
 def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
     """A rule's premises and conclusion up to the names of its variables.
 
@@ -930,22 +1045,16 @@ def canonical_rule(rule: SequentRule, atoms: frozenset[str]) -> str:
     """
     renaming: dict[str, str] = {}
 
+    def renamed(token: re.Match[str]) -> str:
+        """An identifier's canonical spelling; any other token's own."""
+        name = token["name"]
+        applied = token.string.startswith("(", token.end())
+        if name is None or name in atoms or applied:
+            return token[0]
+        return renaming.setdefault(name, f"_{len(renaming)}")
+
     def render(pattern: ObjectExpr) -> str:
-        if isinstance(pattern, TypeName):
-            if pattern.name not in atoms and not pattern.name.isdigit():
-                renaming.setdefault(pattern.name, f"_{len(renaming)}")
-                return renaming[pattern.name]
-            return pattern.name
-        if isinstance(pattern, ObjectEffectApply):
-            return (
-                pattern.effect
-                + "("
-                + ", ".join(render(argument) for argument in pattern.args)
-                + ")"
-            )
-        if isinstance(pattern, ObjectOffset):
-            return f"{render(TypeName(name=pattern.variable))} + {pattern.offset}"
-        return type(pattern).__name__
+        return _PATTERN_TOKEN.sub(renamed, _emit_object_expr(pattern))
 
     premises = ", ".join(render(premise) for premise in rule.premises)
     return f"{premises} |- {render(rule.conclusion)}"
@@ -957,6 +1066,7 @@ __all__ = [
     "SchemaValue",
     "assignments",
     "canonical_rule",
+    "condition_names",
     "constraint_names",
     "evaluate_condition",
     "family_parameter_key",
@@ -966,4 +1076,5 @@ __all__ = [
     "render_value",
     "schema_parameters",
     "shared_weight_key",
+    "spines",
 ]

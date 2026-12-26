@@ -1,7 +1,7 @@
 """Tabulations run on whole tensors, in the dtype of what they read.
 
 A program whose ``let`` tabulates, ``for k : Fin K, c : Fin C, n : Fin N.
-x[c, n] * tapers[k, n]``, runs on the compiled runtime through the checked
+x[c, n] * tapers[k, n]``, runs on native steps and through the checked
 evaluator. The nested comprehension is one table over the product of its
 index ranges, evaluated by mapping the body over every index tuple, so
 the run does a fixed number of tensor operations whatever the table's
@@ -20,14 +20,20 @@ import torch.distributions as D
 import quivers.qiec.evaluator as evaluator_module
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
-from quivers.effects.checked_program import CheckedProgram
+from quivers.inference import trace
+from quivers.qiec import sample_program
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import IndexLiteral
+from tests.dsl._checked_runtime import checked_program
 
 _SOURCE = """object K : FinSet 3
 object C : FinSet 4
 object N : FinSet 5
 object One : FinSet 1
 
-program p(x : Real[Fin C, Fin N], tapers : Real[Fin K, Fin N]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin C, Fin N], tapers : Real[Fin K, Fin N]) : One -> Values
     let s <- sample HalfNormal(scale=1.0)
     let t = for k : Fin K, c : Fin C, n : Fin N. x[c, n] * tapers[k, n]
     let m = sum(sum(sum(t * t)))
@@ -89,7 +95,11 @@ def test_float32_data_and_run_compute_in_float32(default_dtype: torch.dtype) -> 
     torch.set_default_dtype(default_dtype)
     try:
         run = torch.zeros(1, 1, dtype=torch.float32)
-        joint = _model().log_joint(run, given).sum()
+        model = _model()
+        joint = model.log_joint(run, given).sum()
+        traced = trace(model, run, observations=given).log_joint
+        assert traced is not None
+        torch.testing.assert_close(traced.sum(), joint)
     finally:
         torch.set_default_dtype(previous)
     assert joint.dtype == torch.float32
@@ -115,8 +125,7 @@ def test_a_checked_table_replays_with_new_values_and_gradients(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The warm score uses changed table data and computes fresh gradients."""
-    model = _model()
-    assert isinstance(model, CheckedProgram)
+    model = checked_program(_SOURCE)
     calls = 0
     original = model._calls
 
@@ -171,7 +180,9 @@ def test_the_table_is_evaluated_once_not_entry_by_entry(
 _INDEXED = """object N : FinSet 5
 object One : FinSet 1
 
-program p(x : Real[Fin 4, Fin N], idx : Int[Fin N]) : One -> One
+object Values : Real 1
+
+program p(x : Real[Fin 4, Fin N], idx : Int[Fin N]) : One -> Values
     let s <- sample HalfNormal(scale=1.0)
     let t = for n : Fin N. x[1, idx[n]]
     let m = sum(t)
@@ -198,8 +209,39 @@ def test_an_index_read_from_data_selects_entries() -> None:
     torch.testing.assert_close(_indexed(idx), expected, rtol=1e-13, atol=0.0)
 
 
+def test_a_warm_joint_rechecks_indices_and_reads_new_values() -> None:
+    """One layout sees changed indices, a new stride, and fresh gradients."""
+    model = loads(_INDEXED).morphism
+    assert isinstance(model, MonadicProgram)
+    run = torch.zeros(1, 1)
+    indices = torch.tensor([4, 0, 2, 2, 1])
+    data = {"x": _X, "idx": indices, "s": _S, "w": _W}
+    with torch.no_grad():
+        first = model.log_joint(run, data)
+        indices[0] = 0
+        changed = model.log_joint(run, data)
+        assert not torch.equal(first, changed)
+        indices[1] = -1
+        with pytest.raises(ValueError, match="index datum 'idx'"):
+            model.log_joint(run, data)
+        indices[1] = 4
+        torch.testing.assert_close(model.log_joint(run, data), first)
+    for x in (_X.clone(), _X.T.contiguous().T):
+        x.requires_grad_()
+        got = model.log_joint(run, {**data, "x": x}).sum()
+        expected = D.HalfNormal(torch.ones_like(_S)).log_prob(_S) + D.Normal(
+            x[1, indices].sum(), _S
+        ).log_prob(_W[0])
+        torch.testing.assert_close(got, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(got, x), torch.autograd.grad(expected, x)
+        )
+
+
 def test_an_out_of_range_index_in_a_table_is_refused() -> None:
-    with pytest.raises(Exception, match="outside 5 slices"):
+    with pytest.raises(
+        ValueError, match=r"index datum 'idx' must contain indices in \[0, 5\)"
+    ):
         _indexed((4, 0, 7, 2, 1))
 
 
@@ -224,3 +266,58 @@ def test_a_table_inside_many_runs_agrees_with_each_run_alone(source: str) -> Non
         ]
     )
     torch.testing.assert_close(together, alone, rtol=1e-13, atol=0.0)
+
+
+@pytest.mark.parametrize(
+    ("binding", "argument"),
+    [
+        ("let probs = table[idx]", "normalize(probs)"),
+        ("let probs = normalize(table[idx])", "probs"),
+        ("let probs = table[idx]", "normalize(normalize(probs))"),
+        ("", "normalize(table[idx])"),
+    ],
+)
+def test_rowwise_calls_keep_the_event_axis_of_a_host_table(
+    binding: str, argument: str
+) -> None:
+    before = f"    {binding}\n" if binding else ""
+    source = f"""object Row : FinSet 5
+object Kind : FinSet 3
+object Out : Real 1
+program predict : Row -> Out
+    let e : Kind <- sample Normal(loc=0.0, scale=1.0)
+{before}    observe y : Row <- Categorical(probs={argument})
+    return e
+export predict
+"""
+    module = loads(source).qiec
+    assert module is not None
+    table = torch.tensor([[3.0, 1.0], [2.0, 2.0], [1.0, 3.0]], dtype=torch.float64)
+    idx = torch.tensor([0, 1, 2, 1, 0])
+    labels = torch.tensor([0, 1, 1, 0, 0])
+    effects = torch.ones(3, dtype=torch.float64)
+    run = sample_program(
+        module,
+        "predict",
+        data={"idx": idx, "table": table, "y": labels},
+        sites={"e": effects},
+    )
+    prior = D.Normal(0.0, 1.0).log_prob(effects).sum()
+    likelihood = D.Categorical(probs=table[idx]).log_prob(labels).sum()
+    torch.testing.assert_close(torch.as_tensor(run.log_joint), prior + likelihood)
+
+
+def test_a_warm_joint_rechecks_replaced_host_declarations() -> None:
+    """A cached index range only holds for the contract that checked it."""
+    model = loads(_INDEXED).morphism
+    assert isinstance(model, MonadicProgram)
+    run = torch.zeros(1, 1)
+    data = {"x": _X, "idx": torch.tensor([4, 0, 2, 2, 1]), "s": _S, "w": _W}
+    expected = model.log_joint(run, data)
+    torch.testing.assert_close(model.log_joint(run, data), expected)
+    bounds = model.host_index_bounds
+    model.host_index_bounds = {"idx": (IndexLiteral(value=3, sort=NAT),)}
+    with pytest.raises(ValueError, match=r"index datum 'idx' must contain indices"):
+        model.log_joint(run, data)
+    model.host_index_bounds = bounds
+    torch.testing.assert_close(model.log_joint(run, data), expected)

@@ -58,7 +58,9 @@ export pooled
 _TEMPLATE_ONLY_SRC = """
 object School : FinSet 8
 
-program school_effects[K : FinSet](spread : Real) : K -> K
+object Values : Real 1
+
+program school_effects[K : FinSet](spread : Real) : K -> Values
     let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect

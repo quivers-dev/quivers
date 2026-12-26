@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import math
 
+import mpmath as mp
 import pytest
 import torch
 import torch.distributions as D
@@ -225,63 +226,36 @@ def test_beta_1_1_log_prob_at_boundary_is_zero() -> None:
 
 @pytest.mark.parametrize("a, b", [(2.0, 2.0), (0.5, 0.5)])
 def test_kumaraswamy_log_prob_approaching_boundary(a: float, b: float) -> None:
-    """`Kumaraswamy(a, b).log_prob(x)` near ``x = 0``: for ``a >= 1``
-    the density is finite at the interior but the closed-form
-    ``(a - 1) log x`` term diverges to ``-inf`` for ``a > 1`` and
-    ``log x`` diverges to ``-inf`` for ``a < 1``. The exact-boundary
-    evaluation goes through torch's `TransformedDistribution`
-    machinery and returns `nan` because of a `0 * log(0)` pattern in
-    the transform inverse, but the builder is well-defined at
-    arbitrarily small interior x and the limit matches the closed
-    form. This test pins both behaviours: NaN at exactly 0, and
-    a divergent log-prob as `x` shrinks towards 0.
+    """The open interval excludes both endpoints even for a divergent density.
+
+    Near zero the density tends to zero for a > 1 and diverges for a < 1.
+    Near one the corresponding limits depend on b. Compute the density
+    before taking its logarithm at each interior point, at 100 digits so
+    that the subtraction in 1 - x**a retains the small complement.
     """
     dist = _build("Kumaraswamy", [a, b])
-    # Exact boundary: NaN (TransformedDistribution quirk).
-    at_zero = dist.log_prob(torch.tensor(0.0, dtype=torch.float64))
-    assert torch.isnan(at_zero), (
-        f"Kumaraswamy({a}, {b}).log_prob(0.0) = {at_zero.item()}; "
-        "expected NaN at the exact boundary (TransformedDistribution "
-        "evaluates 0 * log(0) in the inverse-transform Jacobian)"
-    )
-    # Interior point near the boundary: agrees with the closed-form
-    #   log f(x; a, b) = log a + log b
-    #     + (a - 1) log x + (b - 1) log(1 - x^a)
-    # The PyTorch implementation underflows the ``log(1 - x^a)`` term
-    # for very small x (the ``1 - x^a`` subtraction loses every bit
-    # of precision below ~1e-8 for ``a = 2``), so we evaluate at a
-    # moderately small point where both regimes match.
-    x_small = torch.tensor(1e-6, dtype=torch.float64)
-    near_zero = dist.log_prob(x_small)
-    expected = (
-        math.log(a)
-        + math.log(b)
-        + (a - 1.0) * torch.log(x_small)
-        + (b - 1.0) * torch.log1p(-torch.pow(x_small, a))
-    )
-    assert torch.isfinite(near_zero), (
-        f"Kumaraswamy({a}, {b}).log_prob(1e-6) = {near_zero.item()}; "
-        "expected a finite value at an interior point near the boundary"
-    )
-    assert torch.allclose(near_zero, expected, atol=_ATOL), (
-        f"Kumaraswamy({a}, {b}).log_prob(1e-6) = {near_zero.item()}; "
-        f"expected {expected.item()} from the closed-form pdf"
-    )
-    # Divergence direction matches the sign of (a - 1):
-    #   a > 1: density vanishes at 0, so log_prob -> -inf;
-    #   a < 1: density blows up at 0, so log_prob -> +inf.
-    if a > 1.0:
-        assert near_zero.item() < 0.0, (
-            f"Kumaraswamy({a}, {b}).log_prob(1e-6) = "
-            f"{near_zero.item()}; expected a large negative value "
-            "because the density vanishes at 0 when a > 1"
+    for endpoint in (0.0, 1.0):
+        actual = dist.log_prob(torch.tensor(endpoint, dtype=torch.float64))
+        assert torch.isneginf(actual), (
+            f"Kumaraswamy({a}, {b}).log_prob({endpoint}) = {actual.item()}"
         )
-    elif a < 1.0:
-        assert near_zero.item() > 0.0, (
-            f"Kumaraswamy({a}, {b}).log_prob(1e-6) = "
-            f"{near_zero.item()}; expected a large positive value "
-            "because the density diverges at 0 when a < 1"
+
+    for x in (1e-6, 1e-20, math.nextafter(1.0, 0.0)):
+        actual = dist.log_prob(torch.tensor(x, dtype=torch.float64))
+        with mp.workdps(100):
+            point = mp.mpf(x)
+            density = a * b * point ** (a - 1) * (1 - point**a) ** (b - 1)
+            expected = torch.tensor(float(mp.log(density)), dtype=torch.float64)
+        assert torch.isfinite(actual)
+        assert torch.allclose(actual, expected, atol=_ATOL), (
+            f"Kumaraswamy({a}, {b}).log_prob({x}) = {actual.item()}; "
+            f"expected {expected.item()} from the closed-form pdf"
         )
+        concentration = a if x < 0.5 else b
+        if concentration > 1.0:
+            assert actual.item() < 0.0
+        elif concentration < 1.0:
+            assert actual.item() > 0.0
 
 
 @pytest.mark.parametrize("n", [5, 20])

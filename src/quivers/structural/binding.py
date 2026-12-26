@@ -4,16 +4,15 @@ Following Fiore, Plotkin, and Turi, the terms of a signature with binding
 are the initial algebra of a signature endofunctor on presheaves over
 contexts, and substitution is its monoid structure
 [@fiore1999abstract]. The terms of a `Signature` are well-scoped de Bruijn
-terms over one context of sorted variables: a variable is ``BoundVar(i)``,
-the ``i``-th enclosing bound variable of any sort counted from the
-innermost, and an argument that binds ``k`` variables is a term in a
-context extended by ``k``. Indices of every sort thus share one space.
-Autosubst 2 instead indexes a multi-sorted term by one scope per sort of
-variables and instantiates it with a vector of parallel substitutions, one
-component for each sort that occurs in a variable position
-[@stark2019autosubst]. Bound names are kept by the signature for
-printing only, so alpha-equivalent terms are structurally equal and
-alpha-equality, hashing, and ordering are structural.
+terms over one scope for each sort of variables, as Autosubst 2 indexes a
+multi-sorted term. A variable is ``BoundVar(S, i)``, the ``i``-th enclosing
+bound variable of sort ``S`` counted from the innermost, and an argument
+that binds variables is a term in a context extended by them, in which the
+index of a variable of another sort is unchanged. A substitution is then a
+vector of parallel substitutions, one component for each sort
+[@stark2019autosubst]. Bound names are kept by the signature for printing
+only, so alpha-equivalent terms are structurally equal and alpha-equality,
+hashing, and ordering are structural.
 
 Every signature has the operations of this module, generated from its
 binding arities rather than written per signature:
@@ -28,8 +27,10 @@ binding arities rather than written per signature:
 - `fold`, the unique map into an algebra that respects substitution, the
   Sigma-monoid fold of Fiore and Szamozvancev [@fiore2022formal].
 
-A context is written as a tuple of sorts, outermost first, so the variable
-``BoundVar(i)`` of a context ``ctx`` has sort ``ctx[-1 - i]``.
+A context is written as a tuple of sorts, outermost first, so ``BoundVar(S,
+i)`` is a variable of a context when the context has more than ``i`` entries
+of sort ``S``. A context whose variables have names is a tuple of `Binding`
+pairs.
 """
 
 from __future__ import annotations
@@ -37,25 +38,29 @@ from __future__ import annotations
 import hashlib
 import struct
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from types import MappingProxyType
 from typing import Literal, Protocol
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.structural.signature import (
+    BOUND_VAR,
     DataLeaf,
     Signature,
     Substitution,
     SubstitutionError,
     Term,
     TermArg,
+    Variable,
     bound_var,
     free_indices,
     substitute,
+    variable_of,
 )
 
-BOUND_VAR = "BoundVar"
-"""The operator of a de Bruijn variable."""
+type Binding = tuple[str, str]
+"""A named variable of a context: its name and its sort."""
 
 
 class BindingError(ValueError):
@@ -118,6 +123,26 @@ def argument_context(
     return context + tuple(variable.sort for variable in scope)
 
 
+def sort_of(term: Term, signature: Signature) -> str:
+    """The sort of a term, read off its outermost node.
+
+    Parameters
+    ----------
+    term : Term
+        The term.
+    signature : Signature
+        Its signature.
+
+    Returns
+    -------
+    str
+        A variable's own sort, or the codomain of the constructor.
+    """
+    if term.op == BOUND_VAR:
+        return variable_of(term)[0]
+    return signature.constructor(term.op).codomain
+
+
 def check_term(
     term: Term,
     signature: Signature,
@@ -147,7 +172,7 @@ def check_term(
     BindingError
         If a constructor is undeclared or applied to the wrong number of
         arguments, an argument has the wrong kind or sort, or a variable is
-        out of scope or of another sort.
+        out of scope or of an undeclared sort.
     """
     stack: list[tuple[Term, tuple[str, ...], str | None]] = [(term, context, sort)]
     root_sort: str | None = None
@@ -180,7 +205,7 @@ def check_term(
                     raise BindingError(
                         f"{node.op!r} takes a variable index at position {position}"
                     )
-                _variable_sort(argument, inner, argument_sort)
+                _check_scope(argument_sort, argument, inner)
             elif isinstance(argument, Term):
                 raise BindingError(
                     f"{node.op!r} takes a data value at position {position}, got a term"
@@ -203,42 +228,33 @@ def _describe(term: Term) -> str:
         ``variable i`` or ``constructor 'op'``.
     """
     if term.op == BOUND_VAR:
-        return f"variable {term.args[0]}"
+        return "variable " + " ".join(str(part) for part in reversed(term.args))
     return f"constructor {term.op!r}"
 
 
-def _variable_sort(index: int, context: tuple[str, ...], expected: str | None) -> str:
-    """The sort of a variable in a context.
+def _check_scope(sort: str, index: int, context: tuple[str, ...]) -> None:
+    """Require a variable to be in scope.
 
     Parameters
     ----------
+    sort : str
+        Its sort.
     index : int
-        The de Bruijn index.
+        Its index among the variables of that sort.
     context : tuple of str
         The context.
-    expected : str or None
-        The sort it must have.
-
-    Returns
-    -------
-    str
-        Its sort.
 
     Raises
     ------
     BindingError
-        If it is out of scope or of another sort.
+        If it is out of scope.
     """
-    if index < 0 or index >= len(context):
+    known = context.count(sort)
+    if index < 0 or index >= known:
         raise BindingError(
-            f"variable {index} is out of scope in a context of {len(context)}"
+            f"variable {index} of sort {sort!r} is out of scope in a context with "
+            f"{known} variables of that sort"
         )
-    found = context[-1 - index]
-    if expected is not None and found != expected:
-        raise BindingError(
-            f"variable {index} has sort {found!r} where {expected!r} is required"
-        )
-    return found
 
 
 def _node_sort(node: Term, signature: Signature, context: tuple[str, ...]) -> str:
@@ -265,9 +281,18 @@ def _node_sort(node: Term, signature: Signature, context: tuple[str, ...]) -> st
         out-of-scope variable.
     """
     if node.op == BOUND_VAR:
-        if len(node.args) != 1 or not isinstance(node.args[0], int):
-            raise BindingError("a variable carries one integer index")
-        return _variable_sort(node.args[0], context, None)
+        try:
+            sort, index = variable_of(node)
+        except ValueError as error:
+            raise BindingError("a variable carries its sort and one index") from error
+        declared = signature.sorts.get(sort)
+        if declared is None or declared.kind != "object":
+            raise BindingError(
+                f"a variable is a term of an object sort of signature "
+                f"{signature.name!r}, and {sort!r} is not one"
+            )
+        _check_scope(sort, index, context)
+        return sort
     constructor = signature.constructors.get(node.op)
     if constructor is None:
         raise BindingError(
@@ -284,53 +309,58 @@ def _node_sort(node: Term, signature: Signature, context: tuple[str, ...]) -> st
 # renaming, substitution, instantiation
 
 
-def weaken(term: Term, amount: int, signature: Signature) -> Term:
-    """Move a term under ``amount`` new innermost variables.
+def weaken(term: Term, binders: Sequence[str], signature: Signature) -> Term:
+    """Move a term under new innermost variables.
 
     Parameters
     ----------
     term : Term
         The term.
-    amount : int
-        How many variables are added; at least zero.
+    binders : Sequence of str
+        The sort of each variable that is added.
     signature : Signature
         Its signature.
 
     Returns
     -------
     Term
-        The term with each free index raised by ``amount``.
+        The term with each free index raised by the number of added
+        variables of its sort.
     """
-    return substitute(term, Substitution.weakening(amount), signature)
+    return substitute(term, Substitution.weakening(binders), signature)
 
 
 def rename(
-    term: Term, targets: Sequence[int], signature: Signature, shift: int | None = None
+    term: Term,
+    targets: Mapping[str, Sequence[int]],
+    signature: Signature,
+    shifts: Mapping[str, int] | None = None,
 ) -> Term:
-    """Apply a renaming: free variable ``i`` becomes ``targets[i]``.
+    """Apply a renaming: free variable ``i`` of a sort becomes ``targets[sort][i]``.
 
     Parameters
     ----------
     term : Term
         The term.
-    targets : Sequence of int
-        The new index of each of the innermost ``len(targets)`` variables.
+    targets : Mapping of str to Sequence of int
+        For each sort, the new index of each of the innermost variables of
+        the sort; a sort that is absent has none.
     signature : Signature
         Its signature.
-    shift : int or None
-        Where the variables beyond ``targets`` go: variable ``i`` becomes
-        ``i - len(targets) + shift``. ``None`` keeps them in place.
+    shifts : Mapping of str to int, or None
+        Where the variables beyond ``targets`` go: variable ``i`` of a sort
+        becomes ``i - len(targets[sort]) + shifts[sort]``. A sort that is
+        absent, or ``None``, keeps them in place.
 
     Returns
     -------
     Term
         The renamed term.
     """
-    count = len(targets)
+    given = {} if shifts is None else shifts
+    kept = {sort: len(images) for sort, images in targets.items()}
     return substitute(
-        term,
-        Substitution.renaming(tuple(targets), count if shift is None else shift),
-        signature,
+        term, Substitution.renaming(targets, {**kept, **given}), signature
     )
 
 
@@ -339,7 +369,8 @@ def instantiate(body: Term, values: Sequence[Term], signature: Signature) -> Ter
 
     ``body`` is an argument that binds ``len(values)`` variables, in
     declaration order, and ``values`` are terms in the binder's outer
-    context. ``instantiate(M, (N,))`` is the ``M[N]`` of beta reduction.
+    context, each of its variable's sort. ``instantiate(M, (N,))`` is the
+    ``M[N]`` of beta reduction.
 
     Parameters
     ----------
@@ -355,12 +386,11 @@ def instantiate(body: Term, values: Sequence[Term], signature: Signature) -> Ter
     Term
         The body with the bound variables replaced, in the outer context.
     """
-    return substitute(
-        body, Substitution(replacements=tuple(reversed(tuple(values)))), signature
-    )
+    sorts = tuple(sort_of(value, signature) for value in values)
+    return substitute(body, Substitution.instantiating(sorts, values), signature)
 
 
-def free_variables(term: Term, signature: Signature) -> frozenset[int]:
+def free_variables(term: Term, signature: Signature) -> frozenset[Variable]:
     """The free variables of a term.
 
     Parameters
@@ -372,21 +402,25 @@ def free_variables(term: Term, signature: Signature) -> frozenset[int]:
 
     Returns
     -------
-    frozenset of int
-        Their indices in the term's context.
+    frozenset of tuple of str and int
+        The sort of each, and its index among the variables of that sort in
+        the term's context.
     """
     return free_indices(term, signature)
 
 
-def strengthen(term: Term, drop: frozenset[int], signature: Signature) -> Term | None:
+def strengthen(
+    term: Term, drop: frozenset[Variable], signature: Signature
+) -> Term | None:
     """Remove unused variables from a term's context.
 
     Parameters
     ----------
     term : Term
         The term.
-    drop : frozenset of int
-        Variables of its context to remove; the others are renumbered.
+    drop : frozenset of tuple of str and int
+        Variables of its context to remove, each its sort and its index;
+        the others of the same sort are renumbered.
     signature : Signature
         Its signature.
 
@@ -398,19 +432,20 @@ def strengthen(term: Term, drop: frozenset[int], signature: Signature) -> Term |
     """
     if not drop:
         return term
-    used = free_indices(term, signature)
-    if used & drop:
+    if free_indices(term, signature) & drop:
         return None
-    bound = max(max(used, default=-1), max(drop)) + 1
-    targets: list[int] = []
-    kept = 0
-    for index in range(bound):
-        if index in drop:
-            targets.append(0)
-        else:
-            targets.append(kept)
-            kept += 1
-    return rename(term, targets, signature, shift=kept)
+    targets: dict[str, list[int]] = {}
+    shifts: dict[str, int] = {}
+    for sort in {sort for sort, _ in drop}:
+        dropped = {index for own, index in drop if own == sort}
+        images: list[int] = []
+        kept = 0
+        for index in range(max(dropped) + 1):
+            images.append(0 if index in dropped else kept)
+            kept += index not in dropped
+        targets[sort] = images
+        shifts[sort] = kept
+    return rename(term, targets, signature, shifts)
 
 
 def level_name(level: int) -> str:
@@ -514,9 +549,7 @@ def tokens(term: Term) -> Iterator[_Token]:
         node = stack.pop()
         if isinstance(node, Term):
             if node.op == BOUND_VAR:
-                index = node.args[0]
-                assert isinstance(index, int)
-                yield (1, BOUND_VAR, index)
+                yield (1, *variable_of(node))
                 continue
             yield (2, node.op, len(node.args))
             stack.extend(reversed(node.args))
@@ -527,8 +560,9 @@ def tokens(term: Term) -> Iterator[_Token]:
 def sort_key(term: Term) -> tuple[_Token, ...]:
     """A key that orders terms totally, consistently with equality.
 
-    Variables precede constructor applications; applications compare by
-    operator name, then arity, then arguments from left to right.
+    Variables precede constructor applications and compare by sort, then
+    index; applications compare by operator name, then arity, then arguments
+    from left to right.
 
     Parameters
     ----------
@@ -656,12 +690,13 @@ class NamedTerm(ValueModel):
 def from_named(
     term: NamedTerm | Name,
     signature: Signature,
-    context: Sequence[str] = (),
+    context: Sequence[Binding] = (),
 ) -> Term:
     """The de Bruijn term of a named term.
 
     A name refers to the innermost enclosing binder of that name, then to
-    ``context``.
+    ``context``. Its index counts the variables of its own sort bound inside
+    that binder.
 
     Parameters
     ----------
@@ -669,8 +704,8 @@ def from_named(
         The named term.
     signature : Signature
         Its signature.
-    context : Sequence of str
-        The names of the free variables, outermost first.
+    context : Sequence of tuple of str and str
+        The name and the sort of each free variable, outermost first.
 
     Returns
     -------
@@ -680,12 +715,13 @@ def from_named(
     Raises
     ------
     BindingError
-        If a name is unbound, an abstraction binds the wrong number of
-        names, or a binding argument is given without an abstraction.
+        If a name is unbound or its variable has another sort than its
+        position, an abstraction binds the wrong number of names, or a
+        binding argument is given without an abstraction.
     """
     names = tuple(context)
     if isinstance(term, Name):
-        return bound_var(_index_of(term.name, names))
+        return bound_var(*_variable_named(term.name, names))
     constructor = signature.constructors.get(term.op)
     if constructor is None:
         raise BindingError(
@@ -706,7 +742,15 @@ def from_named(
                     f"{position}, got {len(argument.names)} names"
                 )
             arguments.append(
-                from_named(argument.body, signature, names + argument.names)
+                from_named(
+                    argument.body,
+                    signature,
+                    names
+                    + tuple(
+                        (name, variable.sort)
+                        for name, variable in zip(argument.names, scope, strict=True)
+                    ),
+                )
             )
             continue
         if scope:
@@ -717,36 +761,46 @@ def from_named(
         if isinstance(argument, NamedTerm):
             arguments.append(from_named(argument, signature, names))
         elif isinstance(argument, Name):
-            index = _index_of(argument.name, names)
-            arguments.append(index if declared.kind == "index" else bound_var(index))
+            sort, index = _variable_named(argument.name, names)
+            if sort != declared.name:
+                raise BindingError(
+                    f"variable {argument.name!r} of sort {sort!r} stands where "
+                    f"{term.op!r} takes {declared.name!r}"
+                )
+            arguments.append(
+                index if declared.kind == "index" else bound_var(sort, index)
+            )
         else:
             arguments.append(argument)
     return Term(op=term.op, args=tuple(arguments))
 
 
-def _index_of(name: str, names: tuple[str, ...]) -> int:
-    """The de Bruijn index of a name in a context.
+def _variable_named(name: str, names: tuple[Binding, ...]) -> Variable:
+    """The variable a name refers to in a context.
 
     Parameters
     ----------
     name : str
         The name.
-    names : tuple of str
+    names : tuple of tuple of str and str
         The context, outermost first.
 
     Returns
     -------
-    int
-        The index of its innermost occurrence.
+    tuple of str and int
+        The sort of its innermost occurrence, and the index among the
+        variables of that sort.
 
     Raises
     ------
     BindingError
         If the name is not in the context.
     """
-    for index, candidate in enumerate(reversed(names)):
+    passed: list[str] = []
+    for candidate, sort in reversed(names):
         if candidate == name:
-            return index
+            return sort, passed.count(sort)
+        passed.append(sort)
     raise BindingError(f"variable {name!r} is not bound")
 
 
@@ -777,15 +831,16 @@ def _fresh(base: str, taken: set[str]) -> str:
 def to_named(
     term: Term,
     signature: Signature,
-    context: Sequence[str] = (),
+    context: Sequence[Binding] = (),
     naming: Literal["fresh", "level"] = "fresh",
 ) -> NamedTerm | Name:
     """A named term for a de Bruijn term, with fresh bound names.
 
     With ``naming="fresh"`` each binder uses its declared variable names,
     renamed apart from every name in scope. With ``naming="level"`` a bound
-    variable is named by its declared name followed by its de Bruijn level
-    inside the term, so names are distinct by construction; this is how
+    variable is named by its declared name followed by the number of
+    binders of any sort around it inside the term, so names are distinct by
+    construction; this is how
     the generated QIEC ``show`` names them. Either way no variable is
     captured: the result read back by `from_named` is the original term.
 
@@ -795,9 +850,11 @@ def to_named(
         The term.
     signature : Signature
         Its signature.
-    context : Sequence of str
-        The names of the free variables, outermost first; a free variable
-        beyond them is named ``#k`` for its index ``k`` past the context.
+    context : Sequence of tuple of str and str
+        The name and the sort of each free variable, outermost first; a
+        free variable beyond them is named ``#k`` for its index ``k`` past
+        those of its sort, after the sort's name when the signature has
+        variables of several sorts.
     naming : str
         ``"fresh"`` or ``"level"``.
 
@@ -809,34 +866,39 @@ def to_named(
     names = tuple(context)
     outer = len(names)
 
-    def name_of(index: int, scope: tuple[str, ...]) -> str:
+    several = len(signature.variable_sorts) > 1
+
+    def name_of(sort: str, index: int, scope: tuple[Binding, ...]) -> str:
         """The name of a variable in scope.
 
         Parameters
         ----------
+        sort : str
+            Its sort.
         index : int
-            Its de Bruijn index.
-        scope : tuple of str
-            The names in scope.
+            Its index among the variables of that sort.
+        scope : tuple of tuple of str and str
+            The variables in scope.
 
         Returns
         -------
         str
             Its name.
         """
-        if index < len(scope):
-            return scope[-1 - index]
-        return f"#{index - len(scope)}"
+        own = [name for name, of in scope if of == sort]
+        if index < len(own):
+            return own[-1 - index]
+        return f"{sort if several else ''}#{index - len(own)}"
 
-    def visit(node: Term, scope: tuple[str, ...]) -> NamedTerm | Name:
+    def visit(node: Term, scope: tuple[Binding, ...]) -> NamedTerm | Name:
         """Name one subterm.
 
         Parameters
         ----------
         node : Term
             The subterm.
-        scope : tuple of str
-            The names in scope.
+        scope : tuple of tuple of str and str
+            The variables in scope.
 
         Returns
         -------
@@ -844,28 +906,26 @@ def to_named(
             Its named form.
         """
         if node.op == BOUND_VAR:
-            index = node.args[0]
-            assert isinstance(index, int)
-            return Name(name=name_of(index, scope))
+            return Name(name=name_of(*variable_of(node), scope))
         constructor = signature.constructor(node.op)
         arguments: list[NamedArgument] = []
         for position, argument in enumerate(node.args):
             bound = constructor.bound_at(position)
             declared = signature.sorts[constructor.domain[position]]
             if bound:
-                taken = set(scope)
-                fresh: list[str] = []
+                taken = {name for name, _ in scope}
+                fresh: list[Binding] = []
                 for offset, variable in enumerate(bound):
                     if naming == "level":
                         chosen = f"{variable.name}{len(scope) - outer + offset}"
                     else:
                         chosen = _fresh(variable.name, taken)
                     taken.add(chosen)
-                    fresh.append(chosen)
+                    fresh.append((chosen, variable.sort))
                 assert isinstance(argument, Term)
                 arguments.append(
                     Abstraction(
-                        names=tuple(fresh),
+                        names=tuple(name for name, _ in fresh),
                         body=visit(argument, scope + tuple(fresh)),
                     )
                 )
@@ -873,7 +933,7 @@ def to_named(
                 arguments.append(visit(argument, scope))
             elif declared.kind == "index":
                 assert isinstance(argument, int)
-                arguments.append(Name(name=name_of(argument, scope)))
+                arguments.append(Name(name=name_of(declared.name, argument, scope)))
             else:
                 arguments.append(argument)
         return NamedTerm(op=node.op, args=tuple(arguments))
@@ -881,7 +941,12 @@ def to_named(
     return visit(term, names)
 
 
-def render(term: NamedTerm | Name, quote: str = "") -> str:
+_AS_NAMED: Mapping[str, str] = MappingProxyType({})
+
+
+def render(
+    term: NamedTerm | Name, quote: str = "", written: Mapping[str, str] = _AS_NAMED
+) -> str:
     """The text of a named term.
 
     Parameters
@@ -891,6 +956,9 @@ def render(term: NamedTerm | Name, quote: str = "") -> str:
     quote : str
         Empty to write data leaves as Python literals, or a quotation mark
         written around string leaves instead, with other leaves bare.
+    written : Mapping of str to str
+        How to write a constructor, by its name; one left out is written
+        as it is named.
 
     Returns
     -------
@@ -900,27 +968,29 @@ def render(term: NamedTerm | Name, quote: str = "") -> str:
     """
     if isinstance(term, Name):
         return term.name
+    head = written.get(term.op, term.op)
     if not term.args:
-        return term.op
+        return head
     parts: list[str] = []
     for argument in term.args:
         if isinstance(argument, Abstraction):
-            parts.append(f"{', '.join(argument.names)}. {render(argument.body, quote)}")
+            body = render(argument.body, quote, written)
+            parts.append(f"{', '.join(argument.names)}. {body}")
         elif isinstance(argument, NamedTerm | Name):
-            parts.append(render(argument, quote))
+            parts.append(render(argument, quote, written))
         elif quote and isinstance(argument, str):
             parts.append(f"{quote}{argument}{quote}")
         elif quote:
             parts.append(str(argument))
         else:
             parts.append(repr(argument))
-    return f"{term.op}({', '.join(parts)})"
+    return f"{head}({', '.join(parts)})"
 
 
 def show(
     term: Term,
     signature: Signature,
-    context: Sequence[str] = (),
+    context: Sequence[Binding] = (),
     naming: Literal["fresh", "level"] = "fresh",
 ) -> str:
     """Print a term with fresh names for its bound variables.
@@ -931,8 +1001,8 @@ def show(
         The term.
     signature : Signature
         Its signature.
-    context : Sequence of str
-        Names of the free variables, outermost first.
+    context : Sequence of tuple of str and str
+        The name and the sort of each free variable, outermost first.
     naming : str
         ``"fresh"`` for minimal renaming apart, or ``"level"`` for the
         names and string quoting of the generated QIEC ``show``.
@@ -940,10 +1010,12 @@ def show(
     Returns
     -------
     str
-        The text, as `render` writes `to_named` of the term.
+        The text, as `render` writes `to_named` of the term, with a
+        constructor of an extending sort under the name it is written with.
     """
     named = to_named(term, signature, context, naming)
-    return render(named, '"' if naming == "level" else "")
+    written = {item.name: item.member for item in signature.constructors_t}
+    return render(named, '"' if naming == "level" else "", written)
 
 
 # ---------------------------------------------------------------------------
@@ -995,11 +1067,15 @@ class Scoped[V](ValueModel):
         return self.apply(tuple(values))
 
 
+type _Environment[V] = tuple[tuple[str, V], ...]
+"""The sort and the value of each variable in scope, outermost first."""
+
+
 def _scoped[V](
     body: Term,
-    environment: tuple[V, ...],
-    run: Callable[[Term, tuple[V, ...]], V],
-    arity: int,
+    environment: _Environment[V],
+    run: Callable[[Term, _Environment[V]], V],
+    binders: tuple[str, ...],
 ) -> Scoped[V]:
     """The `Scoped` value of a binding argument.
 
@@ -1008,11 +1084,11 @@ def _scoped[V](
     body : Term
         The argument.
     environment : tuple
-        The values in scope at the binder.
+        The variables in scope at the binder.
     run : Callable
         The fold.
-    arity : int
-        The number of variables bound.
+    binders : tuple of str
+        The sorts of the variables bound, outermost first.
 
     Returns
     -------
@@ -1033,9 +1109,9 @@ def _scoped[V](
         V
             The fold.
         """
-        return run(body, environment + values)
+        return run(body, environment + tuple(zip(binders, values, strict=True)))
 
-    return Scoped(arity=arity, apply=apply)
+    return Scoped(arity=len(binders), apply=apply)
 
 
 type FoldArgument[V] = V | Scoped[V] | DataLeaf
@@ -1075,7 +1151,7 @@ def fold[V](
     term: Term,
     signature: Signature,
     algebra: SubstitutionAlgebra[V],
-    environment: Sequence[V] = (),
+    environment: Sequence[tuple[str, V]] = (),
 ) -> V:
     """The unique substitution-respecting map from terms into an algebra.
 
@@ -1092,8 +1168,8 @@ def fold[V](
         Its signature.
     algebra : SubstitutionAlgebra
         The algebra.
-    environment : Sequence
-        The value of each free variable, outermost first.
+    environment : Sequence of tuple of str and V
+        The sort and the value of each free variable, outermost first.
 
     Returns
     -------
@@ -1106,7 +1182,7 @@ def fold[V](
         If a variable is outside the environment.
     """
 
-    def run(node: Term, scope: tuple[V, ...]) -> V:
+    def run(node: Term, scope: _Environment[V]) -> V:
         """Fold one term in an environment.
 
         Parameters
@@ -1127,9 +1203,7 @@ def fold[V](
         while True:
             if current is not None:
                 if current.op == BOUND_VAR:
-                    index = current.args[0]
-                    assert isinstance(index, int)
-                    value = _lookup(scope, index)
+                    value = _lookup(scope, *variable_of(current))
                     current = None
                     if not frames:
                         return value
@@ -1153,27 +1227,30 @@ def fold[V](
             declared = signature.sorts[constructor.domain[position]]
             if bound:
                 assert isinstance(argument, Term)
-                done.append(_scoped(argument, scope, run, len(bound)))
+                binders = tuple(variable.sort for variable in bound)
+                done.append(_scoped(argument, scope, run, binders))
             elif isinstance(argument, Term):
                 current = argument
             elif declared.kind == "index":
                 assert isinstance(argument, int)
-                done.append(_lookup(scope, argument))
+                done.append(_lookup(scope, declared.name, argument))
             else:
                 done.append(argument)
 
     return run(term, tuple(environment))
 
 
-def _lookup[V](environment: tuple[V, ...], index: int) -> V:
+def _lookup[V](environment: _Environment[V], sort: str, index: int) -> V:
     """The value of a variable.
 
     Parameters
     ----------
     environment : tuple
-        The values, outermost first.
+        The sort and the value of each variable, outermost first.
+    sort : str
+        The variable's sort.
     index : int
-        The de Bruijn index.
+        Its index among the variables of that sort.
 
     Returns
     -------
@@ -1185,26 +1262,54 @@ def _lookup[V](environment: tuple[V, ...], index: int) -> V:
     BindingError
         If the index is outside the environment.
     """
-    if index < 0 or index >= len(environment):
+    values = [value for of, value in environment if of == sort]
+    if index < 0 or index >= len(values):
         raise BindingError(
-            f"variable {index} is outside an environment of {len(environment)}"
+            f"variable {index} of sort {sort!r} is outside an environment with "
+            f"{len(values)} variables of that sort"
         )
-    return environment[-1 - index]
+    return values[-1 - index]
+
+
+type Depth = Mapping[str, int]
+"""How many variables of each sort a context has; an absent sort has none."""
+
+
+def _deeper(depth: Depth, binders: Sequence[str]) -> Depth:
+    """The depth of a context extended by some variables.
+
+    Parameters
+    ----------
+    depth : Mapping of str to int
+        The context's depth.
+    binders : Sequence of str
+        The sort of each variable that is added.
+
+    Returns
+    -------
+    Mapping of str to int
+        The extended context's depth.
+    """
+    extended = dict(depth)
+    for sort in binders:
+        extended[sort] = extended.get(sort, 0) + 1
+    return extended
 
 
 class Built(ValueModel):
     """A term as a function of the depth of the context it is placed in.
 
     The carrier of `TermAlgebra`: a variable is a de Bruijn level, so its
-    index depends on how deep the context is where the term is used.
+    index depends on how many variables of its sort the context has where the
+    term is used.
 
     Parameters
     ----------
-    at : Callable[[int], Term]
-        The term at each depth.
+    at : Callable[[Mapping[str, int]], Term]
+        The term at each depth, the number of variables of each sort.
     """
 
-    at: Callable[[int], Term] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    at: Callable[[Depth], Term] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
 class TermAlgebra:
@@ -1236,13 +1341,13 @@ class TermAlgebra:
         """
         constructor = self.signature.constructor(op)
 
-        def at(depth: int) -> Term:
-            """Build the node in a context of ``depth`` variables.
+        def at(depth: Depth) -> Term:
+            """Build the node in a context of some depth.
 
             Parameters
             ----------
-            depth : int
-                The depth.
+            depth : Mapping of str to int
+                How many variables of each sort the context has.
 
             Returns
             -------
@@ -1254,14 +1359,16 @@ class TermAlgebra:
                 bound = constructor.bound_at(position)
                 declared = self.signature.sorts[constructor.domain[position]]
                 if isinstance(argument, Scoped):
-                    variables = [_level(depth + k) for k in range(len(bound))]
-                    built.append(argument(*variables).at(depth + len(bound)))
+                    binders = tuple(variable.sort for variable in bound)
+                    variables = [
+                        _level(sort, depth.get(sort, 0) + binders[:k].count(sort))
+                        for k, sort in enumerate(binders)
+                    ]
+                    built.append(argument(*variables).at(_deeper(depth, binders)))
                 elif isinstance(argument, Built):
                     value = argument.at(depth)
                     if declared.kind == "index":
-                        index = value.args[0]
-                        assert value.op == BOUND_VAR and isinstance(index, int)
-                        built.append(index)
+                        built.append(variable_of(value)[1])
                     else:
                         built.append(value)
                 else:
@@ -1271,13 +1378,16 @@ class TermAlgebra:
         return Built(at=at)
 
 
-def _level(level: int) -> Built:
-    """The variable bound at a context level.
+def _level(sort: str, level: int) -> Built:
+    """The variable of a sort bound at a context level.
 
     Parameters
     ----------
+    sort : str
+        The sort.
     level : int
-        The de Bruijn level, counted from the outermost variable.
+        The de Bruijn level among the variables of that sort, counted from
+        the outermost.
 
     Returns
     -------
@@ -1285,69 +1395,53 @@ def _level(level: int) -> Built:
         The variable's index at each depth.
     """
 
-    def at(depth: int) -> Term:
+    def at(depth: Depth) -> Term:
         """The variable's de Bruijn index at a depth.
 
         Parameters
         ----------
-        depth : int
-            The depth of the context.
+        depth : Mapping of str to int
+            How many variables of each sort the context has.
 
         Returns
         -------
         Term
-            ``BoundVar(depth - 1 - level)``.
+            ``BoundVar(sort, depth[sort] - 1 - level)``.
         """
-        return bound_var(depth - 1 - level)
+        return bound_var(sort, depth[sort] - 1 - level)
 
     return Built(at=at)
 
 
-def rebuild(term: Term, signature: Signature, depth: int = 0) -> Term:
+def rebuild(term: Term, signature: Signature, context: tuple[str, ...] = ()) -> Term:
     """Fold a term into the initial algebra, which gives it back.
 
     Parameters
     ----------
     term : Term
-        A term in a context of ``depth`` variables.
+        The term.
     signature : Signature
         Its signature.
-    depth : int
-        The size of its context.
+    context : tuple of str
+        The sorts of its free variables, outermost first.
 
     Returns
     -------
     Term
         The same term.
     """
-    environment = tuple(_level(level) for level in range(depth))
-    return fold(term, signature, TermAlgebra(signature), environment).at(depth)
-
-
-def environment_of(
-    substitution: Mapping[int, Term] | Sequence[Term],
-) -> tuple[Term, ...]:
-    """Replacements of a finite context as an environment.
-
-    Parameters
-    ----------
-    substitution : Mapping or Sequence
-        The replacement of each variable, by index.
-
-    Returns
-    -------
-    tuple of Term
-        The replacements, outermost first.
-    """
-    if isinstance(substitution, Mapping):
-        size = max(substitution, default=-1) + 1
-        return tuple(substitution[size - 1 - i] for i in range(size))
-    return tuple(reversed(tuple(substitution)))
+    environment = tuple(
+        (sort, _level(sort, context[:position].count(sort)))
+        for position, sort in enumerate(context)
+    )
+    folded = fold(term, signature, TermAlgebra(signature), environment)
+    return folded.at(_deeper({}, context))
 
 
 __all__ = [
     "BOUND_VAR",
     "Abstraction",
+    "Binding",
     "BindingError",
     "Built",
     "FoldArgument",
@@ -1365,7 +1459,6 @@ __all__ = [
     "check_term",
     "compare",
     "content_hash",
-    "environment_of",
     "fold",
     "free_variables",
     "from_named",
@@ -1376,6 +1469,7 @@ __all__ = [
     "render",
     "show",
     "sort_key",
+    "sort_of",
     "strengthen",
     "substitute",
     "tokens",

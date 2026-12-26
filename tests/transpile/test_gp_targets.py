@@ -55,7 +55,9 @@ _ONE_FEATURE = (_FIXTURES / "families" / "gp.qvr").read_text()
 
 #: An observed draw at four one-feature locations.
 _OBSERVED = """object Idx : FinSet 4
-program prog(x : Real[Fin Idx], y : Real[Fin Idx]) : Idx -> Idx
+object Values : Real 1
+
+program prog(x : Real[Fin Idx], y : Real[Fin Idx]) : Idx -> Values
     let ell <- sample LogNormal(loc=0.0, scale=0.5)
     observe y : Idx <- GP(length_scale=ell, amplitude=1.3, inputs=x)
     return y

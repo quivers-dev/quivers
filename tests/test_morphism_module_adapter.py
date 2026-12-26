@@ -142,7 +142,9 @@ def test_program_binding_let_composed_chain_compiles_and_runs() -> None:
 
     define h = f >> g
 
-    program p : A -> C
+    object Values : Real 1
+
+    program p : A -> Values
         let out <- apply h
         return out
 
@@ -175,7 +177,9 @@ def test_program_binding_let_composed_chain_has_learnable_params() -> None:
 
     define h = f >> g
 
-    program p : A -> C
+    object Values : Real 1
+
+    program p : A -> Values
         let out <- apply h
         return out
 

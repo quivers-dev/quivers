@@ -4,7 +4,9 @@
 object Dk : FinSet 3
 object Row : FinSet 4
 object One : FinSet 1
-program mvn_lkj_factor : One -> One
+object Values : Real 1
+
+program mvn_lkj_factor : One -> Values
     let L : Dk <- sample LKJCholesky(concentration=2.0)
     let sigma : Dk <- sample HalfNormal(scale=1.0)
     let mu : Dk <- sample Normal(loc=0.0, scale=1.0)

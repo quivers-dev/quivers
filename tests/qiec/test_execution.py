@@ -78,7 +78,7 @@ def test_specialization_reaches_constructed_gadt_results() -> None:
         "index Nat = Z | S(Nat)\n\n"
         "family Vec[A : Type](n : Nat) : Type\n"
         "    constructor Nil : Vec[A](Z)\n"
-        "    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))\n\n"
+        "    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))\n\n"
         "define singleton[A : Type](value : A) : Vec[A](S(Z)) !{} =\n"
         "    return (Cons[A, Z](value, (Nil[A]() : Vec[A](Z))) "
         ": Vec[A](S(Z)))\n"

@@ -1,12 +1,12 @@
 """Native value-only Markov certificates preserve exact rational evidence."""
 
 from fractions import Fraction
-from hashlib import sha256
 
 import didactic.api as dx
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.relations import accuracy
 from quivers.dsl import Compiler, module_to_source, parse
 from quivers.qiec import (
@@ -112,7 +112,7 @@ def _decode(value):
 
 def test_existing_fixed_markov_pair_bytes_are_unchanged():
     encoded = dumps(_observation())
-    assert sha256(encoded.encode()).hexdigest() == (
+    assert encoding_digest(_observation()) == (
         "a39462afa9543170be9dee420a340332bce1d4d1dc9af3a29d7cb6ab8415f8e1"
     )
     assert dumps(loads(encoded)) == encoded

@@ -22,15 +22,15 @@ The `SampleSite` and `Trace` data types are defined in
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import cast
 
 import torch
 
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import GivenValue, MonadicProgram
 from quivers.effects.interpreter import _cached_kernel, _split_observations
 from quivers.effects.program_module import scanned_sites
 from quivers.effects.trace_handler import TraceHandler
 from quivers.effects.trace_types import SampleSite, Trace
+from quivers.qiec.host_values import host_observations
 from quivers.qiec.evaluator import UnusedObservationsError
 
 
@@ -40,7 +40,7 @@ __all__ = ["SampleSite", "Trace", "trace"]
 def trace(
     program: MonadicProgram,
     x: torch.Tensor,
-    observations: dict[str, object] | None = None,
+    observations: Mapping[str, GivenValue] | None = None,
 ) -> Trace:
     """Execute a program and record all sample sites.
 
@@ -59,7 +59,7 @@ def trace(
     x : torch.Tensor
         Program input, shape ``(B, ...)``: ``B`` independent runs of
         the program.
-    observations : dict[str, object] or None
+    observations : Mapping[str, GivenValue] or None
         Data and clamped values by name. Tensor values may have a leading
         run axis of length ``B``, or be shared across runs. Checked programs
         can accept typed host data, including a finite structured law as
@@ -78,7 +78,7 @@ def trace(
 def _trace_run(
     program: MonadicProgram,
     x: torch.Tensor,
-    observations: dict[str, object] | None,
+    observations: Mapping[str, GivenValue] | None,
     handler: TraceHandler,
 ) -> Trace:
     """Record a forward run with the requested trace-handler configuration.
@@ -100,9 +100,7 @@ def _trace_run(
         The completed trace, with the program's output and total score.
     """
     with handler:
-        output = program.rsample(
-            x, torch.Size(), cast(dict[str, torch.Tensor] | None, observations)
-        )
+        output = program.rsample(x, torch.Size(), observations)
     return handler.trace.with_(
         output=output, log_joint=handler.total_log_joint(x.device)
     )
@@ -111,7 +109,7 @@ def _trace_run(
 def _replay_trace(
     program: MonadicProgram,
     x: torch.Tensor,
-    observations: Mapping[str, object],
+    observations: Mapping[str, GivenValue],
     latents: Mapping[str, torch.Tensor],
     *,
     retain_occurrences: bool = True,
@@ -139,12 +137,14 @@ def _replay_trace(
 
     Raises
     ------
+    HostValueError
+        If the observations are not a mapping keyed by names.
     ValueError
         If a stacked value is given alongside one of its occurrences or
         if an explicitly addressed occurrence is never reached.
     """
     scanned = scanned_sites(program)
-    values = dict(observations)
+    values: dict[str, GivenValue] = host_observations(observations)
     occurrences = {}
     stacked = {}
     for name, value in latents.items():
@@ -161,7 +161,7 @@ def _replay_trace(
         else:
             values[name] = value
     if stacked:
-        _, _, data = _split_observations(program, cast(dict[str, torch.Tensor], values))
+        _, _, data = _split_observations(program, values)
         kernel = _cached_kernel(program, tuple(sorted(data)))
         for label, value in stacked.items():
             rank = kernel.scan_depths[label] + len(kernel.site_events[label])

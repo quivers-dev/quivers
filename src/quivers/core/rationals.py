@@ -24,7 +24,12 @@ import torch
 from quivers.core.algebras import RealAlgebra, _GOLAN, _UNITAL_TESTS
 from quivers.core.laws import Proved
 from quivers._lazy import lazy_module
-from quivers.core.exact import RationalTensor, entries_of, exact_scalar
+from quivers.core.exact import (
+    InexactOperation,
+    RationalTensor,
+    entries_of,
+    exact_scalar,
+)
 
 if TYPE_CHECKING:
     import numpy as np
@@ -53,6 +58,8 @@ def as_rational(t: torch.Tensor) -> RationalTensor:
         is.
     """
     if isinstance(t, RationalTensor):
+        if not bool(torch.isfinite(t).all()):
+            raise InexactOperation("rational", "an infinity is not a rational number")
         return t
     if t.is_floating_point():
         host = t.detach().cpu().to(torch.float64)
@@ -230,8 +237,6 @@ class RationalAlgebra(RealAlgebra):
             rational, integer, or truth tensor, and every finite entry of a
             floating one.
         """
-        if isinstance(t, RationalTensor):
-            return torch.ones(tuple(t.shape), dtype=torch.bool)
         if t.is_floating_point():
             return torch.isfinite(t)
         return torch.ones(tuple(t.shape), dtype=torch.bool)

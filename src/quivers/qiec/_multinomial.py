@@ -13,7 +13,7 @@ from quivers.qiec.reference_support import (
     _integer_observation,
     DistributionError,
     vector_parameter,
-    simplex,
+    category_log_probabilities,
 )
 
 
@@ -51,21 +51,7 @@ def _parameters(arguments: Mapping[str, object], family: str):
         return int(n), values
     if ("probs" in arguments) == ("logits" in arguments):
         raise DistributionError("Multinomial requires exactly one of probs and logits")
-    if "probs" in arguments:
-        probabilities = simplex(arguments, family)
-        return int(n), tuple(math.log(v) if v > 0 else -math.inf for v in probabilities)
-    logits = vector_parameter(arguments, "logits", family)
-    if (
-        not logits
-        or any(math.isnan(v) or v == math.inf for v in logits)
-        or max(logits) == -math.inf
-    ):
-        raise DistributionError(
-            "Multinomial logits require a finite category and no NaN or positive infinity"
-        )
-    peak = max(logits)
-    log_total = peak + math.log(sum(math.exp(v - peak) for v in logits))
-    return int(n), tuple(v - log_total for v in logits)
+    return int(n), category_log_probabilities(arguments, family)
 
 
 def _event(value: object, n: int, categories: int):

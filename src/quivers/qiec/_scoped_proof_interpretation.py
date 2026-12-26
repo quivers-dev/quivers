@@ -72,8 +72,8 @@ def scoped_lookup_computations(
     lookups: dict[FamilyId, NamedComputation] = {}
     for selected, member in syntax.members.items():
         answer = carriers[selected]
-        identity = ComputationId.derive(
-            syntax.module.module, name, selected, "scoped-lookup"
+        identity = ComputationId.owned(
+            syntax.module.module, name, name, selected, "scoped-lookup"
         )
         lookup_name = names[selected]
         origin = SourceOrigin(

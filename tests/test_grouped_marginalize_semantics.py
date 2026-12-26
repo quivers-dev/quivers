@@ -91,7 +91,9 @@ def test_three_level_nested_gradient_flows_to_continuous_latent() -> None:
     object K2 : FinSet 2
     object K3 : FinSet 2
 
-    program nested : Resp -> Resp
+    object Values : Real 1
+
+    program nested : Resp -> Values
         let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         let probs_1 : K1 <- sample HalfNormal(scale=1.0)
         let probs_2 : K2 <- sample HalfNormal(scale=1.0)
@@ -145,7 +147,9 @@ def test_three_level_nested_score_matches_manual_recursion() -> None:
     object K2 : FinSet 2
     object K3 : FinSet 3
 
-    program nested : Resp -> Resp
+    object Values : Real 1
+
+    program nested : Resp -> Values
         let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         let probs_1 : K1 <- sample HalfNormal(scale=1.0)
         let probs_2 : K2 <- sample HalfNormal(scale=1.0)
@@ -206,7 +210,9 @@ def test_nested_product_plate_sums_along_the_projection() -> None:
     object K1 : FinSet 2
     object K2 : FinSet 3
 
-    program demo : Resp -> Resp
+    object Values : Real 1
+
+    program demo : Resp -> Values
         let mu_shift <- sample Normal(loc=0.0, scale=1.0)
         let probs_outer : K1 <- sample HalfNormal(scale=1.0)
         let probs_inner : K2 <- sample HalfNormal(scale=1.0)
@@ -304,7 +310,9 @@ def test_body_with_multiple_lets_using_latent() -> None:
     object Resp : FinSet 4
     object Class : FinSet 3
 
-    program bodylet : Resp -> Resp
+    object Values : Real 1
+
+    program bodylet : Resp -> Values
         let probs : Class <- sample HalfNormal(scale=1.0)
         marginalize cls : Class <- Categorical(probs=probs) [over=Item]
             observe r : Resp <- HalfNormal(scale=1.0) [via=idx]

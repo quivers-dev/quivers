@@ -16,24 +16,24 @@ family Head : Type
     constructor Governor : TargetWord -> Head
 
 family Dependency : Type
-    constructor Arc : String * String * Int * String * Head * Confidence -> Dependency
+    constructor Arc : String, String, Int, String, Head, Confidence -> Dependency
 
 family Observation : Type
     constructor NoAnalysis : TargetWord -> Observation
-    constructor Analyses : TargetWord * D.List[Dependency] -> Observation
+    constructor Analyses : TargetWord, D.List[Dependency] -> Observation
 
 family Projection : Type
     constructor Unmapped : SourceWord -> Projection
-    constructor Mapped : SourceWord * D.List[Observation] -> Projection
+    constructor Mapped : SourceWord, D.List[Observation] -> Projection
 
 family CoordinateSpace : Type
-    constructor Tokenization : String * String * String -> CoordinateSpace
+    constructor Tokenization : String, String, String -> CoordinateSpace
 
 family Report : Type
-    constructor Joined : String * String * String * CoordinateSpace * CoordinateSpace * D.List[Projection] -> Report
+    constructor Joined : String, String, String, CoordinateSpace, CoordinateSpace, D.List[Projection] -> Report
 
 family Problem : Type
-    constructor InvalidReference : String * String -> Problem
+    constructor InvalidReference : String, String -> Problem
 
 effect InvalidInput
     reject[A : Type] : Problem -> A

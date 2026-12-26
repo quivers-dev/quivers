@@ -14,7 +14,9 @@ from quivers.transpile import available_targets, transpile
 
 MODEL = """object Obs : FinSet 4
 
-program regression(scale : Real) : Obs -> Obs
+object Values : Real 1
+
+program regression(scale : Real) : Obs -> Values
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

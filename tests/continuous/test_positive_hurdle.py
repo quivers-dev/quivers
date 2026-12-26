@@ -174,7 +174,7 @@ def test_fixed_mixed_inline_and_reference_execution_agree(name, parameters, base
         assert backend.family_log_prob(name, arguments, point) == pytest.approx(
             expected
         )
-        source = f"object Row : FinSet {rows}\nprogram model : Row -> Row\n    observe y : Row <- {name}({', '.join(f'{name}={value}' for name, value in zip(fields, parameters, strict=True))})\n    return y\nexport model\n"
+        source = f"object Row : FinSet {rows}\nobject Values : Real 1\nprogram model : Row -> Values\n    observe y : Row <- {name}({', '.join(f'{name}={value}' for name, value in zip(fields, parameters, strict=True))})\n    return y\nexport model\n"
         program = loads(source).morphism
         recorded = trace(
             program,

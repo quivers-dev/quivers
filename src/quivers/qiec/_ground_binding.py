@@ -1,13 +1,14 @@
 """Substitution on the ground values of an index sort with binders.
 
 A sort whose `UserIndexSort.binding_fields` say that an argument of a
-constructor binds variables holds terms with de Bruijn indices: a variable
-is a term of one of the sort's `UserIndexSort.variable_constructors`,
-``(label, i)`` as a ground value, naming the ``i``-th variable bound
-around it counted from the innermost, a field among the sort's
+constructor binds variables holds terms with de Bruijn indices, numbered
+apart for each of its `UserIndexSort.variable_sorts`: a variable is a term
+of one of the sort's `UserIndexSort.variable_constructors`, ``(label, i)``
+as a ground value, naming the ``i``-th enclosing binder of its own sort
+counted from the innermost, and a field among the sort's
 `UserIndexSort.reference_fields` names a variable by its index ``i``
-alone, and an argument that binds ``k`` variables is a body in the scope
-extended by ``k``. Equal values are
+alone. An argument that binds variables is a body in the scope extended by
+them, and a `BinderDepths` counts the variables of each sort. Equal values are
 alpha-equivalent terms, so a chart that keys items by their values keys
 them up to renaming of bound variables.
 
@@ -25,18 +26,41 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
-from quivers.qiec.kinds import UserIndexSort
+from quivers.qiec.kinds import BinderDepths, UserIndexSort
 
 type Ground = int | str | tuple["Ground", ...]
 """A ground index value: a number, a nullary constructor's label or a string
 head, or a constructor applied to its arguments."""
 
 
+@lru_cache(maxsize=4096)
+def extend(scope: BinderDepths, bound: BinderDepths) -> BinderDepths:
+    """The scope inside a binder.
+
+    Parameters
+    ----------
+    scope : BinderDepths
+        The scope around it.
+    bound : BinderDepths
+        The variables it binds.
+
+    Returns
+    -------
+    BinderDepths
+        The sum, one count per space.
+    """
+    return tuple(map(int.__add__, scope, bound))
+
+
 @lru_cache(maxsize=256)
 def _layout(
     sort: UserIndexSort,
-) -> tuple[dict[str, tuple[int, ...]], frozenset[str], dict[str, tuple[bool, ...]]]:
-    """The binding counts, variable labels, and reference fields of a sort.
+) -> tuple[
+    dict[str, tuple[BinderDepths, ...]],
+    dict[str, int],
+    dict[str, tuple[int | None, ...]],
+]:
+    """The binders, variable constructors, and reference fields of a sort.
 
     Parameters
     ----------
@@ -45,56 +69,68 @@ def _layout(
 
     Returns
     -------
-    tuple[dict[str, tuple[int, ...]], frozenset[str], dict[str, tuple[bool, ...]]]
-        For each constructor that binds, how many variables each argument
-        binds; the labels of the variable constructors; and for each
-        constructor with a reference field, which arguments are ones.
+    tuple[dict[str, tuple[BinderDepths, ...]], dict[str, int], dict[str, tuple[int | None, ...]]]
+        For each constructor that binds, the variables each argument binds;
+        the space of each variable constructor; and for each constructor
+        with a reference field, the space each argument names a variable of.
     """
-    binders: dict[str, tuple[int, ...]] = {}
-    for constructor, _, _ in sort.binding_fields:
-        name = sort.constructors[constructor]
-        binders[name] = sort.binds(name)
-    variables = frozenset(
-        sort.constructors[index] for index in sort.variable_constructors
-    )
-    references: dict[str, tuple[bool, ...]] = {}
-    for constructor, _ in sort.reference_fields:
-        name = sort.constructors[constructor]
-        references[name] = sort.references(name)
+    binders = {
+        name: sort.binds(name)
+        for name in {sort.constructors[field[0]] for field in sort.binding_fields}
+    }
+    variables = {
+        sort.constructors[constructor]: space
+        for constructor, space in sort.variable_constructors
+    }
+    references = {
+        name: sort.references(name)
+        for name in {sort.constructors[field[0]] for field in sort.reference_fields}
+    }
     return binders, variables, references
 
 
-def _variable(term: Ground, variables: frozenset[str]) -> tuple[str, int] | None:
-    """Read a variable term.
+def variable_spaces(sort: UserIndexSort, labels: Sequence[str]) -> tuple[int, ...]:
+    """The space of each variable constructor of a list.
 
     Parameters
     ----------
-    term : Ground
-        A value.
-    variables : frozenset[str]
-        The sort's variable labels.
+    sort : UserIndexSort
+        The sort.
+    labels : Sequence[str]
+        Variable constructors of it.
 
     Returns
     -------
-    tuple[str, int] | None
-        Its label and index, or ``None`` for any other value.
+    tuple[int, ...]
+        One space per constructor.
     """
-    if (
-        isinstance(term, tuple)
-        and len(term) == 2
-        and term[0] in variables
-        and isinstance(term[1], int)
-    ):
-        label = term[0]
-        assert isinstance(label, str)
-        return label, term[1]
-    return None
+    spaces = _layout(sort)[1]
+    return tuple(spaces[label] for label in labels)
+
+
+def parameter_indices(spaces: Sequence[int]) -> tuple[int, ...]:
+    """The index each parameter of a body has in it.
+
+    Parameters
+    ----------
+    spaces : Sequence[int]
+        The space of each parameter, outermost first.
+
+    Returns
+    -------
+    tuple[int, ...]
+        For each parameter, how many later ones share its space.
+    """
+    return tuple(
+        sum(later == space for later in spaces[position + 1 :])
+        for position, space in enumerate(spaces)
+    )
 
 
 def _map_free(
     term: Ground,
     sort: UserIndexSort,
-    replace: Callable[[str | None, int, int], Ground | None],
+    replace: Callable[[int, int, BinderDepths], Ground | None],
 ) -> Ground | None:
     """Rebuild a value, replacing each free variable.
 
@@ -109,10 +145,9 @@ def _map_free(
         The value.
     sort : UserIndexSort
         Its sort.
-    replace : Callable[[str | None, int, int], Ground | None]
-        Given the label of a free variable's constructor, or ``None`` at a
-        reference field, its index counted outside the value, and the
-        number of variables bound between the root and the occurrence,
+    replace : Callable[[int, int, BinderDepths], Ground | None]
+        Given the space of a free variable, its index counted outside the
+        value, and the variables bound between the root and the occurrence,
         the index of the variable to put there, the term to put there, or
         ``None`` to fail.
 
@@ -123,36 +158,14 @@ def _map_free(
     """
     binders, variables, references = _layout(sort)
 
-    def reference(index: int, crossed: int) -> Ground | None:
-        """The rebuilt value of a reference field.
-
-        Parameters
-        ----------
-        index : int
-            The field's value.
-        crossed : int
-            The variables bound between the root and the field.
-
-        Returns
-        -------
-        Ground | None
-            The index it names after the replacement, or ``None`` when the
-            replacement failed.
-        """
-        if index < crossed:
-            return index
-        image = replace(None, index - crossed, crossed)
-        assert image is None or isinstance(image, int)
-        return image
-
-    def walk(node: Ground, crossed: int) -> Ground | None:
+    def walk(node: Ground, crossed: BinderDepths) -> Ground | None:
         """Rebuild one subterm, replacing its free variables.
 
         Parameters
         ----------
         node : Ground
             The subterm.
-        crossed : int
+        crossed : BinderDepths
             The variables bound between the root and the subterm.
 
         Returns
@@ -160,55 +173,63 @@ def _map_free(
         Ground | None
             The rebuilt subterm, or ``None`` when a replacement failed.
         """
-        found = _variable(node, variables)
-        if found is not None:
-            label, index = found
-            if index < crossed:
-                return node
-            image = replace(label, index - crossed, crossed)
-            return (label, image) if isinstance(image, int) else image
         if not isinstance(node, tuple) or not node:
             return node
         head = node[0]
-        counts = binders.get(head) if isinstance(head, str) else None
-        flags = references.get(head) if isinstance(head, str) else None
+        label = head if isinstance(head, str) else ""
+        space = variables.get(label)
+        if space is not None and len(node) == 2 and isinstance(node[1], int):
+            index = node[1]
+            if index < crossed[space]:
+                return node
+            image = replace(space, index - crossed[space], crossed)
+            return (head, image) if isinstance(image, int) else image
+        scopes = binders.get(label)
+        named = references.get(label)
         parts: list[Ground] = [head]
         for position, argument in enumerate(node[1:]):
-            inner = crossed + (counts[position] if counts else 0)
-            rebuilt = (
-                reference(argument, inner)
-                if flags is not None and flags[position] and isinstance(argument, int)
-                else walk(argument, inner)
-            )
+            inner = extend(crossed, scopes[position]) if scopes else crossed
+            own = named[position] if named else None
+            rebuilt: Ground | None
+            if own is None or not isinstance(argument, int):
+                rebuilt = walk(argument, inner)
+            elif argument < inner[own]:
+                rebuilt = argument
+            else:
+                rebuilt = replace(own, argument - inner[own], inner)
+                assert rebuilt is None or isinstance(rebuilt, int)
             if rebuilt is None:
                 return None
             parts.append(rebuilt)
         return tuple(parts)
 
-    return walk(term, 0)
+    return walk(term, sort.empty_scope)
 
 
-def shift(term: Ground, amount: int, sort: UserIndexSort) -> Ground:
-    """Move a value under ``amount`` more binders.
+def shift(term: Ground, amount: BinderDepths, sort: UserIndexSort) -> Ground:
+    """Move a value under more binders.
 
     Parameters
     ----------
     term : Ground
         The value.
-    amount : int
-        How many variables are bound around it anew; at least zero.
+    amount : BinderDepths
+        The variables bound around it anew.
     sort : UserIndexSort
         Its sort.
 
     Returns
     -------
     Ground
-        The value with each free variable's index raised by ``amount``.
+        The value with each free variable's index raised by the number of
+        new variables of its sort.
     """
-    if not amount:
+    if not any(amount):
         return term
     shifted = _map_free(
-        term, sort, lambda _label, index, crossed: index + amount + crossed
+        term,
+        sort,
+        lambda space, index, crossed: index + amount[space] + crossed[space],
     )
     assert shifted is not None
     return shifted
@@ -218,100 +239,97 @@ def instantiate(
     body: Ground,
     values: Sequence[Ground],
     labels: Sequence[str],
-    depth: int,
+    depth: BinderDepths,
     sort: UserIndexSort,
-) -> Ground | None:
-    """Instantiate a body at values, under ``depth`` binders.
+) -> Ground:
+    """Instantiate a body at values, under the binders of an occurrence.
 
-    Each parameter is a variable of the sort its label constructs. The
-    body is ill-sorted at a parameter it names otherwise, as a variable of
-    another sort or at a reference field, and then has no instance: no
-    term of the parameter's sort can stand there.
+    Each parameter is a variable of the sort its label constructs, so it
+    occurs in the body as a variable term and never at a reference field,
+    which names a variable of an index sort.
 
     Parameters
     ----------
     body : Ground
-        The body: its innermost ``len(values)`` variables are its
-        parameters, the last innermost, and its further free variables
+        The body: the innermost variables of each sort are its parameters
+        of that sort, the last innermost, and its further free variables
         lie outside every binder of the item.
     values : Sequence[Ground]
         One value per parameter, outermost first, each a term under the
-        ``depth`` binders of the occurrence.
+        binders of the occurrence.
     labels : Sequence[str]
         The variable constructor of each parameter, outermost first.
-    depth : int
-        The number of variables bound around the occurrence.
+    depth : BinderDepths
+        The variables bound around the occurrence.
     sort : UserIndexSort
         The sort.
 
     Returns
     -------
-    Ground | None
+    Ground
         The body with each parameter replaced by its value and each
-        further free variable moved under the ``depth`` binders, or
-        ``None`` when the body names a parameter other than as a variable
-        of its sort.
+        further free variable moved under the occurrence's binders.
     """
-    count = len(values)
+    spaces = variable_spaces(sort, labels)
+    parameters = dict(
+        zip(zip(spaces, parameter_indices(spaces), strict=True), values, strict=True)
+    )
+    counts = tuple(spaces.count(space) for space in range(len(depth)))
 
-    def replace(label: str | None, index: int, crossed: int) -> Ground | None:
+    def replace(space: int, index: int, crossed: BinderDepths) -> Ground:
         """The value of one free variable of the body.
 
         Parameters
         ----------
-        label : str or None
-            The occurrence's variable constructor, ``None`` at a reference
-            field.
+        space : int
+            The variable's space.
         index : int
             Its index counted outside the body.
-        crossed : int
-            The binders between the body's root and the occurrence.
+        crossed : BinderDepths
+            The variables bound between the body's root and the occurrence.
 
         Returns
         -------
-        Ground | None
-            A parameter's value moved under those binders, ``None`` for a
-            parameter named other than as a variable of its sort, or the
-            index of a further variable moved under the occurrence's
-            binders.
+        Ground
+            A parameter's value moved under those binders, or the index of
+            a further variable moved under the occurrence's binders.
         """
-        if index < count:
-            if label != labels[count - 1 - index]:
-                return None
-            return shift(values[count - 1 - index], crossed, sort)
-        return index - count + depth + crossed
+        value = parameters.get((space, index))
+        if value is None:
+            return index - counts[space] + depth[space] + crossed[space]
+        return shift(value, crossed, sort)
 
-    return _map_free(body, sort, replace)
+    instance = _map_free(body, sort, replace)
+    assert instance is not None
+    return instance
 
 
 def abstract(
     value: Ground,
     parameters: Sequence[int],
     labels: Sequence[str],
-    depth: int,
+    depth: BinderDepths,
     sort: UserIndexSort,
 ) -> Ground | None:
     """The body a pattern ``A[x_1, ..., x_n]`` binds when it matches a value.
 
-    The body's instance at the variables is the value only when the value
-    names each of them as a variable of its parameter's sort
-    (`instantiate`), so a value that names one otherwise has no body.
+    The inverse of `instantiate` at variables.
 
     Parameters
     ----------
     value : Ground
-        The matched value, a term under the ``depth`` binders of the
-        occurrence.
+        The matched value, a term under the binders of the occurrence.
     parameters : Sequence[int]
-        The distinct indices, counted at the occurrence, of the variables
-        the pattern applies its variable to, outermost parameter first: an
-        index below ``depth`` names a variable bound around the occurrence,
+        The index, counted at the occurrence in its own space, of each
+        variable the pattern applies its variable to, outermost parameter
+        first and distinct within a space: an index below the space's
+        count in ``depth`` names a variable bound around the occurrence,
         and any other a free variable of the item, which the body then
         does not mention free.
     labels : Sequence[str]
         The variable constructor of each parameter, outermost first.
-    depth : int
-        The number of variables bound around the occurrence.
+    depth : BinderDepths
+        The variables bound around the occurrence.
     sort : UserIndexSort
         The sort.
 
@@ -320,47 +338,49 @@ def abstract(
     Ground | None
         The body whose instantiation at those variables is ``value`` and
         which has no free occurrence of them, or ``None`` when ``value``
-        mentions another variable bound around the occurrence or names one
-        of the variables other than as a variable of its parameter's sort,
-        so that no body has it as an instance.
+        mentions another variable bound around the occurrence, so that no
+        body has it as an instance.
     """
-    count = len(parameters)
-    position = {index: offset for offset, index in enumerate(parameters)}
+    spaces = variable_spaces(sort, labels)
+    position = dict(
+        zip(
+            zip(spaces, parameters, strict=True),
+            parameter_indices(spaces),
+            strict=True,
+        )
+    )
+    counts = tuple(spaces.count(space) for space in range(len(depth)))
 
-    def replace(label: str | None, index: int, crossed: int) -> Ground | None:
+    def replace(space: int, index: int, crossed: BinderDepths) -> int | None:
         """The body's variable for one free variable of the value.
 
         Parameters
         ----------
-        label : str or None
-            The occurrence's variable constructor, ``None`` at a reference
-            field.
+        space : int
+            The variable's space.
         index : int
             Its index counted outside the value.
-        crossed : int
-            The binders between the value's root and the occurrence.
+        crossed : BinderDepths
+            The variables bound between the value's root and the occurrence.
 
         Returns
         -------
-        Ground | None
+        int | None
             The parameter it is, a further variable moved out from under
             the occurrence's binders, or ``None`` for a bound variable that
-            is no parameter or a parameter named other than as a variable
-            of its sort.
+            is no parameter.
         """
-        offset = position.get(index)
-        if offset is not None:
-            if label != labels[offset]:
-                return None
-            return count - 1 - offset + crossed
-        if index < depth:
+        parameter = position.get((space, index))
+        if parameter is not None:
+            return parameter + crossed[space]
+        if index < depth[space]:
             return None
-        return index - depth + count + crossed
+        return index - depth[space] + counts[space] + crossed[space]
 
     return _map_free(value, sort, replace)
 
 
-def free_variables(term: Ground, sort: UserIndexSort) -> frozenset[int]:
+def free_variables(term: Ground, sort: UserIndexSort) -> frozenset[tuple[int, int]]:
     """The free variables of a value.
 
     Parameters
@@ -372,33 +392,41 @@ def free_variables(term: Ground, sort: UserIndexSort) -> frozenset[int]:
 
     Returns
     -------
-    frozenset[int]
-        Their indices counted outside the value.
+    frozenset[tuple[int, int]]
+        The space and index of each, its index counted outside the value.
     """
-    found: set[int] = set()
+    found: set[tuple[int, int]] = set()
 
-    def note(_label: str | None, index: int, crossed: int) -> Ground:
+    def note(space: int, index: int, crossed: BinderDepths) -> int:
         """Record one free variable and keep it.
 
         Parameters
         ----------
-        _label : str or None
-            The occurrence's variable constructor, unused.
+        space : int
+            The variable's space.
         index : int
             Its index counted outside the value.
-        crossed : int
-            The binders between the value's root and the occurrence.
+        crossed : BinderDepths
+            The variables bound between the value's root and the occurrence.
 
         Returns
         -------
-        Ground
+        int
             The variable unchanged.
         """
-        found.add(index)
-        return index + crossed
+        found.add((space, index))
+        return index + crossed[space]
 
     _map_free(term, sort, note)
     return frozenset(found)
 
 
-__all__ = ["abstract", "free_variables", "instantiate", "shift"]
+__all__ = [
+    "abstract",
+    "extend",
+    "free_variables",
+    "instantiate",
+    "parameter_indices",
+    "shift",
+    "variable_spaces",
+]

@@ -4,3 +4,5 @@ A workspace builds the package together with its dependencies and checks the res
 the resulting graph.
 
 ::: quivers.packages.workspace
+
+::: quivers.packages.surface

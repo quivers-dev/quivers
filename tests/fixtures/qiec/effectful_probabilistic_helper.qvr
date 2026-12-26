@@ -21,7 +21,9 @@ object Group : FinSet 3
 
 object Resp : FinSet 6
 
-program hierarchy : Resp -> Resp
+object Values : Real 1
+
+program hierarchy : Resp -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let tau <- sample HalfNormal(scale=1.0)
     let theta : Group <- sample Normal(loc=mu, scale=tau)

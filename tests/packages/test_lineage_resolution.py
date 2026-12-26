@@ -231,7 +231,7 @@ def test_build_reaching_both_publications_resolves_once(
     (evidence,) = succession.evidence
     assert evidence.kind == "endorsement" and evidence.uri.startswith(f"at://{ALICE}/")
     text = (workspace.root / "qvr.lock").read_text()
-    assert "lock-version = 4" in text and "[[succession.evidence]]" in text
+    assert "lock-version = 5" in text and "[[succession.evidence]]" in text
     # A strict replay reads the lineage from the lockfile and the release
     # cache alone.
     workspace.fetch()
@@ -265,7 +265,7 @@ def test_paired_version_keeps_a_locked_predecessor_release(
     before = workspace.lock()
     pinned = before.package("timecourse")
     assert pinned is not None and pinned.location == ALICE_TC
-    assert "lock-version = 4" not in (app / "qvr.lock").read_text()
+    assert "[[succession]]" not in (app / "qvr.lock").read_text()
     Source(network, tmp_path, BOB, "timecourse").publish("0.1.0", CLOCK)
     view = ProvenanceView()
     claim = claim_succession(

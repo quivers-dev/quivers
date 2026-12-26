@@ -96,9 +96,11 @@ class ValueBinding(dx.Model):
         The occurrence whose value it binds, when it binds one.
     variable
         For a name a binder pattern gives a bound variable, the key of
-        the alternative building that variable.
+        the alternative building that variable, or the name of its index
+        sort.
     index
-        The bound variable's de Bruijn index.
+        The bound variable's de Bruijn index among the variables of its
+        sort.
     annotation
         The authored type the value must have, or ``None``.
     line, col
@@ -582,7 +584,6 @@ def _normalized(row: Row, occurrences: tuple[Occurrence, ...]) -> Row:
                 pattern = pattern.pattern
                 continue
             if isinstance(pattern, RBinder):
-                count = len(pattern.names)
                 for position, (name, variable) in enumerate(
                     zip(pattern.names, pattern.variables, strict=True)
                 ):
@@ -590,7 +591,7 @@ def _normalized(row: Row, occurrences: tuple[Occurrence, ...]) -> Row:
                         ValueBinding(
                             name=name,
                             variable=variable,
-                            index=count - 1 - position,
+                            index=pattern.variables[position + 1 :].count(variable),
                             line=pattern.line,
                             col=pattern.col,
                         )

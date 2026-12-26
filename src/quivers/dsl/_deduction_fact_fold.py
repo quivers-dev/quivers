@@ -60,6 +60,7 @@ from quivers.qiec.types import (
     TypeVariable,
     product_type,
 )
+from quivers.qiec.names import declaration_of
 
 if TYPE_CHECKING:
     from quivers.dsl.deduction_elaboration import _Context, _System
@@ -175,7 +176,9 @@ def declare_fact_fold(
         )
     member = interface_member(FACT_FOLD)
     signature = ComputationSignature(
-        id=ComputationId.derive(elaborator.source.module_name, "computation", name),
+        id=ComputationId.owned(
+            elaborator.source.module_name, name, "computation", name
+        ),
         name=name,
         telescope=tuple(TypeBinder(name=binder) for binder in member.binders),
         parameters=tuple(
@@ -281,8 +284,9 @@ def elaborate_fact_fold(
                 static_arguments=(),
                 fields=branch_fields,
                 body=branch,
-                scope=StaticScopeId.derive(
+                scope=StaticScopeId.owned(
                     context.module,
+                    declaration_of(path),
                     path,
                     "fold",
                     *(field.name for field in branch_fields),

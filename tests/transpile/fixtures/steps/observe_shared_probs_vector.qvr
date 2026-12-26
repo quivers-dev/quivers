@@ -2,7 +2,9 @@
 # `w` is one simplex over `K` shared by every row of `y`, which is plated
 # over `K` too, so no row reads a single entry of `w`.
 object K : FinSet 3
-program p : K -> K
+object Values : Real 1
+
+program p : K -> Values
     let w : K <- sample Dirichlet(concentration=1.0)
     observe y : K <- Categorical(probs=w)
     return w

@@ -17,6 +17,7 @@ import torch
 from quivers.dsl import loads
 from quivers.dsl.ast_nodes import QiecComputationDecl
 from quivers.dsl.modules import ModuleError, interpret_source
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import invoke_entry
 
 from tests.dsl.deductions._generic import EXTENSIONS, READER
@@ -79,13 +80,14 @@ define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
 """
     )
     assert error.code == "module-abstraction"
-    assert "main.width#D:Item#slot0" in str(error)
+    assert "`-` is not defined at the type of slot 1 of D.span" in str(error)
 
 
 def test_a_case_that_assumes_the_core_is_all_there_is_is_refused() -> None:
-    error = _refusal(
-        EXTENSIONS
-        + """
+    with pytest.raises(QiecDiagnosticError) as refused:
+        loads(
+            EXTENSIONS
+            + """
 define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
     case item
         D.span(i, j, category) =>
@@ -101,9 +103,10 @@ define width(module D : Deduction extends CCGCore, item : D.Item) : Int !{} =
         D.Bwd(a, b) =>
             return 0
 """
-    )
-    assert error.code == "module-abstraction"
-    assert "no branch matches main.width#D:Item#abstract" in str(error)
+        )
+    assert refused.value.code == "qiec-coverage"
+    assert ": D.Item is abstract here" in str(refused.value)
+    assert "add a wildcard or variable arm" in str(refused.value)
 
 
 def test_generic_code_cannot_name_an_extensions_constructor() -> None:

@@ -16,7 +16,6 @@ public names; [`Lower`][quivers.transpile.plan.Lower] is the entry point.
 from __future__ import annotations
 
 import inspect
-import math
 import re
 from collections.abc import Callable
 
@@ -26,7 +25,9 @@ import torch.distributions.constraints as c
 from torch.distributions.distribution import Distribution
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers.continuous.supports import stated_support
 from quivers.core._util import EPS
+from quivers.dsl.let_expr_traversal import free_let_names, walk_let_expr
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -35,6 +36,7 @@ from quivers.dsl.ast_nodes import (
     DrawArgName,
     DrawArgNamed,
     DrawArgScalar,
+    DrawArgValue,
     Expr,
     ExprIdent,
     LetStep,
@@ -58,15 +60,10 @@ from quivers.dsl.ast_nodes.declarations import (
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprCall,
-    LetExprFactor,
     LetExprIndex,
-    LetExprLambda,
     LetExprList,
     LetExprLiteral,
-    LetExprMethodCall,
     LetExprNode,
-    LetExprString,
-    LetExprUnaryOp,
     LetExprVar,
 )
 from quivers.dsl.ast_nodes.objects import (
@@ -80,6 +77,7 @@ from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.types import BOOL, COMPLEX, INT, TypeExpr
 from quivers.qiec.families import FAMILIES
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.dsl.spaces import coordinate_width, space_spec
 from quivers.dsl.draw_args import (
     encode_index,
     is_matrix,
@@ -112,7 +110,6 @@ from quivers.transpile.ir import (
     IRArgMatrix,
     IRArgNumber,
     IRArgRef,
-    LetExprAffineMap,
     Plate,
     event_shape_of,
 )
@@ -439,8 +436,8 @@ class ObjectShape(dx.Model):
       cardinality of a finite object (`FinSet N`, an enum set, a
       product of finite factors) and the total coordinate count of a
       continuous one (`Real 28 28` is 784 coordinates wide).
-    * `real_width` is set only for `Real`, the one constructor whose
-      value is a plain real vector, and is what a program-domain
+    * `real_width` is set only for a space of real coordinates (`Real`),
+      whose value is a plain real vector, and is what a program-domain
       factor or a morphism codomain reads to size its wire.
     * `bounds` carries the constructor's ``{low=..., high=...}``.
 
@@ -589,17 +586,20 @@ def _object_expr_shape(
             return None
         sizes = [_size_arg_value(a, table, names, expr.constructor) for a in expr.args]
         bounds = _continuous_bounds(expr)
-        if expr.constructor == "Real":
-            width = math.prod(sizes)
+        spec = space_spec(expr.constructor)
+        width = coordinate_width(expr.constructor, tuple(sizes))
+        if spec is not None and width is not None:
+            # A coordinate space is as wide as its coordinates; only real
+            # coordinates are a plain real vector.
             return ObjectShape(
                 extent=width,
-                real_width=width,
+                real_width=width if spec.coordinates == "Real" else None,
                 bounds=bounds,
             )
-        # Every other continuous constructor takes its leading
-        # argument as the space's dimension; the flattened width of
-        # a matrix-valued one (`Covariance n` is n * n reals) is not
-        # a plain real vector, so no `real_width` is recorded.
+        # A manifold takes its leading argument as the space's dimension;
+        # the flattened width of a matrix-valued one (`Covariance n` is
+        # n * n reals) is not a plain real vector, so no `real_width` is
+        # recorded.
         return ObjectShape(extent=sizes[0], bounds=bounds)
     if isinstance(expr, ObjectProduct):
         factors = [_object_expr_shape(f, table, names) for f in object_factors(expr)]
@@ -1088,6 +1088,8 @@ def _names_in_raw_arg(arg: DrawArg | str | float) -> list[str]:
         return _names_in_atom_text(arg.text)
     if isinstance(arg, DrawArgIndex):
         return _names_in_atom_text(encode_index(arg))
+    if isinstance(arg, DrawArgValue):
+        return list(free_vars_in_let(arg.value))
     if isinstance(arg, DrawArgDist):
         dist_names: list[str] = []
         for a in arg.args:
@@ -1117,66 +1119,20 @@ def _names_in_atom_text(text: str) -> list[str]:
 
 
 def free_vars_in_let(expr: LetExprNode) -> list[str]:
-    """Return the ordered list of free variable names in a let
-    expression tree."""
-    out: list[str] = []
-    seen: set[str] = set()
+    """The free variable names of a let expression, in first-use order.
 
-    def visit(n: LetExprNode, bound: frozenset[str]) -> None:
-        if isinstance(n, LetExprVar):
-            if n.name in bound or n.name in seen:
-                return
-            seen.add(n.name)
-            out.append(n.name)
-            return
-        if isinstance(n, LetExprLiteral):
-            return
-        if isinstance(n, LetExprString):
-            return
-        if isinstance(n, LetExprBinOp):
-            visit(n.left, bound)
-            visit(n.right, bound)
-            return
-        if isinstance(n, LetExprUnaryOp):
-            visit(n.operand, bound)
-            return
-        if isinstance(n, LetExprCall):
-            for a in n.args:
-                visit(a, bound)
-            return
-        if isinstance(n, LetExprIndex):
-            visit(n.array, bound)
-            for i in n.indices:
-                visit(i, bound)
-            return
-        if isinstance(n, LetExprList):
-            for it in n.items:
-                visit(it, bound)
-            return
-        if isinstance(n, LetExprLambda):
-            visit(n.body, bound | frozenset({n.param}))
-            return
-        if isinstance(n, LetExprFactor):
-            inner_bound = bound | frozenset(b.var for b in n.binders)
-            if n.body is not None:
-                visit(n.body, inner_bound)
-            for case in n.cases:
-                visit(case.value, inner_bound)
-            return
-        if isinstance(n, LetExprMethodCall):
-            visit(n.receiver, bound)
-            for a in n.args:
-                visit(a, bound)
-            return
-        if isinstance(n, LetExprAffineMap):
-            visit(n.weight, bound)
-            for source in n.sources:
-                visit(source.value, bound)
-            visit(n.bias, bound)
-            return
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
 
-    visit(expr, frozenset())
-    return out
+    Returns
+    -------
+    list[str]
+        Each name the expression reads that no binder of its own binds,
+        once, through the shared binder-aware traversal.
+    """
+    return list(free_let_names(expr))
 
 
 def free_names_in_arg(arg: IRArg) -> list[str]:
@@ -1398,7 +1354,11 @@ def _make_sentinel(
     expected_shapes = _expected_arg_shapes(meta, len(args), arg_names)
     record = FAMILIES.get(meta.qvr_name)
     positive = (
-        frozenset(p.name for p in record.parameters if p.constraint == "positive")
+        frozenset(
+            p.name
+            for p in record.parameters
+            if p.constraint in ("positive", "nonnegative")
+        )
         if record is not None
         else frozenset()
     )
@@ -1732,6 +1692,15 @@ def _raw_to_ir_for_sentinel(raw: DrawArg | str | float) -> IRArg:
         return _atom_text_for_sentinel(raw.text)
     if isinstance(raw, DrawArgIndex):
         return _atom_text_for_sentinel(encode_index(raw))
+    if isinstance(raw, DrawArgValue):
+        raise UnsupportedConstruct(
+            "qvr-lower",
+            [
+                f"value-expression-arg:{type(raw.value).__name__}: an argument "
+                "written as a value expression is not representable in this "
+                "backend's IR"
+            ],
+        )
     if isinstance(raw, DrawArgDist):
         raise UnsupportedConstruct(
             "qvr-lower",
@@ -1806,11 +1775,8 @@ def _resolve_support(
 ) -> Constraint:
     """Return the support of a call site, evaluating the sentinel
     when the family's support is a `dependent_property`."""
-    cls_support = meta.distribution_class.support
-    if isinstance(cls_support, c.Constraint) and not isinstance(
-        cls_support, c._DependentProperty
-    ):
-        return cls_support
+    if FAMILIES[meta.qvr_name].support != "dependent":
+        return stated_support(meta.qvr_name)
     instance = _make_sentinel(meta, args, ctx, arg_names)
     return instance.support
 
@@ -1841,53 +1807,21 @@ def _scalar_binding_names(ctx: _LowerCtx) -> frozenset[str]:
 
 
 def _collect_let_expr_var_names(expr: LetExprNode, out: set[str]) -> None:
-    """Walk `expr` collecting every leaf
-    [`LetExprVar.name`][quivers.dsl.ast_nodes.LetExprVar.name]. Used
-    by the plate-propagation pass to find which exogenous /
-    previously-bound names a `let`-expression reads."""
-    if isinstance(expr, LetExprVar):
-        out.add(expr.name)
-        return
-    if isinstance(expr, LetExprBinOp):
-        _collect_let_expr_var_names(expr.left, out)
-        _collect_let_expr_var_names(expr.right, out)
-        return
-    if isinstance(expr, LetExprUnaryOp):
-        _collect_let_expr_var_names(expr.operand, out)
-        return
-    if isinstance(expr, LetExprCall):
-        for a in expr.args:
-            _collect_let_expr_var_names(a, out)
-        return
-    if isinstance(expr, LetExprIndex):
-        _collect_let_expr_var_names(expr.array, out)
-        for i in expr.indices:
-            _collect_let_expr_var_names(i, out)
-        return
-    if isinstance(expr, LetExprList):
-        for e in expr.items:
-            _collect_let_expr_var_names(e, out)
-        return
-    if isinstance(expr, LetExprLambda):
-        _collect_let_expr_var_names(expr.body, out)
-        return
-    if isinstance(expr, LetExprFactor):
-        for case in expr.cases:
-            _collect_let_expr_var_names(case.value, out)
-        if expr.body is not None:
-            _collect_let_expr_var_names(expr.body, out)
-        return
-    if isinstance(expr, LetExprMethodCall):
-        _collect_let_expr_var_names(expr.receiver, out)
-        for a in expr.args:
-            _collect_let_expr_var_names(a, out)
-        return
-    if isinstance(expr, LetExprAffineMap):
-        _collect_let_expr_var_names(expr.weight, out)
-        for source in expr.sources:
-            _collect_let_expr_var_names(source.value, out)
-        _collect_let_expr_var_names(expr.bias, out)
-        return
+    """Add every variable name a let expression mentions.
+
+    Used by the plate-propagation pass to find which exogenous or
+    previously bound names a `let` expression reads.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+    out : set[str]
+        The names found so far.
+    """
+    out.update(
+        node.name for node in walk_let_expr(expr) if isinstance(node, LetExprVar)
+    )
 
 
 __all__: list[str] = []

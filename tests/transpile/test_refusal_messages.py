@@ -141,11 +141,19 @@ FORWARDING_SITES: dict[tuple[str, str], str] = {
         "_tunnel_refusals for each projected computation that keeps a mask, "
         "plus native capability refusals for selected program computations"
     ),
+    ("transpile/renderers/_names.py", "refuse_undeclared_names"): (
+        "one `program:undeclared-name:<program>:<name>` kind from each name a "
+        "plan reads and does not declare"
+    ),
     ("transpile/renderers/_qiec.py", "render_computations_dynamic"): (
         "QIEC capability diagnostics, measured on the support page"
     ),
     ("transpile/renderers/_qiec.py", "_checked_static_computations"): (
         "QIEC capability diagnostics, measured on the support page"
+    ),
+    ("transpile/renderers/_ranks.py", "refuse_unaligned_arguments"): (
+        "one `program:argument-axes:<program>:<site>:<parameter>` kind from "
+        "each argument with more axes than its draw"
     ),
     ("transpile/renderers/bugs.py", "_reject_list_args"): (
         "the family lookup's and the argument emitter's kinds, whose raise "

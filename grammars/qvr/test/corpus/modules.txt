@@ -116,7 +116,8 @@ export program fit : Resp -> Resp
         (identifier)
         (identifier))
       (return_step
-        (identifier)))))
+        (let_var
+          (identifier))))))
 
 ==================
 qualified names in types, constructors, calls, and requests

@@ -40,8 +40,8 @@ relation pair [algebra=markov]
     output Alpha
     state s
     initial s [weight=1.0]
-    for x in Sigma, y in Alpha
-        arc s -> s [labels=(x, y), weight=emit[x, y]]
+    for x : Sigma, y : Alpha
+        arc s -> s [labels=(x, y), weight=emit[y, x]]
     final s [weight=1.0]
 
 relation steps [algebra=markov]
@@ -49,8 +49,8 @@ relation steps [algebra=markov]
     output Sigma
     state s
     initial s [weight=1.0]
-    for k in 0..2, x in Sigma
-        arc s -> s [labels=(x, x), weight=keep[k, x]]
+    for k : 0..2, x : Sigma
+        arc s -> s [labels=(x, x), weight=keep[x, k]]
     final s [weight=1.0]
 
 export define one(x : String, y : String) : Real !{} =
@@ -100,7 +100,7 @@ def test_counts_are_typed_by_the_objects_in_canonical_order():
 
 
 def test_a_range_axis_stays_positional_after_the_object_axes():
-    # keep[k, x] is Real[Sigma, Fin 2]: the object axis first, so the
+    # keep[x, k] is Real[Sigma, Fin 2]: the object axis first, so the
     # row of `a` is [0.5, 0.6] and the row of `b` is [0.1, 0.2]
     value = invoke_entry(_module(), "kept", ("ab",)).value
     assert isinstance(value, torch.Tensor)

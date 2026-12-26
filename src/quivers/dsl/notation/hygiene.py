@@ -19,6 +19,7 @@ cannot see.
 from __future__ import annotations
 
 import itertools
+from collections import Counter
 from collections.abc import Sequence
 from typing import Literal
 
@@ -52,11 +53,11 @@ from quivers.dsl.notation.table import (
     TemplateNode,
     TemplateVariable,
     fail,
+    written_member,
 )
 from quivers.dsl.notation.tokens import TokenLiteral, TokenName
 from quivers.qiec.names import split_module
-from quivers.structural.binding import BOUND_VAR
-from quivers.structural.signature import Term
+from quivers.structural.signature import Term, bound_var
 
 _SCOPES = itertools.count(1)
 """Fresh scope identities, shared by every expansion of the process."""
@@ -209,16 +210,19 @@ class CoreNode(dx.TaggedUnion, discriminator="kind"):
 
 
 class CoreShift(dx.Model):
-    """Weakening a spliced term past one binder its author cannot see.
+    """Weakening a spliced term past binders of one sort its author cannot see.
 
     Parameters
     ----------
+    sort : str
+        The sort whose variables move.
     cutoff : int
-        Variables below the cutoff keep their index.
+        Its variables below the cutoff keep their index.
     amount : int
         What the others gain.
     """
 
+    sort: str
     cutoff: int
     amount: int = 1
 
@@ -230,6 +234,8 @@ class CoreApply(CoreNode):
     ----------
     op : str
         The constructor's flat name.
+    path : str
+        Its flat name as a member of its sort's family, ``Sig.S.C``.
     syntax : str
         Its signature's flat name.
     args : tuple[CoreNode, ...]
@@ -237,6 +243,7 @@ class CoreApply(CoreNode):
     """
 
     op: str
+    path: str
     syntax: str
     args: tuple[CoreNode, ...] = ()
     kind: Literal["core_apply"] = "core_apply"
@@ -249,11 +256,14 @@ class CoreBinding(CoreNode):
     ----------
     names : tuple[str, ...]
         The names the quotation gave the bound variables, for display.
+    sorts : tuple[str, ...]
+        The variables' sorts.
     body : CoreNode
         The body.
     """
 
     names: tuple[str, ...]
+    sorts: tuple[str, ...]
     body: CoreNode
     kind: Literal["core_binding"] = "core_binding"
 
@@ -264,7 +274,7 @@ class CoreVariable(CoreNode):
     Parameters
     ----------
     index : int
-        The index.
+        The number of binders of its sort inside its own.
     syntax : str
         The signature's flat name.
     sort : str
@@ -491,6 +501,58 @@ class _Resolver:
         self.context = tuple(name.text for name in context)
         self.use_scope = use_scope
         self.file = file
+        # The sort each name of the context is used at, found as they are
+        # met, and whether every use has been.
+        self.complete = False
+        self.context_sorts: dict[str, str] = {}
+
+    def outside(self, name: SyntaxName, info: SyntaxInfo, sort: str) -> int:
+        """How many later names of the context are variables of a sort.
+
+        Parameters
+        ----------
+        name : SyntaxName
+            A name of the context, used at the sort.
+        info : SyntaxInfo
+            The signature.
+        sort : str
+            The sort.
+
+        Returns
+        -------
+        int
+            The name's index outside the quotation's own binders.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the name is also used at another sort, or a later name is
+            used nowhere in a syntax with several variable sorts, so that
+            its sort is unknown.
+        """
+        known = self.context_sorts.setdefault(name.text, sort)
+        if known != sort:
+            raise fail(
+                f"`{name.text}` is a variable of sort {known}, used where {sort} is "
+                "expected",
+                file=self.file,
+                line=name.line,
+                col=name.col,
+            )
+        sorts = variable_sorts(info)
+        later = self.context[self.context.index(name.text) + 1 :]
+        unknown = [other for other in later if other not in self.context_sorts]
+        if unknown and len(sorts) > 1 and self.complete:
+            raise fail(
+                f"`{unknown[0]}` is named in the quotation's context and used "
+                f"nowhere, and {split_module(info.name)[1]} has variables of "
+                f"{', '.join(sorted(sorts))}, so the number of `{name.text}` "
+                "depends on its sort; leave it out of the context",
+                file=self.file,
+                line=name.line,
+                col=name.col,
+            )
+        return sum(self.context_sorts.get(other, sort) == sort for other in later)
 
     def resolve(
         self,
@@ -504,25 +566,25 @@ class _Resolver:
             return self.reference(syntax, info, sort, env, added)
         if isinstance(syntax, SyntaxAntiquote):
             effective = frozenset(syntax.scopes) | added
-            shifts: list[CoreShift] = []
-            inside = 0
+            owner = info.signature.owner(sort)
+            movable = variable_sorts(self.table.syntax(owner))
+            hidden: dict[str, list[CoreShift]] = {}
+            inside: Counter[str] = Counter()
             for binding in reversed(env):
-                if binding.scope_set <= effective:
-                    inside += 1
+                met = inside[binding.sort]
+                inside[binding.sort] += 1
+                if binding.scope_set <= effective or binding.sort not in movable:
                     continue
-                if shifts and shifts[-1].cutoff + shifts[-1].amount == inside:
-                    previous = shifts.pop()
-                    shifts.append(
-                        CoreShift(cutoff=previous.cutoff, amount=previous.amount + 1)
-                    )
+                steps = hidden.setdefault(binding.sort, [])
+                if steps and steps[-1].cutoff + steps[-1].amount == met:
+                    steps[-1] = steps[-1].with_(amount=steps[-1].amount + 1)
                 else:
-                    shifts.append(CoreShift(cutoff=inside, amount=1))
-                inside += 1
+                    steps.append(CoreShift(sort=binding.sort, cutoff=met))
             return CoreAntiquote(
                 antiquote=syntax.antiquote,
-                syntax=info.name,
+                syntax=owner,
                 sort=sort,
-                shifts=tuple(shifts),
+                shifts=tuple(step for steps in hidden.values() for step in steps),
                 depth=len(env),
             )
         if isinstance(syntax, SyntaxLeaf):
@@ -579,11 +641,26 @@ class _Resolver:
                 args.append(
                     CoreBinding(
                         names=tuple(name.text for name in argument.names),
+                        sorts=tuple(variable.sort for variable in bound),
                         body=self.resolve(
                             argument.body, info, argument_sort, extended, inner
                         ),
                     )
                 )
+                continue
+            if (
+                isinstance(argument, SyntaxName)
+                and info.signature.sorts[argument_sort].kind == "index"
+            ):
+                named = self.reference(argument, info, argument_sort, env, added)
+                if not isinstance(named, CoreVariable):
+                    raise fail(
+                        f"`{argument.text}` is no variable of sort {argument_sort}",
+                        file=self.file,
+                        line=argument.line,
+                        col=argument.col,
+                    )
+                args.append(CoreLeaf(number=named.index, is_text=False))
                 continue
             if not info.is_object(argument_sort):
                 if not isinstance(argument, SyntaxLeaf):
@@ -597,7 +674,12 @@ class _Resolver:
                 args.append(self.leaf(argument, info, argument_sort))
                 continue
             args.append(self.resolve(argument, info, argument_sort, env, added))
-        return CoreApply(op=syntax.op, syntax=info.name, args=tuple(args))
+        return CoreApply(
+            op=syntax.op,
+            path=info.path(constructor),
+            syntax=info.name,
+            args=tuple(args),
+        )
 
     def leaf(self, leaf: SyntaxLeaf, info: SyntaxInfo, sort: str) -> CoreLeaf:
         declared = info.signature.sorts[sort]
@@ -655,7 +737,9 @@ class _Resolver:
                     col=name.col,
                 )
             return CoreVariable(
-                index=len(env) - 1 - position, syntax=info.name, sort=sort
+                index=sum(inner.sort == sort for inner in env[position + 1 :]),
+                syntax=info.signature.owner(sort),
+                sort=sort,
             )
         if name.text in self.context and self.use_scope in effective:
             if sort not in variable_sorts(info):
@@ -666,20 +750,32 @@ class _Resolver:
                     line=name.line,
                     col=name.col,
                 )
-            outer = len(self.context) - 1 - self.context.index(name.text)
-            return CoreVariable(index=len(env) + outer, syntax=info.name, sort=sort)
-        for constructor in info.signature.constructors_t:
-            if split_module(constructor.name)[1] != name.text or constructor.arity:
-                continue
-            if constructor.codomain != sort:
-                raise fail(
-                    f"`{name.text}` builds a {constructor.codomain}, where {sort} is "
-                    "expected",
-                    file=self.file,
-                    line=name.line,
-                    col=name.col,
+            return CoreVariable(
+                index=sum(binding.sort == sort for binding in env)
+                + self.outside(name, info, sort),
+                syntax=info.signature.owner(sort),
+                sort=sort,
+            )
+        named = [
+            constructor
+            for constructor in info.signature.constructors_t
+            if written_member(constructor) == name.text and not constructor.arity
+        ]
+        for constructor in named:
+            if constructor.codomain == sort:
+                return CoreApply(
+                    op=constructor.name,
+                    path=info.path(constructor),
+                    syntax=info.name,
                 )
-            return CoreApply(op=constructor.name, syntax=info.name)
+        if named:
+            built = " or a ".join(constructor.codomain for constructor in named)
+            raise fail(
+                f"`{name.text}` builds a {built}, where {sort} is expected",
+                file=self.file,
+                line=name.line,
+                col=name.col,
+            )
         raise fail(
             f"`{name.text}` is not bound in the quotation; bind it, name it in the "
             f"quotation's context (`{name.text} ⊢ ...`), or splice a value with "
@@ -691,7 +787,7 @@ class _Resolver:
 
 
 def variable_sorts(info: SyntaxInfo) -> frozenset[str]:
-    """The sorts some constructor of a signature binds variables of.
+    """The sorts of the variables a term of a signature can mention.
 
     Parameters
     ----------
@@ -703,12 +799,7 @@ def variable_sorts(info: SyntaxInfo) -> frozenset[str]:
     frozenset[str]
         The sorts that have variables.
     """
-    return frozenset(
-        variable.sort
-        for constructor in info.signature.constructors_t
-        for scope in constructor.scopes
-        for variable in scope
-    )
+    return frozenset(info.signature.variable_sorts)
 
 
 def expand_reading(
@@ -719,7 +810,7 @@ def expand_reading(
     context: Sequence[TokenName],
     *,
     file: str,
-) -> CoreNode:
+) -> tuple[CoreNode, tuple[str, ...]]:
     """The nameless term a reading means.
 
     Parameters
@@ -739,8 +830,9 @@ def expand_reading(
 
     Returns
     -------
-    CoreNode
-        The de Bruijn term.
+    tuple[CoreNode, tuple[str, ...]]
+        The de Bruijn term, and the sort of each context name, empty for
+        one the term does not use.
 
     Raises
     ------
@@ -750,8 +842,16 @@ def expand_reading(
     """
     use_scope = fresh_scope()
     syntax = _Expander(table, use_scope).expand(node)
-    return _Resolver(table, context, use_scope, file=file).resolve(
-        syntax, info, sort, (), frozenset()
+    resolver = _Resolver(table, context, use_scope, file=file)
+    found = resolver.resolve(syntax, info, sort, (), frozenset())
+    if not resolver.context_sorts:
+        return found, ("",) * len(context)
+    # The number of a context name depends on the sorts of the names after
+    # it, which the first reading has now found.
+    resolver.complete = True
+    return (
+        resolver.resolve(syntax, info, sort, (), frozenset()),
+        tuple(resolver.context_sorts.get(name.text, "") for name in context),
     )
 
 
@@ -766,7 +866,7 @@ def core_term(node: CoreNode) -> Term:
     Returns
     -------
     Term
-        The structural term, ``BoundVar(i)`` for a variable.
+        The structural term, ``BoundVar(S, i)`` for a variable of sort ``S``.
 
     Raises
     ------
@@ -774,7 +874,7 @@ def core_term(node: CoreNode) -> Term:
         If the term splices an antiquotation, whose value is not known.
     """
     if isinstance(node, CoreVariable):
-        return Term(op=BOUND_VAR, args=(node.index,))
+        return bound_var(node.sort, node.index)
     if isinstance(node, CoreApply):
         args: list[Term | str | int] = []
         for argument in node.args:

@@ -70,10 +70,10 @@ family Expr(t : Ty) : Type
     constructor RaisedJo : Expr(Dyn(Arr(Arr(E, Prop), Prop)))
     constructor RaisedBo : Expr(Dyn(Arr(Arr(E, Prop), Prop)))
     constructor QuestionMark : Expr(Dyn(Arr(Arr(Deg, Prop), Arr(Deg, Prop))))
-    constructor ApplyR[a : Ty, b : Ty] : Expr(Dyn(Arr(a, b))) * Expr(Dyn(a)) -> Expr(Dyn(b))
-    constructor ApplyL[a : Ty, b : Ty] : Expr(Dyn(a)) * Expr(Dyn(Arr(a, b))) -> Expr(Dyn(b))
-    constructor ComposeR[a : Ty, b : Ty, c : Ty] : Expr(Dyn(Arr(b, c))) * Expr(Dyn(Arr(a, b))) -> Expr(Dyn(Arr(a, c)))
-    constructor ComposeL[a : Ty, b : Ty, c : Ty] : Expr(Dyn(Arr(a, b))) * Expr(Dyn(Arr(b, c))) -> Expr(Dyn(Arr(a, c)))
+    constructor ApplyR[a : Ty, b : Ty] : Expr(Dyn(Arr(a, b))), Expr(Dyn(a)) -> Expr(Dyn(b))
+    constructor ApplyL[a : Ty, b : Ty] : Expr(Dyn(a)), Expr(Dyn(Arr(a, b))) -> Expr(Dyn(b))
+    constructor ComposeR[a : Ty, b : Ty, c : Ty] : Expr(Dyn(Arr(b, c))), Expr(Dyn(Arr(a, b))) -> Expr(Dyn(Arr(a, c)))
+    constructor ComposeL[a : Ty, b : Ty, c : Ty] : Expr(Dyn(Arr(a, b))), Expr(Dyn(Arr(b, c))) -> Expr(Dyn(Arr(a, c)))
 
 object Word : FinSet 5
 object Mass : Real 1

@@ -2,7 +2,9 @@
 # `Group`-plated draw is the plate's total, one number every row reads.
 object Group : FinSet 4
 object Obs : FinSet 3
-program prog : Obs -> Obs
+object Values : Real 1
+
+program prog : Obs -> Values
     let theta : Group <- sample Normal(loc=0.0, scale=1.0)
     let total = sum(theta)
     observe y : Obs <- Normal(loc=total, scale=1.0)

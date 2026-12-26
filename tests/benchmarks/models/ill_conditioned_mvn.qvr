@@ -13,7 +13,9 @@
 #
 # Tier-3 hard-geometry stress.
 object Obs : FinSet 1
-program ill_conditioned_mvn : Obs -> Obs
+object Values : Real 1
+
+program ill_conditioned_mvn : Obs -> Values
     let x_1 <- sample Normal(loc=0.0, scale=100.0)
     let x_2 <- sample Normal(loc=0.0, scale=10.0)
     let x_3 <- sample Normal(loc=0.0, scale=1.0)

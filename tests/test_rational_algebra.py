@@ -99,3 +99,10 @@ def test_exact_index_select_accepts_long_indices_without_truncating() -> None:
     # On wasm32 an unchecked narrowing conversion would select entry zero.
     with pytest.raises((IndexError, OverflowError)):
         values.index_select(0, torch.tensor([2**32], dtype=torch.long))
+
+
+def test_infinities_are_outside_the_rational_field() -> None:
+    endpoints = rational([float("-inf"), 0, float("inf")])
+    assert RATIONAL.contains(endpoints).tolist() == [False, True, False]
+    with pytest.raises(ArithmeticError, match="not a rational"):
+        RATIONAL.join_pair(endpoints, rational(1))

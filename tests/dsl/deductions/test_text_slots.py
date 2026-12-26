@@ -30,13 +30,13 @@ object Domain : FinSet 1
 
 family Formula : Type deriving (Eq, Show)
     constructor Atom : String -> Formula
-    constructor Imp : Formula * Formula -> Formula
+    constructor Imp : Formula, Formula -> Formula
 
 deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
     atoms need, done, nil
     constructor hyp : Formula -> Item
-    constructor named : String * Formula -> Item
-    constructor pair : String * String -> Item
+    constructor named : String, Formula -> Item
+    constructor pair : String, String -> Item
     rule identity : need(hyp(A), A) |- done(hyp(A), A)
     rule imp_right : need(G, Imp(A, B)) |- need(named("x", A), B)
     rule assumed : need(named(N, A), A) |- done(named(N, A), A)
@@ -111,7 +111,7 @@ object Domain : FinSet 1
 deduction C[W = std.semiring.Counting] : Domain -> Domain [start=done]
     atoms done
     constructor word : String -> Item
-    constructor pair : String * String -> Item
+    constructor pair : String, String -> Item
     rule join : word(X), word(Y) |- pair(X, Y)
     rule same : pair(X, X) |- done
 
@@ -206,8 +206,8 @@ def test_a_string_slot_holds_strings_only(before: str, after: str, message: str)
 
 def test_a_real_slot_stays_refused():
     changed = SOURCE.replace(
-        "constructor named : String * Formula -> Item",
-        "constructor named : Real * Formula -> Item",
+        "constructor named : String, Formula -> Item",
+        "constructor named : Real, Formula -> Item",
     )
     with pytest.raises(QiecDiagnosticError) as raised:
         _outcomes(changed)

@@ -64,7 +64,7 @@ A sort is one of three kinds:
 - `index`: positions for [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index)
   [@debruijn1972lambda].
 
-A constructor with no arguments is written with an empty domain, `Leaf : -> Tree`.
+A constructor with no arguments is written with its sort alone, `Leaf : Tree`.
 The names `BoundVar` and `Data` are reserved for the library's own constructors and
 cannot be declared.
 
@@ -86,8 +86,8 @@ lists the argument forms.
 
 The encoder and the decoder both carry a context $\Gamma$ of bound variables. Each
 entry is a triple `(var_sort, embedding, type_term)` of the variable's sort, its
-vector, and its annotation, and `BoundVar(i)` in a position of object sort reads the
-entry at depth `i`. The encoder's `var_init` rule, below, computes a variable's vector
+vector, and its annotation, and `BoundVar(sort, i)` reads the `i`-th entry of that sort,
+counted from the innermost. The encoder's `var_init` rule, below, computes a variable's vector
 from its annotation.
 
 Every sort that a constructor mentions must be declared under `sorts`, and
@@ -230,7 +230,7 @@ syntax Seq0
         A : data [dim=16, vocab=["a", "b"]]
         Seq : object [dim=16]
     constructors
-        Nil : -> Seq
+        Nil : Seq
         Cons : A, Seq -> Seq
 
 encoder rnn_enc : Seq0 [factory=rnn_encoder, dim=16]

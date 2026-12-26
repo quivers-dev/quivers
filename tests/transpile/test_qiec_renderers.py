@@ -83,7 +83,7 @@ define collection_result() : Real[Fin 3] !{} =
 
 EFFECTFUL = """\
 effect Ask
-    get : Unit -> Int
+    get : Int
 instance ask : Ask
 define read() : Int !{ask} =
     let value <- perform ask.get()
@@ -92,7 +92,7 @@ define read() : Int !{ask} =
 
 HANDLED = """\
 effect Ask
-    get : Unit -> Int
+    get : Int
 instance ask : Ask
 handler answer for Ask : Int -> Int [coverage=total, implementation=foreign]
     get resumes 1
@@ -104,7 +104,7 @@ define read() : Int !{} =
 
 MULTISHOT = """\
 effect Choose
-    pick : Unit -> Int
+    pick : Int
 effect Trace
     record : Int -> Unit
 instance choice : Choose
@@ -125,10 +125,10 @@ MULTISHOT_CAPTURE = MULTISHOT.replace(
 
 NESTED_STATE_OMEGA = """\
 effect State
-    get : Unit -> Int
+    get : Int
     put : Int -> Unit
 effect Choose
-    pick : Unit -> Int
+    pick : Int
 effect Trace
     record : Int -> Unit
 instance cell : State
@@ -151,8 +151,8 @@ define explored() : Int !{trace} =
 
 PARTIAL_FORWARDING = """\
 effect Forwarded
-    a : Unit -> Int
-    b : Unit -> Int
+    a : Int
+    b : Int
 instance forwarded : Forwarded
 handler inner for Forwarded : Int -> Int [coverage=partial, implementation=foreign]
     a resumes 1
@@ -177,7 +177,7 @@ define reflect_int(value : Int) : Int !{reflect} =
 
 PARAMETERIZED_HANDLER = """\
 effect Read[A : Type]
-    get : Unit -> A
+    get : A
 instance read_int : Read[Int]
 handler run_read[A : Type] for Read[A] : A -> A [coverage=total, implementation=foreign]
     get resumes 1
@@ -191,7 +191,7 @@ INDEXED = """\
 index Nat = Z | S(Nat)
 family Vec[A : Type](n : Nat) : Type
     constructor Nil : Vec[A](Z)
-    constructor Cons[m : Nat] : A * Vec[A](m) -> Vec[A](S(m))
+    constructor Cons[m : Nat] : A, Vec[A](m) -> Vec[A](S(m))
 define singleton[A : Type](value : A) : Vec[A](S(Z)) !{} =
     return (Cons[A, Z](value, (Nil[A]() : Vec[A](Z))) : Vec[A](S(Z)))
 define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
@@ -216,7 +216,7 @@ EXISTENTIAL_REQUEST = """\
 family Box : Type
     constructor Pack[X : Type] : X -> Box
 effect Tag
-    tag[X : Type] : Unit -> String
+    tag[X : Type] : String
 instance tagger : Tag
 define pack[A : Type](value : A) : Box !{} =
     return (Pack[A](value) : Box)
@@ -231,7 +231,9 @@ MIXED = (
     PURE
     + """\
 object Resp : FinSet 4
-program model_program : Resp -> Resp
+object Values : Real 1
+
+program model_program : Resp -> Values
     let coin <- sample Beta(concentration1=2.0, concentration0=2.0)
     return coin
 export model_program

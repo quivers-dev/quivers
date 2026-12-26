@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import re
 
+from quivers.dsl.ast_nodes.declarations import RETURNED_VALUE
 from quivers.dsl.ast_nodes import (
+    LetStep,
+    ReturnStep,
     EquationDecl,
     ArgumentDecl,
     BoundVariableDecl,
@@ -73,11 +76,15 @@ from quivers.dsl.parser._helpers import (
     _field_text,
     _required_field,
     _required_text,
-    _walk_draw_arg,
     opened_names,
 )
 from quivers.dsl.parser._registry import ParseError, _Tree
-from quivers.dsl.parser.expressions import _walk_expr, _walk_let_arith, _walk_type
+from quivers.dsl.parser.expressions import (
+    _walk_expr,
+    _walk_let_arith,
+    _walk_object_position,
+    _walk_type,
+)
 from quivers.dsl.parser.deduction_modules import (
     walk_deduction_body,
     walk_deduction_signature_decl,
@@ -86,22 +93,28 @@ from quivers.dsl.parser.deduction_modules import (
 from quivers.dsl.parser.lexical import walk_lexical_body, walk_polymorphic_category
 from quivers.dsl.parser.module_language import (
     MODULE_LANGUAGE_KINDS,
+    BodyWalker,
     walk_module_language_statement,
 )
 from quivers.dsl.parser.object_terms import (
     walk_judgment_decl,
     walk_syntax_equations,
 )
-from quivers.dsl.parser.options import _walk_option_block, _walk_option_value
+from quivers.dsl.parser.options import (
+    _walk_option_block,
+    _walk_option_value,
+    _walk_sort_decl,
+)
 from quivers.dsl.parser.theories import THEORY_WALKERS
 from quivers.dsl.parser.semirings import (
     walk_deduction_semiring,
     walk_semiring_decl,
 )
 from quivers.dsl.parser.program_steps import (
+    _walk_initializer_arg,
     _walk_program_param,
     _walk_program_step,
-    _walk_return_pattern,
+    _walk_return_step,
 )
 from quivers.dsl.parser.meta import META_STATEMENT_KINDS, walk_meta_statement
 from quivers.dsl.parser.notation import (
@@ -109,6 +122,7 @@ from quivers.dsl.parser.notation import (
     walk_notation_statement,
 )
 from quivers.dsl.parser.qiec import (
+    _MODULE_PARAMETER_KINDS,
     _QIEC_STATEMENT_KINDS,
     _walk_qiec_statement,
     _walk_binder,
@@ -144,7 +158,30 @@ def _decl_docs(t: _Tree, vid: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
+def _walk_statement(
+    t: _Tree, vid: str, walk_body: BodyWalker
+) -> Statement | list[Statement]:
+    """Walk one declaration.
+
+    Parameters
+    ----------
+    t : _Tree
+        The tree.
+    vid : str
+        The declaration's vertex.
+    walk_body : BodyWalker
+        Walks the body of a module or a signature.
+
+    Returns
+    -------
+    Statement | list[Statement]
+        The declaration, or one for each name it declares.
+
+    Raises
+    ------
+    ParseError
+        If the vertex declares nothing a file or a module body holds.
+    """
     k = t.kind(vid)
     line, col = t.line_col(vid)
     if k in _QIEC_STATEMENT_KINDS:
@@ -152,7 +189,7 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
     if k in META_STATEMENT_KINDS:
         return walk_meta_statement(t, vid)
     if k in MODULE_LANGUAGE_KINDS:
-        return walk_module_language_statement(t, vid, _walk_statement)
+        return walk_module_language_statement(t, vid, walk_body)
     if k in NOTATION_STATEMENT_KINDS:
         return walk_notation_statement(t, vid)
     if k == "composition_decl":
@@ -183,7 +220,7 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
     if k == "contraction_decl":
         return _walk_contraction_decl(t, vid, line, col)
     if k == "define_decl":
-        return _walk_define_decl(t, vid, line, col)
+        return _walk_define_decl(t, vid, line, col, walk_body)
     if k == "export_decl":
         return _walk_export_decl(t, vid, line, col)
     if k == "deduction_decl":
@@ -225,7 +262,10 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         cs = t.consts(vid)
         snippet = t.source[int(cs["start-byte"]) : int(cs["end-byte"])].decode("utf-8")
         raise ParseError(f"syntax error at line {line}, col {col}: {snippet!r}")
-    raise ParseError(f"unexpected statement kind: {k}")
+    raise ParseError(
+        f"line {line}, col {col}: a {k.replace('_', ' ')} is no declaration of a "
+        "file or a module body"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -449,8 +489,8 @@ def _walk_morphism_decl(t: _Tree, vid: str, line: int, col: int) -> MorphismDecl
             init_expr = _walk_expr(t, init_vid)
     return MorphismDecl(
         names=names,
-        domain=_walk_type(t, dom_vid),
-        codomain=_walk_type(t, cod_vid),
+        domain=_walk_object_position(t, dom_vid),
+        codomain=_walk_object_position(t, cod_vid),
         options=options,
         init_family=init_family,
         init_expr=init_expr,
@@ -467,7 +507,7 @@ def _walk_morphism_init_family(t: _Tree, vid: str) -> MorphismInitFamily:
         raise ParseError(f"morphism_init_family missing family at {vid}")
     return MorphismInitFamily(
         family=t.text(family_vid),
-        args=tuple(_walk_draw_arg(t, a) for a in t.fields(vid, "args")),
+        args=tuple(_walk_initializer_arg(t, a) for a in t.fields(vid, "args")),
         line=line,
         col=col,
     )
@@ -536,7 +576,9 @@ def _walk_contraction_decl(t: _Tree, vid: str, line: int, col: int) -> Contracti
 # ---------------------------------------------------------------------------
 
 
-def _walk_define_decl(t: _Tree, vid: str, line: int, col: int) -> DefineDecl:
+def _walk_define_decl(
+    t: _Tree, vid: str, line: int, col: int, walk_body: BodyWalker
+) -> DefineDecl:
     name_vid = t.field(vid, "name")
     value_vid = t.field(vid, "value")
     if value_vid is None:
@@ -545,7 +587,7 @@ def _walk_define_decl(t: _Tree, vid: str, line: int, col: int) -> DefineDecl:
     where: list[Statement] = []
     for child in t.positional(vid):
         if t.kind(child) == "define_decl":
-            result = _walk_statement(t, child)
+            result = _walk_statement(t, child, walk_body)
             if isinstance(result, list):
                 where.extend(result)
             else:
@@ -596,6 +638,9 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         codomain=_walk_type(t, cod_vid),
         options=options,
         atoms=lexical.atoms,
+        formers=body.formers,
+        sorts=body.sorts,
+        sorted_atoms=body.sorted_atoms,
         item_constructors=body.item_constructors,
         binders=body.binders,
         rules=body.rules,
@@ -617,6 +662,7 @@ def _walk_deduction_decl(t: _Tree, vid: str, line: int, col: int) -> DeductionDe
         features=lexical.features,
         refines=lexical.refines,
         opened=opened_names(t, vid, name),
+        assertions=body.assertions,
     )
 
 
@@ -717,6 +763,7 @@ def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
         raise ParseError(f"syntax_decl missing name at {vid}")
     name = t.text(name_vid)
     params = tuple(t.text(c) for c in t.fields(vid, "params"))
+    extends = tuple(t.text(c) for c in t.fields(vid, "extends"))
     sorts: list[SortDecl] = []
     constructors: list[ConstructorDecl] = []
     equations: list[EquationDecl] = []
@@ -750,6 +797,7 @@ def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
     return SyntaxDecl(
         name=name,
         params=params,
+        extends=extends,
         sorts=tuple(sorts),
         constructors=tuple(constructors),
         equations=tuple(equations),
@@ -760,21 +808,6 @@ def _walk_syntax_decl(t: _Tree, vid: str, line: int, col: int) -> SyntaxDecl:
         docs=_decl_docs(t, vid),
         line=line,
         col=col,
-    )
-
-
-def _walk_sort_decl(t: _Tree, vid: str) -> SortDecl:
-    name = _field_text(t, vid, "name")
-    kind_txt = _field_text(t, vid, "kind")
-    opt_vid = t.field(vid, "options")
-    options = _walk_option_block(t, opt_vid) if opt_vid else ()
-    ln, cl = t.line_col(vid)
-    return SortDecl(
-        name=name,
-        kind=kind_txt,  # type: ignore[arg-type]
-        options=options,
-        line=ln,
-        col=cl,
     )
 
 
@@ -832,7 +865,10 @@ def _walk_constructor_argument(t: _Tree, vid: str) -> ArgumentDecl:
     )
     sort_vid = t.field(vid, "sort")
     if sort_vid is not None:
-        return ArgumentDecl(sort=t.text(sort_vid), binds=variables)
+        sort, written = t.text(sort_vid), t.written(sort_vid)
+        return ArgumentDecl(
+            sort=sort, binds=variables, written=None if written == sort else written
+        )
     if len(variables) != 1 or variables[0].annotation is not None:
         ln, cl = t.line_col(vid)
         raise ParseError(
@@ -1102,6 +1138,14 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
             data_params.append(t.text(parameter))
             continue
         parameter_line, parameter_col = t.line_col(parameter)
+        if t.kind(parameter) in _MODULE_PARAMETER_KINDS:
+            raise ParseError(
+                f"line {parameter_line}, col {parameter_col}: a program takes no "
+                "module parameter: a module parameter belongs to a computation "
+                "(`define`), which static interpretation specializes at each "
+                "module argument; declare the program in a functor over the "
+                "signature, as `module F(L : S)`, and apply it to each module"
+            )
         values.append(
             QiecValueParameter(
                 name=_required_text(t, t.field(parameter, "name"), parameter, "name"),
@@ -1134,30 +1178,38 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
     steps: list[ProgramStep] = []
     for sv in t.fields(vid, "steps"):
         steps.append(_walk_program_step(t, sv))
-    ret_vars: tuple[str, ...] = ()
-    ret_labels: tuple[str, ...] | None = None
+    returned = ReturnStep()
     # The terminal return_step is a positional child (the grammar
     # spells it out after the `repeat($._program_step)` and before
     # the dedent).
     for child in t.positional(vid):
         if t.kind(child) == "return_step":
-            ret_vid = t.field(child, "return")
-            if ret_vid is None:
-                raise ParseError(f"return_step missing return at {child}")
-            ret_vars, ret_labels = _walk_return_pattern(t, ret_vid)
+            returned = _walk_return_step(t, child)
             break
+    returned_vars = returned.vars
+    if returned.value is not None:
+        steps.append(
+            LetStep(
+                name=RETURNED_VALUE,
+                value=returned.value,
+                line=returned.line,
+                col=returned.col,
+            )
+        )
+        returned_vars = (RETURNED_VALUE,)
     return ProgramDecl(
         name=_required_text(t, name_vid, vid, "name"),
         params=params,
         type_params=type_params,
         binders=tuple(binders),
         value_parameters=tuple(values),
-        domain=_walk_type(t, dom_vid),
-        codomain=_walk_type(t, cod_vid),
+        domain=_walk_object_position(t, dom_vid),
+        codomain=_walk_object_position(t, cod_vid),
         options=options,
         draws=tuple(steps),
-        return_vars=ret_vars,
-        return_labels=ret_labels,
+        return_vars=returned_vars,
+        return_labels=returned.labels,
+        return_value=returned.value,
         docs=_decl_docs(t, vid),
         line=line,
         col=col,

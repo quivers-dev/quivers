@@ -48,6 +48,26 @@ from quivers.dsl.parser.scopes import (
     Occurrence,
 )
 
+_MODULE_NAME_KINDS: frozenset[str] = frozenset({"module", "signature"})
+"""Declaration kinds whose name names the declaration and nothing else."""
+
+
+def _kind_phrase(kind: str) -> str:
+    """A declaration kind with its indefinite article, as a diagnostic reads it.
+
+    Parameters
+    ----------
+    kind : str
+        A declaration kind, such as ``record`` or ``index_map``.
+
+    Returns
+    -------
+    str
+        The kind spelled in words, such as ``a record`` or ``an index map``.
+    """
+    words = kind.replace("_", " ")
+    return f"{'an' if words[0] in 'aeiou' else 'a'} {words}"
+
 
 class Symbol(dx.Model):
     """A module-level name, identified by where it is declared.
@@ -256,6 +276,8 @@ class ModuleScope:
         self.own: dict[str, tuple[Declared, ...]] = {}
         for item in names.declarations:
             self.own[item.name] = (*self.own.get(item.name, ()), item)
+        for declared in self.own.values():
+            self._refuse_module_name_reuse(declared)
         self.aliases: dict[str, _Visible] = {}
         self.paths: dict[tuple[str, ...], _Visible] = {}
         self.unqualified: dict[str, list[tuple[InterfaceEntry, _Visible]]] = {}
@@ -284,6 +306,48 @@ class ModuleScope:
 
     def location(self, line: int, column: int) -> SourceLocation:
         return SourceLocation(file=self.source.label, line=line, column=column)
+
+    def _refuse_module_name_reuse(self, declared: tuple[Declared, ...]) -> None:
+        """Refuse a name that names a module and another declaration.
+
+        A module's or a signature's name names that module or signature
+        only: a token reading it reads the module, so another declaration
+        of the name in one region could never be reached. The refusal is
+        at the later of the two declarations, with the earlier as its
+        related location.
+
+        Parameters
+        ----------
+        declared : tuple[Declared, ...]
+            The declarations of one name in this scope.
+
+        Raises
+        ------
+        ModuleError
+            With code ``module-alias-clash``, if one statement of a region
+            declares the name as a module or a signature and another
+            statement of that region declares it too.
+        """
+        ordered = sorted(declared, key=lambda item: item.start)
+        for later_index, later in enumerate(ordered):
+            for earlier in ordered[:later_index]:
+                if (
+                    earlier.region != later.region
+                    or earlier.statement == later.statement
+                ):
+                    continue
+                kinds = {earlier.kind, later.kind}
+                if not kinds & _MODULE_NAME_KINDS:
+                    continue
+                owner = "module" if "module" in kinds else "signature"
+                raise module_error(
+                    "module-alias-clash",
+                    f"{later.name!r} names both {_kind_phrase(earlier.kind)}, declared "
+                    f"at line {earlier.line}, and {_kind_phrase(later.kind)}; the name "
+                    f"of a {owner} names nothing else in its scope",
+                    self.location(later.line, later.column),
+                    related=(self.location(earlier.line, earlier.column),),
+                )
 
     def _selected(
         self,
@@ -898,9 +962,12 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
     )
 
 
+APPLIED_LABEL: tuple[str, str] = ("object_effect_apply", "effect")
+"""The position of an applied head in a rule's pattern."""
+
 PATTERN_LABELS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("object_effect_apply", "effect"),
+        APPLIED_LABEL,
         ("object_atom", "<child>"),
         ("object_term_application", "head"),
         ("object_term_application", "arguments"),
@@ -908,32 +975,121 @@ PATTERN_LABELS: frozenset[tuple[str, str]] = frozenset(
 )
 """The label positions that may name a data constructor.
 
-A rule's applied heads and atoms, and the heads and arguments of a view's
+A rule's applied heads (`APPLIED_LABEL`) and atoms, and the heads and arguments of a view's
 templates and a theory's equations, which a view sends to the laws of a
 deduction.
 """
 
 
+CONSTRUCTOR_ARGUMENT: tuple[str, str] = ("constructor_argument", "sort")
+"""The position of the sort or type of a syntax constructor's argument."""
+
+
+GUARD_CALL: tuple[str, str] = ("let_call", "func")
+"""The position of the head of a call, which in a rule's guard may name a
+computation of the module."""
+
+
+CALLED_KINDS: frozenset[str] = frozenset({"computation", "define"})
+"""The kinds of declaration a rule calls, in its guard or its conclusion."""
+
+
+def _guard_call(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
+    """Read the head of a call in a rule's guard.
+
+    A guard is written in the deduction's language, so the head of a call
+    in it is a constructor or atom of the deduction unless it names a
+    computation of the module: one the module declares, one an import
+    brings into scope, or a member of an imported module or a module
+    parameter (``P.permitted``). Such a head resolves as a reference does
+    anywhere, so the computation it names is the one the module sees.
+
+    Parameters
+    ----------
+    scope : _Scope
+        The scope the guard is read in.
+    occurrence : Occurrence
+        The head of a call in a guard.
+
+    Returns
+    -------
+    Resolution | None
+        The computation the head names, or ``None`` for a head of the
+        deduction's language, which the compiler reads in its module.
+    """
+    segments = occurrence.segments
+    head, rest = segments[0], segments[1:]
+    current: ModuleScope | None = scope
+    while current is not None:
+        if current.has_own(head):
+            kinds = current.own_symbol(head).kinds
+            if CALLED_KINDS.isdisjoint(kinds) and not (rest and "module" in kinds):
+                return None
+            return _resolve_reference(scope, occurrence)
+        if rest and current.module_prefix(segments) is not None:
+            return _resolve_reference(scope, occurrence)
+        current = current.parent
+    symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
+    if symbol is None or rest or CALLED_KINDS.isdisjoint(symbol.kinds):
+        return None
+    return _resolve_reference(scope, occurrence)
+
+
+def _argument_type(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
+    """Read a constructor argument that may be an inherited sort or a type.
+
+    Parameters
+    ----------
+    scope : _Scope
+        The scope of the syntax.
+    occurrence : Occurrence
+        The argument's name, in the value position when a syntax of
+        another module may declare the sort.
+
+    Returns
+    -------
+    Resolution | None
+        The type of the scope the name is, unless the syntax inherits a
+        sort of that name, which composition decides
+        (`quivers.dsl.syntax_extension`); ``None`` when no type or more
+        than one has the name, or the argument is a sort.
+    """
+    if occurrence.position != "value":
+        return None
+    try:
+        return _resolve_reference(scope, occurrence.with_(position="other"))
+    except ModuleError as error:
+        if error.diagnostic.code != "name-ambiguous":
+            raise
+        return None
+
+
 def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     """Read a label of a deduction's or a view's own language.
 
-    A pattern's labels (`PATTERN_LABELS`) are the deduction's vocabulary,
+    A pattern's labels (`PATTERN_LABELS`), and the names in a condition on
+    the terms a rule schema's variables take, are the deduction's vocabulary,
     its implicit variables and the data constructors its slots hold. A
     label is read where it is written, in the module that writes it:
 
-    1. a local name, or a label whose first segment the module declares
-       (``Plain``, ``Mode.Plain``), is left to the compiler, which reads it
-       in that module (`quivers.dsl.ast_nodes.deduction_parts.constructor_spellings`);
+    1. a local name, or a label whose first segment is a type the module
+       declares (``Plain``, ``Mode.Plain``), is left to the compiler, which
+       reads it in that module
+       (`quivers.dsl.ast_nodes.deduction_parts.constructor_spellings`);
     2. a dotted label through an import (``C.Plain``, ``C.Mode.Plain``) or
        through a name an import brings into scope (``Mode.Plain`` under
-       ``open C (Mode)``) names that declaration, as it does anywhere;
+       ``open C (Mode)``), or through a module this one holds, names that
+       declaration, as it does anywhere;
     3. a bare label that an ``open`` or a selection list resolves to one
        imported constructor (``Plain`` under ``open C (Plain)``) reads as
        written and is recorded as opened, so the compiler reads it as that
        constructor, as it reads one the module declares, unless the
        deduction's vocabulary, possibly declared in another module, has
        the name. Two imports bringing different constructors of the name
-       into scope are refused as ambiguous, as anywhere.
+       into scope are refused as ambiguous, as anywhere;
+    4. a bare head that names a computation, one the module declares or one
+       an import brings into scope, is recorded in the same way: a rule's
+       conclusion calls it unless the vocabulary has the name.
 
     Parameters
     ----------
@@ -945,9 +1101,9 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     Returns
     -------
     Resolution | None
-        The declaration a dotted label names through an import, or the
-        constructor an opened bare label reads as; ``None`` for a label the
-        compiler reads in its module alone.
+        The declaration a dotted label names, or the constructor or the
+        computation a bare label reads as; ``None`` for a label the compiler
+        reads in its module alone.
 
     Raises
     ------
@@ -955,27 +1111,44 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
         If an open brings two declarations of a bare label's name into
         scope.
     """
-    if (
-        occurrence.local
-        or (occurrence.parent_kind, occurrence.field) not in PATTERN_LABELS
+    if occurrence.local:
+        return None
+    if (occurrence.parent_kind, occurrence.field) == GUARD_CALL and (
+        occurrence.position == "value"
     ):
+        return _guard_call(scope, occurrence)
+    if (occurrence.parent_kind, occurrence.field) == CONSTRUCTOR_ARGUMENT:
+        return _argument_type(scope, occurrence)
+    if (
+        occurrence.parent_kind,
+        occurrence.field,
+    ) not in PATTERN_LABELS and occurrence.position != "pattern":
         return None
     head, *rest = occurrence.text.split(".")
     segments = (head, *rest)
+    applied = (occurrence.parent_kind, occurrence.field) == APPLIED_LABEL
     current: ModuleScope | None = scope
     while current is not None:
         if current.has_own(head):
-            return None
+            symbol = current.own_symbol(head)
+            if rest and "module" in symbol.kinds:
+                return _resolve_reference(scope, occurrence.with_(position="value"))
+            if rest or not applied or CALLED_KINDS.isdisjoint(symbol.kinds):
+                return None
+            break
         if rest and current.module_prefix(segments) is not None:
             return _resolve_reference(scope, occurrence.with_(position="value"))
         current = current.parent
-    symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
-    if symbol is None:
-        return None
-    if rest:
-        return _resolve_reference(scope, occurrence.with_(position="value"))
-    if "constructor" not in symbol.kinds:
-        return None
+    else:
+        symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
+        if symbol is None:
+            return None
+        if rest:
+            return _resolve_reference(scope, occurrence.with_(position="value"))
+        if "constructor" not in symbol.kinds and not (
+            applied and not CALLED_KINDS.isdisjoint(symbol.kinds)
+        ):
+            return None
     return Resolution(
         start=occurrence.start,
         end=occurrence.end,

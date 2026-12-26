@@ -162,6 +162,8 @@ application allocates its own sample sites and learned parameters. `share x with
 ```qvr
 object Obs : FinSet 4
 
+object Values : Real 1
+
 signature Prior
     define center() : Real !{}
 
@@ -170,7 +172,7 @@ module Zero : Prior
         return 0.0
 
 module Model(P : Prior)
-    export program fit(scale : Real) : Obs -> Obs
+    export program fit(scale : Real) : Obs -> Values
         let prior <- sample Normal(loc=0.0, scale=1.0)
         let theta <- sample Normal(loc=prior, scale=scale)
         return theta
@@ -180,7 +182,7 @@ module B = Model(Zero)
 
 share B.fit.prior with A.fit.prior
 
-program joint : Obs -> Obs
+program joint : Obs -> Values
     let a <- program A.fit(0.5)
     let b <- program B.fit(0.5)
     observe y : Obs <- Normal(loc=a, scale=0.5)

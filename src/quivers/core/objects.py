@@ -351,6 +351,47 @@ class StringSet(SetObject):
         return FreeMonoid(generators=self.alphabet, max_length=max_length)
 
 
+class ValueSet(SetObject):
+    """The values of a declared type that has no finite enumeration.
+
+    An object declared by a declared type of values,
+    ``object Proofs : Meaning.Proofs``, denotes the set of that type's
+    values. A finite type's object is the `EnumSet` of its elements; a
+    type with unboundedly many values, such as a list or a recursive
+    type, has no cardinality and no tensor shape, so its object can be
+    a program's domain or codomain but never an axis.
+
+    Attributes
+    ----------
+    name : str
+        The object's name.
+    type_name : str
+        The declared type, as the declaration writes it.
+    counted : bool
+        Whether densities on the values are taken against counting
+        measure, as on the integers.
+    """
+
+    name: str
+    type_name: str
+    counted: bool = False
+    kind: Literal["value_set"] = "value_set"
+
+    @property
+    def size(self) -> int:
+        raise TypeError(
+            f"the values of {self.type_name} are not finitely many; "
+            f"{self.name} has no cardinality"
+        )
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        raise TypeError(f"the values of {self.type_name} have no finite tensor shape")
+
+    def __str__(self) -> str:
+        return f"{self.name} : {self.type_name}"
+
+
 class EnumSet(SetObject):
     """A finite set whose elements have explicit names.
 
@@ -497,6 +538,7 @@ __all__ = [
     "CoproductSet",
     "FreeMonoid",
     "StringSet",
+    "ValueSet",
     "EnumSet",
     "FreeResiduated",
 ]

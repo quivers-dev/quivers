@@ -42,11 +42,11 @@ syntax Example
         Tree : object [dim=4]
         Other : object [dim=4]
     constructors
-        A : -> Tree
-        B : -> Tree
-        C : -> Tree
+        A : Tree
+        B : Tree
+        C : Tree
         Branch : Tree -> Tree
-        OtherLeaf : -> Other
+        OtherLeaf : Other
 """
 
 
@@ -279,7 +279,7 @@ def test_complete_bounded_support_counts_before_building_terms(monkeypatch) -> N
 
 
 def test_complete_bounded_support_validates_only_reachable_sort_depth_pairs() -> None:
-    source = SIG.replace("OtherLeaf : -> Other", "DeadStep : Other -> Other")
+    source = SIG.replace("OtherLeaf : Other", "DeadStep : Other -> Other")
     complete = FiniteDecoderSupport.complete(
         _decoder(source), sort="Tree", max_candidates=6
     )

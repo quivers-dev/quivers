@@ -3,7 +3,9 @@
 # outer product and keeps one number per `Row`.
 object Row : FinSet 3
 object Unit : FinSet 2
-program prog : Row -> Row
+object Values : Real 1
+
+program prog : Row -> Values
     let x : Row <- sample Normal(loc=0.0, scale=1.0)
     let w : Unit <- sample Normal(loc=0.0, scale=1.0)
     let pre = factor r : Row, u : Unit in x[r] * w[u]

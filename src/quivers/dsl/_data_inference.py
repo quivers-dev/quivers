@@ -7,6 +7,7 @@ from numbers import Integral
 
 import didactic.api as dx
 import torch
+from quivers.dsl.modules.elaborate import written_refusal
 from quivers.family_catalog import FamilyCatalog
 
 from quivers.dsl.ast_nodes import (
@@ -408,10 +409,14 @@ class UnsizedObjectError(CompileError):
     entry : str
         The entry the data are bound to.
     objects : tuple[str, ...]
-        The unsized objects, in name order.
+        The flat names of the unsized objects, in name order.
+    line, col : int
+        Where the entry is declared, whose scope writes the objects' names.
     """
 
-    def __init__(self, entry: str, objects: tuple[str, ...]) -> None:
+    def __init__(
+        self, entry: str, objects: tuple[str, ...], line: int = 0, col: int = 0
+    ) -> None:
         self.entry = entry
         self.objects = objects
         listed = ", ".join(repr(name) for name in objects)
@@ -419,7 +424,9 @@ class UnsizedObjectError(CompileError):
         super().__init__(
             f"no datum of {entry!r} determines the size of its open {noun} "
             f"{listed}; supply data whose checked shape or index range "
-            "determines it, or replace `FinSet _` with an explicit size"
+            "determines it, or replace `FinSet _` with an explicit size",
+            line,
+            col,
         )
 
 
@@ -467,6 +474,37 @@ def data_object_extents(
         If the data give inconsistent sizes, an index outside a size, no
         entry of the given name, or, without an entry, no size for an
         open object.
+    """
+    try:
+        return _solved_extents(module, data, entry_name, checked_source, families)
+    except CompileError as error:
+        # the solver names each object by its flat name
+        raise error.with_message(written_refusal(error, module.spellings)) from error
+
+
+def _solved_extents(
+    module: Module,
+    data: Mapping[str, object],
+    entry_name: str | None,
+    checked_source: tuple[Module, QiecModule] | None,
+    families: FamilyCatalog | None,
+) -> dict[str, int]:
+    """The sizes `data_object_extents` gives, its refusals naming flat names.
+
+    Parameters
+    ----------
+    module, data, entry_name, checked_source, families
+        As `data_object_extents` takes them.
+
+    Returns
+    -------
+    dict[str, int]
+        Each solved object's size.
+
+    Raises
+    ------
+    CompileError
+        As `data_object_extents` raises it, before its names are written.
     """
     inferred = _inferred_objects(module)
     if not inferred:
@@ -546,7 +584,20 @@ def data_object_extents(
         evidence.setdefault(axis, (minimum, source))
     if missing := sorted(set(inferred) - set(evidence)):
         if entry_name is not None:
-            raise UnsizedObjectError(entry_name, tuple(missing))
+            declared = next(
+                (
+                    statement
+                    for statement in module.statements
+                    if getattr(statement, "name", None) == entry_name
+                ),
+                None,
+            )
+            raise UnsizedObjectError(
+                entry_name,
+                tuple(missing),
+                0 if declared is None else declared.line,
+                0 if declared is None else declared.col,
+            )
         name = missing[0]
         declaration = inferred[name]
         raise CompileError(

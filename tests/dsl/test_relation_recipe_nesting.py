@@ -36,7 +36,7 @@ relation e [algebra=markov]
     output A
     state q
     initial q [weight=one]
-    for x in A
+    for x : A
         arc q -> q [labels=(x, x), weight=copy]
         arc q -> q [labels=(x, eps), weight=drop]
     final q [weight=stop]
@@ -46,7 +46,7 @@ relation s [algebra=markov]
     output A
     state q
     initial q [weight=one]
-    for x in A, y in A
+    for x : A, y : A
         arc q -> q [labels=(x, y), weight=swap[x, y]]
     final q [weight=stop]
 
@@ -54,7 +54,7 @@ relation t [algebra=markov]
     output A
     state q
     initial q [weight=one]
-    for x in A
+    for x : A
         arc q -> q [labels=(x), weight=emit[x]]
     final q [weight=halt]
 

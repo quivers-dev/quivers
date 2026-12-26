@@ -1,7 +1,6 @@
 """Checked fixed-word request and live provider tests."""
 
 from fractions import Fraction
-from hashlib import sha256
 from math import log
 from typing import cast
 
@@ -10,6 +9,7 @@ import pytest
 import torch
 from torch import nn
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.core.algebras import LOG_PROB, MARKOV, Semiring
 from quivers.core.relations import (
     Arc,
@@ -295,7 +295,7 @@ def test_fixed_relation_requests_keep_their_original_wire_bytes(
 ):
     request, _, _ = _request(operation, algebra)
     text = dumps(request)
-    assert sha256(text.encode("utf-8")).hexdigest() == original_sha
+    assert encoding_digest(request) == original_sha
     assert loads(text) == request
 
 
@@ -440,7 +440,7 @@ def test_signed_cost_requests_keep_their_original_wire_bytes(algebra, original_s
         arc_costs=(-1.0, 1.0, 0.0),
     )
     encoded = dumps(cost)
-    assert sha256(encoded.encode("utf-8")).hexdigest() == original_sha
+    assert encoding_digest(cost) == original_sha
     assert loads(encoded) == cost
 
 

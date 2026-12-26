@@ -4,7 +4,9 @@
 # 1 - p, and Poisson(3), weight p.
 object Row : FinSet 4
 object One : FinSet 1
-program gate_shared : Row -> One
+object Values : Real 1
+
+program gate_shared : Row -> Values
     let eta <- sample Normal(loc=0.0, scale=2.0)
     let p = sigmoid(eta)
     marginalize z : Row <- Bernoulli(probs=p)

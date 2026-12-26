@@ -21,7 +21,9 @@ object Rows : FinSet {rows}
 object Columns : FinSet {columns}
 object Batch : FinSet 2
 object One : FinSet 1
-program matrices : One -> One
+object Values : Real 1
+
+program matrices : One -> Values
     let value{binding} <- sample MatrixNormal(loc={location}, row_covariance={row_covariance}, col_covariance={col_covariance}) [over=[Rows, Columns]]
     return value
 export matrices

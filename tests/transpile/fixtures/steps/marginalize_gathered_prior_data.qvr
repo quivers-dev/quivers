@@ -12,5 +12,5 @@ program lda : Token -> Token
     let theta_tok = theta[doc_idx]
     marginalize z : Topic <- Categorical(probs=theta_tok) [over=Token, reduction=logsumexp]
         observe w : Token <- Categorical(probs=phi[z]) [via=token_idx]
-    return w
+    return int(w)
 export lda

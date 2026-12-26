@@ -21,10 +21,15 @@ fails, and the mode is restored for the tests after it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 import torch
+
+from quivers.dsl.ast_nodes.module import Spellings
+from quivers.dsl.modules import elaborate
+from quivers.qiec._recheck_reads import REFUSED_REUSES
+from tests.stored_names import stored_names
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -49,6 +54,41 @@ def _user_configuration(
 
 
 @pytest.fixture(autouse=True)
+def _names_written_as_source(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail a test in which a report names an item as it is stored.
+
+    One function writes the names of every report of a flat program, so
+    looking at what it returns covers each message a test provokes, whether
+    or not the test reads it. What it returns is unchanged, and what is found
+    is reported after the test, beside any failure of the test's own.
+
+    Yields
+    ------
+    None
+        To the test.
+    """
+    write = elaborate._written_message
+    found: list[str] = []
+
+    def observed(
+        render: Callable[[Callable[[str], str]], str],
+        line: int,
+        spellings: Spellings | None,
+    ) -> str:
+        message = write(render, line, spellings)
+        found.extend(
+            f"{name} in the report {message!r}"
+            for name in stored_names(message, spellings)
+        )
+        return message
+
+    monkeypatch.setattr(elaborate, "_written_message", observed)
+    yield
+    if found:
+        pytest.fail("a report names an item as it is stored: " + "; ".join(found))
+
+
+@pytest.fixture(autouse=True)
 def _grad_mode_kept() -> Iterator[None]:
     """Fail a test that leaves the global grad mode changed.
 
@@ -66,6 +106,27 @@ def _grad_mode_kept() -> Iterator[None]:
             f"the test left grad mode {'enabled' if left else 'disabled'}, "
             f"where it began {'enabled' if enabled else 'disabled'}"
         )
+
+
+@pytest.fixture(autouse=True)
+def _reused_bodies_check() -> Iterator[None]:
+    """Fail a test in which the kernel refused a body another program lowered.
+
+    A body is reused only where everything it refers to is the same, and the
+    recheck is the guard behind that. A refusal means its key is too narrow,
+    also when the test expects the program to be refused.
+
+    Yields
+    ------
+    None
+        While the test runs.
+    """
+    REFUSED_REUSES.clear()
+    yield
+    refused = list(REFUSED_REUSES)
+    REFUSED_REUSES.clear()
+    if refused:
+        pytest.fail(f"the kernel refused reused bodies: {', '.join(refused)}")
 
 
 def pytest_addoption(parser):

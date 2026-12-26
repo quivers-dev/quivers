@@ -52,7 +52,7 @@ program changepoint : Step -> Val
     let tau_prior = factor k : Tau in 1.0 / 64.0
 
     marginalize tau : Tau <- Categorical(probs=tau_prior) [reduction=logsumexp]
-        let after = factor t : Step in real(min(max(t - tau, 0), 1))
+        let after = factor t : Step in real(min(max(t - int(tau), 0), 1))
         let rate = (1.0 - after) * rate_before + after * rate_after
         observe y : Step <- Poisson(rate=rate)
     return rate_after
@@ -85,7 +85,7 @@ regime, so the model also covers a series with no change.
 
 `rate_before` and `rate_after` are Gamma-prior intensities, each with prior mean 2 events per step. `tau_prior` is the constant vector `1 / 64` over `Tau`, so `Categorical(probs=tau_prior)` is the uniform prior over the 64 candidate switch steps.
 
-The [`marginalize`](../reference/qvr/probabilistic-programs.md#exact-marginalization) block binds `tau` to each element of `Tau` in turn. Inside it, the [factor expression](../guides/dsl-programs-and-lets.md#factor-expressions-assembling-indexed-tensors) `factor t : Step in real(min(max(t - tau, 0), 1))` builds the regime indicator: it is `0` for `t <= tau` and `1` for `t > tau`, since `t` and `tau` are integers. The per-step rate selects `rate_before` or `rate_after` through that indicator, and `observe y : Step <- Poisson(rate=rate)` scores the whole series under the candidate switch. `[reduction=logsumexp]` then adds the uniform log prior to each candidate's total and log-sum-exps over `Tau`, which is the sum displayed above in log space. `Step` and `Tau` have the same extent because every step is a candidate switch location.
+The [`marginalize`](../reference/qvr/probabilistic-programs.md#exact-marginalization) block binds `tau` to each element of `Tau` in turn. Inside it, the [factor expression](../guides/dsl-programs-and-lets.md#factor-expressions-assembling-indexed-tensors) `factor t : Step in real(min(max(t - int(tau), 0), 1))` builds the regime indicator, reading `tau` at its position `int(tau)`: it is `0` for `t <= tau` and `1` for `t > tau`, since both positions are integers. The per-step rate selects `rate_before` or `rate_after` through that indicator, and `observe y : Step <- Poisson(rate=rate)` scores the whole series under the candidate switch. `[reduction=logsumexp]` then adds the uniform log prior to each candidate's total and log-sum-exps over `Tau`, which is the sum displayed above in log space. `Step` and `Tau` have the same extent because every step is a candidate switch location.
 
 `return rate_after` exposes the real rate after the switch. `Step` indexes the observed counts.
 

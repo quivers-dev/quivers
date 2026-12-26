@@ -35,7 +35,9 @@ define objective(p : Real, m : Real, s : Real) : Real !{random} =
 _PROGRAM = """\
 object Obs : FinSet 4
 
-program public_model : Obs -> Obs
+object Values : Real 1
+
+program public_model : Obs -> Values
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 

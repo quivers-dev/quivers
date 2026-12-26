@@ -50,10 +50,11 @@ type MachineValue = (
     | RuntimeConstructor
     | RuntimeRecord
     | tuple["MachineValue", ...]
+    | None
 )
 """A value as the machine holds it: a tensor for a number or tensor of
-numbers, a tuple of machine values, and the host form of every other
-value."""
+numbers, a tuple of machine values, ``None`` for the unit value, and the
+host form of every other value."""
 
 type Canonical = (
     Fraction
@@ -123,10 +124,10 @@ def _machine_held(value: HeldValue) -> MachineValue:
     Raises
     ------
     UnreadableValue
-        If it is none of a tensor, a number, a string, a tuple, a data
-        value, or a record.
+        If it is none of a tensor, a number, a string, a tuple, the unit
+        value, a data value, or a record.
     """
-    if isinstance(
+    if value is None or isinstance(
         value,
         torch.Tensor
         | RuntimeConstructor
@@ -157,14 +158,17 @@ def read_value(value: MachineValue) -> TestValue:
         The value at the host boundary: an exact rational tensor as
         fractions, a floating tensor as floats, an integer or truth tensor
         as ``int`` or ``bool``, nested tuples for a tensor of higher rank;
-        a data value or a record keeps its fields as the machine holds them.
+        the machine's unit as the empty tuple; a data value or a record
+        keeps its fields as the machine holds them.
 
     Raises
     ------
     UnreadableValue
-        If the value is neither a number, a tensor, a string, a tuple, a
-        data value, nor a record.
+        If the value is neither a number, a tensor, a string, a tuple, the
+        unit value, a data value, nor a record.
     """
+    if value is None:
+        return ()
     if isinstance(
         value, RuntimeConstructor | RuntimeRecord | bool | int | float | str | Fraction
     ):

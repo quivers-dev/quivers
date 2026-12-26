@@ -393,7 +393,7 @@ CASES: list[
     (
         "Kumaraswamy",
         {"concentration1": 2.3, "concentration0": 1.7},
-        (0.1, 0.5, 0.93),
+        (1e-9, 0.1, 0.5, 0.93),
         lambda x, p: (
             mp.log(p["concentration1"] * p["concentration0"])
             + (p["concentration1"] - 1) * mp.log(x)
@@ -642,6 +642,21 @@ def test_compiled_runtime_matches_fifty_digits(family, parameters, point, exact)
     )
 
 
+def test_kumaraswamy_near_the_upper_endpoint():
+    """The quarter power rounds to one at the largest float below one."""
+    x = 1.0 - 2.0**-53
+    parameters = {"concentration1": 0.25, "concentration0": 2.0}
+    point = mp.mpf(1) - mp.mpf(2) ** -53
+    expected = float(
+        mp.log(0.5) - 0.75 * mp.log(point) + mp.log(1 - point**0.25) + _ANCHOR
+    )
+    program = _program("Kumaraswamy", tuple(parameters.items()))
+    machine = float(_reference_joint(program, {"y": (0.0,)}, {"s": x}))
+    compiled = float(_compiled("Kumaraswamy", parameters, x))
+    for actual in (machine, compiled):
+        assert abs(actual - expected) <= _tolerance(expected)
+
+
 def test_a_float32_literal_is_outside_the_tolerance(monkeypatch):
     # HalfNormal(scale=1.0) lowers to a Normal restricted to [0, inf) whose
     # normalizer is -log 2. Built at float32, that constant moves the joint by
@@ -713,7 +728,9 @@ export model
 _FLOAT64_PROGRAM = """
 object Resp : FinSet 3
 
-program model(mu : Real[Fin 3]) : Resp -> Resp
+object Values : Real 1
+
+program model(mu : Real[Fin 3]) : Resp -> Values
     let s <- sample HalfNormal(scale=1.0)
     let t <- sample Gamma(concentration=2.3, rate=1.7)
     let sd = s * t + 0.05
@@ -1455,14 +1472,24 @@ def test_gp_inputs_that_do_not_span_the_event_axis_are_refused(locations, refusa
 
 def test_a_gp_with_a_negative_length_scale_is_refused_on_both_machines():
     locations, inputs = _GP_LOCATIONS["features"]
-    program = _gp_program(locations, "length_scale=-0.7, amplitude=1.3")
-    with pytest.raises(ExecutionFailure, match="positive length_scale"):
-        _reference_joint(program, {"x": _host(inputs)}, {"f": [0.3, 0.8, -0.4]})
-    with pytest.raises(ValueError, match="positive parameter"):
+    refusal = "GP length_scale must be a finite positive real number"
+    with pytest.raises(QiecDiagnosticError, match=refusal):
+        _gp_program(locations, "length_scale=-0.7, amplitude=1.3")
+    program = _gp_program(
+        locations,
+        "length_scale=l, amplitude=1.3",
+        "    let l <- sample Normal(loc=0.0, scale=1.0)\n",
+    )
+    with pytest.raises(ExecutionFailure, match=refusal):
+        _reference_joint(
+            program, {"x": _host(inputs)}, {"l": -0.7, "f": [0.3, 0.8, -0.4]}
+        )
+    with pytest.raises(ValueError, match=refusal):
         _monadic(program).log_joint(
             torch.zeros(1, dtype=torch.long),
             {
                 "x": torch.tensor(inputs, dtype=torch.float64),
+                "l": torch.tensor([[-0.7]], dtype=torch.float64),
                 "f": torch.tensor([[0.3, 0.8, -0.4]], dtype=torch.float64),
             },
         )
@@ -1532,6 +1559,7 @@ def test_reference_gp_and_lkj_factor_densities_match_fifty_digits():
     )
     assert abs(actual - gp) <= _tolerance(gp)
     factor = [[float(mp.mpf(v)) for v in row] for row in _L3]
-    unnormalized = float(_lkj_unnormalized(_L3, mp.mpf("2.5")))
-    actual = _family_log_prob("LKJCorrelationFactor", {"concentration": 2.5}, factor)
-    assert abs(actual - unnormalized) <= _tolerance(unnormalized)
+    eta = mp.mpf("2.5")
+    normalized = float(_lkj_unnormalized(_L3, eta) - _lkj3_log_mass(eta))
+    actual = _family_log_prob("LKJCholesky", {"concentration": 2.5}, factor)
+    assert abs(actual - normalized) <= _tolerance(normalized)

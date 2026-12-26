@@ -1,7 +1,9 @@
 # Auto-generated fixture exercising the Poisson family.
 # Regenerate via tests/transpile/fixtures/_generate_families.py.
 object Obs : FinSet 8
-program poisson_fixture : Obs -> Obs
+object Counts : Int
+
+program poisson_fixture : Obs -> Counts
     observe y : Obs <- Poisson(rate=2.0)
     return y
 export poisson_fixture

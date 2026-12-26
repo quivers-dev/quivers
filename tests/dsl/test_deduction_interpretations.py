@@ -451,7 +451,7 @@ def test_closed_schema_keeps_index_template_reached_through_an_authored_handler(
         INDEXED
         + """
 effect Lookup
-    get : Unit -> Real
+    get : Real
 
 instance lookup : Lookup
 

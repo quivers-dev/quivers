@@ -4,6 +4,63 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.98.0] - 2026-12-25
+
+### Added
+
+- A functor's parameter may be a deduction bound: `module F(K : Deduction[W = I] extends S)` is checked once at `S` and applied to any deduction that extends it, `F(D)`.
+- `interpret n : K -> T` over a functor's deduction parameter. It is checked at the functor, with a clause for every rule and structural law of the bound and for `axiom fact`. Each application gives the interpretation of its argument, with the clauses for the rules, laws and lexicon the argument has. An argument with a rule, law or lexicon the clauses leave out is refused where the functor is applied, and the functor's interface lists the rules and laws it covers beyond its bound.
+- `D.Item.fold.S[R](cases.., other, x)`, the fold over a deduction's items with a case for each constructor the signature `S` fixes and one for every other item. It has one type at a deduction and at a parameter bounded by `S`, so generic code can call it.
+- `D.StructuralPosition` and `D.StructuralSubstitution` are families of every deduction with finite witnesses, with or without structural laws, and a deriving clause may name them.
+- A constructor field of a declared family may have the type of a family a deduction generates, such as `D.Item`, for a deduction or a module parameter. A class derived for the holding family derives its instance there.
+- A finite type can serve as a tensor axis. Its elements index that axis. For instance, if `w : Real[S]`, a draw from `Categorical(probs=w)` has type `S` and can select an entry of `w`. `int` gives the position of the element in the enumeration of `S`.
+- Finite sums have injections `inj[k](x)`. Concatenation forms a sum of the axis types, and flattening forms a product. `reindex_axis[U](x, axis=k)` changes the type of an axis of the same size, keeping its entries in order.
+- A signature may require a finite family with `family T : FinSet`. A functor may share an alphabet between its arguments with `S with alphabet A = P`, use the cardinality of an abstract alphabet in a size expression, and pass a functor application as a module argument.
+- A program can use a type applied to static arguments as its domain or codomain. An object can be a space of complex vectors, written `Complex n`.
+- A law of a signature can state a condition and a tolerance. A module with parameters can declare tests and properties for its instances. `qvr test` reports the laws it checks and identifies assumptions.
+- First-order translation specializes generic handlers and translates their return and operation clauses. Operations with a function type that still depends on a declaration binder run on the reference machine. Translation reports `qiec-open-operation` at the request.
+- A handler may take static parameters. `declared_payloads` gives the payload types of instances of a unary effect in a closed effect row. An effect law may be marked `assumed`.
+- Rules of a deduction can compute the values in their conclusions. A guard can match products, refer to constructors and call a recursive computation whose termination the checker verifies. A deduction can impose a budget on applications of a rule and normalize terms using unit laws.
+- A lexical deduction exposes its span proofs. A syntax can inherit declarations by refinement. The constructors, sorts and guards of an inherited rule are interpreted in the extending declaration.
+- `invoke_entry`, `sample_program` and `run_program` accept `record_trace`. An observer can inspect events as the program runs without keeping the whole trace.
+
+### Changed
+
+- **Migrate sources before loading them with 0.98.0.** In constructor and operation declarations, `C : A, B -> T` takes two arguments and `C : A * B -> T` takes one pair. The latter spelling took two arguments in 0.97.0. `qvr migrate` reads the old arity with the old parser. It also preserves the grouping of products and updates factor cases, relation binders and schema binders.
+- The order of axes in a tensor type specifies the layout, including when a functor abstracts over the axes. `Real[A, B]` and `Real[B, A]` give different orders for distinct axes even if the cardinalities agree. The migration checks selections, tabulations and reshaping operations against the old layout.
+- In QVR, `qvr migrate` rewrites `LKJCorrelationFactor` as `LKJCholesky`. Both names denoted the law of a Cholesky factor in the native runtime. In 0.97.0 the Stan, NumPyro, Pyro and PyMC renderers selected a law on correlation matrices for the former name. The Python morphism `LKJCorrelationFactor` remains available.
+- A kernel draws a value of its declared codomain. Class draws, observations and marginalization bind elements of the class type. Where a program performed arithmetic on a position, the migration makes the conversion explicit.
+- `Categorical(probs=p)` requires probabilities that sum to one. For unnormalized nonnegative weights, use `normalize` to divide each row by its sum. The migration checks literal probabilities and rewrites computations that used the implicit normalization of 0.97.0.
+- Each round of chart construction adds new derivations to the previous chart. A program that reads a chart by position can thus observe a different listing order. The migration identifies these reads for review.
+- A package can state its language version in `package.language`. Lockfile format 5 records the language version and surface of a dependency. The resolver migrates fetched sources to the compiler's language version, and a publisher records the language of the released sources. A git dependency needs a language version or a lower bound on `quivers`.
+- The program schema `qvr_program_3` records whether a declared value type carries counting measure. To compare a program with an earlier version, extract both schemas with the same compiler.
+- In Python, `Context.var(sort, index)` and `Context.type_of(sort, index)` count only variables of the indicated sort. For instance, binding a proof leaves the index of a term variable unchanged.
+- In Python, `VectorisedObserve` takes the number of batch dimensions as `array_batch_ndims` in place of the flag `array_is_batch`. `quivers.testing.law_at_instance(module, text, *, syntax=None)` takes a `SignatureLawText`. The `quivers.testing.Json` alias has been removed.
+
+### Fixed
+
+- A slot filled by a variable that is itself a premise or conclusion, such as `X` of `X, imp(X, Y) |- Y`, holds an item in generic code over the signature.
+- A signature that derives a class and leaves open a slot that an extension fills with data no longer fails with an internal error.
+- A refused argument of a call is reported with the name of the parameter it is for, and a refused case of a derived fold with its constructor, as in `argument 2: expected Real, got Int, for the case of constructor 'Node'`.
+- A draw through an alias of a learned kernel now uses the same weights and output shape as a draw through the kernel itself.
+- A checked program now reads every coordinate of a product input. When a row packs a finite index alongside real coordinates, the program checks that the index is integral and within bounds.
+- Conditional distributions over finite product domains now read each row of coordinates as one row-major table index. Previously the compiled runtime read each coordinate as a separate input, so it could score a single draw multiple times.
+- The tensor compiler now scores each intermediate draw in a composition of kernels at the value given for that site. In 0.97.0 the compiled `prog` in the scan-binding migration test scored `prior >> likelihood` as one site and missed the given draw from `prior`.
+- The tensor compiler now scores every coordinate of a vector observation whose distribution parameter is computed in a `let` binding. In 0.97.0 the compiled `cell` in `scan_cell_reads_matrix_data.qvr` scored a single coordinate.
+- A draw or observation over independent axes uses the parameters at each position. A scan over a program cell includes the scores of the observations in the cell. Marginalization accounts for each observation in the scope of the latent variable.
+- Scalar and vector pushforwards give observations outside their image zero density. Stick breaking retains a positive final coordinate even when the preceding coordinates sum to one in floating point.
+- A categorical logit of negative infinity gives the corresponding class zero probability. Each row must contain at least one finite logit. The reference machine retains finite log probabilities even when exponentiation would underflow.
+- In a grouped `marginalize` block, the tensor compiler now normalizes each observation’s distribution before summing over classes. For instance, in 0.97.0 each `HalfNormal` observation contributed the log density of a normal distribution at each class, omitting a term of `log(2)`.
+- A conditional `LogitNormal` now scores each draw at its value in the open unit interval. The compiled density previously clipped values within `1e-7` of either endpoint.
+- Kumaraswamy log densities retain precision near zero and one in the reference machine and in compiled programs.
+- Edward2 uses `CholeskyLKJ` to score the factor. Its previous score omitted the Jacobian of the change of variables. The WebPPL density includes the normalizing term that varies with concentration.
+- An index passed to a generated model is checked against its finite type. For shared PyMC data the check runs when the model is evaluated. WebPPL draws from half-normal, half-Cauchy and half-Student distributions have nonnegative support.
+- The parser indexes line starts once per source. A build can reuse the checked bodies of imported modules, and the migrator shares the interpretation of a file across rewrites.
+- A reused module body retains the meaning of its free names. Generic code is checked at its signature, including in incremental builds. Diagnostics for an imported definition identify its source and, where relevant, the application that caused the error.
+- An exact test over `std.semiring.Tropical` can use infinity as the additive identity. The evaluator computes with extended rationals and rejects indeterminate operations such as subtracting an infinity from itself.
+- `Program.log_prob` checks that the requested output has a density. In 0.97.0 a deterministic final map could give a score of zero at every output.
+- In a formula with `mi()`, the completed column is read at the positions of both observed and missing rows.
+
 ## [0.97.0] - 2026-12-22
 
 ### Added

@@ -29,7 +29,9 @@ export define draw() : Real !{random} =
 export define half() : Real !{} =
     return 0.5
 
-export program own() : Once -> Once
+object Values : Real 1
+
+export program own() : Once -> Values
     let u <- draw()
     return u
 """
@@ -114,6 +116,6 @@ program mine() : Twice -> Twice
     return u
 """
     )
-    with pytest.raises(QiecDiagnosticError, match="lender:random : Random") as refused:
+    with pytest.raises(QiecDiagnosticError, match="`L.random : Random`") as refused:
         load(importer, roots=(tmp_path,))
     assert refused.value.code == "qiec-program"

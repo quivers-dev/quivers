@@ -28,6 +28,8 @@ from quivers.transpile.plan import Lower, checked_module
 
 SOURCE = """object Row : FinSet 4
 
+object Values : Real 1
+
 signature LatencyLaw
     define law(location : Real, scale : Real) : Sampleable[Real] !{}
 
@@ -61,49 +63,49 @@ define hierarchical(m : Real) : Sampleable[Real] !{random} =
     let s <- perform random.sample[Real](site("s"), HalfNormal(scale=1.0))
     return LogNormal(loc=m, scale=s)
 
-program computed_law(y : Real[Fin Row]) : Row -> Row
+program computed_law(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- law(mu, 0.5)
     return mu
 
-program local_law(y : Real[Fin Row]) : Row -> Row
+program local_law(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let d = LogNormal(loc=mu, scale=0.5)
     observe y : Row <- d
     return mu
 
-program called_law(y : Real[Fin Row]) : Row -> Row
+program called_law(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let d <- law(mu, 0.5)
     observe y : Row <- d
     return mu
 
-program drawn_law(y : Real[Fin Row]) : Row -> Row
+program drawn_law(y : Real[Fin Row]) : Row -> Values
     let mu <- sample law(0.0, 1.0)
     observe y : Row <- law(mu, 0.5)
     return mu
 
-program lifted_law(y : Real[Fin Row], x : Real[Fin Row], status : Int[Fin Row]) : Row -> Row
+program lifted_law(y : Real[Fin Row], x : Real[Fin Row], status : Int[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- law(x, 0.5) [cens=status]
     return mu
 
-program functor_law(y : Real[Fin Row]) : Row -> Row
+program functor_law(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- LNFit.latency(mu)
     return mu
 
-program chosen_law(y : Real[Fin Row], h : Bool[Fin Row]) : Row -> Row
+program chosen_law(y : Real[Fin Row], h : Bool[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- chosen(mu, h)
     return mu
 
-program mixed_law(y : Real[Fin Row], h : Bool[Fin Row]) : Row -> Row
+program mixed_law(y : Real[Fin Row], h : Bool[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- mixed(mu, h)
     return mu
 
-program drawing_law(y : Real[Fin Row]) : Row -> Row
+program drawing_law(y : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- hierarchical(mu)
     return mu
@@ -224,7 +226,9 @@ def test_a_nullary_law_call_scores_on_both_machines() -> None:
 define prior() : Sampleable[Real] !{} =
     return Normal(loc=0.0, scale=1.0)
 
-program model(y : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program model(y : Real[Fin Row]) : Row -> Values
     let mu <- sample prior()
     observe y : Row <- LogNormal(loc=mu, scale=0.5)
     return mu
@@ -335,7 +339,9 @@ LAW_SOURCE = """object Row : FinSet 4
 define law(m : Real, s : Real) : Sampleable[Real] !{} =
     return LogNormal(loc=m, scale=s)
 
-program p(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- law(DRAWN, 0.5)
     return mu
@@ -346,7 +352,9 @@ FAMILY_SOURCE = """object Row : FinSet 4
 define law(m : Real, s : Real) : Sampleable[Real] !{} =
     return LogNormal(loc=m, scale=s)
 
-program p(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Row
+object Values : Real 1
+
+program p(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Values
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- LogNormal(loc=DRAWN, scale=0.5)
     return mu

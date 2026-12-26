@@ -2,10 +2,10 @@ object Question : FinSet 1
 object JudgedProbability : Real 1
 
 effect Choice
-    select_reading : Unit -> Bool
+    select_reading : Bool
 
 effect Referent
-    read : Unit -> Bool
+    read : Bool
     write : Bool -> Unit
 
 instance lexical : Choice

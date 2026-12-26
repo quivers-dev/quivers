@@ -1,0 +1,19 @@
+# A kernel's count at real coordinates, halved: the quotient of integers at
+# one release and of reals at the next, though the draw is the same count.
+object In : Real 2
+object Out : Real 1
+
+morphism kernel : In -> Out ~ Poisson
+
+program halved : In -> Out
+    let x <- sample kernel
+    let half = x / 2
+    return half
+export halved
+
+# The same quotient read as a real at both releases, so only its value differs.
+program scaled : In -> Out
+    let x <- sample kernel
+    let half = 1.0 * (x / 2)
+    return half
+export scaled

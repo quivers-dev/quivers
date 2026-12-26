@@ -127,11 +127,15 @@ class Report:
 
 
 def _run(
-    command: list[str], *, cwd: Path = ROOT, env_src: bool = False
+    command: list[str],
+    *,
+    cwd: Path = ROOT,
+    env_src: bool = False,
+    variables: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env = None
+    env = {**os.environ, **(variables or {})}
     if env_src:
-        env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+        env["PYTHONPATH"] = str(ROOT / "src")
     return subprocess.run(
         command, cwd=cwd, capture_output=True, text=True, check=False, env=env
     )
@@ -256,8 +260,23 @@ def generate(report: Report) -> bool:
 
 
 def corpus_tests(report: Report) -> None:
-    """Run the tree-sitter corpus tests."""
-    result = _run(["tree-sitter", "test"], cwd=GRAMMAR)
+    """Run the tree-sitter corpus tests.
+
+    The CLI caches one compiled library per grammar name for the whole
+    machine, so another checkout's parser could answer. A cache of its own
+    makes the run compile this checkout's.
+
+    Parameters
+    ----------
+    report : Report
+        Where the outcome is recorded.
+    """
+    with tempfile.TemporaryDirectory() as libraries:
+        result = _run(
+            ["tree-sitter", "test"],
+            cwd=GRAMMAR,
+            variables={"TREE_SITTER_LIBDIR": libraries},
+        )
     if result.returncode:
         failing = [
             line.strip()
@@ -464,9 +483,14 @@ def build_head_library(report: Report) -> None:
             + ", ".join(changed),
         )
         return
-    report.ok(
-        "HEAD parser library", str((HEAD_SNAPSHOT / "qvr.dylib").relative_to(ROOT))
-    )
+    library = HEAD_SNAPSHOT / f"qvr{build_parsers._LIB_EXT}"
+    builder = _load_standalone("_qvr_grammar_build", GRAMMAR_BUILD)
+    try:
+        builder._require_target_architectures(library)
+    except OSError as error:
+        report.fail("HEAD parser library", str(error))
+        return
+    report.ok("HEAD parser library", str(library.relative_to(ROOT)))
 
 
 def index_schema(report: Report) -> None:

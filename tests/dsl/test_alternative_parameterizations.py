@@ -34,7 +34,7 @@ type Oracle = Callable[[Mapping[str, torch.Tensor]], torch.Tensor]
 
 _HEADER = (
     "object One : FinSet 1\nobject Two : FinSet 2\nobject Row : FinSet 4\n"
-    "object D : Real 2\n\n"
+    "object D : Real 2\nobject Values : Real 1\nobject Integers : Int\n\n"
 )
 
 _COVARIANCE = [[1.0, 0.5], [0.5, 1.25]]
@@ -80,7 +80,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "relaxed-bernoulli-logits": (
         "RelaxedBernoulli",
         "logits",
-        "program p : One -> D\n"
+        "program p : One -> Values\n"
         "    observe y : Row <- RelaxedBernoulli(temperature=0.7,logits=0.4)\n"
         "    return y\n",
         {"y": [0.1, 0.3, 0.6, 0.8]},
@@ -104,7 +104,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "onehot-logits": (
         "OneHotCategorical",
         "logits",
-        "program p : One -> D\n"
+        "program p : One -> Integers\n"
         "    observe y : Row <- OneHotCategorical(logits=[0.4,-0.2]) [over=Two]\n"
         "    return y\n",
         {"y": [[1, 0], [0, 1], [0, 1], [1, 0]]},
@@ -114,7 +114,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "bernstein-hazard-log-rate": (
         "BernsteinHazard",
         "log_rate",
-        "program p : One -> D\n"
+        "program p : One -> Values\n"
         "    observe y : Row <- BernsteinHazard(breaks=[0.0,1.0],controls=[[1.0]],log_rate=0.7)\n"
         "    return y\n",
         {"y": [0.0, 0.2, 1.3, 2.1]},
@@ -125,7 +125,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
         "AdditiveLogRatioNormal",
         "reference",
         "object Component : FinSet 3\n"
-        "program p(m:Real[Fin Two],l:Real[Fin Two, Fin Two]) : One -> D\n"
+        "program p(m:Real[Fin Two],l:Real[Fin Two, Fin Two]) : One -> Values\n"
         "    observe v : Row <- AdditiveLogRatioNormal(loc=m,scale_tril=l,reference=0) [over=Component]\n"
         "    return v\n",
         {
@@ -144,7 +144,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "multinomial-logits": (
         "Multinomial",
         "logits",
-        "program p(q:Real[Fin Two]) : One -> D\n"
+        "program p(q:Real[Fin Two]) : One -> Integers\n"
         "    observe y : Row <- Multinomial(total_count=7,logits=q) [over=Two]\n"
         "    return y\n",
         {"q": [0.3, -0.7], "y": [[1, 6], [2, 5], [0, 7], [6, 1]]},
@@ -154,7 +154,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "dirichlet-multinomial-concentration": (
         "DirichletMultinomial",
         "concentration",
-        "program p(n:Int[Fin Row],alpha:Real[Fin Row, Fin Two]) : One -> D\n"
+        "program p(n:Int[Fin Row],alpha:Real[Fin Row, Fin Two]) : One -> Integers\n"
         "    observe y : Row <- DirichletMultinomial(total_count=n,concentration=alpha) [over=Two]\n"
         "    return y\n",
         {
@@ -174,7 +174,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "com-poisson-log-rate": (
         "COMPoisson",
         "log_rate",
-        "program p : One -> D\n"
+        "program p : One -> Integers\n"
         "    observe y : Row <- COMPoisson(log_rate=0.7,dispersion=1.3)\n"
         "    return y\n",
         {"y": [0, 1, 3, 2]},
@@ -281,7 +281,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "bernoulli-logits": (
         "Bernoulli",
         "logits",
-        "program p : One -> One\n"
+        "program p : One -> Values\n"
         "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- Bernoulli(logits=eta)\n"
         "    return eta\n",
@@ -295,7 +295,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "binomial-logits": (
         "Binomial",
         "logits",
-        "program p : One -> One\n"
+        "program p : One -> Values\n"
         "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- Binomial(total_count=10, logits=eta)\n"
         "    return eta\n",
@@ -309,7 +309,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "geometric-logits": (
         "Geometric",
         "logits",
-        "program p : One -> One\n"
+        "program p : One -> Values\n"
         "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- Geometric(logits=eta)\n"
         "    return eta\n",
@@ -323,7 +323,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "continuous-bernoulli-logits": (
         "ContinuousBernoulli",
         "logits",
-        "program p : One -> One\n"
+        "program p : One -> Values\n"
         "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- ContinuousBernoulli(logits=eta)\n"
         "    return eta\n",
@@ -337,7 +337,7 @@ _CASES: dict[str, tuple[str, str, str, dict[str, Host], dict[str, Host], Oracle]
     "negative-binomial-logits": (
         "NegativeBinomial",
         "logits",
-        "program p : One -> One\n"
+        "program p : One -> Values\n"
         "    let eta <- sample Normal(loc=0.0, scale=2.0)\n"
         "    observe y : Row <- NegativeBinomial(total_count=3.0, logits=eta)\n"
         "    return eta\n",
@@ -360,7 +360,7 @@ for _parameter, _matrix in (
     _CASES["multivariate-student-" + _parameter] = (
         "MultivariateStudentT",
         _parameter,
-        "program p:One->One\n"
+        "program p:One->Values\n"
         f"    observe y:Row <- MultivariateStudentT(df=5.0,loc=[0.0,1.0],{_parameter}={_matrix!r}) [over=Two]\n"
         "    return y\n",
         {"y": [[0.2, -0.1], [0.5, 0.8], [1.3, 0.7], [-0.2, 1.8]]},
@@ -390,7 +390,7 @@ for _axis in ("row", "col"):
     _CASES["matrix-normal-" + _axis + "-factor"] = (
         "MatrixNormal",
         _axis + "_scale_tril",
-        "object Col : FinSet 3\nprogram p : One -> One\n"
+        "object Col : FinSet 3\nprogram p : One -> Values\n"
         "    observe v : Row <- MatrixNormal(loc=[[0.0,0.0,0.0],[0.0,0.0,0.0]],"
         + _row
         + ","
@@ -484,6 +484,26 @@ def test_both_paths_score_the_torch_density_of_the_written_parameterization(
     compiled, reference, expected = _both_paths(case, _CASES[case][4])
     assert compiled == pytest.approx(expected, rel=1e-5, abs=1e-5)
     assert reference == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.parametrize("law", ["OneHotCategorical", "Multinomial"])
+def test_a_constant_log_weight_fills_the_event_axis(law: str) -> None:
+    arguments = "total_count=1," if law == "Multinomial" else ""
+    source = (
+        _HEADER + "program p : One -> Integers\n"
+        f"    observe y : Row <- {law}({arguments}logits=0.0) [over=Two]\n"
+        "    return y\nexport p\n"
+    )
+    program = loads(source)
+    rows = ((0, 1), (1, 0), (0, 1), (0, 1))
+    observed = {"y": torch.tensor(rows)}
+    expected = -len(rows) * math.log(2)
+    assert float(program.run("p", data={"y": rows}).log_joint) == pytest.approx(
+        expected
+    )
+    assert float(
+        program.morphism.log_joint(torch.zeros(1, 1), observed).sum()
+    ) == pytest.approx(expected)
 
 
 #: The case each alternative is told apart from: the same values read
@@ -605,12 +625,12 @@ def test_two_parameterizations_in_one_draw_are_refused_at_the_draw(
 ) -> None:
     source = (
         _HEADER
-        + f"program p : One -> One\n    let v <- sample {call}\n    return v\nexport p\n"
+        + f"program p : One -> Values\n    let v <- sample {call}\n    return v\nexport p\n"
     )
     with pytest.raises((QiecDiagnosticError, CompileError)) as caught:
         _ = loads(source).qiec
     message = str(caught.value)
-    assert ":7:" in message or "line 7" in message
+    assert ":9:" in message or "line 9" in message
     assert f"family {family!r} requires exactly one complete parameter schema" in (
         message
     )

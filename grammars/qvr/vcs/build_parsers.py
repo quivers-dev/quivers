@@ -22,7 +22,9 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -155,6 +157,14 @@ def _compile_parser(grammar_dir: Path, out_path: Path) -> None:
         flags = ["-O2", "-shared"]
         if system != "Windows":
             flags.append("-fPIC")
+        archflags = shlex.split(os.environ.get("ARCHFLAGS", ""))
+        if archflags:
+            flags.extend(archflags)
+        elif system == "Darwin":
+            # The universal compiler driver otherwise targets the architecture
+            # its process tree inherited (x86_64 under Rosetta), not the
+            # interpreter that loads the library.
+            flags.extend(["-arch", platform.machine()])
         cmd = [
             compiler,
             *flags,

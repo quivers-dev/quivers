@@ -7,6 +7,7 @@ from hashlib import sha256
 import pytest
 import torch
 
+from tests.qiec._encoding_digest import encoding_digest
 from quivers.dsl import Compiler, parse
 from quivers.qiec import (
     ApplyPure,
@@ -189,7 +190,7 @@ def test_default_sharing_checks_one_body_and_keeps_every_application(
     assert len(tuple(_terms(staged.body))) <= 6 * requests + 10
     assert len(tuple(_terms(definition.body))) == 2 * additions + 1
     payload = dumps(output)
-    assert '"$schema":"qiec-json/v3"' in payload
+    assert '"$schema":"qiec-json/v4"' in payload
     assert '"$type":"terms.ApplyPure"' in payload
     restored = loads(payload)
     assert dumps(restored) == payload
@@ -313,7 +314,7 @@ def test_single_operation_keeps_the_legacy_rewrite_and_wire_shape():
     wire = dumps(staged.module)
     assert "ApplyPure" not in wire
     assert (
-        sha256(wire.encode()).hexdigest()
+        encoding_digest(staged.module)
         == "c8f819aa2756ba5f35471c656de19f9d2c88604948b5eabc1011beb7e73877d8"
     )
 
@@ -341,11 +342,11 @@ def test_target_stages_keep_legacy_small_artifacts_and_execute_the_pyro_source()
     assert pyro.projection == "source"
     assert pyro.stages[0].stage == "source-handler"
     pyro_artifact = transpile(parsed, target="pyro")
-    # Pyro embeds the complex-number and loop runtime for this source too.
+    # Pyro embeds the finite-position, complex-number and loop runtime for this source too.
     assert (
         pyro.artifact_digest
         == sha256(pyro_artifact).hexdigest()
-        == "111f0ddd39f60175fedcf917f39b8b487db94c20d6419302604b1aca2ffcc6d0"
+        == "5bb0c49b2015b1e3d34bdbbeb16648cd41d9102f162b13c906c6dd8cd7d7e000"
     )
     namespace = {}
     exec(pyro_artifact, namespace)

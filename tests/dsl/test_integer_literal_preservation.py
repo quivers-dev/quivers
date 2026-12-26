@@ -1,8 +1,11 @@
 """Integer lexemes retain exact values through each program boundary."""
 
+import math
+
 import pytest
 import torch
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads, lower_qvr_to_qiec, module_to_source, parse
 from quivers.dsl.ast_nodes import DrawArgScalar, LetExprLiteral, ProgramDecl
 from quivers.dsl.ast_nodes.program_steps import atom_to_draw_arg
@@ -85,14 +88,31 @@ def test_integer_draw_literal_roundtrip_keeps_its_ast_numeric_kind():
     assert program.draws
 
 
-@pytest.mark.parametrize("number", [4, 2**53 + 1])
-def test_static_extent_in_distribution_value_position_has_a_located_type_error(number):
-    source = f"""object Row : FinSet 1
-program part[n : Nat] : Row -> Row
-    observe y : Row <- Binomial(total_count=n, probs=0.5)
+_TRIALS = """object Row : FinSet 1
+object Counts : Int
+
+program part[n : Nat] : Row -> Counts
+    observe y : Row <- Binomial(total_count=n, probs=0.25)
     return y
 define applied = part[{number}]()
 export applied
 """
-    with pytest.raises(ValueError, match="static index 'n'.*runtime.*\\(n : Nat\\)"):
+
+
+def test_a_static_extent_read_as_a_count_is_the_number_applied():
+    """``n`` read as a value is the integer the application gives."""
+    model = loads(_TRIALS.format(number=4)).morphism
+    assert isinstance(model, MonadicProgram)
+    joint = model.log_joint(torch.zeros(1, 1), {"y": torch.tensor([3])})
+    expected = math.log(4 * 0.25**3 * 0.75)
+    assert float(joint) == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize("written", ["the-static-argument", "the-value"])
+def test_a_count_float64_cannot_hold_is_refused(written):
+    """The capacity refuses a count alike through a binder and written."""
+    source = _TRIALS.format(number=2**53 + 1)
+    if written == "the-value":
+        source = source.replace("total_count=n", f"total_count={2**53 + 1}")
+    with pytest.raises(ValueError, match="exact float64 integer capacity 2\\*\\*53"):
         loads(source)

@@ -198,6 +198,14 @@ def test_stick_breaking_round_trip() -> None:
     torch.testing.assert_close(x_back, x, atol=1e-4, rtol=1e-4)
 
 
+def test_stick_breaking_retains_a_tail_smaller_than_one_ulp() -> None:
+    y = torch.tensor([0.5, 0.5, 1e-24], dtype=torch.float64, requires_grad=True)
+    logits = StickBreakingBijector().inverse(y)
+    assert logits[-1].item() == pytest.approx(math.log(0.5 / 1e-24))
+    (gradient,) = torch.autograd.grad(logits[-1], y)
+    torch.testing.assert_close(gradient, y.new_tensor([1e24, 1e24, 0.0]))
+
+
 def test_compose_inverse_jacobian_chain_rule() -> None:
     x = torch.randn(5, dtype=torch.float64, generator=torch.Generator().manual_seed(0))
     c = ComposeBijector(SigmoidBijector(), AffineBijector(scale=1.5, loc=0.0))

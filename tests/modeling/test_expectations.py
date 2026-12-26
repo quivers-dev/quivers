@@ -160,9 +160,10 @@ def test_missing_row_condition_or_varying_scalar_fails_before_posterior_draws(
     ],
 )
 def test_nominal_and_ordinal_laws_return_probabilities(family, arguments):
+    code = "(Fin 2)" if family == "Categorical" else "Int"
     source = f"""object Row:FinSet _
 object Out:Real 1
-program p(y:Int[Fin Row]):Row->Out
+program p(y:{code}[Fin Row]):Row->Out
     let b <- sample Normal(loc=0.0,scale=1.0)
     let logits = [0.0,b]
     observe y:Row<-{family}({arguments})

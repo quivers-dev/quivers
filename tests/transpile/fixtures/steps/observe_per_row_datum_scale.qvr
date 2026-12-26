@@ -2,7 +2,9 @@
 # directly: `se` holds one known standard error per `School` row, so every
 # target reads it at the row it scores.
 object School : FinSet 4
-program pool : School -> School
+object Values : Real 1
+
+program pool : School -> Values
     let mu <- sample Normal(loc=0.0, scale=10.0)
     observe y : School <- Normal(loc=mu, scale=se)
     return y

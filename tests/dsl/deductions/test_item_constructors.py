@@ -6,7 +6,7 @@ import pytest
 
 from quivers.dsl import CompileError, loads, parse
 from quivers.dsl.ast_nodes import DeductionDecl, DeductionSignatureDecl
-from quivers.dsl.ast_nodes.deduction_parts import IntSlot
+from quivers.dsl.ast_nodes.deduction_parts import NatSlot
 from quivers.dsl.emit import module_to_source
 from quivers.qiec.program_runtime import deduction_item
 from quivers.qiec.types import INT
@@ -16,7 +16,7 @@ SOURCE = """object Word : FinSet 2
 
 deduction signature Core
     atoms at, answer
-    constructor silence : Int * Int -> Item
+    constructor silence : Nat, Nat -> Item
     rule finish : at(0, P) |- answer(P)
 
 deduction signature Left
@@ -27,7 +27,7 @@ deduction signature Right
 
 deduction G : Word -> Word [start=answer]
     extends Left, Right
-    constructor coordinate : Int -> Item
+    constructor coordinate : Nat -> Item
 """
 
 
@@ -41,8 +41,8 @@ def test_fact_only_constructors_survive_composition_and_chart_reification() -> N
         for item in declaration.item_constructors
     ]
     assert constructors == [
-        ("Core", "silence", (IntSlot(), IntSlot())),
-        ("G", "coordinate", (IntSlot(),)),
+        ("Core", "silence", (NatSlot(), NatSlot())),
+        ("G", "coordinate", (NatSlot(),)),
     ]
     program = loads(SOURCE)
     module = program.qiec
@@ -58,7 +58,7 @@ def test_fact_only_constructors_survive_composition_and_chart_reification() -> N
 def test_constructors_of_distinct_origins_cannot_share_a_name() -> None:
     source = SOURCE.replace(
         "deduction signature Right\n    extends Core",
-        "deduction signature Right\n    constructor silence : Int -> Item",
+        "deduction signature Right\n    constructor silence : Nat -> Item",
     )
     with pytest.raises(CompileError, match=r"item constructor 'silence'.*Core.*Right"):
         loads(source)

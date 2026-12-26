@@ -46,7 +46,7 @@ def test_poisson_rate_renamed_to_mu() -> None:
     """PyMC `Poisson` takes `mu`, not the torch `rate`."""
     src = (
         "object O : Real 4\n"
-        "program g : O -> O\n"
+        "object Integers : Int\n\nprogram g : O -> Integers\n"
         "    let t <- sample Poisson(rate=3.0)\n"
         "    return t\n"
         "export g"
@@ -163,7 +163,7 @@ def test_wishart_call_site_emits_nu_and_capital_v() -> None:
     """The alias reaches the emitted call: `Wishart("s", nu=..., V=...)`."""
     src = (
         "object Dim : FinSet 2\n"
-        "program g : Dim -> Dim\n"
+        "object Values : Real 1\n\nprogram g : Dim -> Values\n"
         "    let s : Dim <- sample Wishart(df=5.0, scale_tril=[[1.0, 0.0], [0.0, 1.0]])"
         " [over=[Dim, Dim]]\n"
         "    return s\n"
@@ -183,7 +183,7 @@ def test_wishart_call_site_emits_nu_and_capital_v() -> None:
 
 _LKJ_SOURCE = (
     "object Dim : FinSet 4\n"
-    "program correlation_model : Dim -> Dim\n"
+    "object Values : Real 1\n\nprogram correlation_model : Dim -> Values\n"
     "    let eta <- sample HalfNormal(scale=2.0)\n"
     "    let chol : Dim <- sample LKJCholesky(concentration=eta)\n"
     "    return chol\n"
@@ -197,7 +197,7 @@ _LKJ_SOURCE = (
 #: sampler's draws compare against a closed-form target.
 _LKJ_SOURCE_D3 = (
     "object Dim : FinSet 3\n"
-    "program correlation_model : Dim -> Dim\n"
+    "object Values : Real 1\n\nprogram correlation_model : Dim -> Values\n"
     "    let chol : Dim <- sample LKJCholesky(concentration=1.0)\n"
     "    return chol\n"
     "export correlation_model"

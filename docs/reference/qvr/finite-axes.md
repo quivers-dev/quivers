@@ -42,11 +42,26 @@ by the type:
 
 | Type | Elements in order |
 | --- | --- |
+| `Fin n` | `0` to `n - 1` |
+| `Unit` | its one element |
 | `Bool` | `false`, `true` |
 | an index sort or a family | its constructors in declaration order, fields varying lexicographically |
 | `A * B` | pairs, `A` varying slowest |
 | `{a : A, b : B}` | records, fields in label order, the first label varying slowest |
 | `<a : A, b : B>` | the labels in order, each with its payload's elements |
+| `A + B` | the summands in order, each with its elements |
+
+This enumeration is the one order of a finite type: `int` and `from_int` convert along it, an axis
+over the type lays out its entries in it, and a host gives an element by its position in it
+([JSON arguments](execution-and-tooling.md#json-arguments)).
+
+`from_int[T](k)` is the element of the finite type `T` at the position `k`. Given a tensor of
+positions it is the tensor of their elements, so a program whose data holds integers converts
+them once, `let c = from_int[Fin 3](codes)`, and reads `c` as elements from there on. A position
+outside `T` is refused when the conversion runs.
+
+A tensor whose entries are elements selects entrywise: with `ks : (Fin 3)[Fin 2]`, `xs[ks]` reads
+`xs : Real[Fin 3]` at each entry of `ks` and is a `Real[Fin 2]`.
 
 `int(v)` of an element `v` of a finite type is its position in this order, the position at which
 `xs[v]` reads a tensor `xs` over the type: `int(Sigma.b)` is 2 for `object Sigma : {a, i, b}`, and
@@ -114,8 +129,8 @@ record World {linguist : Bool, knows : Bool}
 define weights() : Real[World] !{} =
     return for w : World. select(w.knows, 0.8, 0.2) * select(w.linguist, 0.3, 0.7)
 
-define table() : Real[World, Bool] !{} =
-    return for w : World, b : Bool. select(b, 1.0, 0.0)
+define table() : Real[Bool, World] !{} =
+    return for b : Bool, w : World. select(b, 1.0, 0.0)
 ```
 
 Inside the body, `w` is the element: a record, a constructor value, a Boolean. A binder over an
@@ -126,7 +141,11 @@ value is a tensor adds its own axes, and the result is put in canonical order. T
 ## Selection by value
 
 `t[w]` reads the entry of `t` at `w`. Each index is matched to the axis of its type, so the order
-indices are written in does not matter, and an `Int` reads the next positional axis. An index may
+indices are written in does not matter, and an `Int` reads the next positional axis. Axes of one
+type are read in the order of the tensor's type: an index of that type, closed or built around
+binders, reads the first such axis left. An index that is an element of axes of distinct types, as
+`<a = c>` is of two variants that both have an `a` alternative, is refused; written `(<a = c> : V)`,
+it reads the axis over `V`. An index may
 be a binder of an enclosing tabulation or reduction, an index sort's constructor, a constructed
 value, or a run-time value whose type is built from `Bool`, `Unit`, products, and records. Indices
 that leave some axes unselected read a tensor over the rest:
@@ -136,19 +155,18 @@ that leave some axes unselected read a tensor over the rest:
 index Subject = Ann | Bo | Cy
 index Item = Easy | Hard
 
-define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
-    return for s : Subject, i : Item. ability[s] - difficulty[i]
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Item, Subject] !{} =
+    return for i : Item, s : Subject. ability[s] - difficulty[i]
 
-define hardest(scores : Real[Subject, Item]) : Real[Subject] !{} =
+define hardest(scores : Real[Item, Subject]) : Real[Subject] !{} =
     return scores[Hard]
 
-define bo(scores : Real[Subject, Item]) : Real !{} =
+define bo(scores : Real[Item, Subject]) : Real !{} =
     return scores[Easy, Bo]
 ```
 
-The position of a run-time value of a family or a variant is read by a case analysis, which a pure
-expression does not perform, so selecting by one is refused. Select with a binder ranging over the
-type, or with a constructed value, instead. Elements compare with `==` and `!=` against a binder:
+A tensor is also selected by a value given at run time: with `s : Subject` a parameter,
+`ability[s]` is the entry at that subject, and `int(s)` is its position. Elements compare with `==` and `!=` against a binder:
 `for s : Subject. select(s == Bo, 1.0, 0.0)` is one at `Bo`.
 
 A symbol of an enumerated object may be written bare wherever a value of that object is expected:
@@ -206,18 +224,80 @@ not multiply to the axis is refused with `kernel:unflatten:extent`, writing `inn
 named axis with `kernel:unflatten:option`, and merging an axis named by a type with a positional
 one with `kernel:flatten:axis-product`. The axes `unflatten` produces are put in canonical order.
 
+An axis over a product is named by its type, so an `Int` does not read it. It is read at a pair,
+`y[(a, b)]` with `a` and `b` elements of its factors, or at `from_int[A * B](k)` for the position
+`k`; or `reindex_axis[Fin 6](y)` makes it the positional axis of the same size, whose `Int`
+positions are the pairs' positions, `A` varying slowest. An `Int` written where only named axes are
+left is refused with these two forms for the next of them.
+
 `matmul` contracts a product axis like any other, so `Real[Fin 2, Fin nat_mul(n, m)]` multiplies
 `Real[Fin nat_mul(m, n), Fin 2]`, and `kron` of matrices over `A, B` and `C, D` is a matrix over
 `A * C, B * D`, positional sizes multiplying.
 
+## Sum axes
+
+`A + B` is an axis over the positional sum of `A` and `B`: the elements of `A` and then those of
+`B`, each in its own order, so a tensor over `A + B` holds a tensor over `A` followed by one over
+`B`. Its size is the sum of the summands' sizes. `Fin` takes one extent, so `Fin n + Fin m` is a sum
+of two types and `Fin nat_add(n, m)` one positional axis of the same size. A chain is read as
+written: `A + B + C` is one sum of three summands, and `(A + B) + C` a sum of two whose first
+summand is itself a sum. The two lay out their entries in one order and are isomorphic, but they are
+different types, and `reindex_axis` moves a tensor from one to the other without moving an entry.
+
+`concat(a, b, ...)` joins tensors over `A`, `B`, and so on into one over their sum, a single sum of
+all its parts, which is the type an author writes for the result:
+
+<!-- compile: qiec -->
+```qvr
+object A : {a1, a2}
+object B : {b1}
+
+define joined(x : Real[A], y : Real[B], z : Real[Bool]) : Real[A + B + Bool] !{} =
+    return concat(x, y, z)
+
+define stacked[n : Nat, m : Nat](x : Real[Fin n], y : Real[Fin m]) : Real[Fin n + Fin m] !{} =
+    return concat(x, y)
+```
+
+A join of a join, `concat(concat(x, y), z)`, is over `(A + B) + Bool`. Over abstract alphabets the
+size of a sum is the sum of their sizes, fixed at the application. An index sort is no summand: a sum
+is formed from types, and no type has the terms of an index sort as its elements, so for an index
+sort `Item` both `Real[Item + Bool]` and the `concat` of a tensor over `Item` are refused; the axis
+over the index sort alone is written `Real[Item]`.
+
+`reindex_axis[U](x, axis=k)` moves the axis at `k` (the last when `axis` is omitted) to the type `U`
+of the same size, position by position, keeping every entry where it is. `U` is written as an axis
+is written in a tensor type, so the result axis is `U` itself: a flat sum and a nested one convert
+both ways, and a join becomes the positional axis its size sum counts:
+
+<!-- compile: qiec -->
+```qvr
+object A : {a1, a2}
+object B : {b1}
+
+define flat(v : Real[(A + B) + Bool]) : Real[A + B + Bool] !{} =
+    return reindex_axis[A + B + Bool](v)
+
+define positional[n : Nat, m : Nat](x : Real[Fin n], y : Real[Fin m]) : Real[Fin nat_add(n, m)] !{} =
+    return reindex_axis[Fin nat_add(n, m)](concat(x, y))
+```
+
+The two sizes are compared as polynomials in the static extents and the alphabets' sizes, so
+`Fin nat_add(n, m)` and `Fin nat_add(m, n)` are one size; sizes without one normal form are refused
+with `kernel:reindex_axis:size`. A size where the axis belongs, `reindex_axis[5](v)`, is refused and
+written `reindex_axis[Fin 5](v)`.
+
 ## Abstract alphabets
 
 A functor parameter's `alphabet` item is a finite type whose symbols are known only once the functor
-is applied. A body may tabulate, reduce, and select along it, and may build variants, records,
+is applied, and so is its `family T : FinSet` item
+([finite types](signatures-and-functors.md#finite-types)). A body may tabulate, reduce, and select along it, and may build variants, records,
 products, and families over such alphabets; the size of each is the sum or product of its parts'
 sizes, fixed at the application. A binder over an abstract alphabet compares with other binders but
 not with a symbol, which the body cannot name. Axes over two different parameters' alphabets are
-distinct even when an application gives them equal sizes. An `alphabet` item is matched by an
+distinct even when an application gives them equal sizes, unless an alphabet constraint
+([sharing](signatures-and-functors.md#sharing)) makes them one. A `family T : Type` item is no axis,
+since its signature does not state that `T` is finite. An `alphabet` item is matched by an
 enumerated object or by an index sort whose constructors take no arguments; generic code that forms
 values of the alphabet, such as a variant's payload, needs an enumerated object, since index
 constructors are static.
@@ -235,7 +315,7 @@ define normalize(log_weight : Real[World]) : Real[World] !{} =
     let evidence = logsumexp over w : World. log_weight[w]
     return for w : World. exp(log_weight[w] - evidence)
 
-define marginal(joint : Real[World, Bool]) : Real[Bool] !{} =
+define marginal(joint : Real[Bool, World]) : Real[Bool] !{} =
     return sum over w : World. joint[w]
 ```
 
@@ -253,12 +333,12 @@ one value per element of `Subject`, a `Real[Subject]`, in a plate named `Subject
 index Subject = Ann | Bo | Cy
 index Item = Easy | Hard
 
-define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Subject, Item] !{} =
-    return for s : Subject, i : Item. ability[s] - difficulty[i]
+define predict(ability : Real[Subject], difficulty : Real[Item]) : Real[Item, Subject] !{} =
+    return for i : Item, s : Subject. ability[s] - difficulty[i]
 
 object Out : Real 1
 
-program irt(y : Real[Subject, Item]) : Out -> Out
+program irt(y : Real[Item, Subject]) : Out -> Out
     let ability : Subject <- sample Normal(loc=0.0, scale=1.0)
     let difficulty : Item <- sample Normal(loc=0.0, scale=1.0)
     let eta <- predict(ability, difficulty)
@@ -308,3 +388,19 @@ the name it is written with: the map names it `World`, with coordinates such as
 `{knows = false, linguist = true}`, and a target names its plate or dimension `World`. The name is
 not part of the type. Two records with the same fields are one type, each axis named where it is
 written, and the name enters no content hash.
+
+An element of a finite type is an input of the emitted program as its position, an integer from
+zero in the canonical order, on every target. A product is an array of its components' positions,
+and `Bool` is a Boolean.
+[`encode_inputs`][quivers.transpile.element_inputs.encode_inputs] turns the values a run of the
+program takes into these inputs. The emitted program refuses a number that is not a position:
+
+| Target | How an input `c` of a type with `n` elements is held to its range |
+| --- | --- |
+| Stan | declared `int<lower=0, upper=n - 1> c` |
+| Pyro, NumPyro, PyMC, Edward2, Turing, Gen, Church, WebPPL | the program raises before its first draw; for a symbolic PyMC input, the joint density is zero |
+| JAGS | an observed indicator, impossible when `c` is out of range |
+| BUGS | `c ~ dunif(-0.5, n - 0.5)`, which adds the constant $-\log n$ per entry |
+
+Stan, BUGS and JAGS declare an input over one carrier, so a parameter of a product type is refused
+there, as is an array of products on every target; declare one parameter for each component.

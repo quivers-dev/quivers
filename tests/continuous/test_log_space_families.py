@@ -567,7 +567,9 @@ def test_conditional_families_are_reparameterized_on_the_real_line() -> None:
 _SOURCE = """\
 object Item : FinSet 4
 
-program shrink : Item -> Item
+object Values : Real 1
+
+program shrink : Item -> Values
     let rate <- sample LogGamma(concentration=0.002, rate=1.5)
     let weight <- sample LogitBeta(concentration1=0.01, concentration0=2.0)
     let spread = exp(rate) + 1.0

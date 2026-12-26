@@ -3,7 +3,7 @@
 For each composition fixture × each backend whose Docker image is
 locally built, compute log-density at a deterministic test-point
 set in both the QVR reference probe (in-process) and the target
-backend's probe (in-container), and assert constant-spread
+backend's probe (in-container), and assert equivalence
 equivalence per
 [`assert_log_density_match`][tests.transpile._equivalence.assert_log_density_match].
 
@@ -24,7 +24,7 @@ import pytest
 
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.fixtures import _load
 from tests.transpile.probes import _protocol
 from tests.transpile.probes.qvr import QvrProbe
@@ -100,7 +100,7 @@ _PARAM_BOUNDARIES: dict[str, dict[str, tuple[float, float]]] = {
 
 
 # Per-fixture observed-data values. Pinned per fixture so every
-# probe sees the same data; the constant-spread check is invariant
+# probe sees the same data; the equivalence check is invariant
 # under the data choice as long as both backends see the same data.
 _PARAM_DATA: dict[str, dict[str, float | int | list]] = {
     # Shapes must match each fixture's declared `Obs` plate size
@@ -133,7 +133,7 @@ _PARAM_DATA: dict[str, dict[str, float | int | list]] = {
 # [`adaptive_atol`][tests.transpile._equivalence.adaptive_atol].
 # Numerically-extreme fixtures (large eigenvalue spread, very large
 # log-density magnitude) get a proportionally larger tolerance so
-# the constant-spread check still asserts equivalence rather than
+# the equivalence check still asserts equivalence rather than
 # being skipped. Default is 1.0 for fixtures with no matrix ops.
 _FIXTURE_CONDITION_NUMBER: dict[str, float] = {
     # `ill_conditioned_mvn`: per-axis variance ranges over four
@@ -189,7 +189,7 @@ def test_log_density_equivalence(
 ) -> None:
     """For each (fixture, backend) cell, run the QVR reference probe
     in-process and the target probe in-container; assert
-    constant-spread log-density equivalence.
+    equivalence log-density equivalence.
 
     Cells registered in
     [`_EXPECTED_UNSUPPORTED`][tests.transpile.test_numeric_equivalence._EXPECTED_UNSUPPORTED]
@@ -264,6 +264,7 @@ def test_log_density_equivalence(
     _equivalence.assert_log_density_match(
         qvr_result.log_densities,
         target_lps,
+        owed=_offsets.owed_offset(backend, module, target_source),
         atol=atol,
         context=f"{backend}@{fixture_name}",
     )

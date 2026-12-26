@@ -79,7 +79,6 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.let_expressions import LetFactorBinder, LetFactorCase
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile._builtin_spellings import kernel_field_path, native_path
 from quivers.transpile.ir import (
     IRArg,
@@ -1478,7 +1477,7 @@ def _factor_axis_size(ctx: _JlState, binder: LetFactorBinder) -> int:
 
 def _substitute(expr: LetExprNode, name: str, value: LetExprNode) -> LetExprNode:
     """Replace a free binder through the canonical capture-avoiding traversal."""
-    return substitute_let_expr(expr, {name: value}, extension=AFFINE_EXPRESSION)
+    return substitute_let_expr(expr, {name: value})
 
 
 def _target(ctx: _JlState) -> str:

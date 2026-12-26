@@ -115,7 +115,7 @@ separate suspension). In every other case, a value with no tensor form fails wit
 
 The reference machine runs the checked module, whose types carry axis names. The compiled runtime
 and every transpile target read the first-order module, in which
-[`erase_axes`][quivers.qiec.axes.erase_axes] has replaced every named extent by its plain extent
+[`erase_axes`][quivers.qiec.erasure.erase_axes] has replaced every named extent by its plain extent
 before elimination. Erasure changes no term: a named and a positional dimension of one extent have
 one layout, so every run agrees with the reference machine on the same positional arrays. A tensor
 type with positional axes only is the same core type, byte for byte, whichever spelling wrote it.

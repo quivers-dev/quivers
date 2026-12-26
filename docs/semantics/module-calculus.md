@@ -64,6 +64,12 @@ flowchart TB
    program. Its [`SourceMap`][quivers.dsl.modules.SourceMap] maps each line back to its module's
    file, so diagnostics name the file and line the author wrote.
 
+Steps 4 and 5, with the checks of the run-time program's theories, views, models, and semiring
+instances, are one judgement of well-formedness,
+[`check_flat_program`][quivers.dsl.check_flat_program]. Every entry point that accepts a module
+makes it: `load` and `loads`, `qvr test`, `qvr lock`, and `qvr build`, while `qvr check` reports
+the same refusals as diagnostics. A module is accepted by one exactly when it is accepted by all.
+
 The checking program exists only when the graph uses signatures, functors, sealing, holes, or
 module parameters. A graph of plain files and imports has one program, and its static
 interpretation is an alpha-renaming of the modules into one namespace

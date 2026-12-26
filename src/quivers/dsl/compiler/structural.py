@@ -24,9 +24,13 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     OptionNumber,
     OptionString,
+    OptionType,
+    QiecTypeExpr,
+    QiecTypeName,
     SyntaxDecl,
     SortVocabLiteral,
 )
+from quivers.dsl.emit import _emit_qiec_type
 from quivers.dsl.compiler._options import (
     check_option_keys,
     find_option,
@@ -51,6 +55,7 @@ from quivers.structural.signature import (
     DataLeaf,
     DataValueType,
     EdgeKind,
+    InheritedSort,
     Signature,
     Sort,
     SortVocabEntry,
@@ -151,8 +156,12 @@ def _decode_type_option(
     options: tuple[OptionEntry, ...],
     line: int,
     col: int,
-) -> DataValueType | None:
+) -> DataValueType | str | None:
     """Read the ``type=T`` option of a sort declaration.
+
+    ``Int``, ``String`` and ``Real`` are the scalar value types; any other
+    type, a name or a type applied to its arguments, makes the sort a constant of the signature, whose values the
+    declaring module's type of that name gives (`Sort.constant`).
 
     Parameters
     ----------
@@ -169,16 +178,21 @@ def _decode_type_option(
 
     Returns
     -------
-    DataValueType or None
-        The stated value type, or ``None`` when the option is absent.
+    DataValueType or str or None
+        The stated scalar value type, the written declared type of a
+        constant, or ``None`` when the option is absent.
 
     Raises
     ------
     CompileError
-        If the option is not a type name, names a type a data sort cannot
-        hold, or is written on an object or index sort.
+        If the option is not a type, or is written on an object or index
+        sort.
     """
-    stated = get_option_name(options, "type", line=line, col=col)
+    entry = find_option(options, "type")
+    if entry is not None and isinstance(entry.value, OptionType):
+        stated = _emit_qiec_type(entry.value.type)
+    else:
+        stated = get_option_name(options, "type", line=line, col=col)
     if stated is None:
         return None
     at = _option_at(options, "type", line, col)
@@ -188,15 +202,61 @@ def _decode_type_option(
             f"the values of a `data` sort; a sort of kind {kind!r} has none to "
             "state",
             *at,
+            code="qiec-kind",
         )
     for admitted in DATA_VALUE_TYPES:
         if stated == admitted:
             return admitted
-    raise CompileError(
-        f"syntax {sig_name!r}: sort {sort_name!r}: a data sort holds "
-        f"{', '.join(DATA_VALUE_TYPES)} values, not {stated}",
-        *at,
-    )
+    return stated
+
+
+def constant_type_expressions(decl: SyntaxDecl) -> dict[str, QiecTypeExpr]:
+    """The written type of every constant sort of a syntax declaration.
+
+    A constant is a data sort whose ``type`` option names a type other than
+    ``Int``, ``String`` and ``Real``, keyed by the sort's name, or a type a
+    constructor argument names in place of a sort of the ``sorts`` block,
+    keyed by its written name, as `_signature_from_declaration` registers
+    it.
+
+    Parameters
+    ----------
+    decl : SyntaxDecl
+        The syntax declaration.
+
+    Returns
+    -------
+    dict of str to QiecTypeExpr
+        Each constant's written type, located at its option entry or at
+        the constructor that names it.
+    """
+    found: dict[str, QiecTypeExpr] = {}
+    for sort in (sort for part in decl.parts for sort in part.sorts):
+        entry = find_option(sort.options, "type")
+        if entry is None:
+            continue
+        if isinstance(entry.value, OptionType):
+            found[sort.name] = entry.value.type
+            continue
+        if not isinstance(entry.value, OptionName):
+            continue
+        if entry.value.value in DATA_VALUE_TYPES:
+            continue
+        found[sort.name] = QiecTypeName(
+            name=entry.value.value, line=entry.line, col=entry.col
+        )
+    declared = {sort.name for part in decl.parts for sort in part.sorts}
+    for constructor in (item for part in decl.parts for item in part.constructors):
+        for argument in constructor.arguments:
+            if argument.sort in declared or argument.sort in DATA_VALUE_TYPES:
+                continue
+            found.setdefault(
+                argument.sort,
+                QiecTypeName(
+                    name=argument.sort, line=constructor.line, col=constructor.col
+                ),
+            )
+    return found
 
 
 def _vocab_entry(
@@ -243,6 +303,31 @@ _SORT_OPTION_KEYS: frozenset[str] = frozenset({"dim", "vocab", "type"})
 _ENCODER_OPTION_KEYS: frozenset[str] = frozenset({"factory"})
 _DECODER_OPTION_KEYS: frozenset[str] = frozenset({"depth", "max_candidates"})
 _LOSS_OPTION_KEYS: frozenset[str] = frozenset({"weight", "on", "global"})
+
+
+def _refuse_constants(
+    role: Literal["encoder", "decoder"], decl: EncoderDecl | DecoderDecl, sig: Signature
+) -> None:
+    """Refuse an encoder or decoder over a signature with a constant.
+
+    Parameters
+    ----------
+    role : {"encoder", "decoder"}
+        The component.
+    decl : EncoderDecl or DecoderDecl
+        The component's declaration.
+    sig : Signature
+        Its signature.
+
+    Raises
+    ------
+    CompileError
+        At the declaration, with `Signature.neural_refusal`'s reason, when a
+        constructor of the signature takes a constant.
+    """
+    refusal = sig.neural_refusal(role)
+    if refusal is not None:
+        raise CompileError(f"{role} {decl.name!r}: {refusal}", decl.line, decl.col)
 
 
 def _decoder_support_limit(decl: DecoderDecl) -> int | None:
@@ -449,15 +534,24 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
     ------
     CompileError
         If a declaration duplicates a name or references an unknown sort.
+    ValueError
+        If the declaration extends another syntax and is not composed
+        (`quivers.dsl.syntax_extension.compose_syntaxes`).
     """
+    if decl.extends and not decl.bases:
+        raise ValueError(
+            f"syntax {decl.name!r} extends {', '.join(decl.extends)} and holds none "
+            "of their declarations; `compose_syntaxes` adds them"
+        )
     # Sort table.
     sorts: dict[str, Sort] = {}
-    for s in decl.sorts:
+    for s in (sort for part in decl.parts for sort in part.sorts):
         if s.name in sorts:
             raise CompileError(
                 f"syntax {decl.name!r}: duplicate sort {s.name!r}",
                 s.line,
                 s.col,
+                code="qiec-duplicate",
             )
         check_option_keys(
             s.options,
@@ -473,9 +567,16 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
             col=s.col,
             default=None,
         )
-        s_type = _decode_type_option(
+        s_written = _decode_type_option(
             decl.name, s.name, s.kind, s.options, s.line, s.col
         )
+        s_type: DataValueType | None = None
+        s_constant: str | None = None
+        for admitted in DATA_VALUE_TYPES:
+            if s_written == admitted:
+                s_type = admitted
+        if s_written is not None and s_type is None:
+            s_constant = s_written
         s_vocab_lits = _decode_vocab_option(
             decl.name,
             s.name,
@@ -489,6 +590,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"on `data` sorts; sort {s.name!r} has kind {s.kind!r}",
                 s.line,
                 s.col,
+                code="qiec-kind",
             )
         vocab_entries: list[SortVocabEntry] = []
         seen_vals: set = set()
@@ -500,9 +602,18 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"contains duplicate entry {value!r}",
                     s.line,
                     s.col,
+                    code="qiec-duplicate",
                 )
             seen_vals.add(value)
             vocab_entries.append(_vocab_entry(lit.kind, value, s_type))
+        if s_constant is not None and vocab_entries:
+            raise CompileError(
+                f"syntax {decl.name!r}: sort {s.name!r} holds values of "
+                f"{s_constant}; a vocabulary lists literal values of "
+                f"{', '.join(DATA_VALUE_TYPES)}, and {s_constant} has none",
+                *_option_at(s.options, "vocab", s.line, s.col),
+                code="qiec-kind",
+            )
         if s_type is not None:
             conflict = vocabulary_conflict(s_type, tuple(vocab_entries))
             if conflict is not None:
@@ -510,6 +621,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"syntax {decl.name!r}: sort {s.name!r} states type={s_type}, "
                     f"but its vocabulary entry {conflict.value!r} is no {s_type}",
                     *_option_at(s.options, "vocab", s.line, s.col),
+                    code="qiec-value",
                 )
         sorts[s.name] = Sort(
             name=s.name,
@@ -517,16 +629,19 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
             dim=s_dim,
             vocab=tuple(vocab_entries),
             stated_type=s_type,
+            constant=s_constant,
+            extends=s.extends,
         )
 
     # Vertex / edge kinds (graph-shaped signatures).
     vertex_kinds: dict[str, VertexKind] = {}
-    for v in decl.vertex_kinds:
+    for v in (kind for part in decl.parts for kind in part.vertex_kinds):
         if v.name in vertex_kinds:
             raise CompileError(
                 f"syntax {decl.name!r}: duplicate vertex_kind {v.name!r}",
                 v.line,
                 v.col,
+                code="qiec-duplicate",
             )
         v_dim = get_option_int(
             v.options,
@@ -537,12 +652,13 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
         )
         vertex_kinds[v.name] = VertexKind(name=v.name, kind=v.kind, dim=v_dim)
     edge_kinds: dict[str, EdgeKind] = {}
-    for e in decl.edge_kinds:
+    for e in (kind for part in decl.parts for kind in part.edge_kinds):
         if e.name in edge_kinds:
             raise CompileError(
                 f"syntax {decl.name!r}: duplicate edge_kind {e.name!r}",
                 e.line,
                 e.col,
+                code="qiec-duplicate",
             )
         if e.src not in vertex_kinds:
             raise CompileError(
@@ -550,6 +666,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"unknown source vertex_kind {e.src!r}",
                 e.line,
                 e.col,
+                code="qiec-unbound",
             )
         if e.tgt not in vertex_kinds:
             raise CompileError(
@@ -557,6 +674,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 f"unknown target vertex_kind {e.tgt!r}",
                 e.line,
                 e.col,
+                code="qiec-unbound",
             )
         edge_kinds[e.name] = EdgeKind(
             name=e.name,
@@ -565,43 +683,53 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
             directed=e.directed,
         )
 
-    # Constructors. Every sort mentioned in a constructor must
-    # be declared in the signature's `sorts` block: auto-registering an
-    # undeclared sort would mask a real declaration error and leave its
-    # dim unspecified. A bound variable's sort is an object or index
-    # sort, and an annotation names an earlier unbound argument by its
-    # label.
+    # Constructors. An argument names a sort of the signature's `sorts`
+    # block or a type: another syntax's sort, a family, or a built-in type,
+    # which is a constant of the signature (`Sort.constant`), registered
+    # under its written name as a data sort. The declaring module resolves
+    # the type and refuses a name that is neither. A codomain is always a
+    # sort of the block. A bound variable's sort is an object or index sort
+    # of the block, and an annotation names an earlier unbound argument by
+    # its label.
     _RESERVED_OP_NAMES = {"BoundVar", "Data"}
     constructors: dict[str, Constructor] = {}
-    for c in decl.constructors:
+    block = frozenset(sorts)
+    for c in (item for part in decl.parts for item in part.constructors):
         if c.name in _RESERVED_OP_NAMES:
             raise CompileError(
                 f"syntax {decl.name!r}: constructor name {c.name!r} "
                 f"is reserved by the framework",
                 c.line,
                 c.col,
+                code="qiec-duplicate",
             )
         if c.name in constructors:
             raise CompileError(
                 f"syntax {decl.name!r}: duplicate constructor {c.name!r}",
                 c.line,
                 c.col,
+                code="qiec-duplicate",
             )
         for s in c.domain:
             if s not in sorts:
-                raise CompileError(
-                    f"syntax {decl.name!r}: constructor {c.name!r} "
-                    f"references undeclared sort {s!r}; declare it in "
-                    f"the signature's `sorts` block",
-                    c.line,
-                    c.col,
+                # a written type is the data sort of that type, named as written
+                scalar: DataValueType | None = None
+                for admitted in DATA_VALUE_TYPES:
+                    if s == admitted:
+                        scalar = admitted
+                sorts[s] = Sort(
+                    name=s,
+                    kind="data",
+                    stated_type=scalar,
+                    constant=None if scalar is not None else s,
                 )
-        if c.codomain not in sorts:
+        if c.codomain not in block:
             raise CompileError(
                 f"syntax {decl.name!r}: constructor {c.name!r} has "
                 f"unknown codomain sort {c.codomain!r}",
                 c.line,
                 c.col,
+                code="qiec-unbound",
             )
         labels: dict[str, int] = {}
         for position, argument in enumerate(c.arguments):
@@ -613,6 +741,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"two arguments {argument.label!r}",
                     c.line,
                     c.col,
+                    code="qiec-duplicate",
                 )
             labels[argument.label] = position
         scopes: list[tuple[BoundVariable, ...]] = []
@@ -620,12 +749,17 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
             scope: list[BoundVariable] = []
             for variable in argument.binds:
                 declared = sorts.get(variable.sort)
-                if declared is None:
+                if variable.sort not in block or declared is None:
                     raise CompileError(
                         f"syntax {decl.name!r}: constructor {c.name!r} binds "
-                        f"{variable.name!r} of undeclared sort {variable.sort!r}",
+                        f"{variable.name!r} of {variable.sort!r}, which is no "
+                        "sort of its `sorts` block; a binder binds a variable "
+                        "of an object or index sort of its own syntax, and the "
+                        "variables of another syntax's sort are that syntax's "
+                        "to bind",
                         c.line,
                         c.col,
+                        code="qiec-unbound",
                     )
                 if declared.kind == "data":
                     raise CompileError(
@@ -634,6 +768,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                         "bound variable has an object or index sort",
                         c.line,
                         c.col,
+                        code="qiec-kind",
                     )
                 annotation: int | None = None
                 if variable.annotation is not None:
@@ -647,6 +782,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                             f"`({variable.annotation} : Sort)` before it",
                             c.line,
                             c.col,
+                            code="qiec-unbound",
                         )
                     if c.arguments[annotation].binds:
                         raise CompileError(
@@ -655,6 +791,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                             "binds variables",
                             c.line,
                             c.col,
+                            code="qiec-kind",
                         )
                 scope.append(
                     BoundVariable(
@@ -669,6 +806,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                     f"name twice at argument {position + 1}",
                     c.line,
                     c.col,
+                    code="qiec-duplicate",
                 )
             scopes.append(tuple(scope))
         constructors[c.name] = Constructor(
@@ -681,6 +819,7 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
                 if labels
                 else ()
             ),
+            copies=c.copies or "",
         )
 
     sig = Signature(
@@ -690,6 +829,11 @@ def _signature_from_declaration(decl: SyntaxDecl) -> Signature:
         constructors_t=tuple(constructors.values()),
         vertex_kinds_t=tuple(vertex_kinds.values()),
         edge_kinds_t=tuple(edge_kinds.values()),
+        inherited=tuple(
+            InheritedSort(sort=sort.name, owner=base.name)
+            for base in decl.bases
+            for sort in base.sorts
+        ),
     )
     return sig
 
@@ -812,6 +956,7 @@ class _StructuralMixin:
                 decl.col,
             )
         sig = self._signatures[decl.signature]
+        _refuse_constants("encoder", decl, sig)
 
         if has_option(decl.options, "factory"):
             # Factory-backed form: every non-``factory`` entry is a
@@ -1126,6 +1271,7 @@ class _StructuralMixin:
                 decl.col,
             )
         sig: Signature = self._signatures[decl.signature]
+        _refuse_constants("decoder", decl, sig)
         check_option_keys(
             decl.options,
             _DECODER_OPTION_KEYS,

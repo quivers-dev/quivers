@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING, Callable
 from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file, hole_notes
 from quivers.cli.check import main as check_main
 from quivers.cli._targets import search_roots
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.cli._package_parsers import add_package_parsers
 from quivers.cli._ci_parsers import add_ci_parser
 from quivers.cli._provenance_parsers import add_provenance_parser
@@ -464,6 +465,15 @@ def build_parser() -> argparse.ArgumentParser:
         "the one containing the working directory).",
     )
     migrate.add_argument(
+        "--root",
+        dest="roots",
+        action="append",
+        default=None,
+        metavar="DIR",
+        help="An import root of the files being migrated, searched after each "
+        "file's own directory, as for qvr check --root (repeatable).",
+    )
+    migrate.add_argument(
         "paths",
         nargs="*",
         help=".qvr files, Markdown or .qvr.md files, or directories to migrate; "
@@ -774,14 +784,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns
     -------
     int
-        The process exit status of the selected subcommand.
+        The process exit status of the selected subcommand, or
+        `INTERNAL_STATUS` when a broken invariant of Quivers stopped it.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
     from quivers.cli._project_cache import project_cache
 
-    with project_cache(args):
-        return _dispatch(parser, args)
+    try:
+        with project_cache(args):
+            return _dispatch(parser, args)
+    except InternalInvariantError as error:
+        print(f"qvr: {error}", file=sys.stderr)
+        return INTERNAL_STATUS
+
+
+INTERNAL_STATUS = 70
+"""The exit status of a run an internal error stopped, which no fault of the
+program checked or run explains."""
 
 
 def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:

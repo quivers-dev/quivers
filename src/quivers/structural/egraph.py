@@ -10,7 +10,8 @@ Terms with binders are stored in a *slotted* e-graph [@schneider2025slotted].
 An e-class abstracts the free variables of its terms into slots, so terms
 that differ only by a renaming of their free variables, such as the body
 of one abstraction placed at two depths, share one class; a reference to a
-class instantiates its slots with variables. A class also records the
+class instantiates its slots with variables. A slot has the sort of the
+variables it stands for, so an instance is well sorted. A class also records the
 slot permutations it is invariant under, so commutativity is a symmetry of
 one class rather than two classes. De Bruijn indices make
 alpha-equivalent terms identical before any of this.
@@ -32,18 +33,27 @@ from collections.abc import Iterator, Mapping, Sequence
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
-from quivers.structural.binding import BOUND_VAR
 from quivers.structural.patterns import (
     Metavariable,
     PatternApplication,
     PatternArgument,
     PatternError,
     PatternVariable,
+    argument_index,
     check_miller_pattern,
     metavariables,
 )
 from quivers.structural.rewriting import Equation
-from quivers.structural.signature import DataLeaf, Signature, Term, TermArg
+from quivers.structural.signature import (
+    BOUND_VAR,
+    DataLeaf,
+    Signature,
+    Term,
+    TermArg,
+    Variable,
+    bound_var,
+    variable_of,
+)
 
 
 class SaturationError(ValueError):
@@ -54,43 +64,46 @@ class SaturationError(ValueError):
 # references, nodes, and classes
 
 
-class Ref(dx.Model):
+class Ref(ValueModel):
     """A class instantiated at variables.
 
     Parameters
     ----------
     eclass : int
         The class.
-    slots : tuple of int
-        The variable each slot of the class stands for, as an index in the
-        context of the reference.
+    slots : tuple of tuple of str and int
+        The variable each slot of the class stands for, its sort and its
+        index in the context of the reference.
     """
 
     eclass: int
-    slots: tuple[int, ...] = ()
+    slots: tuple[Variable, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
-class Child(dx.Model):
+class Child(ValueModel):
     """One argument of an e-node.
 
     Parameters
     ----------
     ref : Ref or None
         The argument's class, with slot images in the argument's context
-        (the node's context extended by ``bound`` variables), or ``None``
-        for a data leaf.
-    bound : int
-        The variables the argument binds.
+        (the node's context extended by the ``bound`` variables), or
+        ``None`` for a data leaf. An argument at an index position is the
+        variable it names, an instance of `VARIABLE_CLASS`.
+    bound : tuple of str
+        The sorts of the variables the argument binds, outermost first.
     leaf : str
         The data leaf, rendered with its type, when ``ref`` is ``None``.
     """
 
-    ref: Ref | None = None
-    bound: int = 0
+    ref: Ref | None = dx.field(default=None, opaque=True, extras=OPAQUE_BY_VALUE)
+    bound: tuple[str, ...] = ()
     leaf: str = ""
 
 
-class ENode(dx.Model):
+class ENode(ValueModel):
     """An operator applied to class references: one way to build a class.
 
     Parameters
@@ -102,7 +115,9 @@ class ENode(dx.Model):
     """
 
     op: str
-    children: tuple[Child, ...] = ()
+    children: tuple[Child, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 class Leaf(ValueModel):
@@ -117,12 +132,12 @@ class Leaf(ValueModel):
     value: DataLeaf = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-type MetaBinding = tuple[Ref, int] | str
+type MetaBinding = tuple[Ref, tuple[str, ...]] | str
 """What a law's metavariable is bound to while it is applied.
 
 A metavariable at a term position is bound to a class, its slot images in
-the redex context extended by the metavariable's arity, with the arity; a
-data metavariable is bound to the key of its data leaf.
+the redex context extended by the metavariable's arguments, with the sorts
+of those arguments; a data metavariable is bound to the key of its data leaf.
 """
 
 
@@ -142,7 +157,7 @@ def _leaf_key(value: DataLeaf) -> str:
     return f"{type(value).__name__}:{value!r}"
 
 
-def _free(node: ENode) -> list[int]:
+def _free(node: ENode) -> list[Variable]:
     """The node's free variables, in order of first occurrence.
 
     Parameters
@@ -152,20 +167,77 @@ def _free(node: ENode) -> list[int]:
 
     Returns
     -------
-    list of int
-        Indices in the node's context.
+    list of tuple of str and int
+        Variables of the node's context.
     """
-    found: list[int] = []
+    found: list[Variable] = []
     for child in node.children:
         if child.ref is None:
             continue
-        for image in child.ref.slots:
-            if image >= child.bound and image - child.bound not in found:
-                found.append(image - child.bound)
+        for sort, index in child.ref.slots:
+            variable = (sort, index - child.bound.count(sort))
+            if variable[1] >= 0 and variable not in found:
+                found.append(variable)
     return found
 
 
-def _canonical(node: ENode) -> tuple[ENode, tuple[int, ...]]:
+def _placed(node: ENode, images: Mapping[Variable, Variable]) -> ENode:
+    """A node with its free variables renamed.
+
+    Parameters
+    ----------
+    node : ENode
+        The node.
+    images : Mapping
+        The new variable for each free one, of the same sort.
+
+    Returns
+    -------
+    ENode
+        The renamed node.
+    """
+
+    def moved(child: Child, variable: Variable) -> Variable:
+        """The image of a variable of a child's context."""
+        sort, index = variable
+        inside = child.bound.count(sort)
+        if index < inside:
+            return variable
+        return sort, inside + images[sort, index - inside][1]
+
+    return ENode(
+        op=node.op,
+        children=tuple(
+            child
+            if child.ref is None
+            else child.with_(
+                ref=child.ref.with_(
+                    slots=tuple(moved(child, slot) for slot in child.ref.slots)
+                )
+            )
+            for child in node.children
+        ),
+    )
+
+
+def _numbered(variables: Sequence[Variable]) -> tuple[Variable, ...]:
+    """Name variables ``0, 1, ...`` within each sort, in order.
+
+    Parameters
+    ----------
+    variables : Sequence of tuple of str and int
+        Distinct variables.
+
+    Returns
+    -------
+    tuple of tuple of str and int
+        Their names.
+    """
+    sorts = [sort for sort, _ in variables]
+    return tuple((sort, sorts[:k].count(sort)) for k, sort in enumerate(sorts))
+
+
+def _canonical(node: ENode) -> tuple[ENode, tuple[Variable, ...]]:
     """Abstract a node's free variables into slots.
 
     Parameters
@@ -175,25 +247,13 @@ def _canonical(node: ENode) -> tuple[ENode, tuple[int, ...]]:
 
     Returns
     -------
-    tuple of ENode and tuple of int
-        The node with its free variables renamed ``0, 1, ...`` in order of
-        first occurrence, and the variable each slot stands for.
+    tuple of ENode and tuple of tuple of str and int
+        The node with its free variables renamed ``0, 1, ...`` within each
+        sort in order of first occurrence, and the variable each slot stands
+        for.
     """
     free = _free(node)
-    position = {variable: slot for slot, variable in enumerate(free)}
-    children = []
-    for child in node.children:
-        if child.ref is None:
-            children.append(child)
-            continue
-        images = tuple(
-            image
-            if image < child.bound
-            else child.bound + position[image - child.bound]
-            for image in child.ref.slots
-        )
-        children.append(child.with_(ref=child.ref.with_(slots=images)))
-    return ENode(op=node.op, children=tuple(children)), tuple(free)
+    return _placed(node, dict(zip(free, _numbered(free), strict=True))), tuple(free)
 
 
 def _compose(inner: tuple[int, ...], outer: Sequence[int]) -> tuple[int, ...]:
@@ -249,8 +309,8 @@ VARIABLE_CLASS = -1
 """The class a variable node's single child points at: the variable itself.
 
 A variable node ``BoundVar`` has one child whose one slot image is the
-variable's index, so a variable's free variable is computed like any other
-node's and the variable class has one slot."""
+variable, so a variable's free variable is computed like any other node's
+and the class of a sort's variables has one slot."""
 
 
 def _inverse(permutation: Sequence[int]) -> tuple[int, ...]:
@@ -272,14 +332,14 @@ def _inverse(permutation: Sequence[int]) -> tuple[int, ...]:
     return tuple(inverse)
 
 
-def _instantiate(node: ENode, images: Sequence[int]) -> ENode:
+def _instantiate(node: ENode, images: Sequence[Variable]) -> ENode:
     """Place a canonical node's slots at variables.
 
     Parameters
     ----------
     node : ENode
-        A canonical node, its slots ``0, 1, ...``.
-    images : Sequence of int
+        A canonical node.
+    images : Sequence of tuple of str and int
         The variable of each slot.
 
     Returns
@@ -287,21 +347,11 @@ def _instantiate(node: ENode, images: Sequence[int]) -> ENode:
     ENode
         The node with its children's free slot images replaced.
     """
-    children = []
-    for child in node.children:
-        if child.ref is None:
-            children.append(child)
-            continue
-        mapped = tuple(
-            image if image < child.bound else child.bound + images[image - child.bound]
-            for image in child.ref.slots
-        )
-        children.append(child.with_(ref=child.ref.with_(slots=mapped)))
-    return ENode(op=node.op, children=tuple(children))
+    return _placed(node, dict(zip(_free(node), images, strict=True)))
 
 
 class _Class:
-    """An e-class: its arity, nodes, symmetries, and union-find link.
+    """An e-class: its slots, nodes, symmetries, and union-find link.
 
     ``nodes`` maps each canonical node to the class slot each of its
     slots is. ``symmetries`` is the group of slot permutations ``g`` with
@@ -309,17 +359,35 @@ class _Class:
 
     Parameters
     ----------
-    arity : int
-        The number of slots.
+    variables : tuple of tuple of str and int
+        A variable for each slot, of the slot's sort: the class instantiated
+        at its own slots.
     """
 
-    __slots__ = ("arity", "nodes", "parent", "symmetries")
+    __slots__ = ("arity", "nodes", "parent", "symmetries", "variables")
 
-    def __init__(self, arity: int) -> None:
-        self.arity = arity
+    def __init__(self, variables: tuple[Variable, ...]) -> None:
+        self.variables = variables
+        arity = self.arity = len(variables)
         self.nodes: dict[ENode, tuple[int, ...]] = {}
         self.symmetries: frozenset[tuple[int, ...]] = frozenset({tuple(range(arity))})
         self.parent: tuple[int, tuple[int, ...]] | None = None
+
+
+def _named(variable: Variable) -> Ref:
+    """The variable an argument names, rather than the term it is.
+
+    Parameters
+    ----------
+    variable : tuple of str and int
+        The variable.
+
+    Returns
+    -------
+    Ref
+        `VARIABLE_CLASS` at the variable.
+    """
+    return Ref(eclass=VARIABLE_CLASS, slots=(variable,))
 
 
 class EGraph:
@@ -361,10 +429,8 @@ class EGraph:
             if link is None:
                 return Ref(eclass=eclass, slots=slots)
             parent, mapping = link
-            images = [0] * self.classes[parent].arity
-            for slot, target in enumerate(mapping):
-                images[target] = slots[slot]
-            eclass, slots = parent, tuple(images)
+            images = dict(zip(mapping, slots, strict=True))
+            eclass, slots = parent, tuple(images[k] for k in range(len(images)))
 
     def same(self, left: Ref, right: Ref) -> bool:
         """Whether two references denote equal terms.
@@ -451,12 +517,13 @@ class EGraph:
         known = self.memo.get(shape)
         if known is not None:
             root = self.find(known)
-            return Ref(eclass=root.eclass, slots=tuple(free[k] for k in root.slots))
+            images = dict(zip(_free(shape), free, strict=True))
+            return Ref(eclass=root.eclass, slots=tuple(images[v] for v in root.slots))
         eclass = len(self.classes)
-        record = _Class(len(free))
+        record = _Class(_numbered(free))
         record.nodes[shape] = tuple(range(len(free)))
         self.classes.append(record)
-        self.memo[shape] = Ref(eclass=eclass, slots=tuple(range(len(free))))
+        self.memo[shape] = Ref(eclass=eclass, slots=record.variables)
         return Ref(eclass=eclass, slots=free)
 
     def add(self, term: Term) -> Ref:
@@ -473,35 +540,39 @@ class EGraph:
             The term's class, its slots at the term's free variables.
         """
         if term.op == BOUND_VAR:
-            index = term.args[0]
-            assert isinstance(index, int)
-            return self.variable(index)
+            return self.variable(*variable_of(term))
         constructor = self.signature.constructor(term.op)
         children: list[Child] = []
         for position, argument in enumerate(term.args):
-            bound = len(constructor.bound_at(position))
+            bound = tuple(v.sort for v in constructor.bound_at(position))
+            sort = constructor.domain[position]
             if isinstance(argument, Term):
                 children.append(Child(ref=self.add(argument), bound=bound))
+            elif self.signature.sorts[sort].kind == "index":
+                assert isinstance(argument, int)
+                children.append(Child(ref=_named((sort, argument)), bound=bound))
             else:
                 key = _leaf_key(argument)
                 self.leaves[key] = argument
                 children.append(Child(ref=None, bound=bound, leaf=key))
         return self.add_node(ENode(op=term.op, children=tuple(children)))
 
-    def variable(self, index: int) -> Ref:
+    def variable(self, sort: str, index: int) -> Ref:
         """The reference of a variable.
 
         Parameters
         ----------
+        sort : str
+            Its sort.
         index : int
-            The de Bruijn index.
+            Its de Bruijn index among the variables of that sort.
 
         Returns
         -------
         Ref
-            The one-slot variable class at that index.
+            The one-slot class of the sort's variables, at that one.
         """
-        marker = Child(ref=Ref(eclass=VARIABLE_CLASS, slots=(index,)))
+        marker = Child(ref=_named((sort, index)))
         return self.add_node(ENode(op=BOUND_VAR, children=(marker,)))
 
     # -- union and congruence -------------------------------------------
@@ -570,9 +641,12 @@ class EGraph:
                 if record.parent is not None:
                     continue
                 for node, slots in list(record.nodes.items()):
-                    placed = _instantiate(node, slots)
+                    placed = _instantiate(node, [record.variables[s] for s in slots])
                     shape, free = _canonical(self._normalize_children(placed))
-                    here = Ref(eclass=eclass, slots=_inverse(free))
+                    names = dict(zip(free, _free(shape), strict=True))
+                    here = Ref(
+                        eclass=eclass, slots=tuple(names[v] for v in record.variables)
+                    )
                     known = canon.get(shape)
                     if known is None:
                         canon[shape] = here
@@ -585,7 +659,9 @@ class EGraph:
             self.memo = {}
             for shape, ref in canon.items():
                 root = self.find(ref)
-                self.classes[root.eclass].nodes[shape] = _inverse(root.slots)
+                self.classes[root.eclass].nodes[shape] = tuple(
+                    root.slots.index(variable) for variable in _free(shape)
+                )
                 self.memo[shape] = root
 
     # -- matching --------------------------------------------------------
@@ -622,7 +698,7 @@ class EGraph:
         self,
         pattern: PatternArgument,
         ref: Ref,
-        depth: int,
+        around: tuple[str, ...],
         binding: dict[str, MetaBinding],
     ) -> Iterator[dict[str, MetaBinding]]:
         """Match a renaming pattern against a class.
@@ -632,13 +708,11 @@ class EGraph:
         pattern : PatternArgument
             The pattern.
         ref : Ref
-            The class, its slot images at the pattern's depth.
-        depth : int
-            The number of pattern binders around it.
+            The class, its slot images in the pattern's context.
+        around : tuple of str
+            The sorts of the pattern's binders around it, outermost first.
         binding : dict
-            Each metavariable's class, its slot images in the redex
-            context extended by the metavariable's arity, with the arity;
-            a data metavariable's leaf key (`MetaBinding`).
+            Each metavariable's class or leaf key (`MetaBinding`).
 
         Yields
         ------
@@ -646,51 +720,48 @@ class EGraph:
             Each extended binding.
         """
         if isinstance(pattern, PatternVariable):
-            if self.same(ref, self.variable(pattern.index)):
+            variable = (pattern.sort, pattern.index)
+            named = ref.eclass == VARIABLE_CLASS
+            if self.same(ref, _named(variable) if named else self.variable(*variable)):
                 yield binding
             return
         if isinstance(pattern, Metavariable):
-            positions: dict[int, int] = {}
-            for position, argument in enumerate(pattern.args):
-                assert isinstance(argument, PatternVariable)
-                positions[argument.index] = position
-            arity = len(pattern.args)
+            arguments = _variables(pattern)
+            binders = tuple(sort for sort, _ in arguments)
             root = self.find(ref)
-            images: list[int] = []
-            for image in root.slots:
-                if image < depth:
-                    if image not in positions:
-                        return
-                    images.append(arity - 1 - positions[image])
+            images: list[Variable] = []
+            for sort, index in root.slots:
+                outside = index - around.count(sort)
+                if outside >= 0:
+                    images.append((sort, outside + binders.count(sort)))
+                elif (sort, index) in arguments:
+                    position = arguments.index((sort, index))
+                    images.append((sort, argument_index(binders, position)))
                 else:
-                    images.append(image - depth + arity)
-            solution = (Ref(eclass=root.eclass, slots=tuple(images)), arity)
+                    return
+            solution = (Ref(eclass=root.eclass, slots=tuple(images)), binders)
             known = binding.get(pattern.name)
             if known is None:
                 yield {**binding, pattern.name: solution}
             elif (
                 not isinstance(known, str)
-                and known[1] == arity
+                and known[1] == binders
                 and self.same(known[0], solution[0])
             ):
                 yield binding
             return
         if isinstance(pattern, PatternApplication):
-            arities = self.signature.constructor(pattern.op).binding_arity
             for node in self.nodes(ref):
                 if node.op != pattern.op or len(node.children) != len(pattern.args):
                     continue
-                yield from self._match_children(
-                    pattern, arities, node, 0, depth, binding
-                )
+                yield from self._match_children(pattern, node, 0, around, binding)
 
     def _match_children(
         self,
         pattern: PatternApplication,
-        arities: tuple[int, ...],
         node: ENode,
         position: int,
-        depth: int,
+        around: tuple[str, ...],
         binding: dict[str, MetaBinding],
     ) -> Iterator[dict[str, MetaBinding]]:
         """Match a node's children against a pattern's arguments in order.
@@ -699,14 +770,13 @@ class EGraph:
         ----------
         pattern : PatternApplication
             The pattern.
-        arities : tuple of int
-            Its constructor's binding arities.
         node : ENode
             The node.
         position : int
             The next argument.
-        depth : int
-            The pattern binders around the node.
+        around : tuple of str
+            The sorts of the pattern's binders around the node, outermost
+            first.
         binding : dict
             The binding so far.
 
@@ -729,20 +799,19 @@ class EGraph:
                 if known is None:
                     yield from self._match_children(
                         pattern,
-                        arities,
                         node,
                         position + 1,
-                        depth,
+                        around,
                         {**binding, argument.name: child.leaf},
                     )
                 elif known == child.leaf:
                     yield from self._match_children(
-                        pattern, arities, node, position + 1, depth, binding
+                        pattern, node, position + 1, around, binding
                     )
                 return
             if not is_pattern and child.leaf == _leaf_key(argument):  # type: ignore[arg-type]
                 yield from self._match_children(
-                    pattern, arities, node, position + 1, depth, binding
+                    pattern, node, position + 1, around, binding
                 )
             return
         if not is_pattern:
@@ -750,18 +819,18 @@ class EGraph:
         for extended in self.ematch(
             argument,  # type: ignore[arg-type]
             child.ref,
-            depth + arities[position],
+            around + child.bound,
             binding,
         ):
             yield from self._match_children(
-                pattern, arities, node, position + 1, depth, extended
+                pattern, node, position + 1, around, extended
             )
 
     def build(
         self,
         pattern: PatternArgument,
         binding: Mapping[str, MetaBinding],
-        depth: int,
+        around: tuple[str, ...],
     ) -> Ref:
         """Add the instance of a renaming pattern.
 
@@ -771,13 +840,14 @@ class EGraph:
             The pattern.
         binding : Mapping
             The metavariables' classes and data metavariables' leaf keys.
-        depth : int
-            The pattern binders around it.
+        around : tuple of str
+            The sorts of the pattern's binders around it, outermost first.
 
         Returns
         -------
         Ref
-            The instance, its slots in the redex context at ``depth``.
+            The instance, its slots in the redex context extended by
+            ``around``.
 
         Raises
         ------
@@ -785,7 +855,7 @@ class EGraph:
             If a metavariable is unbound or applied to a non-variable.
         """
         if isinstance(pattern, PatternVariable):
-            return self.variable(pattern.index)
+            return self.variable(pattern.sort, pattern.index)
         if isinstance(pattern, Metavariable):
             found = binding.get(pattern.name)
             if found is None:
@@ -794,34 +864,39 @@ class EGraph:
                 raise SaturationError(
                     f"data metavariable {pattern.name!r} stands at a term position"
                 )
-            ref, arity = found
-            arguments: list[int] = []
-            for argument in pattern.args:
-                if not isinstance(argument, PatternVariable):
-                    raise SaturationError(
-                        "a law instantiates a metavariable with a term"
-                    )
-                arguments.append(argument.index)
-            images = tuple(
-                arguments[arity - 1 - image] if image < arity else image - arity + depth
-                for image in ref.slots
-            )
+            ref, binders = found
+            arguments = _variables(pattern)
+
+            def image(variable: Variable) -> Variable:
+                """The variable of the instance for one of the solution's."""
+                sort, index = variable
+                own = [argument for argument in arguments if argument[0] == sort]
+                if index < len(own):
+                    return own[-1 - index]
+                return sort, index - len(own) + around.count(sort)
+
+            assert len(binders) == len(arguments)
+            images = tuple(image(variable) for variable in ref.slots)
             return self.find(ref.with_(slots=images))
         if isinstance(pattern, PatternApplication):
             constructor = self.signature.constructor(pattern.op)
             children: list[Child] = []
             for position, argument in enumerate(pattern.args):
-                bound = len(constructor.bound_at(position))
+                bound = tuple(v.sort for v in constructor.bound_at(position))
+                kind = self.signature.sorts[constructor.domain[position]].kind
                 if isinstance(argument, Metavariable) and isinstance(
                     datum := binding.get(argument.name), str
                 ):
                     children.append(Child(ref=None, bound=bound, leaf=datum))
+                elif kind == "index" and isinstance(argument, PatternVariable):
+                    variable = (argument.sort, argument.index)
+                    children.append(Child(ref=_named(variable), bound=bound))
                 elif isinstance(
                     argument, PatternApplication | Metavariable | PatternVariable
                 ):
                     children.append(
                         Child(
-                            ref=self.build(argument, binding, depth + bound),
+                            ref=self.build(argument, binding, around + bound),
                             bound=bound,
                         )
                     )
@@ -841,7 +916,7 @@ class EGraph:
             The classes.
         """
         return [
-            Ref(eclass=i, slots=tuple(range(c.arity)))
+            Ref(eclass=i, slots=c.variables)
             for i, c in enumerate(self.classes)
             if c.parent is None
         ]
@@ -904,6 +979,32 @@ def check_renaming_law(law: Equation, signature: Signature) -> None:
             raise SaturationError(
                 f"law {law.name!r} is outside the saturation backend: {error}"
             ) from error
+
+
+def _variables(occurrence: Metavariable) -> tuple[Variable, ...]:
+    """The variables a metavariable of a renaming law is applied to.
+
+    Parameters
+    ----------
+    occurrence : Metavariable
+        The occurrence.
+
+    Returns
+    -------
+    tuple of tuple of str and int
+        The variables, in order.
+
+    Raises
+    ------
+    SaturationError
+        If an argument is not a variable.
+    """
+    found: list[Variable] = []
+    for argument in occurrence.args:
+        if not isinstance(argument, PatternVariable):
+            raise SaturationError("a law instantiates a metavariable with a term")
+        found.append((argument.sort, argument.index))
+    return tuple(found)
 
 
 def _bare(side: PatternArgument) -> bool:
@@ -1038,12 +1139,12 @@ class Saturation:
                     if _bare(source):
                         continue
                     for ref in graph.roots():
-                        for binding in graph.ematch(source, ref, 0, {}):
+                        for binding in graph.ematch(source, ref, (), {}):
                             matches.append((law, forward, ref, binding))
             changed = False
             for law, forward, ref, binding in matches:
                 target = law.right if forward else law.left
-                built = graph.build(target, binding, 0)
+                built = graph.build(target, binding, ())
                 if graph.union(ref, built):
                     changed = True
             graph.rebuild()
@@ -1136,21 +1237,15 @@ class Saturation:
         _, node, slots = chosen
         images = [ref.slots[s] for s in slots]
         if node.op == BOUND_VAR:
-            return Term(op=BOUND_VAR, args=(images[0],))
+            return bound_var(*images[0])
         arguments: list[TermArg] = []
-        for child in node.children:
+        for child in _instantiate(node, images).children:
             if child.ref is None:
                 arguments.append(graph.leaves[child.leaf])
-                continue
-            mapped = tuple(
-                image
-                if image < child.bound
-                else child.bound + images[image - child.bound]
-                for image in child.ref.slots
-            )
-            arguments.append(
-                self._term(graph, graph.find(child.ref.with_(slots=mapped)), best)
-            )
+            elif child.ref.eclass == VARIABLE_CLASS:
+                arguments.append(child.ref.slots[0][1])
+            else:
+                arguments.append(self._term(graph, graph.find(child.ref), best))
         return Term(op=node.op, args=tuple(arguments))
 
     def normalize(self, term: Term) -> tuple[Term, SaturationResult]:

@@ -20,7 +20,7 @@ from quivers.qiec.types import BOOL, INT, UNIT, product_type
 
 STATE = """
 effect BoolCell
-    read : Unit -> Bool
+    read : Bool
     write : Bool -> Unit
 
 instance cell : BoolCell
@@ -209,7 +209,7 @@ def test_table_type_agrees_with_the_checked_arity(module: QiecModule) -> None:
         ("foreign_read", "foreign handler"),
         ("delegated_foreign", "foreign handler"),
         ("residual_read", "empty residual effect row"),
-        ("computed_real", "finite law fragment"),
+        ("computed_real", "finite law type Real"),
     ),
 )
 def test_unverified_code_cannot_yield_a_positive_law_decision(

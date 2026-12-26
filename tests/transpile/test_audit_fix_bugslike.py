@@ -106,7 +106,9 @@ def test_jags_cauchy_stays_precision_df_one() -> None:
 
 _HALF_PRIORS = """object Coef : FinSet 4
 
-program half : Coef -> Coef
+object Values : Real 1
+
+program half : Coef -> Values
     let tau <- sample HalfCauchy(scale=1.0)
     let sigma <- sample HalfNormal(scale=2.0)
     let lam : Coef <- sample HalfCauchy(scale=1.0)
@@ -150,7 +152,7 @@ def test_bugs_latent_parent_half_normal_emits_renormalized_truncation() -> None:
     src = (
         "object Coef : FinSet 4\n"
         "\n"
-        "program hier : Coef -> Coef\n"
+        "object Values : Real 1\n\nprogram hier : Coef -> Values\n"
         "    let tau <- sample HalfCauchy(scale=1.0)\n"
         "    let sigma <- sample HalfNormal(scale=tau)\n"
         "    return sigma\n"
@@ -174,15 +176,13 @@ def test_jags_bugs_half_truncation_applies_under_a_plate() -> None:
         assert "lam[m_Coef]~dt(0,1/(1*1),1)T(0,)" in out
 
 
-def test_bugs_observed_half_support_is_not_censored() -> None:
-    # The JAGS engine reads a truncation suffix on an observed node as
-    # censoring, a different likelihood. An observed half-support
-    # variate already lies in the support, so no suffix is emitted for
-    # it.
+def test_an_observed_half_support_row_is_truncated() -> None:
+    # Without the suffix the row is scored by the law on the whole line,
+    # which gives a negative observation mass.
     src = (
         "object Obs : FinSet 8\n"
         "\n"
-        "program obs : Obs -> Obs\n"
+        "object Values : Real 1\n\nprogram obs : Obs -> Values\n"
         "    let sigma <- sample HalfNormal(scale=1.0)\n"
         "    observe y : Obs <- HalfNormal(scale=sigma)\n"
         "    return sigma\n"
@@ -192,7 +192,7 @@ def test_bugs_observed_half_support_is_not_censored() -> None:
     for target in ("jags", "bugs"):
         out = _dense(transpile(parse(src), target=target).decode())
         assert "sigma~dnorm(0,1/(1*1))T(0,)" in out
-        assert "y[n]~dnorm(0,1/(sigma*sigma))T(0,)" not in out
+        assert "for(m_Obsin1:8){y[m_Obs]~dnorm(0,1/(sigma*sigma))T(0,)}" in out
 
 
 def test_jags_bugs_truncated_normal_keeps_both_bounds() -> None:
@@ -269,7 +269,9 @@ def test_webppl_negbinomial_grafts_runtime_helper() -> None:
 
 _CHANGEPOINT = """object Step : FinSet 64
 
-program cp : Step -> Step
+object Values : Real 1
+
+program cp : Step -> Values
     let tau <- sample Uniform(low=0.0, high=100.0)
     let rate_before <- sample Gamma(concentration=2.0, rate=1.0)
     let rate_after <- sample Gamma(concentration=2.0, rate=1.0)

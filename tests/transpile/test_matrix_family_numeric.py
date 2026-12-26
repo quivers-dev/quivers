@@ -25,7 +25,7 @@ from quivers.dsl.parser import parse
 from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec.entries import HostValue
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 type Host = int | float | list[int] | list[float] | list[list[float]]
@@ -316,6 +316,7 @@ def test_target_scores_the_reference_joint(
     _equivalence.assert_log_density_match(
         _reference(fixture),
         [float(value) for value in raw["log_densities"]],
+        owed=_offsets.owed_offset(backend, parse(_source(fixture)), source),
         atol=_equivalence.adaptive_atol(n_obs=1),
         context=f"{backend}@{fixture}",
     )
@@ -343,7 +344,7 @@ def test_a_factor_known_only_at_run_time_is_refused_by_its_keyword(
     )
     source = (
         "object Dim : FinSet 2\nobject One : FinSet 1\n"
-        "program p : One -> One\n"
+        "object Values : Real 1\nprogram p : One -> Values\n"
         "    let L : Dim <- sample LKJCholesky(concentration=2.0)\n"
         f"    let v <- sample {draw}\n    return v\nexport p\n"
     )
@@ -368,7 +369,7 @@ def test_a_factor_known_only_at_run_time_renders_where_the_library_takes_one(
     )
     source = (
         "object Dim : FinSet 2\nobject One : FinSet 1\n"
-        "program p : One -> One\n"
+        "object Values : Real 1\nprogram p : One -> Values\n"
         "    let L : Dim <- sample LKJCholesky(concentration=2.0)\n"
         f"    let v <- sample {draw}\n    return v\nexport p\n"
     )

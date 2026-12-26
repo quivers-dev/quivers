@@ -99,7 +99,7 @@ def recorded_checks() -> Iterator[list[tuple[Tensor, constraints.Constraint]]]:
         _CHECKED.reset(token)
 
 
-def _record(value: Tensor, constraint: constraints.Constraint) -> None:
+def record_check(value: Tensor, constraint: constraints.Constraint) -> None:
     """Note a checked parameter when `recorded_checks` is open.
 
     Parameters
@@ -209,6 +209,26 @@ def covered(
     )
 
 
+def _already_checked(value: Tensor, constraint: constraints.Constraint) -> bool:
+    """Whether the open record of checks holds one of a parameter already.
+
+    Parameters
+    ----------
+    value : Tensor
+        The parameter.
+    constraint : constraints.Constraint
+        The constraint it must satisfy.
+
+    Returns
+    -------
+    bool
+        Whether `recorded_checks` is open and its record covers the check
+        (`covered`).
+    """
+    checked = _CHECKED.get()
+    return checked is not None and covered(value, constraint, checked)
+
+
 def positive_parameter(value: Tensor) -> Tensor:
     """Preserve a positive parameter, refusing a value outside its domain.
 
@@ -227,6 +247,8 @@ def positive_parameter(value: Tensor) -> Tensor:
     ValueError
         If any entry is nonpositive or NaN.
     """
+    if _already_checked(value, constraints.positive):
+        return value
     entries = distinct_entries(value)
     if not mapped_positive(entries):
         reject_unless(
@@ -235,7 +257,7 @@ def positive_parameter(value: Tensor) -> Tensor:
                 "an inline positive parameter must be greater than zero"
             ),
         )
-    _record(value, constraints.positive)
+    record_check(value, constraints.positive)
     return value
 
 
@@ -264,13 +286,15 @@ def _validate_parameter(
     ValueError
         If any entry violates the constraint.
     """
+    if _already_checked(value, constraint):
+        return value
     reject_unless(
         constraint.check(distinct_entries(value)),
         lambda: ValueError(
             description or f"inline parameter must satisfy {constraint}"
         ),
     )
-    _record(value, constraint)
+    record_check(value, constraint)
     return value
 
 

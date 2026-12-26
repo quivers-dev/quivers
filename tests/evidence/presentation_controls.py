@@ -44,7 +44,14 @@ from quivers.qiec.rules import (
     term_derivation,
 )
 from quivers.qiec.identifiers import ConstructorId
-from quivers.structural.signature import Substitution, substitute
+from quivers.structural.signature import (
+    BOUND_VAR,
+    SortSubstitution,
+    Substitution,
+    Term,
+    substitute,
+    variable_of,
+)
 from tests.evidence.oracles import binding, lambek
 from quivers.qiec.serialization import SerializationError, dumps, loads
 from tests.evidence import presentations as fixture
@@ -315,6 +322,47 @@ def check_validated_once() -> None:
         )
 
 
+def _moving(replacements: tuple[Term, ...], shift: int) -> Substitution:
+    """A substitution of the fixture's one sort of variables.
+
+    Parameters
+    ----------
+    replacements : tuple of Term
+        The replacements of the innermost variables.
+    shift : int
+        Where the remaining variables go.
+
+    Returns
+    -------
+    Substitution
+        The substitution.
+    """
+    return Substitution.of(
+        (SortSubstitution(sort="T", replacements=replacements, shift=shift),)
+    )
+
+
+def _indexed(term: Term) -> binding.Indexed:
+    """A term as the binding oracle reads it, a variable by its index alone.
+
+    Parameters
+    ----------
+    term : Term
+        A term whose variables are all of the fixture's one sort.
+
+    Returns
+    -------
+    Indexed
+        The nested tuples.
+    """
+    if term.op == BOUND_VAR:
+        return (term.op, variable_of(term)[1])
+    return (
+        term.op,
+        *(_indexed(item) if isinstance(item, Term) else item for item in term.args),
+    )
+
+
 def check_substitution() -> None:
     """Require de Bruijn substitution to agree with named substitution.
 
@@ -330,17 +378,17 @@ def check_substitution() -> None:
     apart = 0
     for replacements in fixture.REPLACEMENTS:
         for shift in (3, 5):
-            sigma = Substitution(replacements=replacements, shift=shift)
+            sigma = _moving(replacements, shift)
             for term in fixture.TERMS:
                 found = substitute(term, sigma, fixture.LAMBDA)
                 expected = binding.substitute_indexed(
-                    term.to_tuple(),
-                    tuple(item.to_tuple() for item in replacements),
+                    _indexed(term),
+                    tuple(_indexed(item) for item in replacements),
                     shift,
                     3,
                     fixture.BINDERS,
                 )
-                if found.to_tuple() != expected:
+                if _indexed(found) != expected:
                     apart += 1
     if apart:
         raise Mismatch("value", float(apart), f"{apart} substitutions differ")
@@ -361,8 +409,8 @@ def check_substitution_laws() -> None:
             failures += 1
         for first in fixture.REPLACEMENTS:
             for second in fixture.REPLACEMENTS:
-                sigma = Substitution(replacements=first, shift=3)
-                tau = Substitution(replacements=second, shift=3)
+                sigma = _moving(first, 3)
+                tau = _moving(second, 3)
                 twice = substitute(
                     substitute(term, sigma, fixture.LAMBDA), tau, fixture.LAMBDA
                 )
@@ -493,9 +541,7 @@ def check_multicategory() -> None:
             term_derivation(fixture.LAMBDA, fixture.const("a"), ()),
         )
         composite = compose_derivations(lam, body, arguments)
-        planar = Substitution(
-            replacements=(fixture.const("a"), fixture.abs_(fixture.var(1))), shift=1
-        )
+        planar = _moving((fixture.const("a"), fixture.abs_(fixture.var(1))), 1)
         expected = term_derivation(
             fixture.LAMBDA,
             substitute(
@@ -538,7 +584,7 @@ def check_naturality() -> None:
     apart = 0
     try:
         for replacements in fixture.REPLACEMENTS:
-            sigma = Substitution(replacements=replacements, shift=3)
+            sigma = _moving(replacements, 3)
             arguments = tuple(
                 term_derivation(fixture.LAMBDA, item, context)
                 for item in reversed(replacements)
@@ -1184,8 +1230,8 @@ MUTATIONS: tuple[Mutation, ...] = (
         target="quivers.structural.signature:Substitution.lift",
         rewrites=(
             Rewrite(
-                old="*(substitute(item, weaken, signature) for item in self.replacements),",
-                new="*self.replacements,",
+                old="substitute(item, weaken, signature)",
+                new="item",
             ),
         ),
         rejected_by=("binding/substitution", "binding/naturality"),

@@ -11,10 +11,11 @@ from quivers.dsl.emit import module_to_source
 from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import EffectLawEvidence, discharge_module, dumps, loads, run_named
+from quivers.qiec.effect_law_schema import EffectLawObligation
 
 _SOURCE = """
 effect Cell
-    read_cell : Unit -> Bool
+    read_cell : Bool
     write_cell : Bool -> Unit
 
 instance cell : Cell
@@ -65,10 +66,53 @@ _DECLARATION = (
 )
 
 
-def _compiler(source: str = _SOURCE + _DECLARATION) -> Compiler:
+# The law held to the handler that satisfies it, and to the one that refutes it.
+_CHECKED = _DECLARATION.replace("handlers=[state, constant]", "handlers=[state]")
+_REFUTED = _DECLARATION.replace("handlers=[state, constant]", "handlers=[constant]")
+
+
+def _compiler(source: str = _SOURCE + _CHECKED) -> Compiler:
     return Compiler(
         parse(source), module_name="authored-effect-law", file_path="law.qvr"
     )
+
+
+def _assumed(declaration: str) -> str:
+    """The declaration with ``assumed`` added to its options.
+
+    Parameters
+    ----------
+    declaration : str
+        An ``effect_law`` line ending in its option block.
+
+    Returns
+    -------
+    str
+        The declaration marked as an axiom.
+    """
+    stripped = declaration.rstrip("\n")
+    assert stripped.endswith("]")
+    return stripped[:-1] + ", assumed]\n"
+
+
+def _refuted_obligation(compiler: Compiler) -> EffectLawObligation:
+    """The checked law's obligation, held instead to the ``constant`` handler.
+
+    Parameters
+    ----------
+    compiler : Compiler
+        A compiler of the source with the checked law.
+
+    Returns
+    -------
+    EffectLawObligation
+        The obligation a plan is asked for, which ``constant`` refutes.
+    """
+    module = compiler.qiec_module
+    assert module is not None
+    (stated,) = compiler.effect_plan("handled_left").laws
+    constant = next(item.id for item in module.handlers if item.name == "constant")
+    return stated.obligation.with_(handler=constant)
 
 
 def test_authored_law_checks_the_real_implementation_and_keeps_the_source_observation():
@@ -85,10 +129,16 @@ def test_authored_law_checks_the_real_implementation_and_keeps_the_source_observ
     reports = {names[item.obligation.handler]: item for item in plan.laws}
     assert {name: report.status for name, report in reports.items()} == {
         "state": "checked",
-        "constant": "refuted",
     }
+    requested = _refuted_obligation(compiler)
+    (refuted,) = (
+        item
+        for item in compiler.effect_plan("handled_left", obligations=(requested,)).laws
+        if item.obligation == requested
+    )
+    assert refuted.status == "refuted"
     state = reports["state"].decision
-    constant = reports["constant"].decision
+    constant = refuted.decision
     assert state is not None and constant is not None
     assert state.result.checked == 16
     witness = constant.result.counterexample
@@ -135,11 +185,24 @@ def test_authored_law_checks_the_real_implementation_and_keeps_the_source_observ
     ).target_evidence("pyro")
 
 
+def test_a_listed_handler_that_refutes_the_law_is_refused_even_when_assumed():
+    for declaration in (_REFUTED, _assumed(_REFUTED)):
+        with pytest.raises(QiecDiagnosticError) as raised:
+            _ = _compiler(_SOURCE + declaration).qiec_module
+        assert raised.value.code == "qiec-effect-law"
+        assert raised.value.line == _SOURCE.count("\n") + 1
+        assert (
+            "effect law `read_after_write` of instance `cell` is refuted by the "
+            "listed handler `constant`" in raised.value.message
+        )
+
+
 def test_assumed_and_tested_claims_do_not_override_fresh_authored_law_results():
     compiler = _compiler()
     module = compiler.qiec_module
     assert module is not None
-    plain = compiler.effect_plan("handled_left")
+    requested = _refuted_obligation(compiler)
+    plain = compiler.effect_plan("handled_left", obligations=(requested,))
     originals = {report.status: report.obligation for report in plain.laws}
     evidence = (
         EffectLawEvidence.for_module(
@@ -151,12 +214,22 @@ def test_assumed_and_tested_claims_do_not_override_fresh_authored_law_results():
             SampledLawEvidence(check="one tuple", cases=1, domain="Boolean tuples"),
         ),
     )
-    attached = compiler.effect_plan("handled_left", law_evidence=evidence)
+    attached = compiler.effect_plan(
+        "handled_left", law_evidence=evidence, obligations=(requested,)
+    )
     bounded = compiler.effect_plan(
-        "handled_left", law_evidence=evidence, max_assignments=15
+        "handled_left",
+        law_evidence=evidence,
+        obligations=(requested,),
+        max_assignments=15,
     )
     assert {report.status for report in attached.laws} == {"checked", "refuted"}
-    assert {report.status for report in bounded.laws} == {"unresolved"}
+    # The law the source states was decided when the module compiled; the
+    # assignment bound leaves only the requested obligation unresolved.
+    assert {report.obligation: report.status for report in bounded.laws} == {
+        originals["checked"]: "checked",
+        requested: "unresolved",
+    }
     assert all(report.declared_evidence is not None for report in bounded.laws)
     assert attached.discharge == bounded.discharge == plain.discharge
     assert attached.target_evidence("pyro") == bounded.target_evidence("pyro")
@@ -170,14 +243,23 @@ def test_assumed_and_tested_claims_do_not_override_fresh_authored_law_results():
         ("right=write_immediate", "right=handled_right", "positional parameter types"),
     ],
 )
-def test_authored_law_reports_a_named_unresolved_nominal_check(
+def test_a_law_the_nominal_check_cannot_decide_is_refused_unless_assumed(
     original, changed, reason
 ):
-    compiler = _compiler(_SOURCE + _DECLARATION.replace(original, changed))
-    plan = compiler.effect_plan("handled_left")
-    assert len(plan.laws) == 2
-    assert all(report.status == "unresolved" for report in plan.laws)
-    assert all(report.reason and reason in report.reason for report in plan.laws)
+    declaration = _CHECKED.replace(original, changed)
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _ = _compiler(_SOURCE + declaration).qiec_module
+    assert raised.value.code == "qiec-effect-law"
+    assert "cannot be decided for the listed handler `state`" in raised.value.message
+    assert reason in raised.value.message
+    assert "adding `assumed` to its options" in raised.value.message
+
+    plan = _compiler(_SOURCE + _assumed(declaration)).effect_plan("handled_left")
+    (report,) = plan.laws
+    assert report.status == "unresolved"
+    assert report.reason is not None
+    assert report.reason.startswith("assumed by its declaration: ")
+    assert reason in report.reason
     assert plan.discharge == discharge_module(plan.bundle.module)
 
 
@@ -200,7 +282,7 @@ def test_unknown_law_names_fail_during_normal_qiec_lowering(original, changed, r
 
 
 def test_duplicate_nominal_law_name_fails_at_second_declaration():
-    compiler = _compiler(_SOURCE + _DECLARATION + _DECLARATION)
+    compiler = _compiler(_SOURCE + _CHECKED + _CHECKED)
     with pytest.raises(
         QiecDiagnosticError, match="already declared for effect"
     ) as error:

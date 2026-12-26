@@ -3,7 +3,6 @@
 from dataclasses import replace
 from fractions import Fraction
 from functools import lru_cache
-from hashlib import sha256
 from itertools import product
 from math import prod
 
@@ -19,8 +18,8 @@ from quivers.qiec import (
     JvpUnsupported,
     Perform,
     SiteEstimator,
-    dumps,
 )
+from tests.qiec.content_digests import content_digest
 
 _SOURCE = """\
 effect Split
@@ -179,10 +178,7 @@ def test_effect_plan_observes_all_full_tapes_in_the_native_tensor_stage(
         assert counters[0] == 1 and counters[1] > 0 and counters[2] == 2 * counters[1]
         assert check.stage == "bernoulli-tensor-replay"
         assert check.source_digest == scalar.source_digest
-        assert (
-            check.source_digest
-            == sha256(dumps(plan.bundle.module).encode()).hexdigest()
-        )
+        assert check.source_digest == content_digest(plan.bundle.module)
         assert check.discharged_digest == scalar.discharged_digest
         assert check.discharged_digest != check.source_digest
         assert check.computation == scalar.batch.computation == plan.computation

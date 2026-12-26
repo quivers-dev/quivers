@@ -150,9 +150,10 @@ define eq_fields(instances : Seq[String], names : Seq[String], base : String, sc
 #! The entries of two tensors of one tensor type are compared element by
 #! element of the first's axes. The types may still differ in the extents
 #! of their `Fin` axes, as the fields of two values of an indexed family
-#! do, so the second tensor is read at the first's `Fin` elements clamped
-#! to its own extents, and an element of the first is common to both when
-#! its ordinal on every axis is below the second's count there. A named
+#! do, so the second tensor is read at the positions of the first's `Fin`
+#! elements clamped to its own extents, and an element of the first is
+#! common to both when its ordinal on every axis is below the second's
+#! count there. A named
 #! axis is the same type in both, and its element reads both directly.
 define tensor_read_other(axes : Seq[SynType], at : Seq[SynValue], position : Int) : Seq[SynValue] !{} =
     case (axes, at)
@@ -161,7 +162,8 @@ define tensor_read_other(axes : Seq[SynType], at : Seq[SynValue], position : Int
             let count = ValueVar("u_count" + string(position))
             case axis
                 TypeFin(_) =>
-                    let clamped = ValueCall("select", SeqCons(ValueBinary("<", element, count), SeqCons(element, SeqCons(ValueBinary("-", count, ValueInt(1)), SeqNil))))
+                    let ordinal = ValueCall("int", SeqCons(element, SeqNil))
+                    let clamped = ValueCall("select", SeqCons(ValueBinary("<", ordinal, count), SeqCons(ordinal, SeqCons(ValueBinary("-", count, ValueInt(1)), SeqNil))))
                     return SeqCons(clamped, rest)
                 _ =>
                     return SeqCons(element, rest)
@@ -785,7 +787,8 @@ define component(instances : Seq[String], names : Seq[String], method : String, 
 #! statics the types mention, the instance function of each type parameter
 #! among them, and the operands `t` and `u`.
 define helper_decl(method : String, name : String, scope : Seq[SynBinder], types : Seq[SynType], body : SynComp) : SynDecl !{} =
-    let binders <- mentioned_binders(scope, TypeProduct(types))
+    let type_operands <- types_as_statics(types)
+    let binders <- mentioned_binders(scope, TypeProduct(type_operands))
     let arity <- method_arity(method)
     let result <- method_result(method)
     let functions <- instance_parameters(method, arity, result, binders)
@@ -804,7 +807,8 @@ define operand_params(types : Seq[SynType], locals : Seq[String]) : Seq[SynParam
 #! A call of a helper, passing on the statics the operand types mention
 #! and the instance functions of the type parameters among them.
 define helper_call(method : String, name : String, scope : Seq[SynBinder], types : Seq[SynType], operands : Seq[SynValue]) : SynComp !{} =
-    let binders <- mentioned_binders(scope, TypeProduct(types))
+    let type_operands <- types_as_statics(types)
+    let binders <- mentioned_binders(scope, TypeProduct(type_operands))
     let statics <- binder_statics(binders)
     let functions <- instance_function_values(method, binders)
     let arguments <- seq_append[SynValue](functions, operands)
@@ -861,7 +865,8 @@ define tensor_method_decls(method : String, base : String, scope : Seq[SynBinder
                 let decl <- helper_decl(method, name, scope, types, body)
                 return SeqCons(decl, SeqNil)
             else
-                let binders <- mentioned_binders(scope, TypeProduct(types))
+                let type_operands <- types_as_statics(types)
+                let binders <- mentioned_binders(scope, TypeProduct(type_operands))
                 let statics <- binder_statics(binders)
                 let levels <- tensor_show_decls(base, binders, t, owner, field, element, axes_t)
                 let inner = CompCall(base + "_level0", statics, SeqCons(ValueVar("t"), SeqCons(ValueInt(0), SeqCons(ValueInt(0), SeqNil))))
@@ -1215,36 +1220,87 @@ define show_separator(accumulated : SynValue, first : Bool) : SynValue !{} =
 #! signature morphism. The morphism gives, for each constructor, a term of
 #! the target over the constructor's field names; the derived `F.quote` is
 #! the unique fold it induces: a recursive field stands for its own
-#! reification, every other field for itself.
-define Quote(d : Desc, instances : Seq[String], target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
-    let declarations <- induced_fold(d, "quote", target, q)
+#! reification, every other field for itself. The items of a many-sorted
+#! deduction are given as one family per sort, `D.Item` first, with one
+#! target each, `Quote[T0, T1 via q]`: the derived functions are the
+#! homomorphism into the many-sorted algebra the morphism states, and a field
+#! of a sort stands for its reification in that sort's target.
+define Quote(sorts : Seq[Desc], instances : Seq[String], targets : Seq[SynType], q : Morph) : Seq[SynDecl] !{refusal} =
+    let declarations <- induced_folds(sorts, "quote", targets, q)
     return declarations
 
 #! Derive the inclusion of the family into another along a signature
 #! morphism, `F.include(x) : T`: the same fold as `Quote`, under the name
 #! `include`, so a family can be both reified and included.
-define Include(d : Desc, instances : Seq[String], target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
-    let declarations <- induced_fold(d, "include", target, q)
+define Include(sorts : Seq[Desc], instances : Seq[String], targets : Seq[SynType], q : Morph) : Seq[SynDecl] !{refusal} =
+    let declarations <- induced_folds(sorts, "include", targets, q)
     return declarations
 
-#! The fold a signature morphism induces, declared as the family's member
-#! named by `method`.
+#! The fold a signature morphism induces on the sorts it is given, declared
+#! as each family's member named by `method`, into the target at the same
+#! position.
+define induced_folds(sorts : Seq[Desc], method : String, targets : Seq[SynType], q : Morph) : Seq[SynDecl] !{refusal} =
+    let names <- desc_names(sorts)
+    let count <- seq_length[String](names)
+    let given <- seq_length[SynType](targets)
+    if count == given then
+        case q
+            Morph(clauses) =>
+                let constructors <- sort_constructors(sorts)
+                let unknown <- unknown_clause(clauses, constructors)
+                case unknown
+                    SeqCons(name, _) =>
+                        let owners <- shown_names(names)
+                        let refused <- refuse[Seq[SynDecl]]("the morphism has a clause for " + name + ", which is not a constructor of " + owners)
+                        return refused
+                    SeqNil =>
+                        let folds <- sort_folds(sorts, names, method, targets, clauses)
+                        return folds
+    else
+        let owners <- shown_names(names)
+        let refused <- refuse[Seq[SynDecl]]("a fold along a morphism takes one target type per sort, in order; the sorts are " + owners + ", and it is given " + string(given))
+        return refused
+
+#! The fold a signature morphism induces on one family.
 define induced_fold(d : Desc, method : String, target : SynType, q : Morph) : Seq[SynDecl] !{refusal} =
-    case (d, q)
-        (Desc(family, parameters, indices, constructors), Morph(clauses)) =>
-            let unknown <- unknown_clause(clauses, constructors)
-            case unknown
-                SeqCons(name, _) =>
-                    let refused <- refuse[Seq[SynDecl]]("the morphism has a clause for " + name + ", which is not a constructor of " + family)
-                    return refused
-                SeqNil =>
-                    let operands = SeqCons("x", SeqNil)
-                    let binders <- operand_binders(parameters, indices, operands)
-                    let params <- operand_parameters(family, parameters, indices, operands)
-                    let name <- instance_name(family, method)
-                    let branches <- quote_branches(name, constructors, clauses)
-                    let main : SynDecl = DeclComputation(name, binders, params, target, RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
-                    return SeqCons(main, SeqNil)
+    let folds <- induced_folds(SeqCons(d, SeqNil), method, SeqCons(target, SeqNil), q)
+    return folds
+
+#! The fold of each family into its target.
+define sort_folds(sorts : Seq[Desc], names : Seq[String], method : String, targets : Seq[SynType], clauses : Seq[MorphClause]) : Seq[SynDecl] !{refusal} =
+    case (sorts, targets)
+        (SeqCons(Desc(family, parameters, indices, constructors), rest), SeqCons(target, others)) =>
+            let operands = SeqCons("x", SeqNil)
+            let binders <- operand_binders(parameters, indices, operands)
+            let params <- operand_parameters(family, parameters, indices, operands)
+            let name <- instance_name(family, method)
+            let branches <- quote_branches(name, names, method, constructors, clauses)
+            let main : SynDecl = DeclComputation(name, binders, params, target, RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
+            let folds <- sort_folds(rest, names, method, others, clauses)
+            return SeqCons(main, folds)
+        _ =>
+            return SeqNil
+
+#! The constructors of every family, in order.
+define sort_constructors(sorts : Seq[Desc]) : Seq[CtorDesc] !{} =
+    case sorts
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(_, _, _, constructors), tail) =>
+            let rest <- sort_constructors(tail)
+            let all <- seq_append[CtorDesc](constructors, rest)
+            return all
+
+#! Names as a refusal lists them, separated by commas.
+define shown_names(names : Seq[String]) : String !{} =
+    case names
+        SeqNil =>
+            return ""
+        SeqCons(name, SeqNil) =>
+            return name
+        SeqCons(name, tail) =>
+            let rest <- shown_names(tail)
+            return name + ", " + rest
 
 #! The clause names that are not constructor names, as at most one name.
 define unknown_clause(clauses : Seq[MorphClause], constructors : Seq[CtorDesc]) : Seq[String] !{} =
@@ -1281,7 +1337,7 @@ define clause_for(clauses : Seq[MorphClause], constructor : String) : SynValue !
                 let found <- clause_for(tail, constructor)
                 return found
 
-define quote_branches(quote : String, constructors : Seq[CtorDesc], clauses : Seq[MorphClause]) : Seq[SynBranch] !{refusal} =
+define quote_branches(quote : String, sorts : Seq[String], method : String, constructors : Seq[CtorDesc], clauses : Seq[MorphClause]) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -1290,24 +1346,66 @@ define quote_branches(quote : String, constructors : Seq[CtorDesc], clauses : Se
             let xs <- field_locals("x", fields)
             let px <- constructor_pattern(name, telescope, "_cx", xs)
             let txs <- branch_field_types(telescope, "_cx", fields)
-            let body <- quote_fields(quote, fields, xs, txs, CompReturn(template))
-            let rest <- quote_branches(quote, tail, clauses)
+            let body <- quote_fields(quote, sorts, method, fields, xs, txs, CompReturn(template))
+            let rest <- quote_branches(quote, sorts, method, tail, clauses)
             return SeqCons(Branch(px, body), rest)
 
+#! A constructor's fields as a refusal lists them.
+define quoted_fields_shown(names : Seq[String]) : String !{} =
+    case names
+        SeqNil =>
+            return "it has no fields"
+        SeqCons(only, SeqNil) =>
+            return "its one field is " + only
+        SeqCons(head, tail) =>
+            let rest <- quoted_field_list(tail)
+            return "its fields are " + head + rest
+
+#! The fields after the first, joined as a sentence lists them.
+define quoted_field_list(names : Seq[String]) : String !{} =
+    case names
+        SeqNil =>
+            return ""
+        SeqCons(last, SeqNil) =>
+            return " and " + last
+        SeqCons(head, tail) =>
+            let rest <- quoted_field_list(tail)
+            return ", " + head + rest
+
 #! Bind each field's name to its image ahead of the template: the
-#! reification of a recursive field, and the field itself otherwise.
-define quote_fields(quote : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{} =
+#! reification of a recursive field and of a field of another sort, and the
+#! field itself otherwise.
+define quote_fields(quote : String, sorts : Seq[String], method : String, fields : Seq[FieldDesc], xs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{} =
     case (fields, xs, txs)
         (SeqCons(FieldDesc(field, _, role), ftail), SeqCons(x, xtail), SeqCons(tx, txtail)) =>
-            let rest <- quote_fields(quote, ftail, xtail, txtail, body)
+            let rest <- quote_fields(quote, sorts, method, ftail, xtail, txtail, body)
             case role
                 RoleRecursive =>
                     let statics <- instance_statics(SeqCons(tx, SeqNil))
                     return CompBind(field, CompCall(quote, statics, SeqCons(ValueVar(x), SeqNil)), rest)
                 _ =>
-                    return CompLet(field, ValueVar(x), rest)
+                    let image <- sort_image(tx, sorts, method, x)
+                    case image
+                        SeqCons(call, _) =>
+                            return CompBind(field, call, rest)
+                        SeqNil =>
+                            return CompLet(field, ValueVar(x), rest)
         _ =>
             return body
+
+#! The call that reifies a field of another sort, as at most one computation.
+#! The family of a sort has no parameters, so its name is the whole type.
+define sort_image(t : SynType, sorts : Seq[String], method : String, x : String) : Seq[SynComp] !{} =
+    case t
+        TypeName(head) =>
+            let known <- seq_contains(sorts, head)
+            if known then
+                let name <- instance_name(head, method)
+                return SeqCons(CompCall(name, SeqNil, SeqCons(ValueVar(x), SeqNil)), SeqNil)
+            else
+                return SeqNil
+        _ =>
+            return SeqNil
 
 # ----------------------------------------------------------------------
 # shared by Map, Traverse, and Fold
@@ -1323,7 +1421,10 @@ define type_mentions(t : SynType, name : String) : Bool !{} =
             let in_indices <- indices_mention(indices, name)
             return in_statics || in_indices
         TypeProduct(components) =>
-            let found <- types_mention(components, name)
+            let found <- statics_mention(components, name)
+            return found
+        TypeSum(summands) =>
+            let found <- statics_mention(summands, name)
             return found
         TypeFunction(parameter, result) =>
             let left <- type_mentions(parameter, name)
@@ -1638,27 +1739,1441 @@ define reverse_types(xs : Seq[SynType], done : Seq[SynType]) : Seq[SynType] !{} 
 # Fold: the catamorphism, `F.fold(algebra0, ..., x)`
 # ----------------------------------------------------------------------
 
-#! Derive the fold out of the family's initial algebra into any carrier `R`:
-#! `F.fold[.., R](algebra0, ..., x) : R` takes one function per constructor,
-#! from the constructor's fields with every recursive field replaced by `R`
-#! (a tuple of them for several fields, `Unit` for none) to `R`, and is the
-#! unique map that commutes with them.
-define Fold(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
-    case d
-        Desc(family, parameters, indices, constructors) =>
+#! What the fold of a recursive group is generated from: the members' names
+#! in group order, one carrier per member, the group's parameter binders,
+#! the descriptions of every family the group reaches, the parameters those
+#! families expose (see `exposed_parameters`), the container types the fold
+#! acts through (each with a helper), and the algebras as values.
+family FoldScope : Type
+    constructor FoldScope : Seq[String], Seq[String], Seq[SynBinder], Seq[Desc], Seq[String], Seq[SynType], Seq[SynValue] -> FoldScope
+
+#! Derive the fold out of the initial algebra of the family's recursive
+#! group into one carrier per member. The group is the strongly connected
+#! component of the family in the graph of families whose fields mention
+#! one another, in declaration order; it receives the descriptions of the
+#! group followed by those of every other family the group reaches.
+#! `M.fold[.., R0, ..., Rk](algebra0, ..., x) : Ri` takes one function per
+#! constructor of every member, member by member, from the constructor's
+#! fields to the carrier of its member, each field passed through the
+#! action of its type on the folds: a member at the group's parameters is
+#! replaced by its carrier and folded, a product componentwise, and an
+#! application of another family through that family's constructors
+#! (`D.List[Int * Tree]` arrives as `D.List[Int * R]`). A group of one
+#! family has the one carrier `R`. Every member's fold is generated.
+define Fold(families : Seq[Desc], instances : Seq[String]) : Seq[SynDecl] !{refusal} =
+    case families
+        SeqNil =>
+            let refused <- refuse[Seq[SynDecl]]("Fold received no family to derive for")
+            return refused
+        SeqCons(Desc(first, parameters, _, _), _) =>
+            let group <- recursive_group(families)
+            let members <- desc_names(group)
+            let parameter_names <- binder_names(parameters, "")
+            let count <- seq_length[Desc](group)
+            let carriers <- carrier_names(count, 0, parameter_names)
+            let normal <- normalized_group(first, parameters, group)
+            let algebra_names <- group_algebra_locals(normal, 0)
+            let algebra_values <- vars(algebra_names)
+            let exposed <- exposed_parameters(families, members, SeqNil)
+            let draft = FoldScope(members, carriers, parameters, families, exposed, SeqNil, algebra_values)
+            let containers <- group_containers(draft, normal, (SeqNil : Seq[SynType]))
+            let scope = FoldScope(members, carriers, parameters, families, exposed, containers, algebra_values)
+            let algebras <- group_algebra_parameters(scope, normal, 0)
+            let folds <- group_folds(scope, normal, algebras, 0)
+            let helpers <- container_helpers(scope, algebras, containers)
+            let all <- seq_append[SynDecl](folds, helpers)
+            return all
+
+# -- the group --------------------------------------------------------
+
+define desc_names(descs : Seq[Desc]) : Seq[String] !{} =
+    case descs
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(name, _, _, _), tail) =>
+            let rest <- desc_names(tail)
+            return SeqCons(name, rest)
+
+#! The families of the list that reach its first, in list order: the first
+#! family's strongly connected component, since every family listed is
+#! reached from it.
+define recursive_group(families : Seq[Desc]) : Seq[Desc] !{} =
+    case families
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(first, _, _, _), _) =>
+            let names <- group_closure(families, SeqCons(first, SeqNil))
+            let group <- descs_named(families, names)
+            return group
+
+define group_closure(families : Seq[Desc], names : Seq[String]) : Seq[String] !{} =
+    let grown <- reaching(families, names)
+    let before <- seq_length[String](names)
+    let after <- seq_length[String](grown)
+    if after == before then
+        return names
+    else
+        let closed <- group_closure(families, grown)
+        return closed
+
+#! The names of the families that are among the names or mention one.
+define reaching(families : Seq[Desc], names : Seq[String]) : Seq[String] !{} =
+    case families
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(name, _, _, constructors), tail) =>
+            let rest <- reaching(tail, names)
+            let known <- seq_contains(names, name)
+            let mentions <- constructors_mention_heads(constructors, names)
+            if known || mentions then
+                return SeqCons(name, rest)
+            else
+                return rest
+
+define descs_named(families : Seq[Desc], names : Seq[String]) : Seq[Desc] !{} =
+    case families
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(name, parameters, indices, constructors), tail) =>
+            let rest <- descs_named(tail, names)
+            let kept <- seq_contains(names, name)
+            if kept then
+                return SeqCons(Desc(name, parameters, indices, constructors), rest)
+            else
+                return rest
+
+define constructors_mention_heads(constructors : Seq[CtorDesc], names : Seq[String]) : Bool !{} =
+    case constructors
+        SeqNil =>
+            return false
+        SeqCons(CtorDesc(_, _, fields, _, _), tail) =>
+            let here <- fields_mention_heads(fields, names)
+            if here then
+                return true
+            else
+                let rest <- constructors_mention_heads(tail, names)
+                return rest
+
+define fields_mention_heads(fields : Seq[FieldDesc], names : Seq[String]) : Bool !{} =
+    case fields
+        SeqNil =>
+            return false
+        SeqCons(FieldDesc(_, t, _), tail) =>
+            let here <- type_mentions_heads(t, names)
+            if here then
+                return true
+            else
+                let rest <- fields_mention_heads(tail, names)
+                return rest
+
+#! Whether a type mentions one of the named families, as a type name or as
+#! the head of an application, anywhere inside it.
+define type_mentions_heads(t : SynType, names : Seq[String]) : Bool !{} =
+    case t
+        TypeName(head) =>
+            let found <- seq_contains(names, head)
+            return found
+        TypeApply(head, statics, _) =>
+            let here <- seq_contains(names, head)
+            if here then
+                return true
+            else
+                let types <- static_types(statics)
+                let found <- types_mention_heads(types, names)
+                return found
+        TypeProduct(components) =>
+            let types <- static_types(components)
+            let found <- types_mention_heads(types, names)
+            return found
+        TypeSum(summands) =>
+            let types <- static_types(summands)
+            let found <- types_mention_heads(types, names)
+            return found
+        TypeFunction(parameter, result) =>
+            let found <- types_mention_heads(SeqCons(parameter, SeqCons(result, SeqNil)), names)
+            return found
+        TypeEffectful(parameter, result, _) =>
+            let found <- types_mention_heads(SeqCons(parameter, SeqCons(result, SeqNil)), names)
+            return found
+        TypeFin(_) =>
+            return false
+        TypeTensor(element, axes) =>
+            let found <- types_mention_heads(SeqCons(element, axes), names)
+            return found
+        TypeRecord(row) =>
+            let types <- type_row_types(row)
+            let found <- types_mention_heads(types, names)
+            return found
+        TypeVariant(row) =>
+            let types <- type_row_types(row)
+            let found <- types_mention_heads(types, names)
+            return found
+
+define types_mention_heads(ts : Seq[SynType], names : Seq[String]) : Bool !{} =
+    case ts
+        SeqNil =>
+            return false
+        SeqCons(t, tail) =>
+            let here <- type_mentions_heads(t, names)
+            if here then
+                return true
+            else
+                let rest <- types_mention_heads(tail, names)
+                return rest
+
+#! The carriers' names: `R` for a group of one, `R0`, ..., `Rk` otherwise,
+#! each made fresh against the group's parameters.
+define carrier_names(count : Int, position : Int, taken : Seq[String]) : Seq[String] !{} =
+    if position == count then
+        return SeqNil
+    else
+        let base <- carrier_base(count, position)
+        let name <- fresh_type_name(base, taken)
+        let rest <- carrier_names(count, position + 1, taken)
+        return SeqCons(name, rest)
+
+define carrier_base(count : Int, position : Int) : String !{} =
+    if count == 1 then
+        return "R"
+    else
+        return "R" + string(position)
+
+#! The group's members with their parameters renamed to the first
+#! member's, position by position; members of one group must agree in the
+#! number and kinds of their parameters, since the group's fold is one
+#! computation over one parameter list.
+define normalized_group(first : String, parameters : Seq[SynBinder], group : Seq[Desc]) : Seq[Desc] !{refusal} =
+    case group
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(name, own, indices, constructors), tail) =>
+            let rest <- normalized_group(first, parameters, tail)
+            let agree <- same_binder_kinds(own, parameters)
+            if agree then
+                let names <- binder_names(own, "")
+                let images <- binder_statics(parameters)
+                let renamed <- instantiated_constructors(constructors, names, images)
+                return SeqCons(Desc(name, parameters, indices, renamed), rest)
+            else
+                let refused <- refuse[Seq[Desc]]("families " + first + " and " + name + " are mutually recursive but declare different parameters; the fold of their group is one computation over one parameter list")
+                return refused
+
+define same_binder_kinds(xs : Seq[SynBinder], ys : Seq[SynBinder]) : Bool !{} =
+    case (xs, ys)
+        (SeqNil, SeqNil) =>
+            return true
+        (SeqCons(BindType(_), xtail), SeqCons(BindType(_), ytail)) =>
+            let rest <- same_binder_kinds(xtail, ytail)
+            return rest
+        (SeqCons(BindEffect(_), xtail), SeqCons(BindEffect(_), ytail)) =>
+            let rest <- same_binder_kinds(xtail, ytail)
+            return rest
+        (SeqCons(BindIndex(_, _), xtail), SeqCons(BindIndex(_, _), ytail)) =>
+            let rest <- same_binder_kinds(xtail, ytail)
+            return rest
+        _ =>
+            return false
+
+# -- scope accessors --------------------------------------------------
+
+define scope_members(scope : FoldScope) : Seq[String] !{} =
+    case scope
+        FoldScope(members, _, _, _, _, _, _) =>
+            return members
+
+define scope_parameter_names(scope : FoldScope) : Seq[String] !{} =
+    case scope
+        FoldScope(_, _, parameters, _, _, _, _) =>
             let names <- binder_names(parameters, "")
-            let carrier <- fresh_type_name("R", names)
-            let ix <- renamed_binders(indices, "_ix")
-            let terms <- binder_indices(ix)
-            let source_type <- family_type(family, parameters, terms)
-            let with_carrier <- seq_append[SynBinder](parameters, SeqCons(BindType(carrier), SeqNil))
-            let binders <- seq_append[SynBinder](with_carrier, ix)
-            let algebras <- algebra_parameters(family, carrier, constructors, 0)
-            let algebra_names <- algebra_locals(constructors, 0)
-            let params <- seq_append[SynParam](algebras, SeqCons(Param("x", source_type), SeqNil))
-            let name <- instance_name(family, "fold")
-            let branches <- fold_branches(name, carrier, constructors, algebra_names, 0)
-            return SeqCons(DeclComputation(name, binders, params, TypeName(carrier), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches)), SeqNil)
+            return names
+
+#! The carrier of a member.
+define carrier_of(scope : FoldScope, member : String) : String !{refusal} =
+    case scope
+        FoldScope(members, carriers, _, _, _, _, _) =>
+            let found <- paired_name(member, members, carriers)
+            return found
+
+define paired_name(name : String, keys : Seq[String], values : Seq[String]) : String !{refusal} =
+    case (keys, values)
+        (SeqCons(key, ktail), SeqCons(value, vtail)) =>
+            if key == name then
+                return value
+            else
+                let rest <- paired_name(name, ktail, vtail)
+                return rest
+        _ =>
+            let refused <- refuse[String]("the fold has no carrier for " + name)
+            return refused
+
+#! The static arguments of a call to a fold or a helper: the group's
+#! parameters, every carrier, then the given index terms.
+define fold_statics(scope : FoldScope, indices : Seq[SynIndex]) : Seq[SynStatic] !{} =
+    case scope
+        FoldScope(_, carriers, parameters, _, _, _, _) =>
+            let parameter_statics <- binder_statics(parameters)
+            let carrier_types <- carrier_type_names(carriers)
+            let carrier_statics <- types_as_statics(carrier_types)
+            let index_part <- index_statics(indices)
+            let front <- seq_append[SynStatic](parameter_statics, carrier_statics)
+            let all <- seq_append[SynStatic](front, index_part)
+            return all
+
+define carrier_type_names(carriers : Seq[String]) : Seq[SynType] !{} =
+    case carriers
+        SeqNil =>
+            return SeqNil
+        SeqCons(carrier, tail) =>
+            let rest <- carrier_type_names(tail)
+            return SeqCons(TypeName(carrier), rest)
+
+define carrier_binders(carriers : Seq[String]) : Seq[SynBinder] !{} =
+    case carriers
+        SeqNil =>
+            return SeqNil
+        SeqCons(carrier, tail) =>
+            let rest <- carrier_binders(tail)
+            return SeqCons(BindType(carrier), rest)
+
+#! The description of a family the group reaches, if it is listed.
+define described(scope : FoldScope, name : String) : Seq[Desc] !{} =
+    case scope
+        FoldScope(_, _, _, families, _, _, _) =>
+            let found <- descs_named(families, SeqCons(name, SeqNil))
+            return found
+
+# -- the action of a field type on the carriers ------------------------
+
+#! Whether a member of the group occurs in a type.
+define in_group(scope : FoldScope, t : SynType) : Bool !{} =
+    let members <- scope_members(scope)
+    let found <- type_mentions_heads(t, members)
+    return found
+
+#! Refuse an occurrence of a member at arguments other than the group's
+#! parameters: the family is then nested, and a fold into one carrier per
+#! member has no algebra for it.
+define uniform_member(scope : FoldScope, owner : String, field : String, head : String, statics : Seq[SynStatic]) : Bool !{refusal} =
+    let expected <- scope_parameter_names(scope)
+    let uniform <- statics_are_names(statics, expected)
+    if uniform then
+        return true
+    else
+        let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds " + head + " at arguments other than its parameters; such a nested family has no fold into one carrier per family")
+        return refused
+
+#! Whether static arguments are the named binders in order, each a type or an
+#! index term that is the binder's name alone.
+define statics_are_names(statics : Seq[SynStatic], names : Seq[String]) : Bool !{} =
+    case (statics, names)
+        (SeqNil, SeqNil) =>
+            return true
+        (SeqCons(argument, stail), SeqCons(name, ntail)) =>
+            let here <- static_is_name(argument, name)
+            if here then
+                let rest <- statics_are_names(stail, ntail)
+                return rest
+            else
+                return false
+        _ =>
+            return false
+
+define static_is_name(argument : SynStatic, name : String) : Bool !{} =
+    case argument
+        StaticType(TypeName(written)) =>
+            return written == name
+        StaticIndex(IndexName(written)) =>
+            return written == name
+        _ =>
+            return false
+
+#! The type an algebra receives for a field of the given type: every member
+#! of the group replaced by its carrier. Refuses a type in which a member
+#! occurs where the fold has no action (see `field_action`).
+define carrier_type(scope : FoldScope, owner : String, field : String, t : SynType) : SynType !{refusal} =
+    let inside <- in_group(scope, t)
+    if not inside then
+        return t
+    else
+        let members <- scope_members(scope)
+        case t
+            TypeName(head) =>
+                let carrier <- carrier_of(scope, head)
+                return TypeName(carrier)
+            TypeApply(head, statics, indices) =>
+                let member <- seq_contains(members, head)
+                if member then
+                    let checked <- uniform_member(scope, owner, field, head, statics)
+                    let carrier <- carrier_of(scope, head)
+                    return TypeName(carrier)
+                else
+                    let listed <- described(scope, head)
+                    case listed
+                        SeqNil =>
+                            let refused <- refuse[SynType]("field " + field + " of constructor " + owner + " holds the group inside " + head + ", which has no constructors for the fold to act through")
+                            return refused
+                        _ =>
+                            let mapped <- carrier_statics(scope, owner, field, statics)
+                            return TypeApply(head, mapped, indices)
+            TypeProduct(components) =>
+                let mapped <- carrier_statics(scope, owner, field, components)
+                return TypeProduct(mapped)
+            TypeSum(summands) =>
+                let mapped <- carrier_statics(scope, owner, field, summands)
+                return TypeSum(mapped)
+            TypeRecord(row) =>
+                let mapped <- carrier_row(scope, owner, field, row)
+                return TypeRecord(mapped)
+            TypeVariant(row) =>
+                let mapped <- carrier_row(scope, owner, field, row)
+                return TypeVariant(mapped)
+            TypeFunction(parameter, result) =>
+                let checked <- positive_parameter(scope, owner, field, parameter)
+                let mapped <- carrier_type(scope, owner, field, result)
+                return TypeFunction(parameter, mapped)
+            TypeEffectful(parameter, result, row) =>
+                let checked <- positive_parameter(scope, owner, field, parameter)
+                let mapped <- carrier_type(scope, owner, field, result)
+                return TypeEffectful(parameter, mapped, row)
+            TypeTensor(element, axes) =>
+                let checked <- positive_axes(scope, owner, field, axes)
+                let mapped <- carrier_type(scope, owner, field, element)
+                return TypeTensor(mapped, axes)
+            TypeFin(_) =>
+                return t
+
+define carrier_statics(scope : FoldScope, owner : String, field : String, statics : Seq[SynStatic]) : Seq[SynStatic] !{refusal} =
+    case statics
+        SeqNil =>
+            return SeqNil
+        SeqCons(StaticType(t), tail) =>
+            let mapped <- carrier_type(scope, owner, field, t)
+            let rest <- carrier_statics(scope, owner, field, tail)
+            return SeqCons(StaticType(mapped), rest)
+        SeqCons(other, tail) =>
+            let rest <- carrier_statics(scope, owner, field, tail)
+            return SeqCons(other, rest)
+
+define carrier_row(scope : FoldScope, owner : String, field : String, row : SynTypeRow) : SynTypeRow !{refusal} =
+    case row
+        TypeRowClosed(entries) =>
+            let mapped <- carrier_entries(scope, owner, field, entries)
+            return TypeRowClosed(mapped)
+        TypeRowOpen(entries, tail) =>
+            let mapped <- carrier_entries(scope, owner, field, entries)
+            return TypeRowOpen(mapped, tail)
+
+define carrier_entries(scope : FoldScope, owner : String, field : String, entries : Seq[SynLabeled]) : Seq[SynLabeled] !{refusal} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledType(label, t), tail) =>
+            let mapped <- carrier_type(scope, owner, field, t)
+            let rest <- carrier_entries(scope, owner, field, tail)
+            return SeqCons(LabeledType(label, mapped), rest)
+
+#! Refuse a member in the parameter of a function type: it occurs there
+#! negatively, a negative occurrence has no functorial action, and a family
+#! that is not strictly positive has no initial algebra to fold. A member in
+#! the result occurs strictly positively, and the fold acts on it by
+#! composition.
+define positive_parameter(scope : FoldScope, owner : String, field : String, parameter : SynType) : Bool !{refusal} =
+    let negative <- in_group(scope, parameter)
+    if negative then
+        let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds the group in the parameter of a function type, where it occurs negatively; a family that is not strictly positive has no fold")
+        return refused
+    else
+        return true
+
+#! Refuse a member in the axes of a tensor type: the axes index the entries
+#! as a function's parameter does, so a member there occurs negatively.
+define positive_axes(scope : FoldScope, owner : String, field : String, axes : Seq[SynType]) : Bool !{refusal} =
+    let members <- scope_members(scope)
+    let negative <- types_mention_heads(axes, members)
+    if negative then
+        let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds the group in the axes of a tensor type, which index its entries as a function's parameter does; the group occurs negatively there, and a family that is not strictly positive has no fold")
+        return refused
+    else
+        return true
+
+# -- containers -------------------------------------------------------
+
+#! Every application of a family outside the group in which the group
+#! occurs, reached from the members' fields, closed under the fields of the
+#! applied family's constructors at those arguments: the fold acts through
+#! each with a helper.
+define group_containers(scope : FoldScope, group : Seq[Desc], found : Seq[SynType]) : Seq[SynType] !{refusal} =
+    case group
+        SeqNil =>
+            return found
+        SeqCons(Desc(_, _, _, constructors), tail) =>
+            let here <- constructor_containers(scope, constructors, found)
+            let rest <- group_containers(scope, tail, here)
+            return rest
+
+define constructor_containers(scope : FoldScope, constructors : Seq[CtorDesc], found : Seq[SynType]) : Seq[SynType] !{refusal} =
+    case constructors
+        SeqNil =>
+            return found
+        SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
+            let binder_list <- binder_names(telescope, "")
+            let here <- field_containers(scope, name, binder_list, fields, found)
+            let rest <- constructor_containers(scope, tail, here)
+            return rest
+
+define field_containers(scope : FoldScope, owner : String, binder_list : Seq[String], fields : Seq[FieldDesc], found : Seq[SynType]) : Seq[SynType] !{refusal} =
+    case fields
+        SeqNil =>
+            return found
+        SeqCons(FieldDesc(field, t, _), tail) =>
+            let here <- type_containers(scope, owner, field, binder_list, t, found)
+            let rest <- field_containers(scope, owner, binder_list, tail, here)
+            return rest
+
+define type_containers(scope : FoldScope, owner : String, field : String, binder_list : Seq[String], t : SynType, found : Seq[SynType]) : Seq[SynType] !{refusal} =
+    let inside <- in_group(scope, t)
+    if not inside then
+        return found
+    else
+        let members <- scope_members(scope)
+        case t
+            TypeName(_) =>
+                return found
+            TypeApply(head, statics, _) =>
+                let member <- seq_contains(members, head)
+                if member then
+                    return found
+                else
+                    let key = TypeApply(head, statics, SeqNil)
+                    let known <- container_position(found, key, 0)
+                    let dependent <- type_mentions_any(key, binder_list)
+                    if known >= 0 then
+                        return found
+                    else
+                        if dependent then
+                            let refused <- refuse[Seq[SynType]]("field " + field + " of constructor " + owner + " holds the group inside " + head + " at type arguments that depend on the constructor's own static binders, which one helper of the fold cannot range over")
+                            return refused
+                        else
+                            let listed <- described(scope, head)
+                            case listed
+                                SeqCons(Desc(_, parameters, _, constructors), _) =>
+                                    let checked <- finitely_applied(scope, owner, field, key)
+                                    let added <- seq_append[SynType](found, SeqCons(key, SeqNil))
+                                    let names <- binder_names(parameters, "")
+                                    let instantiated <- instantiated_constructors(constructors, names, statics)
+                                    let closed <- constructor_containers(scope, instantiated, added)
+                                    return closed
+                                SeqNil =>
+                                    let refused <- refuse[Seq[SynType]]("field " + field + " of constructor " + owner + " holds the group inside " + head + ", which has no constructors for the fold to act through")
+                                    return refused
+            TypeProduct(components) =>
+                let types <- static_types(components)
+                let closed <- types_containers(scope, owner, field, binder_list, types, found)
+                return closed
+            TypeSum(summands) =>
+                let added <- acted_type(owner, field, binder_list, t, found)
+                let types <- static_types(summands)
+                let closed <- types_containers(scope, owner, field, binder_list, types, added)
+                return closed
+            TypeRecord(row) =>
+                let checked <- closed_row(owner, field, row)
+                let types <- type_row_types(row)
+                let closed <- types_containers(scope, owner, field, binder_list, types, found)
+                return closed
+            TypeVariant(row) =>
+                let checked <- closed_row(owner, field, row)
+                let added <- acted_type(owner, field, binder_list, t, found)
+                let types <- type_row_types(row)
+                let closed <- types_containers(scope, owner, field, binder_list, types, added)
+                return closed
+            TypeFunction(parameter, result) =>
+                let checked <- positive_parameter(scope, owner, field, parameter)
+                let added <- acted_type(owner, field, binder_list, t, found)
+                let closed <- type_containers(scope, owner, field, binder_list, result, added)
+                return closed
+            TypeEffectful(parameter, result, _) =>
+                let checked <- positive_parameter(scope, owner, field, parameter)
+                let added <- acted_type(owner, field, binder_list, t, found)
+                let closed <- type_containers(scope, owner, field, binder_list, result, added)
+                return closed
+            TypeTensor(element, axes) =>
+                let checked <- positive_axes(scope, owner, field, axes)
+                let added <- acted_type(owner, field, binder_list, t, found)
+                let closed <- type_containers(scope, owner, field, binder_list, element, added)
+                return closed
+            TypeFin(_) =>
+                return found
+
+#! Refuse a row that ends in a row variable: a family has no row parameter,
+#! so the variable is the constructor's own, and no algebra of the group can
+#! receive a type that depends on it.
+define closed_row(owner : String, field : String, row : SynTypeRow) : Bool !{refusal} =
+    case row
+        TypeRowClosed(_) =>
+            return true
+        TypeRowOpen(_, tail) =>
+            let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds the group in a type open in the row variable " + tail + ", one of the constructor's own static binders, which an algebra cannot receive")
+            return refused
+
+#! Add a sum, closed variant, function or tensor type the fold acts through
+#! with a helper, unless it is already listed; a type that depends on the
+#! constructor's own static binders is refused, since a helper is declared
+#! once for the group.
+define acted_type(owner : String, field : String, binder_list : Seq[String], t : SynType, found : Seq[SynType]) : Seq[SynType] !{refusal} =
+    let known <- container_position(found, t, 0)
+    if known >= 0 then
+        return found
+    else
+        let dependent <- type_mentions_any(t, binder_list)
+        if dependent then
+            let refused <- refuse[Seq[SynType]]("field " + field + " of constructor " + owner + " holds the group in a type that depends on the constructor's own static binders, which one helper of the fold cannot range over")
+            return refused
+        else
+            let added <- seq_append[SynType](found, SeqCons(t, SeqNil))
+            return added
+
+define types_containers(scope : FoldScope, owner : String, field : String, binder_list : Seq[String], ts : Seq[SynType], found : Seq[SynType]) : Seq[SynType] !{refusal} =
+    case ts
+        SeqNil =>
+            return found
+        SeqCons(t, tail) =>
+            let here <- type_containers(scope, owner, field, binder_list, t, found)
+            let rest <- types_containers(scope, owner, field, binder_list, tail, here)
+            return rest
+
+# -- whether the containers are finitely many --------------------------
+
+#! The fold needs one helper per application of a container it reaches, so
+#! those applications must be finitely many. Each container's constructors
+#! apply families at arguments written with its own parameters. A parameter
+#! flows from a container to a parameter of an applied family when it occurs
+#! in the argument there, and the flow grows when the argument is more than
+#! the parameter alone. The applications reached are infinitely many exactly
+#! when some cycle of flows grows, since going round it again makes a larger
+#! argument, and without one no argument is larger than the growing flows on
+#! a path without repetition make it. `FoldFlow` is one such flow: the
+#! parameters it leads from and to, and whether it grows.
+family FoldFlow : Type
+    constructor FoldFlow : String, String, Bool -> FoldFlow
+
+#! A container and those of its parameters whose arguments hold the group:
+#! the fold acts on the applications in its fields that mention one of them.
+family FoldFlowState : Type
+    constructor FoldFlowState : String, Seq[String] -> FoldFlowState
+
+#! Refuse an application of a container from which infinitely many
+#! applications are reached.
+define finitely_applied(scope : FoldScope, owner : String, field : String, t : SynType) : Bool !{refusal} =
+    let members <- scope_members(scope)
+    let start <- flow_state(scope, members, t)
+    let flows <- state_flows(scope, SeqCons(start, SeqNil), SeqNil, (SeqNil : Seq[FoldFlow]))
+    let grows <- growing_cycle(flows, flows)
+    if grows then
+        case start
+            FoldFlowState(head, _) =>
+                let refused <- refuse[Bool]("field " + field + " of constructor " + owner + " holds the group inside " + head + ", whose fields reach ever larger arguments; the action through such a nested family needs a helper at every one of infinitely many types")
+                return refused
+    else
+        return true
+
+#! The state an application enters: its family, and the parameters whose
+#! arguments mention one of the marked names.
+define flow_state(scope : FoldScope, marks : Seq[String], t : SynType) : FoldFlowState !{refusal} =
+    case t
+        TypeApply(head, statics, _) =>
+            let names <- described_parameters(scope, head)
+            let marked <- marked_parameters(names, statics, marks)
+            return FoldFlowState(head, marked)
+        _ =>
+            let refused <- refuse[FoldFlowState]("the fold follows only applications of a family")
+            return refused
+
+define marked_parameters(names : Seq[String], statics : Seq[SynStatic], marks : Seq[String]) : Seq[String] !{} =
+    case (names, statics)
+        (SeqCons(name, ntail), SeqCons(argument, stail)) =>
+            let rest <- marked_parameters(ntail, stail, marks)
+            let types <- static_types(SeqCons(argument, SeqNil))
+            let marked <- types_mention_heads(types, marks)
+            if marked then
+                return SeqCons(name, rest)
+            else
+                return rest
+        _ =>
+            return SeqNil
+
+#! The names of a described family's parameters; a family with no
+#! description has no constructors to follow, and none.
+define described_parameters(scope : FoldScope, head : String) : Seq[String] !{} =
+    let listed <- described(scope, head)
+    case listed
+        SeqCons(Desc(_, parameters, _, _), _) =>
+            let names <- binder_names(parameters, "")
+            return names
+        SeqNil =>
+            return SeqNil
+
+define state_name(state : FoldFlowState) : String !{} =
+    case state
+        FoldFlowState(head, marks) =>
+            let marked <- names_key(marks)
+            return head + "[" + marked + "]"
+
+define names_key(names : Seq[String]) : String !{} =
+    case names
+        SeqNil =>
+            return ""
+        SeqCons(name, tail) =>
+            let rest <- names_key(tail)
+            return name + "," + rest
+
+#! The flows of every state reached from those listed.
+define state_flows(scope : FoldScope, states : Seq[FoldFlowState], seen : Seq[String], flows : Seq[FoldFlow]) : Seq[FoldFlow] !{refusal} =
+    case states
+        SeqNil =>
+            return flows
+        SeqCons(state, tail) =>
+            let name <- state_name(state)
+            let known <- seq_contains(seen, name)
+            if known then
+                let rest <- state_flows(scope, tail, seen, flows)
+                return rest
+            else
+                case state
+                    FoldFlowState(head, marks) =>
+                        let sources <- described_parameters(scope, head)
+                        let applied <- family_applications(scope, head, marks)
+                        let targets <- flow_states(scope, marks, applied)
+                        let here <- application_flows(scope, name, sources, applied, targets)
+                        let flows2 <- seq_append[FoldFlow](flows, here)
+                        let states2 <- seq_append[FoldFlowState](targets, tail)
+                        let rest <- state_flows(scope, states2, SeqCons(name, seen), flows2)
+                        return rest
+
+define flow_states(scope : FoldScope, marks : Seq[String], applied : Seq[SynType]) : Seq[FoldFlowState] !{refusal} =
+    case applied
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let here <- flow_state(scope, marks, t)
+            let rest <- flow_states(scope, marks, tail)
+            return SeqCons(here, rest)
+
+#! The applications in a family's fields that mention a marked parameter.
+define family_applications(scope : FoldScope, head : String, marks : Seq[String]) : Seq[SynType] !{} =
+    let listed <- described(scope, head)
+    case listed
+        SeqCons(Desc(_, _, _, constructors), _) =>
+            let types <- constructor_field_types(constructors)
+            let applied <- reached_applications(scope, marks, types)
+            return applied
+        SeqNil =>
+            return SeqNil
+
+define constructor_field_types(constructors : Seq[CtorDesc]) : Seq[SynType] !{} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(_, _, fields, _, _), tail) =>
+            let here <- renamed_field_types(fields, SeqNil, SeqNil)
+            let rest <- constructor_field_types(tail)
+            let all <- seq_append[SynType](here, rest)
+            return all
+
+#! The applications the action on the types reaches: one that mentions a
+#! marked name, and those in its arguments at parameters its family exposes.
+define reached_applications(scope : FoldScope, marks : Seq[String], ts : Seq[SynType]) : Seq[SynType] !{} =
+    case ts
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let rest <- reached_applications(scope, marks, tail)
+            let marked <- type_mentions_heads(t, marks)
+            if not marked then
+                return rest
+            else
+                case scope
+                    FoldScope(_, _, _, families, exposed, _, _) =>
+                        let parts <- acted_parts(families, exposed, t)
+                        let inner <- reached_applications(scope, marks, parts)
+                        let later <- seq_append[SynType](inner, rest)
+                        case t
+                            TypeApply(_, _, _) =>
+                                return SeqCons(t, later)
+                            _ =>
+                                return later
+
+#! The types the action on a type goes on to: a product's components, a
+#! sum's summands, a row's entries, the result of a function, the entries of
+#! a tensor, and the arguments of an application at exposed parameters.
+define acted_parts(families : Seq[Desc], exposed : Seq[String], t : SynType) : Seq[SynType] !{} =
+    case t
+        TypeName(_) =>
+            return SeqNil
+        TypeApply(head, statics, _) =>
+            let listed <- descs_named(families, SeqCons(head, SeqNil))
+            case listed
+                SeqCons(Desc(_, parameters, _, _), _) =>
+                    let names <- binder_names(parameters, "")
+                    let parts <- exposed_arguments(head, names, statics, exposed)
+                    return parts
+                SeqNil =>
+                    return SeqNil
+        TypeProduct(components) =>
+            let types <- static_types(components)
+            return types
+        TypeSum(summands) =>
+            let types <- static_types(summands)
+            return types
+        TypeFunction(_, result) =>
+            return SeqCons(result, SeqNil)
+        TypeEffectful(_, result, _) =>
+            return SeqCons(result, SeqNil)
+        TypeFin(_) =>
+            return SeqNil
+        TypeTensor(element, _) =>
+            return SeqCons(element, SeqNil)
+        TypeRecord(row) =>
+            let types <- type_row_types(row)
+            return types
+        TypeVariant(row) =>
+            let types <- type_row_types(row)
+            return types
+
+define exposed_arguments(head : String, names : Seq[String], statics : Seq[SynStatic], exposed : Seq[String]) : Seq[SynType] !{} =
+    case (names, statics)
+        (SeqCons(name, ntail), SeqCons(argument, stail)) =>
+            let rest <- exposed_arguments(head, ntail, stail, exposed)
+            let reached <- seq_contains(exposed, head + "." + name)
+            if reached then
+                let types <- static_types(SeqCons(argument, SeqNil))
+                let all <- seq_append[SynType](types, rest)
+                return all
+            else
+                return rest
+        _ =>
+            return SeqNil
+
+#! The parameters, each written `F.A`, that the families outside the group
+#! expose: `F` exposes `A` when the action on a field of `F` reaches a value
+#! of type `A`, directly or through a parameter another family exposes. The
+#! least such list, closed from the one given.
+define exposed_parameters(families : Seq[Desc], members : Seq[String], exposed : Seq[String]) : Seq[String] !{} =
+    let grown <- exposing(families, families, members, exposed)
+    let before <- seq_length[String](exposed)
+    let after <- seq_length[String](grown)
+    if after == before then
+        return exposed
+    else
+        let closed <- exposed_parameters(families, members, grown)
+        return closed
+
+define exposing(families : Seq[Desc], remaining : Seq[Desc], members : Seq[String], exposed : Seq[String]) : Seq[String] !{} =
+    case remaining
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(name, parameters, _, constructors), tail) =>
+            let rest <- exposing(families, tail, members, exposed)
+            let member <- seq_contains(members, name)
+            if member then
+                return rest
+            else
+                let names <- binder_names(parameters, "")
+                let types <- constructor_field_types(constructors)
+                let reached <- reached_names(families, exposed, types)
+                let here <- names_among(name, names, reached)
+                let all <- seq_append[String](here, rest)
+                return all
+
+define names_among(owner : String, names : Seq[String], reached : Seq[String]) : Seq[String] !{} =
+    case names
+        SeqNil =>
+            return SeqNil
+        SeqCons(name, tail) =>
+            let rest <- names_among(owner, tail, reached)
+            let here <- seq_contains(reached, name)
+            if here then
+                return SeqCons(owner + "." + name, rest)
+            else
+                return rest
+
+#! The type names the action on the types reaches.
+define reached_names(families : Seq[Desc], exposed : Seq[String], ts : Seq[SynType]) : Seq[String] !{} =
+    case ts
+        SeqNil =>
+            return SeqNil
+        SeqCons(TypeName(name), tail) =>
+            let rest <- reached_names(families, exposed, tail)
+            return SeqCons(name, rest)
+        SeqCons(t, tail) =>
+            let parts <- acted_parts(families, exposed, t)
+            let here <- reached_names(families, exposed, parts)
+            let rest <- reached_names(families, exposed, tail)
+            let all <- seq_append[String](here, rest)
+            return all
+
+#! The flows from a state's parameters into the states its applications
+#! enter.
+define application_flows(scope : FoldScope, source : String, parameters : Seq[String], applied : Seq[SynType], targets : Seq[FoldFlowState]) : Seq[FoldFlow] !{refusal} =
+    case (applied, targets)
+        (SeqNil, SeqNil) =>
+            return SeqNil
+        (SeqCons(TypeApply(head, statics, _), atail), SeqCons(target, ttail)) =>
+            let entered <- described_parameters(scope, head)
+            let target_name <- state_name(target)
+            let here <- argument_flows(source, parameters, target_name, entered, statics)
+            let rest <- application_flows(scope, source, parameters, atail, ttail)
+            let all <- seq_append[FoldFlow](here, rest)
+            return all
+        _ =>
+            let refused <- refuse[Seq[FoldFlow]]("the fold follows only applications of a family, each into one state")
+            return refused
+
+define argument_flows(source : String, parameters : Seq[String], target : String, entered : Seq[String], statics : Seq[SynStatic]) : Seq[FoldFlow] !{} =
+    case (entered, statics)
+        (SeqCons(name, ntail), SeqCons(argument, stail)) =>
+            let here <- parameter_flows(source, parameters, target + "." + name, argument)
+            let rest <- argument_flows(source, parameters, target, ntail, stail)
+            let all <- seq_append[FoldFlow](here, rest)
+            return all
+        _ =>
+            return SeqNil
+
+define parameter_flows(source : String, parameters : Seq[String], target : String, argument : SynStatic) : Seq[FoldFlow] !{} =
+    case parameters
+        SeqNil =>
+            return SeqNil
+        SeqCons(name, tail) =>
+            let rest <- parameter_flows(source, tail, target, argument)
+            let mentioned <- statics_mention(SeqCons(argument, SeqNil), name)
+            if mentioned then
+                let alone <- static_is_name(argument, name)
+                return SeqCons(FoldFlow(source + "." + name, target, not alone), rest)
+            else
+                return rest
+
+#! Whether some flow of the list grows and leads back to where it starts.
+define growing_cycle(remaining : Seq[FoldFlow], flows : Seq[FoldFlow]) : Bool !{} =
+    case remaining
+        SeqNil =>
+            return false
+        SeqCons(FoldFlow(source, target, grows), tail) =>
+            if not grows then
+                let rest <- growing_cycle(tail, flows)
+                return rest
+            else
+                let reached <- flow_closure(flows, SeqCons(target, SeqNil))
+                let cyclic <- seq_contains(reached, source)
+                if cyclic then
+                    return true
+                else
+                    let rest <- growing_cycle(tail, flows)
+                    return rest
+
+#! The nodes reached from those listed.
+define flow_closure(flows : Seq[FoldFlow], nodes : Seq[String]) : Seq[String] !{} =
+    let grown <- flow_step(flows, nodes)
+    let before <- seq_length[String](nodes)
+    let after <- seq_length[String](grown)
+    if after == before then
+        return nodes
+    else
+        let closed <- flow_closure(flows, grown)
+        return closed
+
+define flow_step(flows : Seq[FoldFlow], nodes : Seq[String]) : Seq[String] !{} =
+    case flows
+        SeqNil =>
+            return nodes
+        SeqCons(FoldFlow(source, target, _), tail) =>
+            let from_here <- seq_contains(nodes, source)
+            let known <- seq_contains(nodes, target)
+            if from_here && (not known) then
+                let rest <- flow_step(tail, SeqCons(target, nodes))
+                return rest
+            else
+                let rest <- flow_step(tail, nodes)
+                return rest
+
+# -- finding a container -----------------------------------------------
+
+#! The position of a container type among those found, by its rendering,
+#! or -1.
+define container_position(found : Seq[SynType], key : SynType, position : Int) : Int !{} =
+    case found
+        SeqNil =>
+            return 0 - 1
+        SeqCons(t, tail) =>
+            let a <- type_key(t)
+            let b <- type_key(key)
+            if a == b then
+                return position
+            else
+                let rest <- container_position(tail, key, position + 1)
+                return rest
+
+#! A rendering of a type that two types share exactly when they are equal.
+define type_key(t : SynType) : String !{} =
+    case t
+        TypeName(name) =>
+            return name
+        TypeApply(head, statics, indices) =>
+            let s <- statics_key(statics)
+            let i <- indices_key(indices)
+            return head + "[" + s + "](" + i + ")"
+        TypeProduct(components) =>
+            let s <- statics_key(components)
+            return "*(" + s + ")"
+        TypeSum(summands) =>
+            let s <- statics_key(summands)
+            return "+(" + s + ")"
+        TypeFunction(parameter, result) =>
+            let p <- type_key(parameter)
+            let r <- type_key(result)
+            return "(" + p + "->" + r + ")"
+        TypeEffectful(parameter, result, row) =>
+            let p <- type_key(parameter)
+            let r <- type_key(result)
+            let e <- effect_row_key(row)
+            return "(" + p + "->" + r + "!{" + e + "})"
+        TypeFin(extent) =>
+            let e <- index_key(extent)
+            return "Fin(" + e + ")"
+        TypeTensor(element, axes) =>
+            let e <- type_key(element)
+            let a <- types_key(axes)
+            return e + "<" + a + ">"
+        TypeRecord(row) =>
+            let r <- row_key(row)
+            return "{" + r + "}"
+        TypeVariant(row) =>
+            let r <- row_key(row)
+            return "<" + r + ">"
+
+define effect_row_key(row : SynRow) : String !{} =
+    case row
+        RowClosed(names) =>
+            let e <- names_key(names)
+            return e
+        RowOpen(names, tail) =>
+            let e <- names_key(names)
+            return e + "|" + tail
+
+define types_key(ts : Seq[SynType]) : String !{} =
+    case ts
+        SeqNil =>
+            return ""
+        SeqCons(t, tail) =>
+            let here <- type_key(t)
+            let rest <- types_key(tail)
+            return here + "," + rest
+
+define statics_key(statics : Seq[SynStatic]) : String !{} =
+    case statics
+        SeqNil =>
+            return ""
+        SeqCons(StaticType(t), tail) =>
+            let here <- type_key(t)
+            let rest <- statics_key(tail)
+            return "t:" + here + "," + rest
+        SeqCons(StaticIndex(i), tail) =>
+            let here <- index_key(i)
+            let rest <- statics_key(tail)
+            return "i:" + here + "," + rest
+
+define indices_key(indices : Seq[SynIndex]) : String !{} =
+    case indices
+        SeqNil =>
+            return ""
+        SeqCons(i, tail) =>
+            let here <- index_key(i)
+            let rest <- indices_key(tail)
+            return here + "," + rest
+
+define index_key(i : SynIndex) : String !{} =
+    case i
+        IndexName(name) =>
+            return name
+        IndexLiteral(n) =>
+            return string(n)
+        IndexApply(name, arguments) =>
+            let a <- indices_key(arguments)
+            return name + "(" + a + ")"
+        IndexShape(dimensions) =>
+            let d <- indices_key(dimensions)
+            return "shape(" + d + ")"
+
+define row_key(row : SynTypeRow) : String !{} =
+    case row
+        TypeRowClosed(entries) =>
+            let e <- entries_key(entries)
+            return e
+        TypeRowOpen(entries, tail) =>
+            let e <- entries_key(entries)
+            return e + "|" + tail
+
+define entries_key(entries : Seq[SynLabeled]) : String !{} =
+    case entries
+        SeqNil =>
+            return ""
+        SeqCons(LabeledType(label, t), tail) =>
+            let here <- type_key(t)
+            let rest <- entries_key(tail)
+            return label + ":" + here + "," + rest
+
+#! A family's constructors with its parameters replaced by static arguments,
+#! types and index terms alike. A constructor's own static binder whose name
+#! occurs in an argument is renamed first, so that no argument is captured.
+define instantiated_constructors(constructors : Seq[CtorDesc], names : Seq[String], images : Seq[SynStatic]) : Seq[CtorDesc] !{} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, results, declared), tail) =>
+            let olds <- binder_names(telescope, "")
+            let bound <- seq_append[String](names, olds)
+            let news <- uncaptured_names(olds, images, bound)
+            let telescope2 <- binders_named(telescope, news)
+            let types <- renamed_field_types(fields, olds, news)
+            let results2 <- rename_indices(results, olds, news)
+            let instantiated <- instantiated_fields(fields, types, names, images)
+            let results3 <- substitute_indices(results2, names, images)
+            let rest <- instantiated_constructors(tail, names, images)
+            return SeqCons(CtorDesc(name, telescope2, instantiated, results3, declared), rest)
+
+#! The binders' names, each that occurs in an image extended by underscores
+#! until it occurs in none and is no other name bound with it.
+define uncaptured_names(olds : Seq[String], images : Seq[SynStatic], bound : Seq[String]) : Seq[String] !{} =
+    case olds
+        SeqNil =>
+            return SeqNil
+        SeqCons(name, tail) =>
+            let captures <- statics_mention(images, name)
+            if captures then
+                let fresh <- uncaptured_name(name + "_", images, bound)
+                let rest <- uncaptured_names(tail, images, SeqCons(fresh, bound))
+                return SeqCons(fresh, rest)
+            else
+                let rest <- uncaptured_names(tail, images, bound)
+                return SeqCons(name, rest)
+
+define uncaptured_name(name : String, images : Seq[SynStatic], bound : Seq[String]) : String !{} =
+    let captures <- statics_mention(images, name)
+    let taken <- seq_contains(bound, name)
+    if captures || taken then
+        let fresh <- uncaptured_name(name + "_", images, bound)
+        return fresh
+    else
+        return name
+
+#! The binders under the given names.
+define binders_named(binders : Seq[SynBinder], names : Seq[String]) : Seq[SynBinder] !{} =
+    case (binders, names)
+        (SeqCons(BindType(_), btail), SeqCons(name, ntail)) =>
+            let rest <- binders_named(btail, ntail)
+            return SeqCons(BindType(name), rest)
+        (SeqCons(BindEffect(_), btail), SeqCons(name, ntail)) =>
+            let rest <- binders_named(btail, ntail)
+            return SeqCons(BindEffect(name), rest)
+        (SeqCons(BindIndex(_, sort), btail), SeqCons(name, ntail)) =>
+            let rest <- binders_named(btail, ntail)
+            return SeqCons(BindIndex(name, sort), rest)
+        _ =>
+            return SeqNil
+
+#! The fields, each at the image of the paired type.
+define instantiated_fields(fields : Seq[FieldDesc], types : Seq[SynType], names : Seq[String], images : Seq[SynStatic]) : Seq[FieldDesc] !{} =
+    case (fields, types)
+        (SeqCons(FieldDesc(field, _, role), ftail), SeqCons(t, ttail)) =>
+            let instantiated <- substitute_type(t, names, images)
+            let rest <- instantiated_fields(ftail, ttail, names, images)
+            return SeqCons(FieldDesc(field, instantiated, role), rest)
+        _ =>
+            return SeqNil
+
+#! A type with each named static variable replaced by the paired argument.
+define substitute_type(t : SynType, names : Seq[String], images : Seq[SynStatic]) : SynType !{} =
+    case t
+        TypeName(name) =>
+            let found <- paired_type(name, names, images)
+            case found
+                SeqCons(image, _) =>
+                    return image
+                SeqNil =>
+                    return t
+        TypeApply(head, statics, indices) =>
+            let statics2 <- substitute_statics(statics, names, images)
+            let indices2 <- substitute_indices(indices, names, images)
+            return TypeApply(head, statics2, indices2)
+        TypeProduct(components) =>
+            let components2 <- substitute_statics(components, names, images)
+            return TypeProduct(components2)
+        TypeSum(summands) =>
+            let summands2 <- substitute_statics(summands, names, images)
+            return TypeSum(summands2)
+        TypeFunction(parameter, result) =>
+            let parameter2 <- substitute_type(parameter, names, images)
+            let result2 <- substitute_type(result, names, images)
+            return TypeFunction(parameter2, result2)
+        TypeEffectful(parameter, result, row) =>
+            let parameter2 <- substitute_type(parameter, names, images)
+            let result2 <- substitute_type(result, names, images)
+            return TypeEffectful(parameter2, result2, row)
+        TypeFin(extent) =>
+            let extent2 <- substitute_index(extent, names, images)
+            return TypeFin(extent2)
+        TypeTensor(element, axes) =>
+            let element2 <- substitute_type(element, names, images)
+            let axes2 <- substitute_types(axes, names, images)
+            return TypeTensor(element2, axes2)
+        TypeRecord(row) =>
+            let row2 <- substitute_row(row, names, images)
+            return TypeRecord(row2)
+        TypeVariant(row) =>
+            let row2 <- substitute_row(row, names, images)
+            return TypeVariant(row2)
+
+#! The type paired with a name, if one is.
+define paired_type(name : String, names : Seq[String], images : Seq[SynStatic]) : Seq[SynType] !{} =
+    case (names, images)
+        (SeqCons(key, ntail), SeqCons(image, itail)) =>
+            if key == name then
+                let types <- static_types(SeqCons(image, SeqNil))
+                return types
+            else
+                let rest <- paired_type(name, ntail, itail)
+                return rest
+        _ =>
+            return SeqNil
+
+#! The index term paired with a name, if one is.
+define paired_index(name : String, names : Seq[String], images : Seq[SynStatic]) : Seq[SynIndex] !{} =
+    case (names, images)
+        (SeqCons(key, ntail), SeqCons(image, itail)) =>
+            if key == name then
+                case image
+                    StaticIndex(term) =>
+                        return SeqCons(term, SeqNil)
+                    StaticType(_) =>
+                        return SeqNil
+            else
+                let rest <- paired_index(name, ntail, itail)
+                return rest
+        _ =>
+            return SeqNil
+
+#! An index term with each named static variable replaced by the paired term.
+define substitute_index(i : SynIndex, names : Seq[String], images : Seq[SynStatic]) : SynIndex !{} =
+    case i
+        IndexName(name) =>
+            let found <- paired_index(name, names, images)
+            case found
+                SeqCons(image, _) =>
+                    return image
+                SeqNil =>
+                    return i
+        IndexLiteral(_) =>
+            return i
+        IndexApply(head, arguments) =>
+            let arguments2 <- substitute_indices(arguments, names, images)
+            return IndexApply(head, arguments2)
+        IndexShape(dimensions) =>
+            let dimensions2 <- substitute_indices(dimensions, names, images)
+            return IndexShape(dimensions2)
+
+define substitute_indices(is : Seq[SynIndex], names : Seq[String], images : Seq[SynStatic]) : Seq[SynIndex] !{} =
+    case is
+        SeqNil =>
+            return SeqNil
+        SeqCons(i, tail) =>
+            let here <- substitute_index(i, names, images)
+            let rest <- substitute_indices(tail, names, images)
+            return SeqCons(here, rest)
+
+define substitute_types(ts : Seq[SynType], names : Seq[String], images : Seq[SynStatic]) : Seq[SynType] !{} =
+    case ts
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let here <- substitute_type(t, names, images)
+            let rest <- substitute_types(tail, names, images)
+            return SeqCons(here, rest)
+
+define substitute_statics(statics : Seq[SynStatic], names : Seq[String], images : Seq[SynStatic]) : Seq[SynStatic] !{} =
+    case statics
+        SeqNil =>
+            return SeqNil
+        SeqCons(StaticType(t), tail) =>
+            let here <- substitute_type(t, names, images)
+            let rest <- substitute_statics(tail, names, images)
+            return SeqCons(StaticType(here), rest)
+        SeqCons(StaticIndex(i), tail) =>
+            let here <- substitute_index(i, names, images)
+            let rest <- substitute_statics(tail, names, images)
+            return SeqCons(StaticIndex(here), rest)
+
+define substitute_row(row : SynTypeRow, names : Seq[String], images : Seq[SynStatic]) : SynTypeRow !{} =
+    case row
+        TypeRowClosed(entries) =>
+            let entries2 <- substitute_entries(entries, names, images)
+            return TypeRowClosed(entries2)
+        TypeRowOpen(entries, tail) =>
+            let entries2 <- substitute_entries(entries, names, images)
+            return TypeRowOpen(entries2, tail)
+
+define substitute_entries(entries : Seq[SynLabeled], names : Seq[String], images : Seq[SynStatic]) : Seq[SynLabeled] !{} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledType(label, t), tail) =>
+            let here <- substitute_type(t, names, images)
+            let rest <- substitute_entries(tail, names, images)
+            return SeqCons(LabeledType(label, here), rest)
+
+#! The name of the helper that acts through a type: a hidden member of the
+#! first member's fold, numbered by the type's position among the containers.
+define container_helper_name(scope : FoldScope, t : SynType) : String !{refusal} =
+    case scope
+        FoldScope(members, _, _, _, _, containers, _) =>
+            let position <- container_position(containers, t, 0)
+            let key <- type_key(t)
+            case members
+                SeqCons(first, _) =>
+                    if position >= 0 then
+                        let fold <- instance_name(first, "fold")
+                        return fold + ".$through" + string(position)
+                    else
+                        let refused <- refuse[String]("the fold has no helper for the type " + key)
+                        return refused
+                SeqNil =>
+                    let refused <- refuse[String]("a fold is derived for a group of at least one family")
+                    return refused
+
+# -- the action on a value --------------------------------------------
+
+#! Bind `r` to the action of the type `t` on the folds, applied to the local
+#! `v`, then continue with `rest`: the local itself where no member occurs,
+#! the member's fold of it, each component of a product acted on, and the
+#! helper of a container.
+define field_action(scope : FoldScope, owner : String, field : String, t : SynType, v : String, r : String, rest : SynComp) : SynComp !{refusal} =
+    let inside <- in_group(scope, t)
+    if not inside then
+        return CompLet(r, ValueVar(v), rest)
+    else
+        let members <- scope_members(scope)
+        case scope
+            FoldScope(_, _, _, _, _, _, algebras) =>
+                let arguments <- seq_append[SynValue](algebras, SeqCons(ValueVar(v), SeqNil))
+                case t
+                    TypeName(head) =>
+                        let fold <- instance_name(head, "fold")
+                        let statics <- fold_statics(scope, SeqNil)
+                        return CompBind(r, CompCall(fold, statics, arguments), rest)
+                    TypeApply(head, statics, indices) =>
+                        let member <- seq_contains(members, head)
+                        let call_statics <- fold_statics(scope, indices)
+                        if member then
+                            let checked <- uniform_member(scope, owner, field, head, statics)
+                            let fold <- instance_name(head, "fold")
+                            return CompBind(r, CompCall(fold, call_statics, arguments), rest)
+                        else
+                            let helper <- container_helper_name(scope, TypeApply(head, statics, SeqNil))
+                            return CompBind(r, CompCall(helper, call_statics, arguments), rest)
+                    TypeProduct(components) =>
+                        let types <- static_types(components)
+                        let results <- component_locals(r, types, 0)
+                        let values <- vars(results)
+                        let body <- component_actions(scope, owner, field, types, v, r, 0, CompLet(r, ValueTuple(values), rest))
+                        return body
+                    TypeRecord(row) =>
+                        let entries <- row_entries(row)
+                        let fields <- entry_fields(entries, r, 0)
+                        let body <- entry_actions(scope, owner, field, entries, v, r, 0, CompLet(r, ValueRecord(fields), rest))
+                        return body
+                    TypeFin(_) =>
+                        return CompLet(r, ValueVar(v), rest)
+                    TypeSum(_) =>
+                        let body <- helper_action(scope, t, arguments, r, rest)
+                        return body
+                    TypeVariant(_) =>
+                        let body <- helper_action(scope, t, arguments, r, rest)
+                        return body
+                    TypeFunction(_, _) =>
+                        let body <- helper_action(scope, t, arguments, r, rest)
+                        return body
+                    TypeEffectful(_, _, _) =>
+                        let body <- helper_action(scope, t, arguments, r, rest)
+                        return body
+                    TypeTensor(_, _) =>
+                        let body <- helper_action(scope, t, arguments, r, rest)
+                        return body
+
+#! Bind `r` to the helper of a sum, a closed variant, a function or a tensor
+#! type applied to the arguments, then continue with `rest`.
+define helper_action(scope : FoldScope, t : SynType, arguments : Seq[SynValue], r : String, rest : SynComp) : SynComp !{refusal} =
+    let helper <- container_helper_name(scope, t)
+    let statics <- fold_statics(scope, SeqNil)
+    return CompBind(r, CompCall(helper, statics, arguments), rest)
+
+#! The labelled entries of a row.
+define row_entries(row : SynTypeRow) : Seq[SynLabeled] !{} =
+    case row
+        TypeRowClosed(entries) =>
+            return entries
+        TypeRowOpen(entries, _) =>
+            return entries
+
+#! The fields of a record rebuilt from its entries acted on into
+#! `r_0, r_1, ...`.
+define entry_fields(entries : Seq[SynLabeled], r : String, position : Int) : Seq[SynLabeledValue] !{} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledType(label, _), tail) =>
+            let rest <- entry_fields(tail, r, position + 1)
+            return SeqCons(LabeledValue(label, ValueVar(r + "_" + string(position))), rest)
+
+#! Bind each entry of the record `v` to its image under the action of its
+#! type, into `r_0, r_1, ...`, then continue.
+define entry_actions(scope : FoldScope, owner : String, field : String, entries : Seq[SynLabeled], v : String, r : String, position : Int, rest : SynComp) : SynComp !{refusal} =
+    case entries
+        SeqNil =>
+            return rest
+        SeqCons(LabeledType(label, t), tail) =>
+            let later <- entry_actions(scope, owner, field, tail, v, r, position + 1, rest)
+            let entry = v + "_" + string(position)
+            let acted <- field_action(scope, owner, field, t, entry, r + "_" + string(position), later)
+            return CompLet(entry, ValueField(ValueVar(v), label), acted)
+
+#! The locals the components of a product are acted on into.
+define component_locals(r : String, types : Seq[SynType], position : Int) : Seq[String] !{} =
+    case types
+        SeqNil =>
+            return SeqNil
+        SeqCons(_, tail) =>
+            let rest <- component_locals(r, tail, position + 1)
+            return SeqCons(r + "_" + string(position), rest)
+
+define component_actions(scope : FoldScope, owner : String, field : String, types : Seq[SynType], v : String, r : String, position : Int, rest : SynComp) : SynComp !{refusal} =
+    case types
+        SeqNil =>
+            return rest
+        SeqCons(t, tail) =>
+            let later <- component_actions(scope, owner, field, tail, v, r, position + 1, rest)
+            let component = v + "_" + string(position)
+            let acted <- field_action(scope, owner, field, t, component, r + "_" + string(position), later)
+            return CompLet(component, ValueProject(ValueVar(v), position), acted)
+
+# -- algebras ---------------------------------------------------------
+
+define group_algebra_locals(group : Seq[Desc], position : Int) : Seq[String] !{} =
+    case group
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(_, _, _, constructors), tail) =>
+            let here <- algebra_locals(constructors, position)
+            let count <- seq_length[CtorDesc](constructors)
+            let rest <- group_algebra_locals(tail, position + count)
+            let all <- seq_append[String](here, rest)
+            return all
 
 define algebra_locals(constructors : Seq[CtorDesc], position : Int) : Seq[String] !{} =
     case constructors
@@ -1668,36 +3183,45 @@ define algebra_locals(constructors : Seq[CtorDesc], position : Int) : Seq[String
             let rest <- algebra_locals(tail, position + 1)
             return SeqCons("algebra" + string(position), rest)
 
-define algebra_parameters(family : String, carrier : String, constructors : Seq[CtorDesc], position : Int) : Seq[SynParam] !{refusal} =
+define group_algebra_parameters(scope : FoldScope, group : Seq[Desc], position : Int) : Seq[SynParam] !{refusal} =
+    case group
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(member, _, _, constructors), tail) =>
+            let carrier <- carrier_of(scope, member)
+            let here <- algebra_parameters(scope, carrier, constructors, position)
+            let count <- seq_length[CtorDesc](constructors)
+            let rest <- group_algebra_parameters(scope, tail, position + count)
+            let all <- seq_append[SynParam](here, rest)
+            return all
+
+define algebra_parameters(scope : FoldScope, carrier : String, constructors : Seq[CtorDesc], position : Int) : Seq[SynParam] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
         SeqCons(CtorDesc(name, telescope, fields, _, _), tail) =>
             let binder_list <- binder_names(telescope, "")
-            let argument_types <- algebra_argument_types(name, carrier, binder_list, fields)
+            let argument_types <- algebra_argument_types(scope, name, binder_list, fields)
             let argument <- argument_type(argument_types)
-            let rest <- algebra_parameters(family, carrier, tail, position + 1)
+            let rest <- algebra_parameters(scope, carrier, tail, position + 1)
             return SeqCons(Param("algebra" + string(position), TypeFunction(argument, TypeName(carrier))), rest)
 
-#! The types an algebra receives for a constructor's fields: the carrier for
-#! a recursive field, and the field's own type otherwise, which must not
-#! depend on the constructor's own binders.
-define algebra_argument_types(owner : String, carrier : String, binder_list : Seq[String], fields : Seq[FieldDesc]) : Seq[SynType] !{refusal} =
+#! The types an algebra receives for a constructor's fields: each field's
+#! type with every member replaced by its carrier, which must not depend
+#! on the constructor's own binders.
+define algebra_argument_types(scope : FoldScope, owner : String, binder_list : Seq[String], fields : Seq[FieldDesc]) : Seq[SynType] !{refusal} =
     case fields
         SeqNil =>
             return SeqNil
-        SeqCons(FieldDesc(field, t, role), tail) =>
-            let rest <- algebra_argument_types(owner, carrier, binder_list, tail)
-            case role
-                RoleRecursive =>
-                    return SeqCons(TypeName(carrier), rest)
-                _ =>
-                    let dependent <- type_mentions_any(t, binder_list)
-                    if dependent then
-                        let refused <- refuse[Seq[SynType]]("field " + field + " of constructor " + owner + " has a type that depends on the constructor's own static binders, which an algebra cannot receive")
-                        return refused
-                    else
-                        return SeqCons(t, rest)
+        SeqCons(FieldDesc(field, t, _), tail) =>
+            let rest <- algebra_argument_types(scope, owner, binder_list, tail)
+            let received <- carrier_type(scope, owner, field, t)
+            let dependent <- type_mentions_any(received, binder_list)
+            if dependent then
+                let refused <- refuse[Seq[SynType]]("field " + field + " of constructor " + owner + " has a type that depends on the constructor's own static binders, which an algebra cannot receive")
+                return refused
+            else
+                return SeqCons(received, rest)
 
 #! The single argument type of an algebra: `Unit`, the one type, or the
 #! product of several.
@@ -1708,7 +3232,8 @@ define argument_type(types : Seq[SynType]) : SynType !{} =
         SeqCons(only, SeqNil) =>
             return only
         _ =>
-            return TypeProduct(types)
+            let type_operands <- types_as_statics(types)
+            return TypeProduct(type_operands)
 
 #! The single argument value of an algebra: `unit`, the one value, or the
 #! tuple of several.
@@ -1721,7 +3246,34 @@ define argument_value(values : Seq[SynValue]) : SynValue !{} =
         _ =>
             return ValueTuple(values)
 
-define fold_branches(fold : String, carrier : String, constructors : Seq[CtorDesc], algebras : Seq[String], position : Int) : Seq[SynBranch] !{} =
+# -- the folds --------------------------------------------------------
+
+define group_folds(scope : FoldScope, group : Seq[Desc], algebras : Seq[SynParam], position : Int) : Seq[SynDecl] !{refusal} =
+    case group
+        SeqNil =>
+            return SeqNil
+        SeqCons(Desc(member, parameters, indices, constructors), tail) =>
+            let carrier <- carrier_of(scope, member)
+            let ix <- renamed_binders(indices, "_ix")
+            let terms <- binder_indices(ix)
+            let source_type <- family_type(member, parameters, terms)
+            let declaration <- member_fold(scope, member, carrier, parameters, ix, source_type, constructors, algebras, position)
+            let count <- seq_length[CtorDesc](constructors)
+            let rest <- group_folds(scope, tail, algebras, position + count)
+            return SeqCons(declaration, rest)
+
+define member_fold(scope : FoldScope, member : String, carrier : String, parameters : Seq[SynBinder], ix : Seq[SynBinder], source_type : SynType, constructors : Seq[CtorDesc], algebras : Seq[SynParam], position : Int) : SynDecl !{refusal} =
+    case scope
+        FoldScope(_, carriers, _, _, _, _, _) =>
+            let carrier_part <- carrier_binders(carriers)
+            let with_carriers <- seq_append[SynBinder](parameters, carrier_part)
+            let binders <- seq_append[SynBinder](with_carriers, ix)
+            let params <- seq_append[SynParam](algebras, SeqCons(Param("x", source_type), SeqNil))
+            let name <- instance_name(member, "fold")
+            let branches <- fold_branches(scope, constructors, position)
+            return DeclComputation(name, binders, params, TypeName(carrier), RowClosed(SeqNil), CompMatch(ValueVar("x"), branches))
+
+define fold_branches(scope : FoldScope, constructors : Seq[CtorDesc], position : Int) : Seq[SynBranch] !{refusal} =
     case constructors
         SeqNil =>
             return SeqNil
@@ -1733,24 +3285,309 @@ define fold_branches(fold : String, carrier : String, constructors : Seq[CtorDes
             let values <- vars(rs)
             let argument <- argument_value(values)
             let apply = CompBind("folded", CompCall("algebra" + string(position), SeqNil, SeqCons(argument, SeqNil)), CompReturn(ValueVar("folded")))
-            let algebra_values <- vars(algebras)
-            let body <- fold_fields(fold, carrier, algebra_values, fields, xs, rs, txs, apply)
-            let rest <- fold_branches(fold, carrier, tail, algebras, position + 1)
+            let body <- fields_action(scope, name, fields, xs, rs, txs, apply)
+            let rest <- fold_branches(scope, tail, position + 1)
             return SeqCons(Branch(px, body), rest)
 
-define fold_fields(fold : String, carrier : String, algebras : Seq[SynValue], fields : Seq[FieldDesc], xs : Seq[String], rs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{} =
+#! Bind each field's image under the action of its type, then continue.
+define fields_action(scope : FoldScope, owner : String, fields : Seq[FieldDesc], xs : Seq[String], rs : Seq[String], txs : Seq[SynType], body : SynComp) : SynComp !{refusal} =
     case (fields, xs, rs, txs)
-        (SeqCons(FieldDesc(_, _, role), ftail), SeqCons(x, xtail), SeqCons(r, rtail), SeqCons(t, ttail)) =>
-            let rest <- fold_fields(fold, carrier, algebras, ftail, xtail, rtail, ttail, body)
-            case role
-                RoleRecursive =>
-                    let statics <- mapped_statics(t, carrier)
-                    let arguments <- seq_append[SynValue](algebras, SeqCons(ValueVar(x), SeqNil))
-                    return CompBind(r, CompCall(fold, statics, arguments), rest)
-                _ =>
-                    return CompLet(r, ValueVar(x), rest)
+        (SeqCons(FieldDesc(field, _, _), ftail), SeqCons(x, xtail), SeqCons(r, rtail), SeqCons(t, ttail)) =>
+            let rest <- fields_action(scope, owner, ftail, xtail, rtail, ttail, body)
+            let step <- field_action(scope, owner, field, t, x, r, rest)
+            return step
+        (SeqNil, SeqNil, SeqNil, SeqNil) =>
+            return body
+        _ =>
+            let refused <- refuse[SynComp]("the fields of constructor " + owner + " and their locals differ in number")
+            return refused
+
+# -- the container helpers --------------------------------------------
+
+#! One helper per container: `helper[.., R0, .., ix](algebras, x : H[S](ix))
+#! : H[S'](ix)`, where `S'` is `S` with each member replaced by its carrier,
+#! rebuilding each constructor of `H` from its fields acted on.
+define container_helpers(scope : FoldScope, algebras : Seq[SynParam], containers : Seq[SynType]) : Seq[SynDecl] !{refusal} =
+    case containers
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let here <- container_helper(scope, algebras, t)
+            let rest <- container_helpers(scope, algebras, tail)
+            return SeqCons(here, rest)
+
+define container_helper(scope : FoldScope, algebras : Seq[SynParam], t : SynType) : SynDecl !{refusal} =
+    case (scope, t)
+        (FoldScope(_, carriers, parameters, _, _, _, _), TypeApply(head, statics, _)) =>
+            let listed <- described(scope, head)
+            case listed
+                SeqCons(Desc(_, own, indices, constructors), _) =>
+                    let names <- binder_names(own, "")
+                    let instantiated <- instantiated_constructors(constructors, names, statics)
+                    let image <- carrier_statics(scope, head, head, statics)
+                    let ix <- renamed_binders(indices, "_ix")
+                    let terms <- binder_indices(ix)
+                    let source_type <- applied_type(head, statics, terms)
+                    let carrier_part <- carrier_binders(carriers)
+                    let with_carriers <- seq_append[SynBinder](parameters, carrier_part)
+                    let binders <- seq_append[SynBinder](with_carriers, ix)
+                    let params <- seq_append[SynParam](algebras, SeqCons(Param("x", source_type), SeqNil))
+                    let motive_binders <- renamed_binders(indices, "_im")
+                    let motive_terms <- binder_indices(motive_binders)
+                    let motive_type <- applied_type(head, image, motive_terms)
+                    let result_type <- applied_type(head, image, terms)
+                    let branches <- helper_branches(scope, head, image, instantiated)
+                    let body <- dependent_case(ValueVar("x"), motive_binders, motive_type, branches)
+                    let name <- container_helper_name(scope, t)
+                    return DeclComputation(name, binders, params, result_type, RowClosed(SeqNil), body)
+                SeqNil =>
+                    let refused <- refuse[SynDecl]("the fold acts through " + head + ", which has no description")
+                    return refused
+        (FoldScope(_, carriers, parameters, _, _, _, _), _) =>
+            let carrier_part <- carrier_binders(carriers)
+            let binders <- seq_append[SynBinder](parameters, carrier_part)
+            let params <- seq_append[SynParam](algebras, SeqCons(Param("x", t), SeqNil))
+            let result_type <- carrier_type(scope, "the fold", "x", t)
+            let body <- structural_body(scope, algebras, t, result_type)
+            let name <- container_helper_name(scope, t)
+            return DeclComputation(name, binders, params, result_type, RowClosed(SeqNil), body)
+
+#! The body of the helper that acts through a sum, a closed variant, a
+#! function or a tensor type on its parameter `x`: a case that rebuilds each
+#! summand or alternative from its payload acted on; a function that
+#! composes `x` with the action on its result; a tabulation of the action
+#! on each entry.
+define structural_body(scope : FoldScope, algebras : Seq[SynParam], t : SynType, result_type : SynType) : SynComp !{refusal} =
+    case t
+        TypeSum(summands) =>
+            let types <- static_types(summands)
+            let branches <- summand_branches(scope, types, result_type, 0)
+            return CompMatch(ValueVar("x"), branches)
+        TypeVariant(row) =>
+            let entries <- row_entries(row)
+            let branches <- alternative_branches(scope, entries, result_type)
+            return CompMatch(ValueVar("x"), branches)
+        TypeFunction(_, result) =>
+            let acted <- pure_action(scope, algebras, result, ValueCall("x", SeqCons(ValueVar("_a"), SeqNil)), FoldAction(SeqNil, SeqNil, ValueUnit))
+            let applied <- acted_value(acted)
+            let body <- hoisted_return(acted, ValueLambda("_a", applied))
+            return body
+        TypeEffectful(_, result, _) =>
+            let acted <- pure_action(scope, algebras, result, ValueCall("x", SeqCons(ValueVar("_a"), SeqNil)), FoldAction(SeqNil, SeqNil, ValueUnit))
+            let applied <- acted_value(acted)
+            let body <- hoisted_return(acted, ValueLambda("_a", applied))
+            return body
+        TypeTensor(element, axes) =>
+            let acted <- pure_action(scope, algebras, element, ValueVar("_e"), FoldAction(SeqNil, SeqNil, ValueUnit))
+            let entry <- acted_value(acted)
+            let mapped <- mapped_axes(axes, entry)
+            let body <- hoisted_return(acted, ValueCall("map", SeqCons(ValueVar("x"), SeqCons(mapped, SeqNil))))
+            return body
+        _ =>
+            let refused <- refuse[SynComp]("the fold has no helper for a type that is not a sum, a closed variant, a function or a tensor")
+            return refused
+
+define summand_branches(scope : FoldScope, types : Seq[SynType], result_type : SynType, position : Int) : Seq[SynBranch] !{refusal} =
+    case types
+        SeqNil =>
+            return SeqNil
+        SeqCons(t, tail) =>
+            let rebuilt = CompReturn(ValueConstruct("inj", SeqCons(StaticIndex(IndexLiteral(position)), SeqNil), SeqCons(ValueVar("_r"), SeqNil), result_type))
+            let body <- field_action(scope, "the fold", "x", t, "_s", "_r", rebuilt)
+            let rest <- summand_branches(scope, tail, result_type, position + 1)
+            return SeqCons(Branch(PatternInjection(position, PatternName("_s")), body), rest)
+
+#! A bare label carries `Unit`, and its branch binds no payload.
+define alternative_branches(scope : FoldScope, entries : Seq[SynLabeled], result_type : SynType) : Seq[SynBranch] !{refusal} =
+    case entries
+        SeqNil =>
+            return SeqNil
+        SeqCons(LabeledType(label, TypeName("Unit")), tail) =>
+            let rebuilt = CompReturn(ValueAscribe(ValueInject(label, ValueUnit), result_type))
+            let rest <- alternative_branches(scope, tail, result_type)
+            return SeqCons(Branch(PatternConstructor(label, SeqNil, SeqNil), rebuilt), rest)
+        SeqCons(LabeledType(label, t), tail) =>
+            let rebuilt = CompReturn(ValueAscribe(ValueInject(label, ValueVar("_r")), result_type))
+            let body <- field_action(scope, "the fold", "x", t, "_s", "_r", rebuilt)
+            let rest <- alternative_branches(scope, tail, result_type)
+            return SeqCons(Branch(PatternConstructor(label, SeqNil, SeqCons(PatternName("_s"), SeqNil)), body), rest)
+
+#! The function that maps a tensor's leading axis with the action on its
+#! entries: `_e -> entry` at the last axis, and at any other a map over the
+#! axes that remain.
+define mapped_axes(axes : Seq[SynType], entry : SynValue) : SynValue !{} =
+    case axes
+        SeqCons(_, SeqCons(next, tail)) =>
+            let inner <- mapped_axes(SeqCons(next, tail), entry)
+            return ValueLambda("_e", ValueCall("map", SeqCons(ValueVar("_e"), SeqCons(inner, SeqNil))))
+        _ =>
+            return ValueLambda("_e", entry)
+
+# -- the action inside a value ----------------------------------------
+
+#! The action of a type on a value inside a function or a tabulation, where
+#! no computation can be called: each fold and helper it applies is first
+#! bound, outside, to a local function value, ascribed the function type at
+#! which the occurrence uses it, and applied in place. The locals bound so
+#! far, their values, and the value acted on.
+family FoldAction : Type
+    constructor FoldAction : Seq[String], Seq[SynValue], SynValue -> FoldAction
+
+define acted_value(acted : FoldAction) : SynValue !{} =
+    case acted
+        FoldAction(_, _, value) =>
+            return value
+
+#! Bind the locals an action needs, then return the value.
+define hoisted_return(acted : FoldAction, value : SynValue) : SynComp !{} =
+    case acted
+        FoldAction(names, values, _) =>
+            let body <- hoisted(names, values, CompReturn(value))
+            return body
+
+define hoisted(names : Seq[String], values : Seq[SynValue], body : SynComp) : SynComp !{} =
+    case (names, values)
+        (SeqCons(name, ntail), SeqCons(value, vtail)) =>
+            let rest <- hoisted(ntail, vtail, body)
+            return CompLet(name, value, rest)
         _ =>
             return body
+
+define parameter_types(parameters : Seq[SynParam]) : Seq[SynType] !{} =
+    case parameters
+        SeqNil =>
+            return SeqNil
+        SeqCons(Param(_, t), tail) =>
+            let rest <- parameter_types(tail)
+            return SeqCons(t, rest)
+
+#! Apply the fold or helper `callee` to the algebras and `value`, through a
+#! new local bound to `callee` at the function type of that use.
+define applied_through(scope : FoldScope, algebras : Seq[SynParam], callee : String, t : SynType, value : SynValue, sofar : FoldAction) : FoldAction !{refusal} =
+    case (scope, sofar)
+        (FoldScope(_, _, _, _, _, _, algebra_values), FoldAction(names, values, _)) =>
+            let count <- seq_length[String](names)
+            let local = "_through" + string(count)
+            let algebra_types <- parameter_types(algebras)
+            let domain_types <- seq_append[SynType](algebra_types, SeqCons(t, SeqNil))
+            let domain <- argument_type(domain_types)
+            let image <- carrier_type(scope, "the fold", "x", t)
+            let bound = ValueAscribe(ValueVar(callee), TypeFunction(domain, image))
+            let arguments <- seq_append[SynValue](algebra_values, SeqCons(value, SeqNil))
+            let names2 <- seq_append[String](names, SeqCons(local, SeqNil))
+            let values2 <- seq_append[SynValue](values, SeqCons(bound, SeqNil))
+            return FoldAction(names2, values2, ValueCall(local, arguments))
+
+define pure_action(scope : FoldScope, algebras : Seq[SynParam], t : SynType, value : SynValue, sofar : FoldAction) : FoldAction !{refusal} =
+    let inside <- in_group(scope, t)
+    case sofar
+        FoldAction(names, values, _) =>
+            if not inside then
+                return FoldAction(names, values, value)
+            else
+                let members <- scope_members(scope)
+                case t
+                    TypeName(head) =>
+                        let fold <- instance_name(head, "fold")
+                        let acted <- applied_through(scope, algebras, fold, t, value, sofar)
+                        return acted
+                    TypeApply(head, statics, _) =>
+                        let member <- seq_contains(members, head)
+                        if member then
+                            let fold <- instance_name(head, "fold")
+                            let acted <- applied_through(scope, algebras, fold, t, value, sofar)
+                            return acted
+                        else
+                            let helper <- container_helper_name(scope, TypeApply(head, statics, SeqNil))
+                            let acted <- applied_through(scope, algebras, helper, t, value, sofar)
+                            return acted
+                    TypeProduct(components) =>
+                        let types <- static_types(components)
+                        let acted <- pure_components(scope, algebras, types, value, 0, sofar, SeqNil)
+                        return acted
+                    TypeRecord(row) =>
+                        let entries <- row_entries(row)
+                        let acted <- pure_entries(scope, algebras, entries, value, sofar, SeqNil)
+                        return acted
+                    TypeFin(_) =>
+                        return FoldAction(names, values, value)
+                    TypeSum(_) =>
+                        let helper <- container_helper_name(scope, t)
+                        let acted <- applied_through(scope, algebras, helper, t, value, sofar)
+                        return acted
+                    TypeVariant(_) =>
+                        let helper <- container_helper_name(scope, t)
+                        let acted <- applied_through(scope, algebras, helper, t, value, sofar)
+                        return acted
+                    TypeFunction(_, _) =>
+                        let helper <- container_helper_name(scope, t)
+                        let acted <- applied_through(scope, algebras, helper, t, value, sofar)
+                        return acted
+                    TypeEffectful(_, _, _) =>
+                        let helper <- container_helper_name(scope, t)
+                        let acted <- applied_through(scope, algebras, helper, t, value, sofar)
+                        return acted
+                    TypeTensor(_, _) =>
+                        let helper <- container_helper_name(scope, t)
+                        let acted <- applied_through(scope, algebras, helper, t, value, sofar)
+                        return acted
+
+define pure_components(scope : FoldScope, algebras : Seq[SynParam], types : Seq[SynType], value : SynValue, position : Int, sofar : FoldAction, done : Seq[SynValue]) : FoldAction !{refusal} =
+    case types
+        SeqNil =>
+            case sofar
+                FoldAction(names, values, _) =>
+                    return FoldAction(names, values, ValueTuple(done))
+        SeqCons(t, tail) =>
+            let acted <- pure_action(scope, algebras, t, ValueProject(value, position), sofar)
+            let here <- acted_value(acted)
+            let done2 <- seq_append[SynValue](done, SeqCons(here, SeqNil))
+            let rest <- pure_components(scope, algebras, tail, value, position + 1, acted, done2)
+            return rest
+
+define pure_entries(scope : FoldScope, algebras : Seq[SynParam], entries : Seq[SynLabeled], value : SynValue, sofar : FoldAction, done : Seq[SynLabeledValue]) : FoldAction !{refusal} =
+    case entries
+        SeqNil =>
+            case sofar
+                FoldAction(names, values, _) =>
+                    return FoldAction(names, values, ValueRecord(done))
+        SeqCons(LabeledType(label, t), tail) =>
+            let acted <- pure_action(scope, algebras, t, ValueField(value, label), sofar)
+            let here <- acted_value(acted)
+            let done2 <- seq_append[SynLabeledValue](done, SeqCons(LabeledValue(label, here), SeqNil))
+            let rest <- pure_entries(scope, algebras, tail, value, acted, done2)
+            return rest
+
+#! A family's type at static arguments and index terms.
+define applied_type(head : String, statics : Seq[SynStatic], indices : Seq[SynIndex]) : SynType !{} =
+    let bare <- seq_length[SynStatic](statics)
+    let empty <- seq_length[SynIndex](indices)
+    if bare + empty == 0 then
+        return TypeName(head)
+    else
+        return TypeApply(head, statics, indices)
+
+define helper_branches(scope : FoldScope, head : String, image : Seq[SynStatic], constructors : Seq[CtorDesc]) : Seq[SynBranch] !{refusal} =
+    case constructors
+        SeqNil =>
+            return SeqNil
+        SeqCons(CtorDesc(name, telescope, fields, results, _), tail) =>
+            let xs <- field_locals("x", fields)
+            let rs <- field_locals("r", fields)
+            let px <- constructor_pattern(name, telescope, "_cx", xs)
+            let txs <- branch_field_types(telescope, "_cx", fields)
+            let olds <- binder_names(telescope, "")
+            let news <- binder_names(telescope, "_cx")
+            let renamed_telescope <- renamed_binders(telescope, "_cx")
+            let telescope_statics <- binder_statics(renamed_telescope)
+            let statics <- seq_append[SynStatic](image, telescope_statics)
+            let renamed_results <- rename_indices(results, olds, news)
+            let result_type <- applied_type(head, image, renamed_results)
+            let fields_values <- vars(rs)
+            let rebuilt = CompReturn(ValueConstruct(name, statics, fields_values, result_type))
+            let body <- fields_action(scope, name, fields, xs, rs, txs, rebuilt)
+            let rest <- helper_branches(scope, head, image, tail)
+            return SeqCons(Branch(px, body), rest)
 
 # ----------------------------------------------------------------------
 # Arbitrary: seeded random values, `F.arbitrary(size, seed)`
@@ -1770,7 +3607,7 @@ define Arbitrary(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{refusal} =
         Desc(family, parameters, SeqNil, constructors) =>
             let names <- type_parameter_names(parameters)
             let t <- family_type(family, parameters, (SeqNil : Seq[SynIndex]))
-            let drawn_type = TypeProduct(SeqCons(t, SeqCons(TypeName("Int"), SeqNil)))
+            let drawn_type = TypeProduct(SeqCons(StaticType(t), SeqCons(StaticType(TypeName("Int")), SeqNil)))
             let name <- instance_name(family, "arbitrary")
             let functions <- arbitrary_parameters(parameters)
             let operands = SeqCons(Param("size", TypeName("Int")), SeqCons(Param("seed", TypeName("Int")), SeqNil))
@@ -1810,8 +3647,8 @@ define arbitrary_parameters(parameters : Seq[SynBinder]) : Seq[SynParam] !{} =
             return SeqNil
         SeqCons(BindType(name), tail) =>
             let local <- parameter_instance("arbitrary", name)
-            let state = TypeProduct(SeqCons(TypeName("Int"), SeqCons(TypeName("Int"), SeqNil)))
-            let drawn = TypeProduct(SeqCons(TypeName(name), SeqCons(TypeName("Int"), SeqNil)))
+            let state = TypeProduct(SeqCons(StaticType(TypeName("Int")), SeqCons(StaticType(TypeName("Int")), SeqNil)))
+            let drawn = TypeProduct(SeqCons(StaticType(TypeName(name)), SeqCons(StaticType(TypeName("Int")), SeqNil)))
             let rest <- arbitrary_parameters(tail)
             return SeqCons(Param(local, TypeFunction(state, drawn)), rest)
         SeqCons(_, tail) =>

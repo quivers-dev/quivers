@@ -25,12 +25,14 @@ handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=
     add(w : LogWeight) resumes 1 =>
         resume() with (total + weight_value(w))
 
-program one(log_frequency : Real[Fin 2], row : Real[Fin 2]) : Once -> Once
+object Values : Real 1
+
+program one(log_frequency : Real[Fin 2], row : Real[Fin 2]) : Once -> Values
     marginalize a <- Categorical(logits=log_frequency)
         score evidence = row[a]
     return log_frequency
 
-program frequencies(log_frequency : Real[Fin 2], log_evidence : Real[Fin 2, Fin 2]) : Once -> Once
+program frequencies(log_frequency : Real[Fin 2], log_evidence : Real[Fin 2, Fin 2]) : Once -> Values
     let row0 = log_evidence[0]
     let row1 = log_evidence[1]
     let first <- program one(log_frequency, row0)

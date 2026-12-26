@@ -213,6 +213,9 @@ from quivers.packages.migration import (
 )
 
 if TYPE_CHECKING:
+    from quivers.packages.surface import (
+        SurfaceError,
+    )
     from quivers.packages.atlineage import (
         CLAIM_COLLECTIONS,
         CarriedRelease,
@@ -479,6 +482,7 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "SurfaceError",
     "AtprotoIndex",
     "BuiltModule",
     "BumpError",

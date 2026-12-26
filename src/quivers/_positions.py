@@ -83,6 +83,7 @@ from torch.utils import _pytree as pytree
 
 from quivers._aten_graph import recording_aten
 from quivers._lazy import lazy_module
+from quivers._traced import physical_guard
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 
 if TYPE_CHECKING:
@@ -1854,8 +1855,34 @@ def _beneath() -> Iterator[None]:
         _FRAME.reset(token)
 
 
-def _bulk_minimum(value: torch.Tensor) -> torch.Tensor | None:
-    """Read the minimum beneath a single implicit CPU position axis."""
+def _bulk_candidate(entries: torch.Tensor, minimum: int = 1024) -> bool:
+    """Whether a CPU reduction can replace an entrywise interval check."""
+    return (
+        type(entries) is torch.Tensor
+        and entries.device.type == "cpu"
+        and entries.dtype in (torch.float32, torch.float64)
+        and entries.is_contiguous()
+        and entries.numel() >= minimum
+    )
+
+
+def _bulk_reduce(
+    value: torch.Tensor, reduction: Callable[[torch.Tensor], Result]
+) -> Result | None:
+    """Reduce a contiguous tensor beneath one implicit position axis.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The entries at the mapped positions.
+    reduction : callable
+        A check or reduction on all the entries.
+
+    Returns
+    -------
+    Result or None
+        The result, or None where the check must run per position.
+    """
     frame = _owner(value)
     if (
         frame is None
@@ -1865,22 +1892,75 @@ def _bulk_minimum(value: torch.Tensor) -> torch.Tensor | None:
     ):
         return None
     entries, _ = _unwrap_batched(value, frame.level)
-    if (
-        type(entries) is torch.Tensor
-        and entries.device.type == "cpu"
-        and entries.dtype in (torch.float32, torch.float64)
-        and entries.is_contiguous()
-        and entries.numel() >= 1024
-    ):
+    if _bulk_candidate(entries):
         with _beneath():
             if maybe_current_level() is None:
-                return entries.detach().amin()
+                return reduction(entries.detach())
     return None
 
 
+def mapped_interval(
+    value: torch.Tensor,
+    member: Callable[[torch.Tensor], torch.Tensor],
+    certify: Callable[[torch.Tensor], bool] | None = None,
+) -> bool:
+    """Certify an interval constraint for a single run or mapped positions.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The entries at each position.
+    member : Callable[[torch.Tensor], torch.Tensor]
+        The entrywise predicate of an interval. It must reject NaN.
+    certify : callable or None
+        A sufficient check on all entries. Its failure leaves the
+        ordinary interval check in force.
+
+    Returns
+    -------
+    bool
+        True when both extrema satisfy the predicate. Otherwise the
+        caller checks each position, preserving its refusal and index.
+        A recorded scalar read guards this decision on replay.
+    """
+
+    def check(data: torch.Tensor) -> bool:
+        if certify is not None and physical_guard(data, certify):
+            return True
+        return bool(member(torch.stack((data.amin(), data.amax()))).all())
+
+    # A single run can itself contain a long series. In this case there
+    # is no mapped interpreter to pop. Keep the reductions visible to
+    # replay so mutation or replacement invalidates the scalar guard.
+    if (
+        _FRAME.get() is None
+        and _bulk_candidate(value, 2 if certify is not None else 1024)
+        and maybe_current_level() is None
+        and not torch.compiler.is_compiling()
+    ):
+        # For short vectors only the certificate pays for itself. On
+        # overflow the caller still checks the original entries.
+        if value.numel() < 1024:
+            return certify is not None and physical_guard(value, certify)
+        return check(value.detach())
+    return _bulk_reduce(value, check) is True
+
+
 def mapped_positive(value: torch.Tensor) -> bool:
-    """Certify all entries at once, leaving failed checks to the per-position path."""
-    minimum = _bulk_minimum(value)
+    """Certify positivity across the positions in one reduction.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The entries at each position.
+
+    Returns
+    -------
+    bool
+        True when the minimum is positive. Otherwise the caller checks
+        each position separately.
+    """
+    minimum = _bulk_reduce(value, torch.amin)
     if minimum is None:
         return False
     with _beneath():
@@ -1907,7 +1987,7 @@ def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bo
     frame = _owner(value)
     if frame is None or frame.explicit:
         return False
-    minimum = _bulk_minimum(value)
+    minimum = _bulk_reduce(value, torch.amin)
     if minimum is not None:
         with _beneath():
             # The ATen recorder guards scalar reads from tensors.

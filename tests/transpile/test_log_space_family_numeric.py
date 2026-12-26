@@ -23,13 +23,15 @@ from scipy import special, stats
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
-from tests.transpile import _docker, _equivalence
+from tests.transpile import _docker, _equivalence, _offsets
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 _SOURCE = """\
 object Item : FinSet 4
 
-program log_space : Item -> Item
+object Values : Real 1
+
+program log_space : Item -> Values
     let log_rate <- sample LogGamma(concentration=0.002, rate=1.5)
     let weight <- sample LogitBeta(concentration1=0.01, concentration0=2.0)
     let centre = sigmoid(weight)
@@ -139,7 +141,11 @@ def test_target_scores_the_closed_form_joint(
     reference = _reference()
     atol = _equivalence.adaptive_atol(n_obs=len(_Y))
     _equivalence.assert_log_density_match(
-        reference, scored, atol=atol, context=f"{backend}@log_space"
+        reference,
+        scored,
+        owed=_offsets.owed_offset(backend, parse(_SOURCE), source),
+        atol=atol,
+        context=f"{backend}@log_space",
     )
     # Both densities are normalized, so the target carries no offset.
     for got, want in zip(scored, reference):

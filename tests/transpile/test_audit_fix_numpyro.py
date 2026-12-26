@@ -83,7 +83,7 @@ def test_matrix_normal_emits_cholesky_scale_tril_factors() -> None:
 
 
 # ---------------------------------------------------------------------------
-# LKJCholesky / LKJ -> leading matrix-dimension positional
+# LKJCholesky -> leading matrix-dimension positional
 # ---------------------------------------------------------------------------
 
 
@@ -95,17 +95,16 @@ def test_lkj_cholesky_prepends_matrix_dimension() -> None:
     assert "LKJCholesky(4,concentration=eta)" in out
 
 
-def test_lkj_correlation_factor_prepends_matrix_dimension() -> None:
-    """The full-matrix ``LKJCorrelationFactor`` (NumPyro ``LKJ``) also
-    requires the dimension positional."""
+def test_literal_concentration_uses_the_factor_density() -> None:
+    """A factor is scored with respect to its free entries."""
     out = _numpyro(
         "object Dim : FinSet 5\n"
         "program p : Dim -> Dim\n"
-        "    let corr : Dim <- sample LKJCorrelationFactor(concentration=2.0)\n"
+        "    let corr : Dim <- sample LKJCholesky(concentration=2.0)\n"
         "    return corr\n"
         "export p"
     )
-    assert "LKJ(5,concentration=2)" in out
+    assert "LKJCholesky(5,concentration=2)" in out
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +157,7 @@ def test_logistic_normal_grafts_stick_breaking_helper() -> None:
     ``TransformedDistribution`` subclass is grafted."""
     out = _numpyro(
         "object K : FinSet 3\n"
-        "program p : K -> K\n"
+        "object Values : Real 1\n\nprogram p : K -> Values\n"
         "    let x : K <- sample LogisticNormal(loc=loc, scale=scale)\n"
         "    return x\n"
         "export p"
@@ -209,7 +208,7 @@ def test_helper_not_grafted_when_unused() -> None:
     grafted helper class or the extra ``jax.scipy.special`` import."""
     out = _numpyro(
         "object O : FinSet 4\n"
-        "program p : O -> O\n"
+        "object Values : Real 1\n\nprogram p : O -> Values\n"
         "    let x <- sample Normal(loc=0.0, scale=1.0)\n"
         "    return x\n"
         "export p"

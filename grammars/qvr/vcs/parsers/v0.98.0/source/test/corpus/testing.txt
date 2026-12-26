@@ -1,0 +1,153 @@
+==================
+Test, property, and example declarations
+==================
+
+#! A test of an exact value.
+test "posterior" [numbers=exact] =
+    let p = posterior(prior=1/4, hit=3/5)
+    expect p == 1/2 exactly
+    expect p > 0
+
+property "even" [cases=50, seed=3] forall (n : Int, flag : Bool in [true, false]) =
+    expect double(n) % 2 == 0
+
+example "doubling" =
+    expect double(3) == 6 within 1e-9
+
+---
+
+(source_file
+  (test_decl
+    (doc_comment_group
+      (doc_comment))
+    (string)
+    (option_block
+      (option_entry
+        (identifier)
+        (identifier)))
+    (test_let
+      (identifier)
+      (let_call
+        (identifier)
+        (let_named_argument
+          (identifier)
+          (let_binop
+            (let_literal
+              (integer))
+            (let_literal
+              (integer))))
+        (let_named_argument
+          (identifier)
+          (let_binop
+            (let_literal
+              (integer))
+            (let_literal
+              (integer))))))
+    (test_expect
+      (let_binop
+        (let_var
+          (identifier))
+        (let_binop
+          (let_literal
+            (integer))
+          (let_literal
+            (integer))))
+      (test_exact))
+    (test_expect
+      (let_binop
+        (let_var
+          (identifier))
+        (let_literal
+          (integer)))))
+  (property_decl
+    (string)
+    (option_block
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer)))
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer))))
+    (test_binder
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (test_binder
+      (identifier)
+      (qiec_type_name
+        (identifier))
+      (let_list
+        (let_bool)
+        (let_bool)))
+    (test_expect
+      (let_binop
+        (let_binop
+          (let_call
+            (identifier)
+            (let_var
+              (identifier)))
+          (let_literal
+            (integer)))
+        (let_literal
+          (integer)))))
+  (example_decl
+    (string)
+    (test_expect
+      (let_binop
+        (let_call
+          (identifier)
+          (let_literal
+            (integer)))
+        (let_literal
+          (integer)))
+      (let_literal
+        (float)))))
+
+==================
+Test keywords stay names outside test declarations
+==================
+
+define test(expect : Real, exactly : Real) : Real !{} =
+    let within = expect * exactly
+    let forall <- test(within, expect)
+    return forall
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (let_binop
+        (let_var
+          (identifier))
+        (let_var
+          (identifier)))
+      (qiec_bind_computation
+        (qiec_local_binding
+          (identifier))
+        (qiec_call_computation
+          (identifier)
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))
+        (qiec_return_computation
+          (let_var
+            (identifier)))))))

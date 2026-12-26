@@ -5,7 +5,7 @@ import pytest
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.testing.runner import check_module, run_test
+from quivers.testing.runner import TestResult, check_module, run_test
 from tests._qvr_outcomes import qvr_outcomes
 
 STEPS = """import std.semiring
@@ -168,20 +168,51 @@ def test_fact_queries(source: str, count: int):
     assert len(outcomes) == count
 
 
-def test_an_exact_run_refuses_the_tropical_zero():
-    # The tropical zero is an infinity, which no rational is, so the exact
-    # run refuses it wherever it meets a rational, on every machine.
+EXACT_ZERO = (
+    COSTS.split("define reach()")[0]
+    + """define raised() : Real !{} =
+    let none <- G.W.zero()
+    G.W.plus(none, 2.0)
+
+test "the zero meets a rational" =
+    expect raised() == 2.0 exactly
+"""
+)
+
+
+def _single_result(source: str) -> TestResult:
+    """Run a source's one test.
+
+    Parameters
+    ----------
+    source
+        A module that declares one test.
+
+    Returns
+    -------
+    TestResult
+        What the test's run reports.
+    """
+    flat = interpret_source(source, loader=MappingLoader({}))
+    expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
+    checked = check_module(expansion.module, "main.qvr")
+    (test,) = expansion.module.tests
+    return run_test(checked, test)
+
+
+def test_the_tropical_zero_is_the_identity_for_minimum_in_an_exact_run():
+    assert _single_result(EXACT_ZERO).status == "passed"
+
+
+def test_an_exact_closure_never_adds_the_zero():
+    """The chart adds only the weights of derivations, so an exact run
+    settles a tropical closure at the rational least cost."""
     exact = COSTS.replace(
         " [numbers=float64] =\n    expect reach() == 2.0 within 0.0",
         " =\n    expect reach() == 2.0 exactly",
     )
-    flat = interpret_source(exact, loader=MappingLoader({}))
-    expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
-    checked = check_module(expansion.module, "main.qvr")
-    (test,) = expansion.module.tests
-    result = run_test(checked, test)
-    assert result.status == "error"
-    assert "infinite or NaN entry" in result.message
+    assert exact != COSTS
+    assert _single_result(exact).status == "passed"
 
 
 def test_a_deduction_without_a_lexicon_reads_no_sentence():
@@ -191,3 +222,12 @@ def test_a_deduction_without_a_lexicon_reads_no_sentence():
     assert "call to 'G.goals' passes 2 argument(s); the declaration takes 1" in str(
         error.value
     )
+
+
+def test_an_expectation_cannot_subtract_the_tropical_zero_from_itself():
+    text = EXACT_ZERO.replace("G.W.plus(none, 2.0)", "return none").replace(
+        "raised() == 2.0", "raised() - raised() == 0.0"
+    )
+    result = _single_result(text)
+    assert result.status == "error"
+    assert "equal infinities" in result.message

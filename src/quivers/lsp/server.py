@@ -33,6 +33,7 @@ from pygls.lsp.server import LanguageServer
 from pygls.protocol.language_server import LanguageServerProtocol, lsp_method
 
 from quivers import __version__
+from quivers.dsl.modules.elaborate import name_writer
 from quivers._family_schemas import _family_signature
 from quivers.analysis.scope import ScopedRef, resolve_scoped_path, top_level_bindings
 from quivers.cli.repl_complete import all_completions
@@ -352,7 +353,8 @@ def build_server(*, target: str | None = None) -> LanguageServer:
             if goal is not None:
                 return lsp.Hover(
                     contents=lsp.MarkupContent(
-                        kind=lsp.MarkupKind.Markdown, value=render_goal(goal)
+                        kind=lsp.MarkupKind.Markdown,
+                        value=render_goal(goal, name_writer(doc.spellings)),
                     )
                 )
         symbol = doc.symbol_at(position.line, position.character)

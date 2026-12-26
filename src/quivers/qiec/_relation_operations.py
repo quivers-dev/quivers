@@ -46,8 +46,10 @@ _UNARY_OPERATIONS = (
 _DISTINCT_ALPHABETS = (
     "Two alphabets are one only when they are one declaration; the abstract "
     "alphabets of two functor parameters are distinct even when both "
-    "signatures include the signature that declares them, so pass both "
-    "relations in one parameter whose signature declares the shared alphabet"
+    "signatures include the signature that declares them, so share them with "
+    "an alphabet constraint on the later parameter (`with alphabet A = K.A`), "
+    "or pass both relations in one parameter whose signature declares the "
+    "shared alphabet"
 )
 """What a refusal of distinct shared tapes tells its author."""
 

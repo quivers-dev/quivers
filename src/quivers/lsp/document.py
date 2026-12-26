@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import didactic.api as dx
 
+from quivers.dsl.modules.elaborate import name_writer
 from quivers._document_evidence import EvidenceError, display, requests
 from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError
@@ -82,7 +83,7 @@ from quivers.dsl.qiec_tooling import (
     pattern_bound_names,
     qiec_binding_candidates,
     qiec_binding_map,
-    qiec_module_name,
+    root_module_name,
     target_diagnostics,
 )
 from quivers.literate.publication import verify_document
@@ -268,6 +269,7 @@ class DocumentState:
         self.module = Module(statements=())
         self.compiler = None
         self.qiec_module = None
+        self.spellings = None
         self.env = {}
         self.diagnostics = []
         #: The diagnostics of the parse and the check, before any target's
@@ -290,6 +292,7 @@ class DocumentState:
         self.module = Module(statements=())
         self.compiler = None
         self.qiec_module = None
+        self.spellings = None
         self._registry = None
         self.env = {}
         self._source_map = None
@@ -362,7 +365,7 @@ class DocumentState:
             return
         analysis = analyze_module(
             analyzed,
-            module_name=qiec_module_name(self.uri),
+            module_name=root_module_name(analyzed, self.uri),
             file_path=self.uri,
         )
         for v in check_constraints(analysis.non_qiec_module):
@@ -389,10 +392,10 @@ class DocumentState:
             error = analysis.compile_error
             self.diagnostics.append(
                 Diagnostic(
-                    message=str(error),
+                    message=error.message,
                     severity="error",
-                    line=getattr(error, "line", 0),
-                    col=getattr(error, "col", 0),
+                    line=error.line,
+                    col=error.col,
                     code=compile_error_code(error),
                 )
             )
@@ -400,7 +403,10 @@ class DocumentState:
         self.compiler = analysis.compiler
         self.qiec_module = analysis.qiec_module
         if analysis.qiec_module is not None:
-            self.diagnostics.extend(hole_diagnostics(analysis.qiec_module))
+            self.spellings = analyzed.spellings
+            self.diagnostics.extend(
+                hole_diagnostics(analysis.qiec_module, name_writer(analyzed.spellings))
+            )
             if analyzed.experiments:
                 diagnostics, self._experiment_types = analyze_experiment_bindings(
                     analyzed, analysis.qiec_module, self.uri

@@ -1,0 +1,134 @@
+{
+ "package": "quivers 0.97.0",
+ "extended": [
+  {
+   "row": "item_arithmetic",
+   "written": "import std.semiring\n\nobject Domain : FinSet 1\n\ndeduction Count[W = std.semiring.Boolean] : Domain -> Domain\n    atoms done\n    constructor at : Int -> Item\n    constructor total : Int -> Item\n    rule add : at(I), at(J) |- total(I - J)\n    rule stop : total(1) |- done\n",
+   "refusal": "form.qvr:9:39: error[parse]: form.qvr: syntax error at line 9, col 39: '-'",
+   "target": "import std.semiring\n\nobject Domain : FinSet 1\n\ndeduction Count[W = std.semiring.Boolean] : Domain -> Domain\n    atoms done\n    constructor at : Int -> Item\n    constructor total : Int -> Item\n    rule add : at(I), at(J) |- total(I - J)\n    rule stop : total(1) |- done\n"
+  },
+  {
+   "row": "item_arithmetic",
+   "written": "import std.semiring\n\nobject Domain : FinSet 1\n\ndeduction Count[W = std.semiring.Boolean] : Domain -> Domain\n    atoms done\n    constructor at : Int -> Item\n    constructor total : Int -> Item\n    rule add : at(I), at(J) |- total(I + J - 1)\n    rule stop : total(1) |- done\n",
+   "refusal": "form.qvr:9:43: error[parse]: form.qvr: syntax error at line 9, col 43: '- 1'",
+   "target": "import std.semiring\n\nobject Domain : FinSet 1\n\ndeduction Count[W = std.semiring.Boolean] : Domain -> Domain\n    atoms done\n    constructor at : Int -> Item\n    constructor total : Int -> Item\n    rule add : at(I), at(J) |- total(I + J - 1)\n    rule stop : total(1) |- done\n"
+  },
+  {
+   "row": "signature_views",
+   "written": "import std.semiring\n\ntheory NLP\n    sorts Structure\n    operations\n        fork : Structure, Structure -> Structure\n    equations\n        exchange : fork(x, y) = fork(y, x)\n\ndeduction signature Sequents\n    atoms plain, fork, s, goal, a, b\n    rule seed : |- s(fork(plain, a, b))\n    rule finish : s(fork(plain, b, a)) |- goal\n\nview plain_nlp : NLP -> Sequents\n    Structure => Item\n    fork(x, y) => fork(plain, x, y)\n\ndeduction signature Swapped\n    extends Sequents, plain_nlp\n\nobject Word : FinSet 1\ndeduction Exchanging[W = std.semiring.Boolean] : Word -> Word\n    extends Swapped\n",
+   "refusal": "form.qvr:20:22: error[compile]: line 20, col 22: deduction signature Swapped: `extends plain_nlp` names a view, and a deduction signature extends deduction signatures only; name the view on the `extends` line of the deduction that takes its laws",
+   "target": "import std.semiring\n\ntheory NLP\n    sorts Structure\n    operations\n        fork : Structure, Structure -> Structure\n    equations\n        exchange : fork(x, y) = fork(y, x)\n\ndeduction signature Sequents\n    atoms plain, fork, s, goal, a, b\n    rule seed : |- s(fork(plain, a, b))\n    rule finish : s(fork(plain, b, a)) |- goal\n\nview plain_nlp : NLP -> Sequents\n    Structure => Item\n    fork(x, y) => fork(plain, x, y)\n\ndeduction signature Swapped\n    extends Sequents, plain_nlp\n\nobject Word : FinSet 1\ndeduction Exchanging[W = std.semiring.Boolean] : Word -> Word\n    extends Swapped\n"
+  },
+  {
+   "row": "rule_use_budgets",
+   "written": "import std.semiring\n\nobject Domain : FinSet 1\n\nfamily Formula : Type deriving (Eq, Show)\n    constructor Atom : String -> Formula\n    constructor Times : Formula * Formula -> Formula\n\ndeduction C[W = std.semiring.Boolean] : Domain -> Domain\n    atoms need, sub, done\n    constructor hyp : Formula -> Item\n    constructor node : Item * Item -> Item\n    constructor alt : Item * Item -> Item\n    rule demand : need(G, X) |- sub(G)\n    rule axiom : sub(hyp(A)) |- done(hyp(A), A)\n    rule times_open_left : need(node(X, Y), Times(A, B)) |- need(X, A)\n    rule times_open_right : need(node(X, Y), Times(A, B)) |- need(Y, B)\n    rule times_intro : need(node(X, Y), Times(A, B)), done(X, A), done(Y, B) |- done(node(X, Y), Times(A, B))\n    rule alt_goal : need(G, X), alt(G, Z) |- need(Z, X)\n    rule alt_done : alt(G, Z), done(Z, X) |- done(G, X)\n    rule copy : sub(X) |- alt(X, node(X, X)) #[uses = copies]\n\ndefine copied(copies : Int) : C.WitnessResult !{} =\n    let a = Atom(\"a\")\n    let facts = C.weighted_cons(C.need(C.hyp(a), Times(a, a)), true, C.weighted_nil)\n    C.Certificate.search(facts, C.done(C.hyp(a), Times(a, a)), 1000, 100000, copies)\n",
+   "refusal": "form.qvr:26:4: error[qiec-call-arity]: call to 'C.Certificate.search' passes 5 argument(s); the declaration takes 4 form.qvr:21:47: error[compile]: line 21, col 47: deduction 'C': rule 'copy': unknown option 'uses' valid options: ['bounded', 'guard', 'learnable', 'parent', 'shared', 'weight']",
+   "target": "import std.semiring\n\nobject Domain : FinSet 1\n\nfamily Formula : Type deriving (Eq, Show)\n    constructor Atom : String -> Formula\n    constructor Times : Formula, Formula -> Formula\n\ndeduction C[W = std.semiring.Boolean] : Domain -> Domain\n    atoms need, sub, done\n    constructor hyp : Formula -> Item\n    constructor node : Item, Item -> Item\n    constructor alt : Item, Item -> Item\n    rule demand : need(G, X) |- sub(G)\n    rule axiom : sub(hyp(A)) |- done(hyp(A), A)\n    rule times_open_left : need(node(X, Y), Times(A, B)) |- need(X, A)\n    rule times_open_right : need(node(X, Y), Times(A, B)) |- need(Y, B)\n    rule times_intro : need(node(X, Y), Times(A, B)), done(X, A), done(Y, B) |- done(node(X, Y), Times(A, B))\n    rule alt_goal : need(G, X), alt(G, Z) |- need(Z, X)\n    rule alt_done : alt(G, Z), done(Z, X) |- done(G, X)\n    rule copy : sub(X) |- alt(X, node(X, X)) #[uses = copies]\n\ndefine copied(copies : Int) : C.WitnessResult !{} =\n    let a = Atom(\"a\")\n    let facts = C.weighted_cons(C.need(C.hyp(a), Times(a, a)), true, C.weighted_nil)\n    C.Certificate.search(facts, C.done(C.hyp(a), Times(a, a)), 1000, 100000, copies)\n"
+  },
+  {
+   "row": "deduction_item_options",
+   "written": "import std.semiring\n\nobject Domain : FinSet 1\n\nsyntax Labelled\n    sorts\n        Label : object\n        Name : data\n    constructors\n        Word : Name -> Label\n        Left : Label -> Label\n        Right : Label -> Label\n        Join : Label, Label -> Label\n    equations\n        hepple : Join(Left(m), Right(m)) ~> m\n\ndeduction Spans[W = std.semiring.Boolean] : Domain -> Domain\n    atoms done\n    constructor span : Labelled.Label -> Item [terms=normalized]\n    rule keep : span(X) |- done\n",
+   "refusal": "form.qvr:19:46: error[parse]: form.qvr: syntax error at line 19, col 46: '[terms=normalized]'",
+   "target": "import std.semiring\n\nobject Domain : FinSet 1\n\nsyntax Labelled\n    sorts\n        Label : object\n        Name : data\n    constructors\n        Word : Name -> Label\n        Left : Label -> Label\n        Right : Label -> Label\n        Join : Label, Label -> Label\n    equations\n        hepple : Join(Left(m), Right(m)) ~> m\n\ndeduction Spans[W = std.semiring.Boolean] : Domain -> Domain\n    atoms done\n    constructor span : Labelled.Label -> Item [terms=normalized]\n    rule keep : span(X) |- done\n"
+  },
+  {
+   "row": "unit_laws",
+   "written": "import std.semiring\n\ntheory Unital\n    sorts Structure\n    operations\n        fork : Structure, Structure -> Structure\n        nothing : -> Structure\n    equations\n        left_unit : fork(nothing, x) = x\n        right_unit : fork(x, nothing) = x\n\ndeduction signature Antecedents\n    atoms plain, fork, empty, s, pair, a, b\n\nview unital : Unital -> Antecedents\n    Structure => Item\n    fork(x, y) => fork(plain, x, y)\n    nothing => empty\n\nobject Word : FinSet 1\ndeduction Splits[W = std.semiring.Counting] : Word -> Word\n    extends Antecedents, unital\n    rule split : s(fork(plain, X, Y)) |- pair(X, Y)\n",
+   "refusal": "form.qvr:9:8: error[compile]: line 9, col 8: view 'unital': equation 'left_unit' of 'Unital' has a variable as a side, so its classes need not be finite; a structural law is permutative, with operations on both sides. The chart keeps one entry per class and enumerates a class's members, which a unit, idempotence or absorption law makes infinite; state such a law as rules of the deduction, which derive the items it relates",
+   "target": "import std.semiring\n\ntheory Unital\n    sorts Structure\n    operations\n        fork : Structure, Structure -> Structure\n        nothing : Structure\n    equations\n        left_unit : fork(nothing, x) = x\n        right_unit : fork(x, nothing) = x\n\ndeduction signature Antecedents\n    atoms plain, fork, empty, s, pair, a, b\n\nview unital : Unital -> Antecedents\n    Structure => Item\n    fork(x, y) => fork(plain, x, y)\n    nothing => empty\n\nobject Word : FinSet 1\ndeduction Splits[W = std.semiring.Counting] : Word -> Word\n    extends Antecedents, unital\n    rule split : s(fork(plain, X, Y)) |- pair(X, Y)\n"
+  },
+  {
+   "row": "rule_assertions",
+   "written": "import std.semiring\n\nobject Domain : FinSet 1\n\nmeta define keeps(calculus : RuleSet) : RuleVerdict !{} =\n    case calculus\n        RuleSet(rules, _, _) =>\n            each(rules)\n\n#! Every variable of a rule's premises occurs in its conclusion as often as in the premises.\nmeta define each(rules : Seq[RuleDesc]) : RuleVerdict !{} =\n    case rules\n        SeqNil =>\n            return RulesHold\n        SeqCons(RuleDesc(name, _, telescope, premises, conclusion, _, _), rest) =>\n            let kept <- same(telescope, premises, conclusion)\n            if kept then\n                each(rest)\n            else\n                return RuleFails(name, \"a variable occurs in the conclusion and in the premises a different number of times\")\n\nmeta define same(telescope : Seq[SynBinder], premises : Seq[RuleTerm], conclusion : RuleTerm) : Bool !{} =\n    case telescope\n        SeqCons(BindIndex(x, _), rest) =>\n            let before <- total(x, premises)\n            let after <- occurrences(x, conclusion)\n            let others <- same(rest, premises, conclusion)\n            return before == after && others\n        _ =>\n            return true\n\nmeta define total(x : String, terms : Seq[RuleTerm]) : Int !{} =\n    case terms\n        SeqNil =>\n            return 0\n        SeqCons(term, rest) =>\n            let first <- occurrences(x, term)\n            let others <- total(x, rest)\n            return first + others\n\nmeta define occurrences(x : String, term : RuleTerm) : Int !{} =\n    case term\n        RuleVariable(y, _) =>\n            if x == y then\n                return 1\n            else\n                return 0\n        RuleApply(_, arguments) =>\n            total(x, arguments)\n        _ =>\n            return 0\n\ndeduction signature Resources\n    atoms holds, goal\n    constructor both : Item * Item -> Item\n    rule pair : holds(X), holds(Y) |- holds(both(X, Y))\n    static assert keeps(rules)\n\ndeduction Linear[W = std.semiring.Boolean] : Domain -> Domain\n    extends Resources\n    rule swap : holds(both(X, Y)) |- holds(both(Y, X))\n",
+   "refusal": "form.qvr:57:4: error[parse]: form.qvr: syntax error at line 57, col 4: 'static assert keeps(rules)'",
+   "target": "import std.semiring\n\nobject Domain : FinSet 1\n\nmeta define keeps(calculus : RuleSet) : RuleVerdict !{} =\n    case calculus\n        RuleSet(rules, _, _) =>\n            each(rules)\n\n#! Every variable of a rule's premises occurs in its conclusion as often as in the premises.\nmeta define each(rules : Seq[RuleDesc]) : RuleVerdict !{} =\n    case rules\n        SeqNil =>\n            return RulesHold\n        SeqCons(RuleDesc(name, _, telescope, premises, conclusion, _, _), rest) =>\n            let kept <- same(telescope, premises, conclusion)\n            if kept then\n                each(rest)\n            else\n                return RuleFails(name, \"a variable occurs in the conclusion and in the premises a different number of times\")\n\nmeta define same(telescope : Seq[SynBinder], premises : Seq[RuleTerm], conclusion : RuleTerm) : Bool !{} =\n    case telescope\n        SeqCons(BindIndex(x, _), rest) =>\n            let before <- total(x, premises)\n            let after <- occurrences(x, conclusion)\n            let others <- same(rest, premises, conclusion)\n            return before == after && others\n        _ =>\n            return true\n\nmeta define total(x : String, terms : Seq[RuleTerm]) : Int !{} =\n    case terms\n        SeqNil =>\n            return 0\n        SeqCons(term, rest) =>\n            let first <- occurrences(x, term)\n            let others <- total(x, rest)\n            return first + others\n\nmeta define occurrences(x : String, term : RuleTerm) : Int !{} =\n    case term\n        RuleVariable(y, _) =>\n            if x == y then\n                return 1\n            else\n                return 0\n        RuleApply(_, arguments) =>\n            total(x, arguments)\n        _ =>\n            return 0\n\ndeduction signature Resources\n    atoms holds, goal\n    constructor both : Item, Item -> Item\n    rule pair : holds(X), holds(Y) |- holds(both(X, Y))\n    static assert keeps(rules)\n\ndeduction Linear[W = std.semiring.Boolean] : Domain -> Domain\n    extends Resources\n    rule swap : holds(both(X, Y)) |- holds(both(Y, X))\n"
+  },
+  {
+   "row": "syntax_option_types",
+   "written": "import std.data as Dt\n\nsyntax S\n    sorts\n        Term : object\n        Proof : object\n        Index : data [type=Dt.Option[Int]]\n        Name : data [type=String, vocab=[\"a\", \"b\"]]\n    constructors\n        Hyp : Index -> Proof\n        Named : Name -> Proof\n        Gen : (x : Term).Proof -> Proof\n\n",
+   "refusal": "form.qvr:7:27: error[parse]: form.qvr: syntax error at line 7, col 27: 'Dt.Option'",
+   "target": "import std.data as Dt\n\nsyntax S\n    sorts\n        Term : object\n        Proof : object\n        Index : data [type=Dt.Option[Int]]\n        Name : data [type=String, vocab=[\"a\", \"b\"]]\n    constructors\n        Hyp : Index -> Proof\n        Named : Name -> Proof\n        Gen : (x : Term).Proof -> Proof\n\n"
+  },
+  {
+   "row": "syntax_option_types",
+   "written": "syntax S\n    sorts\n        Term : object\n        Proof : object\n        Index : data [type=Bool]\n        Name : data [type=String, vocab=[\"a\", \"b\"]]\n    constructors\n        Hyp : Index -> Proof\n        Named : Name -> Proof\n        Gen : (x : Term).Proof -> Proof\n\n",
+   "refusal": "form.qvr:5:22: error[qiec-kind]: syntax 'S': sort 'Index': a data sort holds Int, String, Real values, not Bool form.qvr:5:22: error[compile]: line 5, col 22: syntax 'S': sort 'Index': a data sort holds Int, String, Real values, not Bool",
+   "target": "syntax S\n    sorts\n        Term : object\n        Proof : object\n        Index : data [type=Bool]\n        Name : data [type=String, vocab=[\"a\", \"b\"]]\n    constructors\n        Hyp : Index -> Proof\n        Named : Name -> Proof\n        Gen : (x : Term).Proof -> Proof\n\n"
+  },
+  {
+   "row": "syntax_option_types",
+   "written": "syntax S\n    sorts\n        Term : object\n        Proof : object\n        Index : data [type=Int]\n        Name : data [type=String, vocab=[\"a\", \"b\"]]\n    constructors\n        Hyp : Bool -> Proof\n        Named : Name -> Proof\n        Gen : (x : Term).Proof -> Proof\n\n",
+   "refusal": "form.qvr:8:8: error[qiec-kind]: syntax 'S': constructor 'Hyp' references undeclared sort 'Bool'; declare it in the signature's `sorts` block form.qvr:8:8: error[compile]: line 8, col 8: syntax 'S': constructor 'Hyp' references undeclared sort 'Bool'; declare it in the signature's `sorts` block",
+   "target": "syntax S\n    sorts\n        Term : object\n        Proof : object\n        Index : data [type=Int]\n        Name : data [type=String, vocab=[\"a\", \"b\"]]\n    constructors\n        Hyp : Bool -> Proof\n        Named : Name -> Proof\n        Gen : (x : Term).Proof -> Proof\n\n"
+  },
+  {
+   "row": "unit_calls",
+   "written": "define unit() : Int !{} =\n    return 7\n\ntest \"unit called\" =\n    expect unit() == 7 exactly\n",
+   "refusal": "form.qvr:5:15: error[parse]: form.qvr: syntax error at line 5, col 15: '()'",
+   "target": "define unit() : Int !{} =\n    return 7\n\ntest \"unit called\" =\n    expect unit() == 7 exactly\n"
+  },
+  {
+   "row": "sequence_folds",
+   "written": "meta define count(xs : Seq[String]) : Int !{} =\n    Seq.fold[String, Int](zero, more, xs)\nwhere\n    define zero() : Int !{} =\n        return 0\n    define more(x : String, n : Int) : Int !{} =\n        return n + 1\n",
+   "refusal": "form.qvr:2:4: error[qiec-route]: unknown computation 'Seq.fold'",
+   "target": "meta define count(xs : Seq[String]) : Int !{} =\n    Seq.fold[String, Int](zero, more, xs)\nwhere\n    define zero() : Int !{} =\n        return 0\n    define more(x : String, n : Int) : Int !{} =\n        return n + 1\n"
+  },
+  {
+   "row": "rule_guards",
+   "written": "import std.semiring\n\nobject Domain : FinSet 1\n\ndefine admits(a : Int, b : Int) : Bool !{} =\n    return a < b\n\ndeduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]\n    atoms ok\n    constructor nm : Int -> Item\n    rule up : nm(A) |- ok when admits(A, 3)\n",
+   "refusal": "form.qvr:11:31: error[qiec-kind]: unknown builtin 'admits' form.qvr:11:4: error[compile]: line 11, col 4: rule 'up' guard names no checked computation 'Names.when_up'",
+   "target": "import std.semiring\n\nobject Domain : FinSet 1\n\ndefine admits(a : Int, b : Int) : Bool !{} =\n    return a < b\n\ndeduction Names[W = std.semiring.Boolean] : Domain -> Domain [start=ok]\n    atoms ok\n    constructor nm : Int -> Item\n    rule up : nm(A) |- ok when admits(A, 3)\n"
+  }
+ ],
+ "kept": [
+  {
+   "row": "item_arithmetic",
+   "source": "import std.semiring\n\nobject Domain : FinSet 1\n\ndeduction D[W = std.semiring.Boolean] : Domain -> Domain\n    atoms at, more, done\n    rule step : at(I), more(I) |- at(I + 1)\n    rule stop : at(3) |- done\n\ndefine found(goal : D.Item) : Bool !{} =\n    let facts = D.weighted_cons(D.at(1), true, D.weighted_cons(D.more(1), true, D.weighted_cons(D.more(2), true, D.weighted_nil)))\n    let result <- D.Certificate.search(facts, goal, 100, 1000)\n    case result\n        D.WitnessResult.Proved(_) =>\n            return true\n        _ =>\n            return false\n\ntest \"two steps\" =\n    expect found(D.done) == true\n\ntest \"no third step\" =\n    expect found(D.at(4)) == false\n",
+   "tests": 2
+  },
+  {
+   "row": "rule_assertions",
+   "source": "import std.semiring\n\nobject Domain : FinSet 1\n\ndeduction D[W = std.semiring.Boolean] : Domain -> Domain\n    atoms rules, keeps, done\n    rule finish : keeps(rules) |- done\n\ndefine found(goal : D.Item) : Bool !{} =\n    let facts = D.weighted_cons(D.keeps(D.rules), true, D.weighted_nil)\n    let result <- D.Certificate.search(facts, goal, 100, 1000)\n    case result\n        D.WitnessResult.Proved(_) =>\n            return true\n        _ =>\n            return false\n\ntest \"the atom\" =\n    expect found(D.done) == true\n",
+   "tests": 1
+  },
+  {
+   "row": "rule_use_budgets",
+   "source": "import std.semiring\n\nobject Domain : FinSet 1\n\ndeduction D[W = std.semiring.Boolean] : Domain -> Domain\n    atoms need, pair, copies, done\n    rule copy : need(X) |- pair(X, X)\n    rule stop : pair(copies, copies) |- done\n\ndefine found(goal : D.Item) : Bool !{} =\n    let facts = D.weighted_cons(D.need(D.copies), true, D.weighted_nil)\n    let result <- D.Certificate.search(facts, goal, 100, 1000)\n    case result\n        D.WitnessResult.Proved(_) =>\n            return true\n        _ =>\n            return false\n\ntest \"copied once\" =\n    expect found(D.done) == true\n\ntest \"not given\" =\n    expect found(D.need(D.done)) == false\n",
+   "tests": 2
+  },
+  {
+   "row": "sequence_folds",
+   "source": "meta define second(xs : Seq[String]) : Seq[String] !{} =\n    case xs\n        SeqNil =>\n            return SeqNil\n        SeqCons(_, tail) =>\n            return tail\n",
+   "tests": 0
+  },
+  {
+   "row": "signature_views",
+   "source": "import std.semiring\n\nobject Domain : FinSet 1\n\ntheory Commutative\n    sorts S\n    operations\n        join : S, S -> S\n    equations\n        comm : join(x, y) = join(y, x)\n\ndeduction signature Core\n    atoms join, a, b, done\n\nview swapped : Commutative -> Core\n    S => Item\n    join(x, y) => join(x, y)\n\ndeduction D[W = std.semiring.Boolean] : Domain -> Domain\n    extends Core, swapped\n    rule finish : join(a, b) |- done\n\ndefine found(goal : D.Item) : Bool !{} =\n    let facts = D.weighted_cons(D.join(D.b, D.a), true, D.weighted_nil)\n    let result <- D.Certificate.search(facts, goal, 100, 1000)\n    case result\n        D.WitnessResult.Proved(_) =>\n            return true\n        _ =>\n            return false\n\ntest \"either order\" =\n    expect found(D.done) == true\n\ntest \"another item\" =\n    expect found(D.join(D.a, D.a)) == false\n",
+   "tests": 2
+  },
+  {
+   "row": "syntax_option_types",
+   "source": "syntax S\n    sorts\n        Term : object\n        Proof : object\n        Index : data [type=Int]\n        Weight : data [type=Real]\n        Name : data [type=String, vocab=[\"a\", \"b\"]]\n    constructors\n        Hyp : Index -> Proof\n        Scaled : Weight, Proof -> Proof\n        Named : Name -> Proof\n        Gen : (x : Term).Proof -> Proof\n",
+   "tests": 0
+  },
+  {
+   "row": "unit_calls",
+   "source": "define unit() : Int !{} =\n    return 7\n\ndefine value() : Int !{} =\n    let u : Unit = unit\n    return 3\n\ndefine called() : Int !{} =\n    let u <- unit()\n    return u\n\ntest \"the value\" =\n    expect value() == 3 exactly\n\ntest \"the computation\" =\n    expect called() == 7 exactly\n",
+   "tests": 2
+  },
+  {
+   "row": "unit_laws",
+   "source": "import std.semiring\n\nobject Domain : FinSet 1\n\ntheory Commutative\n    sorts S\n    operations\n        join : S, S -> S\n    equations\n        comm : join(x, y) = join(y, x)\n\ndeduction signature Core\n    atoms join, a, b, done\n\nview swapped : Commutative -> Core\n    S => Item\n    join(x, y) => join(x, y)\n\ndeduction D[W = std.semiring.Boolean] : Domain -> Domain\n    extends Core, swapped\n    rule finish : join(join(a, b), X) |- done\n\ndefine found(goal : D.Item) : Bool !{} =\n    let facts = D.weighted_cons(D.join(D.b, D.join(D.b, D.a)), true, D.weighted_nil)\n    let result <- D.Certificate.search(facts, goal, 100, 1000)\n    case result\n        D.WitnessResult.Proved(_) =>\n            return true\n        _ =>\n            return false\n\ntest \"inside another\" =\n    expect found(D.done) == true\n",
+   "tests": 1
+  }
+ ],
+ "freely_named": [
+  "family LabeledValue : Type\n    constructor Only : LabeledValue\n\nfamily Color : Type deriving (Fold)\n    constructor Red : Color\n",
+  "family PatternInjection : Type\n    constructor Only : PatternInjection\n\nfamily Color : Type deriving (Fold)\n    constructor Red : Color\n",
+  "family SynLabeledValue : Type\n    constructor Only : SynLabeledValue\n\nfamily Color : Type deriving (Fold)\n    constructor Red : Color\n",
+  "family ValueAscribe : Type\n    constructor Only : ValueAscribe\n\nfamily Color : Type deriving (Fold)\n    constructor Red : Color\n",
+  "family ValueExtend : Type\n    constructor Only : ValueExtend\n\nfamily Color : Type deriving (Fold)\n    constructor Red : Color\n",
+  "family ValueInject : Type\n    constructor Only : ValueInject\n\nfamily Color : Type deriving (Fold)\n    constructor Red : Color\n",
+  "family ValueRecord : Type\n    constructor Only : ValueRecord\n\nfamily Color : Type deriving (Fold)\n    constructor Red : Color\n"
+ ]
+}

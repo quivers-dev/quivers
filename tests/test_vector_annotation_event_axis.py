@@ -31,8 +31,9 @@ export p
 """
 
 
-def _program(step: str):  # type: ignore[no-untyped-def]
-    return loads(HEAD.format(step=step))
+def _program(step: str, value: str = "Real 1"):  # type: ignore[no-untyped-def]
+    source = HEAD.replace("Val : Real 1", f"Val : {value}")
+    return loads(source.format(step=step))
 
 
 def _checked_shape(program) -> tuple[int, ...]:  # type: ignore[no-untyped-def]
@@ -87,7 +88,8 @@ def test_a_list_of_the_annotations_length_also_makes_it_a_plate() -> None:
 
 def test_an_annotated_one_hot_categorical_is_one_vector_over_the_classes() -> None:
     program = _program(
-        "let w : K <- sample OneHotCategorical(probs=[0.1, 0.2, 0.3, 0.2, 0.2]) [over=K]"
+        "let w : K <- sample OneHotCategorical(probs=[0.1, 0.2, 0.3, 0.2, 0.2]) [over=K]",
+        "Int",
     )
     w = trace(program.morphism, torch.zeros(1, 1)).sites["w"].value
     assert w.numel() == 5

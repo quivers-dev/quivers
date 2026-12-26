@@ -103,6 +103,53 @@ def _qvr_observation_status(value):
     )
 
 
+def _qvr_finite_position(value, lower, upper):
+    """Hold an input to the positions of its finite type.
+
+    Parameters
+    ----------
+    value
+        One position, or an array of them.
+    lower, upper
+        The first and last position.
+
+    Returns
+    -------
+    array or symbolic tensor
+        The positions, unchanged.
+
+    A symbolic input, a ``pymc.Data`` variable, is checked where the model
+    is evaluated: a potential gives the joint density zero outside the range.
+
+    Raises
+    ------
+    ValueError
+        If the carrier is not integer or an entry is outside the range.
+    """
+    import numpy
+
+    pt = pymc.pytensorf.pt
+    if isinstance(value, pt.Variable):
+        inside = pt.all((value >= lower) & (value <= upper))
+        integer = value.dtype.startswith(("int", "uint"))
+        if integer:
+            pymc.Potential(f"{value.name}_in_range", pt.switch(inside, 0.0, -numpy.inf))
+            # The potential rejects the point, but PyTensor evaluates
+            # downstream indexing as well, even on zero-density inputs.
+            return pt.clip(value, lower, upper)
+    else:
+        held = numpy.asarray(value)
+        integer = held.dtype.kind in "iu"
+        if integer and not ((held >= lower) & (held <= upper)).all():
+            integer = False
+    if not integer:
+        raise ValueError(
+            "an input holds a value that is not a position of its type, an integer "
+            f"from {lower} to {upper}"
+        )
+    return value
+
+
 def _qvr_interval_upper(lower, upper):
     """Check an active interval and retain its upper-endpoint derivatives.
 

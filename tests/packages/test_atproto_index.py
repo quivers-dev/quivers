@@ -75,9 +75,13 @@ from quivers.packages.lockfile import (  # noqa: E402
 )
 from quivers.packages.metadata import write_package_metadata  # noqa: E402
 from quivers.packages.release import ReleaseError, grant, publish_record  # noqa: E402
-from quivers.packages.resolve import ResolutionError  # noqa: E402
+from quivers.packages.resolve import Resolution, ResolutionError  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
-from quivers.packages.workspace import PackageError, Workspace  # noqa: E402
+from quivers.packages.workspace import (  # noqa: E402
+    BuiltModule,
+    PackageError,
+    Workspace,
+)
 
 from tests.packages._lexicons import (  # noqa: E402
     assert_valid,
@@ -95,6 +99,7 @@ from tests.packages._network import (  # noqa: E402
 )
 from tests.packages._support import (  # noqa: E402
     LIBRARY,
+    as_released_compiler,
     bare_clone,
     cache_at,
     commit_all,
@@ -460,7 +465,7 @@ def test_a_package_resolves_locks_and_builds_through_a_grant_or_its_publisher(
         assert not lock.grants
         assert lock.handles == (LockedHandle(handle="alice.test", did=ALICE),)
     text = (root / "qvr.lock").read_text(encoding="utf-8")
-    assert "lock-version = 2" in text and f'record = "{worlds.record}"' in text
+    assert "lock-version = 5" in text and f'record = "{worlds.record}"' in text
     _lock, built = Workspace(root).build()
     assert "app.run" in [module.path for module in built]
     rebuilt = Workspace(root).locked_build(lock).package("worlds")
@@ -479,11 +484,16 @@ def test_fast_atproto_lock_reuses_published_pins_and_replays_offline(
     original = lockfile.read_bytes()
 
     with monkeypatch.context() as patch:
+        build_module = Workspace.build_module
 
-        def fail(*_args: object, **_kwargs: object) -> None:
-            pytest.fail("a lock of published modules should not compile source")
+        def own_module(
+            self: Workspace, module: str, resolution: Resolution
+        ) -> BuiltModule:
+            if not module.startswith("app."):
+                pytest.fail(f"a lock should not compile the published {module}")
+            return build_module(self, module, resolution)
 
-        patch.setattr(Workspace, "build_module", fail)
+        patch.setattr(Workspace, "build_module", own_module)
         assert workspace.lock(check=False, jobs=2) == reference
         assert lockfile.read_bytes() == original
         workspace.fetch()
@@ -803,6 +813,7 @@ def test_qvr_publish_and_qvr_grant_write_records(
         "quivers.packages.release.connect_owned_repository",
         lambda target: network.repository(actor_of(target)),
     )
+    as_released_compiler(monkeypatch)
     arguments = ["publish", "at://alice.test", "--git", url, "--rev", "v1.0.0"]
     arguments += ["--cache", str(tmp_path / "cli-cache")]
     monkeypatch.setattr(sys, "argv", ["qvr", *arguments])
@@ -947,6 +958,7 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     git(source, "remote", "add", "origin", url)
     monkeypatch.chdir(source)
     docs = "https://docs.example.org/worlds/1.1.0/"
+    as_released_compiler(monkeypatch)
     assert main(["publish", "--docs", docs, "--dry-run"]) == 0
     assert (ALICE, COLLECTION, "worlds:1.1.0") not in network.records
     assert main(["publish", "--docs", docs]) == 0

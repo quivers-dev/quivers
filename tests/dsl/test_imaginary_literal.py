@@ -35,7 +35,9 @@ def test_the_reference_machine_computes_with_imaginary_literals() -> None:
 def test_the_compiled_runtime_computes_with_imaginary_literals() -> None:
     source = """object One : FinSet 1
 
-program p(x : Real) : One -> One
+object Values : Real 1
+
+program p(x : Real) : One -> Values
     let z = (2.5i * x + 1) * 3i
     let m = re(z) + im(z)
     observe y <- Normal(loc=m, scale=1.0)

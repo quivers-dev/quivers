@@ -1,5 +1,6 @@
 """Count-vector laws agree with independent probabilities and event contracts."""
 
+import math
 import numpy as np
 import pytest
 import torch
@@ -16,6 +17,27 @@ from quivers.continuous._closed_probability import (
 from quivers.continuous._zero_inflated_count import BetaBinomial
 
 
+def _keywords(cls, weights):
+    """The vector parameter of a count-vector law from positive weights.
+
+    Parameters
+    ----------
+    cls : type
+        ``Multinomial`` or ``DirichletMultinomial``.
+    weights : torch.Tensor
+        Positive weights on the trailing axis.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        The weights divided by their sum as ``probs``, a point of the
+        simplex, or the weights themselves as ``concentration``.
+    """
+    if cls is Multinomial:
+        return {"probs": weights / weights.sum(-1, keepdim=True)}
+    return {"concentration": weights}
+
+
 @pytest.mark.parametrize("rows,categories", [(2, 3), (3, 3), (4, 2), (2, 1)])
 @pytest.mark.parametrize("cls", [Multinomial, DirichletMultinomial])
 def test_named_batch_and_event_contracts_match_scipy(rows, categories, cls):
@@ -25,9 +47,7 @@ def test_named_batch_and_event_contracts_match_scipy(rows, categories, cls):
     n = torch.arange(rows, dtype=torch.int64) * 3
     points = torch.zeros((rows, categories), dtype=torch.int64)
     points[:, 0] = n
-    kwargs = (
-        {"probs": parameters} if cls is Multinomial else {"concentration": parameters}
-    )
+    kwargs = _keywords(cls, parameters)
     d = cls(n, **kwargs)
     expected = [
         (
@@ -57,11 +77,11 @@ def test_named_batch_and_event_contracts_match_scipy(rows, categories, cls):
 @pytest.mark.parametrize("cls", [Multinomial, DirichletMultinomial])
 def test_broadcasting_uses_only_vector_batch_axes(cls):
     vector = torch.tensor([1.0, 2.0, 3.0], dtype=torch.double)
-    kwargs = {"probs": vector} if cls is Multinomial else {"concentration": vector}
+    kwargs = _keywords(cls, vector)
     d = cls(torch.tensor([[0], [3]]), **kwargs)
     assert d.batch_shape == (2, 1) and d.event_shape == (3,)
     batch = vector.expand(2, 4, 3)
-    kwargs = {"probs": batch} if cls is Multinomial else {"concentration": batch}
+    kwargs = _keywords(cls, batch)
     d = cls(torch.tensor([[0], [3]]), **kwargs)
     assert d.batch_shape == (2, 4)
     assert d.sample((5,)).shape == (5, 2, 4, 3)
@@ -88,7 +108,7 @@ def test_analytic_density_gradients_and_forward_second_ad(cls):
     vector = torch.tensor([0.7, 1.2, 2.3], dtype=torch.double, requires_grad=True)
 
     def actual(value):
-        kw = {"probs": value} if cls is Multinomial else {"concentration": value}
+        kw = _keywords(cls, value)
         return cls(n, **kw).log_prob(y)
 
     def oracle(value):
@@ -138,7 +158,7 @@ def test_logit_density_keeps_extreme_and_structural_zero_scores_and_gradients():
 
 def test_closed_zero_probabilities_have_correct_finite_cell_gradients():
     p = torch.tensor([0.0, 2.0, 3.0], dtype=torch.double, requires_grad=True)
-    d = Multinomial(5, probs=p)
+    d = Multinomial(5, probs=p / p.sum())
     score = d.log_prob(torch.tensor([0, 2, 3]))
     torch.testing.assert_close(
         torch.autograd.grad(score, p)[0],
@@ -150,7 +170,13 @@ def test_closed_zero_probabilities_have_correct_finite_cell_gradients():
 
 @pytest.mark.parametrize("cls", [Multinomial, DirichletMultinomial])
 def test_zero_trials_skip_singular_parameter_derivatives_and_sampling(cls):
-    vector = torch.tensor([1e-320] * 3, dtype=torch.double, requires_grad=True)
+    # Subnormal entries: a probability vector that is a point of the simplex,
+    # and a concentration, each singular in its log-density derivatives.
+    vector = torch.tensor(
+        [1e-320, 1e-320, 1.0] if cls is Multinomial else [1e-320] * 3,
+        dtype=torch.double,
+        requires_grad=True,
+    )
     kwargs = {"probs": vector} if cls is Multinomial else {"concentration": vector}
     d = cls(0, **kwargs)
     score = d.log_prob(torch.tensor([0, 0, 0])) + d.mean.sum() + d.variance.sum()
@@ -207,7 +233,7 @@ def test_sampler_moments_covariance_and_exact_trial_totals(cls):
     vector = torch.tensor(
         [[1.0, 2.0, 3.0], [2.0, 3.0, 4.0], [3.0, 1.0, 2.0]], dtype=torch.double
     )
-    kwargs = {"probs": vector} if cls is Multinomial else {"concentration": vector}
+    kwargs = _keywords(cls, vector)
     d = cls(n, **kwargs)
     torch.manual_seed(314)
     values = d.sample((50000,))
@@ -265,7 +291,7 @@ def test_large_count_scores_against_90_digit_log_gamma_oracles(cls):
     d = cls(
         n,
         **(
-            {"probs": [1.0, 1.0, 1.0]}
+            {"probs": [1 / 3, 1 / 3, 1 / 3]}
             if cls is Multinomial
             else {"concentration": [1.0, 1.0, 1.0]}
         ),
@@ -346,11 +372,15 @@ program model(n:Int[Fin Row], p:Real[Fin Row, Fin Category], y:Int[Fin Row, Fin 
 export model
 """
     n = torch.arange(rows, dtype=torch.int64) * 2
+    weights = torch.arange(1, rows * categories + 1, dtype=torch.double).reshape(
+        rows, categories
+    )
+    # Multinomial probabilities are points of the simplex; concentrations
+    # are any positive weights.
     p = (
-        torch.arange(1, rows * categories + 1, dtype=torch.double).reshape(
-            rows, categories
-        )
-        / 3
+        weights / weights.sum(-1, keepdim=True)
+        if family == "Multinomial"
+        else weights / 3
     ).requires_grad_()
     y = torch.zeros(rows, categories, dtype=torch.int64)
     y[:, 0] = n
@@ -436,7 +466,7 @@ def test_native_compound_sampler_refuses_invalid_binomial_results(monkeypatch, c
 @pytest.mark.parametrize("cls", [Multinomial, DirichletMultinomial])
 def test_float32_learned_heads_keep_original_gradient_dtype(cls):
     vector = torch.tensor([0.7, 1.3, 2.0], dtype=torch.float32, requires_grad=True)
-    kw = {"probs": vector} if cls is Multinomial else {"concentration": vector}
+    kw = _keywords(cls, vector)
     score = cls(7, **kw).log_prob(torch.tensor([1, 4, 2]))
     assert score.dtype == torch.float64
     grad = torch.autograd.grad(score, vector)[0]
@@ -505,10 +535,11 @@ def test_literal_vector_real_parameters_survive_integer_program_domain(family):
     )
     event = "" if family == "Categorical" else ", Fin Category"
     axes = "" if family == "Categorical" else " [over=Category]"
-    element = "Real" if family == "Dirichlet" else "Int"
+    element = {"Dirichlet": "Real", "Categorical": "(Fin Category)"}.get(family, "Int")
+    output = "Category" if family == "Categorical" else "Row"
     source = f"""object Row : FinSet 2
 object Category : FinSet 3
-program model(y:{element}[Fin Row{event}]):Row->Row
+program model(y:{element}[Fin Row{event}]):Row->{output}
     observe y:Row <- {family}({counts}{parameter}={vector}){axes}
     return y
 export model
@@ -551,7 +582,7 @@ def test_dominant_category_does_not_round_its_nonzero_variance_away():
     # of a probability rounded to one enters the variance oracle.
     p = 1e16 / (1e16 + 1)
     q = 1 / (1e16 + 1)
-    multinomial = Multinomial(n, probs=[1e16, 1.0])
+    multinomial = Multinomial(n, logits=[math.log(1e16), 0.0])
     expected = n * p * q
     assert multinomial.variance[0].item() == pytest.approx(expected, rel=2e-15)
     beta = BetaBinomial(n, 1e16, 1.0)
