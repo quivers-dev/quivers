@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
+from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
@@ -228,10 +229,10 @@ def _migrated(source: str, path: Path) -> str:
         (FEATURE,),
         MigrationUnit.of(((str(path), source.encode("utf-8")),)),
         source_revision="v0.97.0",
-        target_revision="HEAD",
+        target_revision=hop.TARGET_REVISION,
     )
     migrated = result.files[0].source.decode("utf-8")
-    loads(migrated)
+    loads(current.migrate(migrated.encode()).decode())
     return migrated
 
 
@@ -517,7 +518,7 @@ def test_a_fitting_return_migrates_unchanged(
         hop.FEATURES,
         MigrationUnit.of(((str(path), probe.source),)),
         source_revision="v0.97.0",
-        target_revision="HEAD",
+        target_revision=hop.TARGET_REVISION,
     )
     assert result.files[0].source == probe.source
 
@@ -545,7 +546,7 @@ def test_tuple_and_integer_returns_migrate_to_objects_the_target_checks(
         (FEATURE,),
         MigrationUnit.of(((str(path), TUPLES.encode("utf-8")),)),
         source_revision="v0.97.0",
-        target_revision="HEAD",
+        target_revision=hop.TARGET_REVISION,
     )
     migrated = result.files[0].source.decode("utf-8")
     assert migrated == (
@@ -581,7 +582,7 @@ def test_a_return_another_row_makes_fit_keeps_its_codomain(tmp_path: Path) -> No
         hop.FEATURES,
         MigrationUnit.of(((str(path), CONCATENATED.encode("utf-8")),)),
         source_revision="v0.97.0",
-        target_revision="HEAD",
+        target_revision=hop.TARGET_REVISION,
     )
     assert result.files[0].source.decode("utf-8") == CONCATENATED.replace(
         "concat(a, b)", "reindex_axis[Fin 4](concat(a, b))"

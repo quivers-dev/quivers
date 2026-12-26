@@ -518,6 +518,7 @@ still equal the released grammar."""
 
 UNIT_MIGRATORS: dict[tuple[str, str], UnitMigrator] = {
     (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.migrate_unit,
+    (_hop_98_99.SOURCE_REVISION, _hop_98_99.TARGET_REVISION): _hop_98_99.migrate_unit,
 }
 """The hops that read what a unit's source means, by pair. A hop listed
 here migrates a whole unit at once; every other hop of `MIGRATORS`

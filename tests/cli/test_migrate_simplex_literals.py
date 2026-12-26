@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
+from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
@@ -309,7 +310,7 @@ def test_traversed_weights_are_normalized_only_at_the_forwarding_call() -> None:
         "weighed(cells, bin)", "weighed(normalize(cells), bin)"
     )
     assert hop.migrate(migrated) == migrated
-    scored = loads(migrated.decode())
+    scored = loads(current.migrate(migrated).decode())
     for index, expected in enumerate((0.25, 0.5)):
         assert float(scored.run("mass", index).value) == pytest.approx(expected)
 

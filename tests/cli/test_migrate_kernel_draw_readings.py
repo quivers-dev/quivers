@@ -16,6 +16,7 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
+from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
@@ -668,7 +669,7 @@ define mass(response : Int) : Real !{} =
 """
     migrated = hop.migrate(source)
     assert b"respond(law, from_int[Fin 2](response))" in migrated
-    program = loads(migrated.decode())
+    program = loads(current.migrate(migrated).decode())
     for position, mass in enumerate((0.25, 0.75)):
         assert float(program.run("mass", position).value) == pytest.approx(mass)
 
@@ -694,7 +695,7 @@ export module Apply(R : Rule)
 """
     migrated = hop.migrate(source)
     assert b"respond(x, from_int[Fin 2](response))" in migrated
-    loads(migrated.decode())
+    loads(current.migrate(migrated).decode())
 
 
 def test_a_scan_receives_a_sequence_of_finite_elements_from_integer_callers() -> None:

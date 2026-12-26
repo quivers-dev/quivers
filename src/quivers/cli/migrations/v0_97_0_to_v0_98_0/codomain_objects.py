@@ -189,6 +189,18 @@ def _spaces_before(
         if view.span(item)[0] >= view.span(member)[0]:
             break
         declaration = _unexported(view, item)
+        if view.kind(declaration) == "family_spec":
+            definition = view.field(declaration, "definition")
+            name = view.field(declaration, "name")
+            if (
+                name
+                and definition
+                and view.text(definition) in ("Real", "Complex")
+                and not view.field(declaration, "parameters")
+                and not view.field(declaration, "indices")
+            ):
+                found.append((view.text(name), view.text(definition)))
+            continue
         value = view.field(declaration, "value")
         if view.kind(declaration) != "object_decl" or value is None:
             continue
@@ -243,6 +255,14 @@ def _leaf_space(factor: LocatedCodomain, element: CodomainElement) -> tuple[str,
                 "values lie in and write it as the codomain"
             )
         return element.written, element.written.split(".")[-1]
+    if factor.finite and element.kind in ("Real", "Complex"):
+        return element.kind, (
+            "Measurement" if element.kind == "Real" else "ComplexMeasurement"
+        )
+    if factor.finite and element.kind == "Fin" and element.written is not None:
+        # The returned class can have a fixed size even where the old
+        # codomain names the size of the observation plate.
+        return f"FinSet {element.written}", f"Positions{element.written}"
     held = _SPACES.get(element.kind)
     if held is None:
         raise MigrationError(
@@ -250,6 +270,13 @@ def _leaf_space(factor: LocatedCodomain, element: CodomainElement) -> tuple[str,
             f"{element.kind!r}, which no object space of the rule holds"
         )
     return held
+
+
+def _declaration(local: str, space: str) -> str:
+    """A scalar alias preserves data-sized axes that a width of one would fix."""
+    if space in ("Real", "Complex"):
+        return f"family {local} : Type = {space}"
+    return f"object {local} : {space}"
 
 
 class _Objects:
@@ -313,7 +340,10 @@ class _Objects:
             declaration in scope, or it is of a declared type and a
             signature states the program's header.
         """
-        reuse = next((name for name, held in self.declared if held == space), None)
+        matches = {space}
+        if factor.finite and not factor.open_extent and space in ("Real", "Complex"):
+            matches.add(f"{space} 1")
+        reuse = next((name for name, held in self.declared if held in matches), None)
         if reuse is not None:
             return reuse
         if self.shared and not builtin:
@@ -325,7 +355,7 @@ class _Objects:
         if local in self.names:
             raise MigrationError(
                 f"{_where(factor)}: the program's return lies in {space}, and the "
-                f"hop would declare `object {local} : {space}` for it, but "
+                f"hop would declare `{_declaration(local, space)}` for it, but "
                 f"`{local}` already names a declaration in scope there; declare an "
                 "object of that space and write it as the codomain"
             )
@@ -526,7 +556,9 @@ def _shared_headers(view: SchemaView, program: str) -> list[str]:
     return [header for header in matched if header != program]
 
 
-def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
+def retargeted_codomains(
+    view: SchemaView, context: FileContext, *, finite: bool = False
+) -> list[Edit]:
     """Retarget each codomain factor a program's return does not fit.
 
     Parameters
@@ -536,6 +568,8 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     context : FileContext
         The file's place in the unit, through which the target compiler
         checks it.
+    finite : bool
+        Select the newly checked finite factors for the next hop.
 
     Returns
     -------
@@ -556,7 +590,9 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     checked = context.unit.checked(context.path)
     # A class returned at a finite set of another size is read as its position.
     pending = [
-        factor for factor in checked.codomains if not factor.fits and not factor.counted
+        factor
+        for factor in checked.codomains
+        if factor.finite == finite and not factor.fits and not factor.counted
     ]
     if not pending:
         return []
@@ -573,9 +609,24 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     headers = _shared_headers(view, program)
     stated = view.kind(program) == "program_spec" or bool(headers)
     objects = _Objects(view, program, shared=stated)
-    for factor in sorted(pending, key=lambda item: item.position):
-        if factor.program_line != first:
-            continue
+    factors = sorted(
+        (factor for factor in pending if factor.program_line == first),
+        key=lambda item: item.position,
+    )
+    # On an arity error the compiler reports the same whole return at
+    # every factor. Give that return one product, once, even when its
+    # arity is smaller than the released codomain's.
+    reshape = (
+        finite
+        and len(factors) > 1
+        and {item.position for item in factors}
+        == set(range(len(_factor_tokens(view, program))))
+        and all(
+            (item.returned, item.elements) == (factors[0].returned, factors[0].elements)
+            for item in factors
+        )
+    )
+    for factor in factors[:1] if reshape else factors:
         targets: list[str] = []
         index = 0
         while index < len(factor.elements):
@@ -605,8 +656,16 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
                 f"compiler reports the codomain factor `{factor.object_name}` here, "
                 "and the source writes no factor"
             )
-        spans = [view.span(written)]
-        for header in headers:
+        spans = []
+        for header in (program, *headers):
+            if reshape:
+                codomain = view.field(header, "codomain")
+                if codomain is not None:
+                    spans.append(view.span(codomain))
+                continue
+            if header == program:
+                spans.append(view.span(written))
+                continue
             tokens = _factor_tokens(view, header)
             if factor.position < len(tokens):
                 token = tokens[factor.position]
@@ -625,7 +684,8 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
         edits[line_start, line_start] = insert_at(
             line_start,
             "".join(
-                f"{indent}object {local} : {space}\n\n" for local, space in declarations
+                f"{indent}{_declaration(local, space)}\n\n"
+                for local, space in declarations
             ),
         )
     return list(edits.values())

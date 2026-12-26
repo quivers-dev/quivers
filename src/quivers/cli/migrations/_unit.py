@@ -469,6 +469,10 @@ class LocatedCodomain(dx.Model):
     counted : bool
         Whether the factor is a finite set the value is compared with by the
         number of its elements alone.
+    finite : bool
+        Whether this is a finite factor first checked by the 0.99 hop.
+    open_extent : bool
+        Whether the return may have an axis whose size comes from input data.
     """
 
     program_line: int
@@ -481,6 +485,8 @@ class LocatedCodomain(dx.Model):
     fits: bool
     returned: str = ""
     counted: bool = False
+    finite: bool = False
+    open_extent: bool = False
 
 
 class LocatedElementParameter(ValueModel):
@@ -1378,6 +1384,8 @@ class MigrationUnit(ValueModel):
                     fits=factor.fits,
                     returned=factor.returned,
                     counted=factor.counted,
+                    finite=factor.finite,
+                    open_extent=factor.open_extent,
                 )
             )
         codomain_draws: list[LocatedCodomainDraw] = []

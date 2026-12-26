@@ -14,6 +14,7 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
+from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._unit import FileMigrationError, MigrationUnit
 from quivers.dsl import load, loads
@@ -74,7 +75,7 @@ object Row : FinSet 3
 def _migrated(text: str) -> str:
     """A source after the hop, which the target compiler checks."""
     result = hop.migrate(text.encode()).decode()
-    loads(result)
+    loads(current.migrate(result.encode()).decode())
     return result
 
 
@@ -105,7 +106,11 @@ def test_a_program_keeps_its_released_value(case: ClassCase, tmp_path: Path) -> 
             for name, text in case["files"].items()
         )
     )
-    for item in hop.migrate_unit(unit).files:
+    released = hop.migrate_unit(unit)
+    migrated = current.migrate_unit(
+        unit.with_sources((item.path, item.source) for item in released.files)
+    )
+    for item in migrated.files:
         Path(item.path).write_bytes(item.source)
     program = load(tmp_path / "main.qvr")
     assert list(program.entry(case["entry"]).sites) == case["sites"]
@@ -242,7 +247,9 @@ program runs(k : Int, p : Real[Fin 3]) : Class -> Out
 def test_the_rewrite_leaves_its_own_result_alone() -> None:
     for case in RECORDED["cases"]:
         for text in case["files"].values():
-            once = MigrationUnit.of((("p.qvr", hop.migrate(text.encode())),))
+            released = hop.migrate(text.encode())
+            assert hop.migrate(released) == released
+            once = MigrationUnit.of((("p.qvr", current.migrate(released)),))
             assert once.checked("p.qvr").failure is None
 
 
@@ -267,7 +274,7 @@ def test_a_draw_read_at_any_position_keeps_its_released_value(
     assert POSITIONS["package"] == "quivers 0.97.0"
     migrated = hop.migrate(case["source"].encode()).decode()
     assert "x_position" in migrated or "x_count" in migrated
-    program = loads(migrated)
+    program = loads(current.migrate(migrated.encode()).decode())
     for recorded in case["runs"]:
         site = recorded["site"]
         sites = {"x": (site,) if "Poisson" in case["source"] else site}
