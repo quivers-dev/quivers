@@ -45,7 +45,6 @@ from quivers.qiec._ground_values import MalformedTerm
 from quivers.qiec.axes import constructor_field_types, product_components
 from quivers.qiec.checking import KernelError, _computation_static_scopes
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.elimination import substitute_locals
 from quivers.qiec.effects import EMPTY_ROW, ComputationType
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import (
@@ -729,6 +728,9 @@ def inline_guard_calls(
                 "reaches a recursive computation that Quivers does not prove "
                 f"total by the size-change check: {refusal}",
             ) from refusal
+    from quivers.qiec.state_specialization import _LocalNames, _relocate
+
+    names = _LocalNames(computation, prefix="__guard")
     counter = [0]
     opened = set(_computation_static_scopes(computation.body))
 
@@ -799,19 +801,12 @@ def inline_guard_calls(
             )
             body = substitute_computation(body, substitution)
         counter[0] += 1
-        fresh = tuple(
-            Local(name=f"__guard{counter[0]}_{parameter.name}", type=parameter.type)
-            for parameter in parameters
-        )
-        inlined = inline(
-            substitute_locals(
-                renewed(body),
-                {
-                    parameter: Var(local=local)
-                    for parameter, local in zip(parameters, fresh, strict=True)
-                },
-            )
-        )
+        # Calls splice a closed body into the caller. Its parameters and
+        # its internal binders (including pattern fields) share one renaming.
+        renamed: dict[str, str] = {}
+        fresh = cast(tuple[Local, ...], _relocate(parameters, names, renamed))
+        moved = cast(Computation, _relocate(renewed(body), names, renamed))
+        inlined = inline(moved)
         for local, argument in reversed(tuple(zip(fresh, call.arguments, strict=True))):
             inlined = Bind(binder=local, first=Return(value=argument), then=inlined)
         return inlined
