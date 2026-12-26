@@ -99,6 +99,28 @@ def test_a_module_that_satisfies_the_theory_matches(
     load(tmp_path / "main.qvr")
 
 
+def test_the_witness_is_independent_of_assignment_order(tmp_path, monkeypatch):
+    """Enumerate the two failures of commutativity in both orders."""
+    from quivers.dsl.theories import models
+
+    verify = models.verify_model
+    observed = []
+
+    def reverse(*args):
+        verdict = verify(*args)
+        if verdict.violations:
+            observed.append(len(verdict.violations))
+            assert models._counterexample(verdict) == models._counterexample(
+                verdict.with_(violations=verdict.violations[::-1])
+            )
+        return verdict
+
+    monkeypatch.setattr(models, "verify_model", reverse)
+    report = _report(tmp_path, _INCLUDED + _module("x"))
+    assert "at x = false, y = true: the left side" in report.error
+    assert 2 in observed
+
+
 @pytest.mark.parametrize("signature", [_INCLUDED, _VIEWED], ids=["include", "view"])
 @pytest.mark.parametrize(
     ("body", "law", "counterexample"),

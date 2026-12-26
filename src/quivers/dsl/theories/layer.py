@@ -41,6 +41,7 @@ from quivers.dsl.theories.carriers import render_value
 from quivers.dsl.theories.classification import classify
 from quivers.dsl.theories.models import (
     MAX_ASSIGNMENTS,
+    _counterexample,
     constructed_model,
     interpreted_model,
 )
@@ -909,7 +910,7 @@ class TheoryLayer:
         verdict = verify_model(model.model, theory, MAX_ASSIGNMENTS)
         if not verdict.violations:
             return None
-        violation = verdict.violations[0]
+        violation = _counterexample(verdict)
         assignment = ", ".join(
             f"{e.key} = {render_value(e.value)}" for e in violation.assignment
         )
