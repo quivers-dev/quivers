@@ -1,10 +1,11 @@
 """Compile a closed tensor computation once, before any tensor data is available.
 
 Inline calls at their checked specialization, eliminate tabulation axes, then
-lower the resulting tensor DAG to Torch. Only whole-axis identities can
-cancel a gather. An unsupported term fails compilation, including a dead
-binding whose evaluation could fail. No sampling, replay of tensor data or
-host scalar extraction is involved.
+lower the resulting tensor DAG to Torch. A full-axis identity cancels a
+gather. A fused attention call can also discharge paired gathers after
+checking the current CPU indices against the complete bank assignment.
+An unsupported term fails compilation, including a dead binding whose
+evaluation could fail. Compilation reads no sample tensor data.
 """
 
 from __future__ import annotations
@@ -1000,6 +1001,92 @@ def _masked_softmax(scores: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     return masked.softmax(-1).masked_fill(hidden, 0.0)
 
 
+def _indexed_attention(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    indices: torch.Tensor,
+    *,
+    attn_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Use grouped-query attention for a regular assignment of heads to banks.
+
+    Parameters
+    ----------
+    q, k, v
+        Query heads and the two unexpanded banks.
+    indices
+        One key and value bank index per head.
+    attn_mask
+        A visibility matrix shared by the heads.
+
+    Returns
+    -------
+    torch.Tensor
+        Attention results in the original head order. Compare the current
+        CPU indices on every call. Other devices and irregular assignments
+        retain both gathers, including their bounds checks.
+    """
+    if (
+        type(q) is type(k) is type(v) is type(indices) is torch.Tensor
+        and indices.device.type == "cpu"
+        and q.dtype in (torch.float32, torch.float64)
+        and q.is_contiguous()
+        and k.is_contiguous()
+        and v.is_contiguous()
+        and _unobserved_cpu(q.dtype == torch.float32)
+    ):
+        banks = k.shape[0]
+        order = torch.arange(q.shape[0], device=indices.device)
+        # A cyclic assignment interleaves the groups. Treat the banks
+        # as a batch and the repetitions as queries of a single bank.
+        if torch.equal(indices, order % banks):
+            queries = q.unflatten(0, (-1, banks)).transpose(0, 1)
+            heads = F.scaled_dot_product_attention(
+                queries,
+                k.unsqueeze(1),
+                v.unsqueeze(1),
+                attn_mask=attn_mask,
+                enable_gqa=True,
+            )
+            return heads.transpose(0, 1).flatten(0, 1)
+        if torch.equal(indices, order // (q.shape[0] // banks)):
+            return F.scaled_dot_product_attention(
+                q, k, v, attn_mask=attn_mask, enable_gqa=True
+            )
+    return F.scaled_dot_product_attention(
+        q, k.index_select(0, indices), v.index_select(0, indices), attn_mask=attn_mask
+    )
+
+
+def _sum_row_products(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+    """Contract banks of single rows with their projections in one product.
+
+    Parameters
+    ----------
+    x, w
+        Rows of shape (banks, 1, width) and weights of shape
+        (banks, width, output).
+
+    Returns
+    -------
+    torch.Tensor
+        One output row. Fold the banks into the contraction only when
+        both views are free and the product runs at native precision.
+    """
+    if (
+        type(x) is type(w) is torch.Tensor
+        and x.device.type == "cpu"
+        and x.dtype == w.dtype
+        and x.dtype in (torch.float32, torch.float64)
+        and x.is_contiguous()
+        and w.is_contiguous()
+        and _unobserved_cpu(x.dtype == torch.float32)
+    ):
+        return x.view(1, -1) @ w.view(-1, w.shape[-1])
+    return torch.bmm(x, w).sum(0)
+
+
 def _emit(
     inputs: tuple[_Expr, ...],
     result: _Expr,
@@ -1039,6 +1126,8 @@ def _emit(
     }
 
     batches: dict[tuple[_Expr, int], fx.Node] = {}
+    row_sums: list[tuple[fx.Node, fx.Node]] = []
+    indexed_heads: list[tuple[fx.Node, fx.Node, fx.Node]] = []
 
     def emit(x: _Expr) -> fx.Node | float | int:
         """Emit an operand once per binding.
@@ -1157,6 +1246,15 @@ def _emit(
             node = graph.call_method("squeeze", (selected, 1))
         elif x.op == "sum_first":
             node = graph.call_method("sum", (args[0], 0))
+            product = args[0]
+            if (
+                not reference
+                and isinstance(product, fx.Node)
+                and product.target is torch.bmm
+                and x.args[0].shape[0] > 1
+                and x.shape[0] == 1
+            ):
+                row_sums.append((product, node))
         elif (
             x.op == "gather"
             and type(args[1]) is int
@@ -1186,6 +1284,21 @@ def _emit(
                 args[:3],
                 {"attn_mask": args[3] if len(args) == 4 else None},
             )
+            q, k, v, *masks = x.args
+            if (
+                k.op == v.op == "select_rows"
+                and k.args[1] is v.args[1]
+                and len(q.shape) == len(k.shape) == len(v.shape) == 3
+                and q.shape[1] == 1
+                and q.shape[-1] == v.shape[-1]
+                and k.args[0].shape == v.args[0].shape
+                and q.shape[0] > k.args[0].shape[0]
+                and q.shape[0] % k.args[0].shape[0] == 0
+                and all(len(mask.shape) == 2 for mask in masks)
+                and isinstance(args[1], fx.Node)
+                and isinstance(args[2], fx.Node)
+            ):
+                indexed_heads.append((args[1], args[2], node))
         elif x.op == "rms" and reference:
             node = graph.call_function(_rms, (args[0], x.number, *args[1:]))
         elif x.op in ("rms", "mapped_rms"):
@@ -1208,6 +1321,31 @@ def _emit(
     if not isinstance(output, fx.Node):
         raise TensorCompileError("expected a tensor result")
     graph.output(output)
+    for keys, values, attention in indexed_heads:
+        # Keep the evaluation order of any intervening strict computation.
+        if (
+            keys.next is values
+            and values.next is attention
+            and attention.args[0] is not keys
+            and attention.args[0] is not values
+            and len(keys.users) == len(values.users) == 1
+        ):
+            attention.target = _indexed_attention
+            attention.args = (
+                attention.args[0],
+                keys.args[0],
+                values.args[0],
+                keys.args[2],
+            )
+            graph.erase_node(values)
+            graph.erase_node(keys)
+    # A product bound by a strict let can also be returned separately.
+    # Fuse only after every use, including the result, has been emitted.
+    for product, total in row_sums:
+        if len(product.users) == 1:
+            product.target = _sum_row_products
+            total.replace_all_uses_with(product)
+            graph.erase_node(total)
     return fx.GraphModule({}, graph).forward
 
 
@@ -1525,15 +1663,29 @@ def _eligible(numbers: NumberDomain) -> bool:
     bool
         Whether region execution preserves the active PyTorch protocols.
     """
+    return numbers.torch_device.type == "cpu" and _unobserved_cpu(
+        numbers.real == "float32"
+    )
+
+
+def _unobserved_cpu(single_precision: bool) -> bool:
+    """Check the arithmetic and observer protocols shared by CPU rewrites.
+
+    Parameters
+    ----------
+    single_precision
+        Whether the product is subject to the float32 matmul setting.
+
+    Returns
+    -------
+    bool
+        Whether the current context permits native CPU arithmetic.
+    """
     return not (
-        numbers.torch_device.type != "cpu"
-        or _SAVED_TENSOR_HOOKS is None
+        _SAVED_TENSOR_HOOKS is None
         or _SAVED_TENSOR_HOOKS(False) is not None
         or torch.is_autocast_enabled("cpu")
-        or (
-            numbers.real == "float32"
-            and torch.get_float32_matmul_precision() != "highest"
-        )
+        or (single_precision and torch.get_float32_matmul_precision() != "highest")
         or torch._C._are_functorch_transforms_active()
         or torch.autograd.forward_ad._current_level >= 0
         or torch.overrides._is_torch_function_mode_enabled()

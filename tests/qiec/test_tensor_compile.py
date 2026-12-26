@@ -591,6 +591,114 @@ def test_reference_products_with_equal_explicit_batch_axes(dtype, size):
     )
 
 
+@pytest.mark.parametrize("reference_mode", [True, False])
+@pytest.mark.parametrize("rows", [1, 3])
+def test_bank_sum_folds_only_a_single_row_in_fused_arithmetic(reference_mode, rows):
+    expr = _tensor_compile._Expr
+    x = expr("parameter", (4, rows, 13))
+    w = expr("parameter", (4, 13, 5))
+    dot = expr("matmul", (4, rows, 5), (x, w))
+    total = expr("sum_first", (rows, 5), (dot,))
+    run = _tensor_compile._emit(
+        (x, w), total, reference=reference_mode, real_input=0, strict=(dot,)
+    )
+    fused = rows == 1 and not reference_mode
+    assert isinstance(run, MethodType)
+    assert (
+        any(
+            n.target is _tensor_compile._sum_row_products
+            for n in run.__self__.graph.nodes
+        )
+        is fused
+    )
+    rng = torch.Generator().manual_seed(173)
+    a = torch.randn(x.shape, dtype=torch.double, generator=rng)
+    b = torch.randn(w.shape, dtype=torch.double, generator=rng)
+    for weights in (b, b.mT.contiguous().mT, b[:1].expand_as(b)):
+        compare(run, lambda y, z: torch.bmm(y, z).sum(0), (a, weights))
+        if not fused or not weights.is_contiguous():
+            torch.testing.assert_close(
+                run(a, weights), torch.bmm(a, weights).sum(0), rtol=0, atol=0
+            )
+
+
+def test_bank_sum_preserves_a_second_use_of_the_product():
+    expr = _tensor_compile._Expr
+    x = expr("parameter", (3, 1, 5))
+    w = expr("parameter", (3, 5, 7))
+    dot = expr("matmul", (3, 1, 7), (x, w))
+    total = expr("sum_first", (1, 7), (dot,))
+    both = expr("record", (), (total, dot), labels=("a", "b"))
+    run = _tensor_compile._emit((x, w), both, reference=False, real_input=0)
+    a, b = torch.randn(x.shape), torch.randn(w.shape)
+    result = run(a, b)
+    expected = torch.bmm(a, b)
+    torch.testing.assert_close(result.field("a"), expected.sum(0), rtol=0, atol=0)
+    torch.testing.assert_close(result.field("b"), expected, rtol=0, atol=0)
+
+
+def test_folded_projection_respects_autocast_and_noncontiguous_rows():
+    rng = torch.Generator().manual_seed(713)
+    a = torch.randn(4, 1, 13, generator=rng)
+    b = torch.randn(4, 13, 5, generator=rng)
+    for rows in (a, a[:1].expand_as(a)):
+        with torch.autocast("cpu"):
+            actual = _tensor_compile._sum_row_products(rows, b)
+            expected = torch.bmm(rows, b).sum(0)
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    x = a[:1].expand_as(a)
+    torch.testing.assert_close(
+        _tensor_compile._sum_row_products(x, b), torch.bmm(x, b).sum(0), rtol=0, atol=0
+    )
+
+
+def test_grouped_attention_rechecks_assignments_and_preserves_strides():
+    expr = _tensor_compile._Expr
+    q = expr("parameter", (4, 1, 7))
+    k = expr("parameter", (2, 13, 7))
+    v = expr("parameter", k.shape)
+    ix = expr("parameter", (4,))
+    mask = expr("parameter", (1, 13))
+    keys = expr("select_rows", (4, 13, 7), (k, ix))
+    values = expr("select_rows", keys.shape, (v, ix))
+    output = expr("attention", q.shape, (q, keys, values, mask))
+    args = (q, k, v, ix, mask)
+    run = _tensor_compile._emit(args, output, reference=False, real_input=0)
+    assert isinstance(run, MethodType)
+    assert any(
+        n.target is _tensor_compile._indexed_attention for n in run.__self__.graph.nodes
+    )
+    strict = _tensor_compile._emit(args, output, reference=True, real_input=0)
+    assert isinstance(strict, MethodType)
+    assert not any(
+        n.target is _tensor_compile._indexed_attention
+        for n in strict.__self__.graph.nodes
+    )
+
+    def expected(query, bank, val, index, keep):
+        return torch.nn.functional.scaled_dot_product_attention(
+            query,
+            bank.index_select(0, index),
+            val.index_select(0, index),
+            attn_mask=keep,
+        )
+
+    rng = torch.Generator().manual_seed(870)
+    a, b, c = [
+        torch.randn(item.shape, dtype=torch.double, generator=rng) for item in (q, k, v)
+    ]
+    indices = torch.empty(8, dtype=torch.long)[::2]
+    keep = torch.arange(13).reshape(1, -1) < 10
+    for mapping in ([0, 1, 0, 1], [0, 0, 1, 1], [1, 0, 1, 1]):
+        indices.copy_(torch.tensor(mapping))
+        compare(run, expected, (a, b, c, indices, keep))
+        compare(run, expected, (a, b.mT.contiguous().mT, c, indices, keep))
+        compare(run, expected, (a, b, c, indices, ~torch.ones_like(keep)))
+    indices[0] = 2
+    with pytest.raises(IndexError):
+        run(a, b, c, indices, keep)
+
+
 def test_no_floating_fusion_for_rationals():
     with pytest.raises(dx.ValidationError, match="floating point"):
         NumberDomain(real="rational", fused=True)
