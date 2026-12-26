@@ -113,6 +113,7 @@ from quivers.qiec.foreign import (
     DeductionBooleanChart,
     DeductionQuotient,
     DeductionWitness,
+    JudgmentQuery,
     TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
@@ -936,6 +937,10 @@ class CoreRuntimeProvider(QiecModel):
             )
         if isinstance(semantics, TextRelationQuery):
             return _text_relation.text_relation_handler(definition, semantics)
+        if isinstance(semantics, JudgmentQuery):
+            from quivers.qiec._judgment_query import judgment_handler
+
+            return judgment_handler(definition, semantics, module.module)
         if isinstance(semantics, TapeSymbols):
             return _tape_symbols.tape_symbols_handler(definition, semantics)
         if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):

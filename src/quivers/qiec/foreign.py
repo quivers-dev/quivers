@@ -61,9 +61,14 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
+    from quivers.structural.signature import Signature
+    from quivers.structural.theories.judgments import JudgmentForm, JudgmentRule
+
     from quivers.qiec._span_finiteness import SpanOrder
     from quivers.qiec.rules import RulePresentation
     from quivers.stochastic.planning import Plan, RuleJoin
+else:
+    Signature = JudgmentForm = JudgmentRule = dx.Model
 
 
 KERNEL_CARRIERS: tuple[TypeExpr, ...] = (LOG_WEIGHT, REAL_TYPE, BOOL, INT)
@@ -1291,6 +1296,57 @@ class TextRelationQuery(QiecModel):
             raise ValueError("a rendering names one tape and a query names none")
 
 
+class JudgmentQuery(QiecModel):
+    """A moded judgment and the complete system its premises can call.
+
+    Parameters
+    ----------
+    signature, forms, rules
+        The checked term signature and the mutually recursive judgments.
+    name, operation
+        The judgment and the reading of its output positions.
+    sequence, context
+        The constructors and applied type of a stated context list.
+        Both are absent when the context is empty or the form has none.
+    results, result
+        The Err and Ok constructors and applied Result type, when imported.
+    tag
+        The wire discriminator.
+    """
+
+    signature: Signature = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    forms: tuple[JudgmentForm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    rules: tuple[JudgmentRule, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    name: str
+    operation: Literal["infer", "check"]
+    sequence: tuple[ConstructorId, ConstructorId] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    context: TypeApplication | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    results: tuple[ConstructorId, ConstructorId] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    result: TypeApplication | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["judgment-query"] = "judgment-query"
+
+    @dx.model_validator()
+    def _check_records(self) -> None:
+        """Resolve the structural types after the QIEC imports they depend on."""
+        from quivers.structural.signature import Signature
+        from quivers.structural.theories.judgments import JudgmentForm, JudgmentRule
+
+        if (
+            not isinstance(self.signature, Signature)
+            or any(not isinstance(x, JudgmentForm) for x in self.forms)
+            or any(not isinstance(x, JudgmentRule) for x in self.rules)
+        ):
+            raise ValueError("expected structural judgment declarations")
+
+
 class TapeSymbols(QiecModel):
     """A conversion between a tape's words and lists of its symbol names.
 
@@ -1694,6 +1750,7 @@ type ForeignSemantics = (
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
+    | JudgmentQuery
     | TapeSymbols
     | StringGraphQuery
     | StringGraphBeliefQuery
@@ -1702,6 +1759,7 @@ type ForeignSemantics = (
 
 
 __all__ = [
+    "JudgmentQuery",
     "TapeSymbols",
     "TextRelationQuery",
     "DeductionBooleanChart",
