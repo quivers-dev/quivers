@@ -6,7 +6,6 @@ from functools import lru_cache
 import json
 import math
 import re
-import subprocess
 
 import numpy as np
 import pandas as pd
@@ -21,7 +20,7 @@ from quivers.dsl.parser import parse
 from quivers.formulas import families, formula_to_qvr
 from quivers.inference import trace
 from quivers.transpile import available_targets, transpile
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 from tests.transpile.probes._protocol import Point
 from tests.transpile.probes.church import ChurchProbe
@@ -138,7 +137,7 @@ def test_formula_link_renders_and_reparses_on_every_external_target(link, target
 def test_formula_link_stan_passes_real_typechecking(link, tmp_path):
     path = tmp_path / f"{link}.stan"
     path.write_bytes(_rendered(link, "stan"))
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,
@@ -235,7 +234,7 @@ def test_formula_link_webppl_compiles_and_executes_model(link, tmp_path):
 @pytest.mark.parametrize("target", ["turing", "gen"])
 @pytest.mark.parametrize("link", LINKS)
 def test_formula_link_julia_source_passes_language_parser(link, target):
-    result = subprocess.run(
+    result = run_tool(
         [
             require_tool("julia"),
             "--startup-file=no",
@@ -268,7 +267,7 @@ def test_formula_link_jags_compiles_and_evaluates_deterministic_means(
         f'model in "{model}"\ndata in "{data}"\ncompile, nchains(1)\ninitialize\n'
         f'monitor mu\nupdate 1\ncoda *, stem("{stem}")\nexit\n'
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("jags"), str(commands)],
         capture_output=True,
         text=True,

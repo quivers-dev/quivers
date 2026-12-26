@@ -77,6 +77,7 @@ from torch import Tensor
 from torch.distributions import Chi2, Distribution, constraints
 
 from quivers._lazy import lazy_module
+from quivers._numpy_indices import _indices
 from quivers._traced import opaque_call
 
 if TYPE_CHECKING:
@@ -648,7 +649,7 @@ def _segment_counts(observed: np.ndarray, segment: np.ndarray) -> Tensor:
     """
 
     return torch.as_tensor(
-        np.bincount(segment[observed], minlength=int(segment[-1]) + 1)
+        np.bincount(_indices(segment[observed]), minlength=int(segment[-1]) + 1)
     )
 
 
@@ -1174,7 +1175,7 @@ def _autoregressive_terms(
             -1, members, innovation.square() / variance[..., None]
         )
         counts = torch.as_tensor(
-            np.bincount(segment[tail], minlength=segment_count),
+            np.bincount(_indices(segment[tail]), minlength=segment_count),
             dtype=value.dtype,
             device=device,
         )

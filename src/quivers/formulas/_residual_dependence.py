@@ -1302,6 +1302,13 @@ class ResidualResponse(Distribution):
         remaining = quadratic - gradient.square() / precision
         variance = variance * (nu + remaining) / (nu + count - 1)
         degrees = (nu + count - 1).expand_as(location)
+        # StudentT subtracts two lgamma values that may dwarf the score.
+        # Widen only this density evaluation on CPU (including wasm32).
+        if location.device.type == "cpu" and location.dtype == torch.float32:
+            law = StudentT(
+                degrees.double(), location.double(), variance.double().sqrt()
+            )
+            return law.log_prob(value.double()).to(location.dtype)
         return StudentT(degrees, location, variance.sqrt()).log_prob(value)
 
     @property

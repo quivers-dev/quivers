@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import re
-import subprocess
 from pathlib import Path
 from types import FunctionType
 
@@ -14,7 +13,7 @@ import pytest
 
 from quivers.dsl import parse
 from quivers.transpile import transpile
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 
 _PUSHFORWARD = """
 object Row : FinSet 3
@@ -191,7 +190,7 @@ def test_stan_compiles_native_density_and_sample_functions(
     )
     assert count == 1
     program.write_text(augmented, encoding="utf-8")
-    subprocess.run(
+    run_tool(
         [require_tool("stanc"), "--print-cpp", str(program)],
         check=True,
         capture_output=True,

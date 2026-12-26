@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
-import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -12,6 +11,7 @@ import panproto
 
 from quivers import _grammar_manifest as _manifest
 from tools.grammar_assets import HistoryEntry, parse_actions, unshipped_store_objects
+from tests._checkout import checkout_files, generate_grammar
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -27,12 +27,7 @@ def test_packaged_grammar_json_matches_generated_source() -> None:
 def test_grammar_js_generates_the_checked_in_grammar_data(tmp_path: Path) -> None:
     for name in ("grammar.js", "tree-sitter.json", "package.json"):
         shutil.copy2(GRAMMAR_ROOT / name, tmp_path / name)
-    subprocess.run(
-        ["tree-sitter", "generate", "--no-parser"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-    )
+    generate_grammar(tmp_path)
     for name in ("grammar.json", "node-types.json"):
         generated = (tmp_path / "src" / name).read_bytes()
         assert generated == (GRAMMAR_ROOT / "src" / name).read_bytes(), name
@@ -103,14 +98,7 @@ def _store() -> tuple[Sequence[HistoryEntry], dict[str, str]]:
 
 def _tracked() -> frozenset[str]:
     """The store objects git tracks."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--", _OBJECTS],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return frozenset(path for path in listed.split("\0") if path)
+    return frozenset(checkout_files(REPO_ROOT, _OBJECTS))
 
 
 def test_a_clean_checkout_serves_every_pinned_schema_commit() -> None:

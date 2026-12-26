@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
@@ -124,7 +125,7 @@ def _label(key: ProgramKey) -> str:
 # ---------------------------------------------------------------------------
 
 
-def gallery_programs() -> list[tuple[str, Module]]:
+def gallery_programs() -> Iterator[tuple[str, Module]]:
     """Every gallery program as `(stem, flat module)`, stem-sorted.
 
     Returns
@@ -133,7 +134,8 @@ def gallery_programs() -> list[tuple[str, Module]]:
         Each example's stem with its module graph interpreted into one
         flat module, so a package is measured like a single file.
     """
-    return [(stem, gallery_module(stem)) for stem in gallery_stems()]
+    for stem in gallery_stems():
+        yield stem, gallery_module(stem)
 
 
 def construct_fixtures() -> list[_load.Fixture]:

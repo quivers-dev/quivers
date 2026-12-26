@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator, Iterator
 from typing import TYPE_CHECKING, Literal
 
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import numpy as np
 from narwhals.typing import IntoDataFrame
 import torch
@@ -55,7 +55,7 @@ def evaluate_responses(
     if data is None:
         values = fitted_response.values
     else:
-        frame = nw.from_native(data, eager_only=True).to_pandas()
+        frame = pandas_frame(data)
         response = fitted_response.evaluator
         if response is None:
             raise ValueError(

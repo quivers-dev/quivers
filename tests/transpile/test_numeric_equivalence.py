@@ -199,10 +199,10 @@ def test_log_density_equivalence(
     contract that flips on regression / closure.
     """
     image, ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(
             f"docker image {image!r} not available; the session-scope "
-            f"`_ensure_docker_environment` autouse fixture should have "
+            f"`_ensure_docker_environment` session fixture should have "
             f"built it. Re-check `tests/transpile/docker/build.sh` and "
             f"the conftest setup."
         )

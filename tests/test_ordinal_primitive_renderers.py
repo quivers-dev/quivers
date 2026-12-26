@@ -7,7 +7,6 @@ from functools import lru_cache
 import json
 import math
 from pathlib import Path
-import subprocess
 
 import numpy as np
 import panproto
@@ -26,7 +25,7 @@ from quivers.transpile._runtime_sources import (
     javascript_runtime_source,
     python_runtime_source,
 )
-from tests.transpile._tools import require_tool, require_scheme
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 
@@ -196,7 +195,7 @@ def test_ordinary_probability_renderers_define_helpers_or_refuse_explicitly(
 def test_probability_stan_helpers_pass_real_typechecking(name, tmp_path):
     path = tmp_path / (name + ".stan")
     path.write_bytes(_rendered(name, "stan"))
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,
@@ -277,7 +276,7 @@ var error = function(message) { throw new Error(message); };
             else repr(value)
         )
         driver += f'var refused = false; try {{ _qvr_{name}_scalar({literal}); }} catch (e) {{ refused = true; }} if (!refused) {{ throw new Error("domain accepted"); }}\n'
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("node"), "-e", driver], capture_output=True, text=True, timeout=60
     )
     assert result.returncode == 0, result.stderr
@@ -320,7 +319,7 @@ def test_shared_scheme_probability_runtime_values_and_domains(tmp_path):
             )
     path = tmp_path / "probability.scm"
     path.write_text(runtime + "\n" + "\n".join(calls) + "\n")
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(path)],
         capture_output=True,
         text=True,
@@ -416,7 +415,7 @@ def test_shared_julia_probability_runtime_executes_values_and_domains(tmp_path):
             source += f'\ntry; _qvr_{name}({literal}); error("domain accepted"); catch exception; exception isa ErrorException && exception.msg == "domain accepted" && rethrow(); end\n'
     path = tmp_path / "probability.jl"
     path.write_text(source)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(path)],
         capture_output=True,
         text=True,
@@ -572,6 +571,7 @@ def test_checked_probability_conditionals_preserve_reference_and_pyro_lazy_domai
     value,
 ):
     import pyro
+
     from quivers.dsl import loads
     from quivers.qiec.execution import ExecutionFailure
 

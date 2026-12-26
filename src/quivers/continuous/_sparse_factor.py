@@ -45,6 +45,7 @@ from torch import Tensor
 from torch.autograd.function import FunctionCtx
 from typing import Literal, Protocol, cast
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.sparse import SparseMatrix, SparsePattern, SparseStructureError
 
@@ -189,9 +190,12 @@ def _build_plan(indptr: np.ndarray, indices: np.ndarray, n: int) -> SelectedInve
         raise SparseStructureError(
             "the sparse factor does not store its diagonal first"
         )
-    columns = np.repeat(np.arange(n, dtype=np.int64), np.diff(indptr))
+    # Repeat counts index an allocated array and fit in intp. The flattened
+    # keys below can exceed that range on wasm32 and still need int64.
+    lengths = np.diff(indptr).astype(np.intp, copy=False)
+    columns = np.repeat(np.arange(n, dtype=np.int64), lengths)
     keys = columns * n + indices.astype(np.int64)
-    counts = (np.diff(indptr) - 1).astype(np.int64)
+    counts = lengths.astype(np.int64, copy=False) - 1
     parent = np.full(n, -1, dtype=np.int64)
     has_parent = counts > 0
     parent[has_parent] = indices[indptr[:-1][has_parent] + 1]
@@ -201,7 +205,7 @@ def _build_plan(indptr: np.ndarray, indices: np.ndarray, n: int) -> SelectedInve
             counts[:-1] == counts[1:] + 1
         )
     firsts = np.flatnonzero(~continues)
-    lasts = np.append(firsts[1:], n) - 1
+    lasts = np.append(firsts[1:], np.intp(n)) - 1
     supernode_of = np.repeat(np.arange(firsts.size), lasts - firsts + 1)
     supernode_parent = np.where(
         parent[lasts] >= 0, supernode_of[np.maximum(parent[lasts], 0)], -1
@@ -477,7 +481,7 @@ def _column_structure(
     order = np.argsort(cols, kind="stable")
     indices = np.ascontiguousarray(rows[order], dtype=np.int32)
     indptr = np.zeros(pattern.n_cols + 1, dtype=np.int32)
-    np.cumsum(np.bincount(cols, minlength=pattern.n_cols), out=indptr[1:])
+    np.cumsum(np.bincount(_indices(cols), minlength=pattern.n_cols), out=indptr[1:])
     _COLUMN_CACHE[key] = (rows, cols, order, indices, indptr)
     if len(_COLUMN_CACHE) > _COLUMN_CACHE_SIZE:
         _COLUMN_CACHE.popitem(last=False)

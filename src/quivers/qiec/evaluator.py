@@ -61,6 +61,7 @@ from quivers.qiec._tensor_operands import (
     dense_axis_reduction,
     dense_floating_tensor,
     dense_pointwise_gather,
+    dense_rdft_slice,
     dense_row_gather_operands,
     dense_slice,
 )
@@ -4999,6 +5000,19 @@ class Evaluator:
         if isinstance(value, LetValue):
             scope = Scope.of(environment)
             for binding in value.bindings:
+                if (
+                    binding is value.bindings[-1]
+                    and isinstance(binding.value, TensorKernel)
+                    and binding.value.kernel == "rdft"
+                    and isinstance(value.body, Comprehension | TensorValue)
+                    and not self.numbers.is_exact
+                    and not self._holes_live
+                ):
+                    band = dense_rdft_slice(
+                        binding.binder, binding.value, value.body, scope
+                    )
+                    if band is not None:
+                        return band
                 scope = scope.bind(binding.binder, self._value(binding.value, scope))
             return self._value(value.body, scope)
         if isinstance(value, RecordValue):

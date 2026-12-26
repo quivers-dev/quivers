@@ -30,13 +30,12 @@ The check is syntax-only (no execution). Per backend:
 from __future__ import annotations
 
 import pathlib
-import subprocess
 import tempfile
 
 import pytest
 
 from quivers.dsl.parser import parse
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from quivers.transpile import transpile
 
 
@@ -65,7 +64,6 @@ define collision(class : Int, qiec_handlers : Int, end : Int) : Int !{} =
     return class
 """
 
-_SCHEME_EXECUTABLE = require_scheme()
 
 _EXTERNAL_PROGRAMS = (
     pytest.param(_BETA_BERNOULLI, id="probabilistic"),
@@ -92,7 +90,7 @@ def _run_syntax_check(
     here, only later.
     """
     require_tool(binary)
-    completed = subprocess.run(
+    completed = run_tool(
         argv,
         input=input_bytes,
         capture_output=True,
@@ -249,9 +247,10 @@ def test_church_external_syntax(program: str, tmp_path) -> None:
     source = transpile(parse(program), target="church")
     script = tmp_path / "model.scm"
     script.write_bytes(source)
+    scheme = require_scheme()
     rc, out, err = _run_syntax_check(
-        _SCHEME_EXECUTABLE,
-        [_SCHEME_EXECUTABLE, "--script", str(script)],
+        scheme,
+        [scheme, "--script", str(script)],
         input_bytes=b"",
     )
     assert rc == 0, (

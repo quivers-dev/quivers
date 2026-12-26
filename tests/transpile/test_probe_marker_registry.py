@@ -29,6 +29,12 @@ _TRANSPILE_DIR = pathlib.Path(__file__).parent
 _NOT_PROBE_TIERS = frozenset({"test_probe_cache"})
 
 
+def test_nonprobe_does_not_request_docker(request):
+    """A local transpiler test must never trigger Docker startup."""
+    assert request.node.get_closest_marker("probe") is None
+    assert "_ensure_docker_environment" not in request.fixturenames
+
+
 def _modules_calling_run_probe() -> set[str]:
     """Stems of the modules under `tests/transpile/` whose source
     contains a call to `run_probe` or `run_probe_script`.

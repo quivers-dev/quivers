@@ -30,13 +30,12 @@ form reproduces the declared joint.
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 
 import pytest
 
 from quivers.dsl.parser import parse
 from quivers.transpile import transpile
+from tests.transpile._tools import find_tool, run_tool
 
 
 def _stan(source: str) -> str:
@@ -161,9 +160,9 @@ export components
     compact = "".join(emitted.split())
     assert f"vector{bounds}[2]loc;" in compact
     assert "vector<lower=0>[2]scale;" in compact
-    binary = shutil.which("stanc")
+    binary = find_tool("stanc")
     if binary is not None:
-        done = subprocess.run(
+        done = run_tool(
             [binary, "--info", "-"],
             input=emitted.encode(),
             capture_output=True,

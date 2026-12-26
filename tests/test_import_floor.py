@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import importlib
 import os
-import subprocess
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +18,7 @@ import pytest
 
 import quivers
 from quivers._lazy import lazy_exports
+from tests._fresh_python import fresh_python
 from tests._import_graph import (
     ImportGraph,
     import_graph,
@@ -128,19 +128,15 @@ def _fresh_import(module: str, then: str = "") -> tuple[str, frozenset[str]]:
         The interpreter's error output, empty when the import succeeded,
         and the subpackages of ``quivers`` it loaded.
     """
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), *sys.path])}
+    env = None
+    if sys.platform != "emscripten":
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), *sys.path])}
     script = (
         f"import sys, {module}\n{then}\n"
         "print(' '.join(sorted({m.split('.')[1] for m in sys.modules "
         "if m.startswith('quivers.')})))"
     )
-    done = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-    )
+    done = fresh_python(script, env=env)
     if done.returncode != 0:
         return done.stderr.strip() or f"exit {done.returncode}", frozenset()
     lines = done.stdout.strip().splitlines()
@@ -160,8 +156,13 @@ def _fresh_imports(modules: frozenset[str]) -> dict[str, str]:
     dict of str to str
         Each module whose import failed, with the interpreter's error.
     """
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = dict(zip(sorted(modules), pool.map(_fresh_import, sorted(modules))))
+    if sys.platform == "emscripten":
+        results = {name: _fresh_import(name) for name in sorted(modules)}
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = dict(
+                zip(sorted(modules), pool.map(_fresh_import, sorted(modules)))
+            )
     return {module: error for module, (error, _) in results.items() if error}
 
 

@@ -17,11 +17,16 @@ from quivers._lazy import LazyModule, lazy_module
 
 def _write_module(root: Path, name: str, delay: float = 0.0) -> Path:
     log = root / f"{name}.log"
+    pause = (
+        "from tests._concurrent import suspend"
+        if sys.platform == "emscripten" and delay
+        else "from time import sleep as suspend"
+    )
     (root / f"{name}.py").write_text(
-        "import time\n"
+        f"{pause}\n"
         f"with open({str(log)!r}, 'a') as handle:\n"
         "    handle.write('run\\n')\n"
-        f"time.sleep({delay})\n"
+        f"suspend({delay})\n"
         "VALUE = 41\n"
         "def answer():\n"
         "    return VALUE + 1\n"
@@ -80,6 +85,12 @@ def test_two_threads_reading_at_once_execute_the_module_once(
     # while the first is still importing
     log = _write_module(module_root, "lazy_raced", delay=0.3)
     module = lazy_module("lazy_raced")
+    if sys.platform == "emscripten":
+        from tests._concurrent import overlapping
+
+        assert overlapping(lambda _: module.answer(), 2, 2) == [42, 42]
+        assert _runs(log) == 1
+        return
     start = threading.Barrier(2)
     answers: list[int] = []
     failures: list[BaseException] = []

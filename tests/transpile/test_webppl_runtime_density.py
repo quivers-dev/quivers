@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,7 +11,8 @@ import torch
 from torch.distributions import LKJCholesky
 
 import quivers.transpile
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
+from tests.transpile._webppl import run_webppl
 
 ETAS = [0.7, 2.0, 3.5]
 """The concentrations scored."""
@@ -51,7 +51,7 @@ const scores = {json.dumps(ETAS)}.map(eta => {{
 }});
 console.log(JSON.stringify(scores));
 """
-    finished = subprocess.run(
+    finished = run_tool(
         [require_tool("node"), "-"],
         input=LIBRARY + RUNTIME.read_text() + query,
         capture_output=True,
@@ -99,13 +99,7 @@ var posterior = Infer({method: 'enumerate'}, function() {
 display(JSON.stringify([posterior.score(true), posterior.score(false)]));
 """
     )
-    result = subprocess.run(
-        [require_tool("webppl"), str(path)],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    )
+    result = run_webppl(path)
     assert json.loads(result.stdout.splitlines()[0]) == pytest.approx(
         [math.log(0.75), math.log(0.25)]
     )

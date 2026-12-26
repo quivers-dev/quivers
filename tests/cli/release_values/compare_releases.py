@@ -195,6 +195,10 @@ def installed_version(python: str) -> str:
     subprocess.CalledProcessError
         If the environment does not hold the library.
     """
+    if sys.platform == "emscripten" and python == sys.executable:
+        from importlib.metadata import version
+
+        return f"v{version('quivers')}"
     asked = "from importlib.metadata import version; print(version('quivers'))"
     done = subprocess.run(
         [python, "-c", asked], capture_output=True, text=True, check=True
@@ -328,12 +332,27 @@ def extract_revision(revision: str, target: Path, repository: Path) -> None:
     subprocess.CalledProcessError
         If the repository has no such revision.
     """
-    listed = subprocess.run(
-        ["git", "-C", str(repository), "ls-tree", "-r", "-z", "--name-only", revision],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\0")
+    if sys.platform == "emscripten":
+        from qvr_browser_git import run
+
+        listing = run(["ls-tree", "-r", "--name-only", "-z", revision], repository)
+        listed = listing.decode().split("\0")
+    else:
+        listed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repository),
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                revision,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split("\0")
     tops = {Path(path).parts[0] for path in listed if path.endswith(SOURCES)}
     files = [
         path
@@ -403,6 +422,28 @@ def extract_paths(
     subprocess.CalledProcessError
         If the revision lacks one of them.
     """
+    if sys.platform == "emscripten":
+        if revision == "HEAD" and repository == REPOSITORY:
+            from tests._checkout import link_head
+
+            link_head(repository, paths, target)
+            return
+        from io import BytesIO
+
+        from qvr_browser_git import run
+
+        data = run(["archive", "--format=tar", revision], repository)
+        with tarfile.open(fileobj=BytesIO(data)) as archive:
+            members = [
+                item
+                for item in archive
+                if any(
+                    item.name == path or item.name.startswith(path + "/")
+                    for path in paths
+                )
+            ]
+            archive.extractall(target, members=members, filter="data")
+        return
     command = ["git", "-C", str(repository), "--literal-pathspecs", "archive"]
     command += [revision, "--", *paths]
     with subprocess.Popen(command, stdout=subprocess.PIPE) as archive:
@@ -442,13 +483,39 @@ def fetch_packages(root: Path, release: Release) -> None:
         if not tomllib.loads(manifest.read_text()).get("dependencies"):
             continue
         for verb in ("lock", "fetch"):
-            done = subprocess.run(
-                [release.python, "-W", "ignore", "-m", "quivers.cli", verb],
-                cwd=manifest.parent,
-                env=environment(release),
-                capture_output=True,
-                text=True,
-            )
+            command = [release.python, "-W", "ignore", "-m", "quivers.cli", verb]
+            if sys.platform == "emscripten":
+                from contextlib import chdir, redirect_stderr, redirect_stdout
+                from io import StringIO
+
+                from quivers.cli import main as cli
+
+                if release.python != sys.executable:
+                    raise ValueError(
+                        "a browser worker can run only its bundled interpreter"
+                    )
+                # Run both commands on this worker's filesystem so the lock
+                # and the complete package cache survive for the comparison.
+                stdout, stderr = StringIO(), StringIO()
+                with (
+                    chdir(manifest.parent),
+                    redirect_stdout(stdout),
+                    redirect_stderr(stderr),
+                    warnings.catch_warnings(),
+                ):
+                    warnings.simplefilter("ignore")
+                    status = cli([verb])
+                done = subprocess.CompletedProcess(
+                    command, status, stdout.getvalue(), stderr.getvalue()
+                )
+            else:
+                done = subprocess.run(
+                    command,
+                    cwd=manifest.parent,
+                    env=environment(release),
+                    capture_output=True,
+                    text=True,
+                )
             if done.returncode:
                 raise Unfetched(
                     "unfinished: nothing was compared, since the packages of "
@@ -679,6 +746,52 @@ def run_module(
     subprocess.CompletedProcess[str]
         The process, which has ended.
     """
+    if sys.platform == "emscripten":
+        from tests._fresh_python import fresh_python
+
+        if release.python != sys.executable or batches.through:
+            raise ValueError("a browser worker can run only its bundled interpreter")
+        # The job directory can also hold an entire exported checkout.
+        # Copy only the release paths absent from the bundled interpreter
+        # and the files the worker reads, including its append-only log.
+        inputs = set(map(Path, release.path)) - {REPOSITORY, REPOSITORY / "src"}
+        if name == "law_domains":
+            # The worker writes the installed families' constraints to this
+            # path. Only the migration and reader workers consume job files.
+            outputs = [str(job.resolve())]
+        elif name == "migrate_programs":
+            migration = MigrationJob.model_validate_json(job.read_text())
+            inputs.update(
+                (
+                    job,
+                    Path(migration.before),
+                    Path(migration.stage),
+                    Path(migration.after),
+                    Path(migration.output),
+                )
+            )
+            outputs = [
+                str(Path(migration.after) / file)
+                for unit in migration.units
+                for file in unit
+            ]
+            outputs.append(migration.output)
+        else:
+            reading = Job.model_validate_json(job.read_text())
+            inputs.update((job, Path(reading.root), Path(reading.output)))
+            outputs = [reading.output]
+        return fresh_python(
+            f"{__package__}.{name}",
+            str(job.resolve()),
+            ignore_warnings=True,
+            module=True,
+            cwd=job.parent,
+            inputs=tuple(
+                path for path in sorted(inputs) if inputs.isdisjoint(path.parents)
+            ),
+            outputs=tuple(outputs),
+            env=environment(release),
+        )
     module = [release.python, "-W", "ignore", "-m", f"{__package__}.{name}"]
     return subprocess.run(
         [*batches.through, *module, str(job.resolve())],

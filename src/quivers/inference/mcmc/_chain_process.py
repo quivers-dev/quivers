@@ -102,6 +102,50 @@ def worker_payload(worker: ChainWorker, chains: tuple[int, ...]) -> bytes:
     return payload
 
 
+def _records(data: bytes, index: int, chains: tuple[int, ...]) -> ChainStates:
+    outcome = pickle.loads(data)
+    if outcome[0] != "ok":
+        raise RuntimeError(
+            f"parallel chain worker {index} (chains {list(chains)}) failed with "
+            f"{outcome[1]}: {outcome[2]}\n{outcome[3]}"
+        )
+    return outcome[1]
+
+
+def _browser_workers(
+    payloads: Sequence[bytes], assignments: Sequence[tuple[int, ...]], threads: int
+) -> list[ChainStates]:
+    """Send the same recipes to isolated offline pyjs workers."""
+    import base64
+    from importlib import import_module
+    import json
+
+    js = import_module("js")
+    run_sync = import_module("pyjs").run_sync
+    request = json.dumps(
+        {
+            "recipes": [base64.b64encode(payload).decode() for payload in payloads],
+            "threads": threads,
+            "paths": [entry for entry in sys.path if entry],
+        }
+    )
+    reply = json.loads(run_sync(js.quiversChains(request)))
+    if "index" in reply:
+        index = reply["index"]
+        if "records" in reply:
+            _records(base64.b64decode(reply["records"]), index, assignments[index])
+        raise RuntimeError(
+            f"parallel chain worker {index} (chains {list(assignments[index])}) "
+            f"failed before returning its chains: {reply.get('error')}"
+        )
+    return [
+        _records(base64.b64decode(data), index, chains)
+        for index, (data, chains) in enumerate(
+            zip(reply["results"], assignments, strict=True)
+        )
+    ]
+
+
 def run_worker_processes(
     worker: ChainWorker, assignments: Sequence[tuple[int, ...]], threads: int
 ) -> list[ChainStates]:
@@ -131,6 +175,8 @@ def run_worker_processes(
         also when the caller is interrupted.
     """
     payloads = [worker_payload(worker, chains) for chains in assignments]
+    if sys.platform == "emscripten":
+        return _browser_workers(payloads, assignments, threads)
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(entry for entry in sys.path if entry)
     processes: list[subprocess.Popen[bytes]] = []
@@ -163,14 +209,7 @@ def run_worker_processes(
                         f"{list(assignments[index])}) exited with status {code} "
                         "before returning its chains"
                     )
-                outcome = pickle.loads(records.read_bytes())
-                if outcome[0] != "ok":
-                    raise RuntimeError(
-                        f"parallel chain worker {index} (chains "
-                        f"{list(assignments[index])}) failed with "
-                        f"{outcome[1]}: {outcome[2]}\n{outcome[3]}"
-                    )
-                parts.append(outcome[1])
+                parts.append(_records(records.read_bytes(), index, assignments[index]))
             return parts
         finally:
             for process in processes:

@@ -39,6 +39,7 @@ for the recursion and back to its device after it.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable
 from functools import cache
 from typing import TYPE_CHECKING, Literal, cast
@@ -232,6 +233,107 @@ def idft(
     return torch.fft.ifft(value, n=_length(n), dim=_axis(value, axis), norm=norm)
 
 
+# An RFFT adjoint pads its upstream derivative to a full complex
+# spectrum and takes a complex inverse FFT. Keep each of those two
+# temporaries below 128 MiB on wasm32 whenever a batch is splittable.
+_RFFT_SCRATCH = 128 << 20 if sys.platform == "emscripten" else None
+
+
+class _BatchedRFFT(torch.autograd.Function):
+    """Keep one real adjoint, releasing each complex FFT workspace promptly.
+
+    Simply concatenating independent RFFTs leaves every inverse transform
+    live until SplitBackward joins the real views of those complex tensors.
+    The adjoint of selecting the half spectrum zero-fills the omitted bins.
+    Thus PyTorch's complex inverse with the reciprocal normalization gives
+    the input derivative after projection onto the real component.
+    """
+
+    @staticmethod
+    def forward(ctx, value, dim, width, norm, limit, band):  # type: ignore[override]
+        ctx.settings = (dim, value.size(dim), width, norm, limit, band)
+        if band is None:
+            return torch.fft.rfft(value, n=width, dim=dim, norm=norm)
+        # A contiguous final-axis band can discard the other frequencies
+        # before transforming the next group of rows. Never keep an FFT
+        # alive through a view of the selected bins.
+        start, length = band
+        rows = value.flatten(0, -2)
+        count = max(1, limit // (width * 2 * value.element_size()))
+        bands = []
+        for part in rows.split(count):
+            spectrum = torch.fft.rfft(part, n=width, dim=-1, norm=norm)
+            bands.append(spectrum.narrow(-1, start, length).clone())
+            del spectrum
+        return torch.cat(bands).view(*value.shape[:-1], length)
+
+    @staticmethod
+    def backward(ctx, gradient):  # type: ignore[override]
+        dim, samples, width, norm, limit, band = ctx.settings
+        inverse = {"backward": "forward", "forward": "backward", "ortho": "ortho"}[norm]
+        shape = list(gradient.shape)
+        shape[dim] = samples
+        result = gradient.real.new_empty(shape)
+
+        def write(part: torch.Tensor, dest: torch.Tensor) -> None:
+            rows = part.numel() // part.size(dim)
+            size = rows * width * part.element_size()
+            if size > limit and rows > 1:
+                batch = max((d for d in range(part.ndim) if d != dim), key=part.size)
+                count = max(1, limit * part.size(batch) // size)
+                # Use a new single view for each write. PyTorch forbids
+                # in-place updates to sibling split views under create_graph.
+                for i, tile in enumerate(part.split(count, batch)):
+                    write(tile, dest.narrow(batch, i * count, tile.size(batch)))
+                return
+            # The adjoint of a band selection inserts zeros on both sides.
+            # ifft already pads on the right to its requested length.
+            if band is not None and band[0]:
+                part = torch.nn.functional.pad(part, (band[0], 0))
+            projected = torch.fft.ifft(part, n=width, dim=dim, norm=inverse).real
+            length = min(width, samples)
+            dest.narrow(dim, 0, length).copy_(projected.narrow(dim, 0, length))
+
+        if samples > width:
+            result.narrow(dim, width, samples - width).zero_()
+        write(gradient, result)
+        return result, None, None, None, None, None
+
+
+def _rdft_band(
+    value: torch.Tensor, width: int, norm: Norm, start: int, length: int
+) -> torch.Tensor | None:
+    """Fuse a checked slice of a large final-axis transform if it saves space."""
+    limit = _RFFT_SCRATCH
+    if (
+        limit is None
+        or type(value) is not torch.Tensor
+        or value.ndim < 2
+        or value.dtype not in (torch.float32, torch.float64)
+        or not value.is_contiguous()
+        or value.numel() == 0
+        or is_functorch_wrapped_tensor(value)
+        or torch.autograd.forward_ad._current_level >= 0
+        or length * 2 > width // 2 + 1
+    ):
+        return None
+    rows = value.numel() // value.size(-1)
+    if rows <= 1 or rows * width * 2 * value.element_size() <= limit:
+        return None
+    return cast(
+        "torch.Tensor",
+        opaque_call(
+            _BatchedRFFT.apply,
+            value,
+            value.ndim - 1,
+            width,
+            norm,
+            limit,
+            (start, length),
+        ),
+    )
+
+
 def rdft(
     value: torch.Tensor, axis: int = -1, n: int | None = None, norm: Norm = "backward"
 ) -> torch.Tensor:
@@ -261,7 +363,33 @@ def rdft(
     """
     if value.is_complex():
         raise SignalError("rdft takes real samples; use dft for complex ones")
-    return torch.fft.rfft(value, n=_length(n), dim=_axis(value, axis), norm=norm)
+    length = _length(n)
+    dim = _axis(value, axis)
+    if (
+        _RFFT_SCRATCH is not None
+        and value.ndim > 1
+        and value.requires_grad
+        and torch.is_grad_enabled()
+        and value.numel()
+    ):
+        width = length or value.size(dim)
+        rows = value.numel() // value.size(dim)
+        scratch = rows * width * 2 * value.element_size()
+        if (
+            scratch > _RFFT_SCRATCH
+            and rows > 1
+            and type(value) is torch.Tensor
+            and value.dtype in (torch.float32, torch.float64)
+            and not is_functorch_wrapped_tensor(value)
+            and torch.autograd.forward_ad._current_level < 0
+        ):
+            return cast(
+                "torch.Tensor",
+                opaque_call(
+                    _BatchedRFFT.apply, value, dim, width, norm, _RFFT_SCRATCH, None
+                ),
+            )
+    return torch.fft.rfft(value, n=length, dim=dim, norm=norm)
 
 
 def irdft(
@@ -1187,8 +1315,13 @@ def _mean_squared_product(
         and weights.is_contiguous()
         and getattr(rows, "names", (None, None, None)) == (None, None, None)
         and getattr(weights, "names", (None, None, None)) == (None, None, None)
-        and torch.autograd.forward_ad.unpack_dual(rows).tangent is None
-        and torch.autograd.forward_ad.unpack_dual(weights).tangent is None
+        and (
+            torch.autograd.forward_ad._current_level < 0
+            or (
+                torch.autograd.forward_ad.unpack_dual(rows).tangent is None
+                and torch.autograd.forward_ad.unpack_dual(weights).tangent is None
+            )
+        )
     ):
         if not torch.is_grad_enabled() or not (
             rows.requires_grad or weights.requires_grad
@@ -1260,7 +1393,11 @@ def _normalized(
     except RuntimeError as error:
         raise SignalError(f"filter coefficients do not broadcast: {error}") from error
     b, a = b.expand(shape), a.expand(shape)
-    return b / a[..., :1], a / a[..., :1]
+    # Share the leading coefficient view in both graphs. Replay can
+    # coalesce identical slices, changing where autograd sums their
+    # contributions if the eager graph creates two separate views.
+    leading = a[..., :1]
+    return b / leading, a / leading
 
 
 def _state_space(b: torch.Tensor, a: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

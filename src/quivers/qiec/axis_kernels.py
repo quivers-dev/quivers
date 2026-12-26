@@ -17,6 +17,7 @@ compiled runtime, and the Python transpile targets call.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable, Sequence
 from functools import cache
 from itertools import product
@@ -481,6 +482,112 @@ def _pairwise_slope_medians(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         positions = (count - 1 + torch.arange(2, device=x.device)) // 2
         medians.append((0.5 * ordered.gather(-1, positions)).sum(-1))
     return torch.cat(medians)
+
+
+class _BroadcastProduct(torch.autograd.Function):
+    """Multiply by a fixed tensor without a full product in the adjoint."""
+
+    @staticmethod
+    def forward(ctx, value, factor, axis, count, reverse):  # type: ignore[override]
+        """Multiply in operand order, retaining the unexpanded factor.
+
+        Parameters
+        ----------
+        ctx
+            PyTorch's autograd context.
+        value, factor
+            The differentiable operand and the fixed one.
+        axis, count
+            Axis to partition and maximum number of entries per tile.
+        reverse
+            Whether the fixed factor occurs on the left.
+
+        Returns
+        -------
+        torch.Tensor
+            The full broadcast product.
+        """
+        ctx.save_for_backward(factor)
+        ctx.settings = value.shape, axis, count
+        return factor * value if reverse else value * factor
+
+    @staticmethod
+    def backward(ctx, gradient):  # type: ignore[override]
+        """Sum each independent tile over the original broadcast axes.
+
+        Parameters
+        ----------
+        ctx
+            The saved factor, input shape and tile layout.
+        gradient
+            Cotangent of the full product.
+
+        Returns
+        -------
+        tuple
+            The cotangent of the varying input and four absent derivatives.
+        """
+        (factor,) = ctx.saved_tensors
+        shape, axis, count = ctx.settings
+        result = gradient.new_empty(shape)
+        for i, tile in enumerate(gradient.split(count, axis)):
+            dest = result.narrow(axis, i * count, tile.size(axis))
+            dest.copy_((tile * factor).sum_to_size(dest.shape))
+        return result, None, None, None, None
+
+
+_PRODUCT_TILE_BYTES = 64 << 20
+
+
+def _bounded_product(
+    left: torch.Tensor, right: torch.Tensor, limit: int = _PRODUCT_TILE_BYTES
+) -> torch.Tensor:
+    """Bound the derivative workspace of a real broadcast with one fixed factor.
+
+    Parameters
+    ----------
+    left, right
+        Operands of a pointwise product.
+    limit
+        Target bytes of scratch space per product tile.
+
+    Returns
+    -------
+    torch.Tensor
+        The Torch product. When one operand varies over an axis on which
+        the fixed factor is constant, the adjoint can partition that axis
+        without changing which terms contribute to any one input gradient.
+    """
+    if (
+        type(left) is torch.Tensor
+        and type(right) is torch.Tensor
+        and left.requires_grad != right.requires_grad
+        and left.ndim == right.ndim
+        and left.dtype == right.dtype
+        and left.dtype in (torch.float64, torch.float32)
+        and torch.is_grad_enabled()
+        and torch.autograd.forward_ad._current_level < 0
+        and all(
+            x.layout == torch.strided
+            and not x.is_nested
+            and not is_functorch_wrapped_tensor(x)
+            for x in (left, right)
+        )
+    ):
+        value, factor = (left, right) if left.requires_grad else (right, left)
+        shape = torch.broadcast_shapes(value.shape, factor.shape)
+        size = shape.numel() * value.element_size()
+        if size > limit and shape != value.shape:
+            for axis, width in enumerate(shape):
+                if factor.size(axis) == 1 and width > 1:
+                    count = max(1, limit * width // size)
+                    return cast(
+                        torch.Tensor,
+                        _BroadcastProduct.apply(
+                            value, factor, axis, count, value is right
+                        ),
+                    )
+    return left * right
 
 
 class _CumulativeSum(torch.autograd.Function):
@@ -1000,6 +1107,20 @@ def window(
     position = value.dim() + dim
     offsets = torch.arange(length, device=value.device, dtype=torch.long)
     rows = first.unsqueeze(-1) + offsets
+    # On wasm32 avoid the general multidimensional indexing loop for a
+    # dense vector. The adjoint of index_select accumulates repeated rows
+    # directly, without allocating every possible sliding window.
+    if (
+        sys.platform == "emscripten"
+        and value.ndim == 1
+        and type(value) is torch.Tensor
+        and value.layout == torch.strided
+        and value.dtype in (torch.float32, torch.float64)
+        and rows.dtype == torch.long
+        and not is_functorch_wrapped_tensor(value)
+        and not is_functorch_wrapped_tensor(rows)
+    ):
+        return torch.index_select(value, 0, rows.flatten()).reshape(rows.shape)
     if position == 0:
         return value[rows]
     return value.movedim(position, 0)[rows].movedim(start.dim(), start.dim() + position)

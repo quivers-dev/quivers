@@ -1,5 +1,6 @@
 """Count-mixture formulas agree with independent normalized response scores."""
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
@@ -251,11 +252,11 @@ def test_large_trial_counts_preserve_integer_values_and_scipy_mass(
         precision = torch.tensor(fixed["phi"], dtype=torch.float64)
         expected = _base_score(name, y, probability, {"phi": precision}, n)
         scipy = stats.betabinom.logpmf(
-            count, trials, fixed["phi"] / 2, fixed["phi"] / 2
+            count, np.int64(trials), fixed["phi"] / 2, fixed["phi"] / 2
         )
     else:
         expected = _base_score(name, y, probability, {}, n)
-        scipy = stats.binom.logpmf(count, trials, 0.5)
+        scipy = stats.binom.logpmf(count, np.int64(trials), 0.5)
     if name.startswith("zero_inflated_"):
         expected = expected + torch.tensor(0.8, dtype=torch.float64).log()
         scipy += float(torch.tensor(0.8, dtype=torch.float64).log())

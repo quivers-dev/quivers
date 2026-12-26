@@ -8,8 +8,9 @@ import pytest
 import torch
 
 from quivers.dsl import loads
-from quivers.qiec import _tensor_compile, run_named, ExecutionFailure
+from quivers.qiec import ExecutionFailure, _tensor_compile, _tensor_torch, run_named
 from quivers.qiec._tensor_compile import TensorCompileError
+from quivers.qiec._tensor_plan import _Expr, build_plan
 from quivers.qiec.numbers import NumberDomain
 from tests.qiec.tensor_example import SOURCE, case, reference
 
@@ -69,10 +70,10 @@ def test_masked_heads_keep_separate_products(rows, columns, dtype):
     original = torch.get_num_threads()
     try:
         torch.set_num_threads(1)
-        actual = _tensor_compile._attention(q, k, v, keep)
+        actual = _tensor_torch._attention(q, k, v, keep)
         expected = torch.stack(
             [
-                _tensor_compile._attention(a, b, c, keep)
+                _tensor_torch._attention(a, b, c, keep)
                 for a, b, c in zip(q, k, v, strict=True)
             ]
         )
@@ -140,14 +141,14 @@ def test_reference_regularizer_preserves_the_quotient(dtype, monkeypatch):
     def redundant(*args):
         raise AssertionError("regularized scale cannot vanish")
 
-    monkeypatch.setattr(_tensor_compile, "_divide", redundant)
-    actual = _tensor_compile._rms(x, 1e-6, gain)
+    monkeypatch.setattr(_tensor_torch, "_divide", redundant)
+    actual = _tensor_torch._rms(x, 1e-6, gain)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
 
 
 def test_reference_regularizer_can_round_to_zero():
     with pytest.raises(ZeroDivisionError):
-        _tensor_compile._rms(torch.zeros((1, 3), dtype=torch.float32), 1e-60)
+        _tensor_torch._rms(torch.zeros((1, 3), dtype=torch.float32), 1e-60)
 
 
 def test_fully_masked_normalization(model):
@@ -565,11 +566,10 @@ def test_fused_numeric_domain_inside_handler(monkeypatch):
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 @pytest.mark.parametrize("size", [1, 4])
 def test_reference_products_with_equal_explicit_batch_axes(dtype, size):
-    expr = _tensor_compile._Expr
-    x = expr("parameter", (size, 7, 13))
-    w = expr("parameter", (size, 13, 5))
-    dot = expr("matmul", (size, 7, 5), (x, w))
-    run = _tensor_compile._emit((x, w), dot, reference=True, real_input=0)
+    x = _Expr("parameter", (size, 7, 13))
+    w = _Expr("parameter", (size, 13, 5))
+    dot = _Expr("matmul", (size, 7, 5), (x, w))
+    run = _tensor_torch.emit(build_plan((x, w), dot), reference=True, real_input=0)
     assert any(n.target == torch.bmm for n in run.__self__.graph.nodes)
     rng = torch.Generator().manual_seed(112)
     a = torch.randn(size, 13, 7, dtype=dtype, generator=rng).mT.requires_grad_()
@@ -616,11 +616,12 @@ define checked(x : Real[Fin 2]) : Real[Fin 2] !{} =
     [(16, 64, 16, True), (64, 256, 64, False), (65, 8, 64, False)],
 )
 def test_materialized_input_adjoint_bound(rows, width, block, expand):
-    expr = _tensor_compile._Expr
-    x = expr("parameter", (rows, width))
-    w = expr("parameter", (4, width, block))
-    product = expr("matmul", (4, rows, block), (x, w))
-    kernel = _tensor_compile._emit((x, w), product, reference=False, real_input=0)
+    x = _Expr("parameter", (rows, width))
+    w = _Expr("parameter", (4, width, block))
+    product = _Expr("matmul", (4, rows, block), (x, w))
+    kernel = _tensor_torch.emit(
+        build_plan((x, w), product), reference=False, real_input=0
+    )
     assert any(n.target == "expand" for n in kernel.__self__.graph.nodes) is expand
     compare(
         kernel,
@@ -630,6 +631,20 @@ def test_materialized_input_adjoint_bound(rows, width, block, expand):
             torch.randn(4, width, block, dtype=torch.float64),
         ),
     )
+
+
+def test_compiled_log_domains():
+    p = loads("""
+define likelihood(x : Real[Fin 2]) : Real[Fin 2] !{} =
+    return for i : Fin 2. log(x[i]) + log1p(-x[i])
+""")
+    f = p.compile_tensor("likelihood")
+    x = torch.tensor([0.25, 0.75], dtype=torch.float64, requires_grad=True)
+    compare(f, lambda t: p.run("likelihood", t).value, (x,))
+    assert f(torch.tensor([0.0, 1.0], dtype=x.dtype)).isneginf().all()
+    for v in [-0.25, 1.25]:
+        with pytest.raises(ValueError, match="outside its domain"):
+            f(torch.tensor([v, 0.5], dtype=x.dtype))
 
 
 POSITIONS = """

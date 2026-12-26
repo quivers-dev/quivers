@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -183,6 +184,15 @@ def _is_ancestor(mirror: Path, ancestor: str, descendant: str) -> bool:
     GitError
         If git fails for any reason other than answering the question.
     """
+    if sys.platform == "emscripten":
+        from importlib import import_module
+
+        try:
+            backend = import_module("qvr_browser_git")
+            with backend.Repo(mirror) as repo:
+                return bool(backend.ancestor(repo, ancestor, descendant))
+        except Exception as error:
+            raise GitError(f"git merge-base failed in {mirror}: {error}") from error
     completed = subprocess.run(
         ["git", "merge-base", "--is-ancestor", ancestor, descendant],
         cwd=mirror,

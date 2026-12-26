@@ -399,18 +399,7 @@ def _require_image(backend: str) -> tuple[str, str, str]:
     """The `(image, extension, script)` triple for `backend`, or a
     configuration error when its image is missing."""
     image, ext, script_name = _BACKENDS[backend]
-    if not _docker.docker_available():
-        raise RuntimeError(
-            "docker daemon not reachable; the session-scope "
-            "`_ensure_docker_environment` autouse fixture should have "
-            "started it"
-        )
-    if not _docker.image_available(image):
-        raise RuntimeError(
-            f"docker image {image!r} not available; the session-scope "
-            f"`_ensure_docker_environment` autouse fixture should have "
-            f"built it"
-        )
+    _docker.require_probe(image)
     return image, ext, script_name
 
 

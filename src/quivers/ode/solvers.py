@@ -33,6 +33,7 @@ carries a stable code (``ode:max-steps``, ``ode:step-underflow``,
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable
 from typing import Literal, Protocol, cast
 
@@ -335,7 +336,7 @@ def _combine_small(
     weights: tuple[float, ...],
     stages: list[torch.Tensor],
 ) -> torch.Tensor:
-    """Combine a small adaptive step's stages outside autograd.
+    """Combine a small step's stages outside autograd.
 
     Parameters
     ----------
@@ -1151,6 +1152,10 @@ class _FixedWidthUpdate(torch.autograd.Function):
     ) -> torch.Tensor:
         """Weight the stages in the integrator's order, retaining the width."""
         ctx.save_for_backward(step)
+        if _WORKER:
+            # A single call into the same CPU kernel as adaptive steps
+            # preserves the order of the four products and their sum.
+            return _combine_small(state, step, RK4.b, list(stages))
         w1, w2, w3, w4 = torch._foreach_mul(stages, RK4.b)
         return state + (w1 + w2 + w3 + w4) * step
 
@@ -1162,6 +1167,11 @@ class _FixedWidthUpdate(torch.autograd.Function):
         (step,) = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
         (gradient,) = cotangents
         scaled = gradient * step
+        if _WORKER and not torch.is_grad_enabled():
+            # RK4 has only two distinct weights. Keep independent edges
+            # when differentiating the adjoint itself.
+            outer, inner = torch._foreach_mul((scaled, scaled), RK4.b[:2])
+            return gradient, None, outer, inner, inner, outer
         return gradient, None, *torch._foreach_mul((scaled,) * 4, RK4.b)
 
 
@@ -1220,9 +1230,16 @@ def _integrate_rk4(
         strict=True,
     ):
         k1 = field(time, state, parameters)
-        k2 = field(midpoint, state + (k1 * 0.5) * step, parameters)
-        k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
-        k4 = field(endpoint, state + k3 * step, parameters)
+        if _WORKER and fixed_width:
+            # On the worker, dispatch each intermediate state as one
+            # differentiable ATen operation. The step is a fixed scalar.
+            k2 = field(midpoint, torch.addcmul(state, k1, step, value=0.5), parameters)
+            k3 = field(midpoint, torch.addcmul(state, k2, step, value=0.5), parameters)
+            k4 = field(endpoint, torch.addcmul(state, k3, step), parameters)
+        else:
+            k2 = field(midpoint, state + (k1 * 0.5) * step, parameters)
+            k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
+            k4 = field(endpoint, state + k3 * step, parameters)
         if fixed_width:
             state = cast(
                 torch.Tensor, _FixedWidthUpdate.apply(state, step, k1, k2, k3, k4)
@@ -1241,7 +1258,39 @@ def _integrate_rk4(
         ):
             _check_finite(state, stop)
         states.append(state)
+    # Match the other solvers' bounded release without changing the grouped
+    # RK4 update. Every accepted state is already present in this path.
+    if _WORKER and states[-1].grad_fn is not None:
+        anchors = [
+            node
+            for index in range(_RELEASE_INTERVAL, len(states), _RELEASE_INTERVAL)
+            if (node := states[index].grad_fn) is not None
+        ]
+        return _stack_solution(states, anchors, dim=stack_dim)
     return torch.stack(states, dim=stack_dim)
+
+
+# On wasm32 a long chain of Python autograd Functions can overflow the
+# worker stack as PyTorch releases their Python contexts. Keep references
+# to occasional nodes in forward order. The result's graph owns the list,
+# so releasing it drops the references in reverse order, bounding the
+# depth of each deletion. This holds no additional tensor values and
+# leaves the forward computation and the gradient edges unchanged.
+_WORKER = sys.platform == "emscripten"
+_RELEASE_INTERVAL = 24
+
+
+def _stack_solution(
+    states: list[torch.Tensor],
+    anchors: list[torch.autograd.graph.Node],
+    *,
+    dim: int = -2,
+) -> torch.Tensor:
+    result = torch.stack(states, dim=dim)
+    if anchors and result.grad_fn is not None:
+        metadata = cast(dict[str, object], result.grad_fn.metadata)
+        metadata["quivers.ode.anchors"] = anchors
+    return result
 
 
 def integrate_fixed(
@@ -1297,6 +1346,7 @@ def integrate_fixed(
     states = [initial]
     state = initial
     slope: torch.Tensor | None = None
+    anchors: list[torch.autograd.graph.Node] = []
     boundaries = times.unbind()
     widths = times.diff()
     if substeps != 1:
@@ -1316,9 +1366,15 @@ def integrate_fixed(
                 state = rosenbrock_step(
                     field, tableau, time, state, step, parameters, linear
                 ).state
+            if (
+                _WORKER
+                and ((len(states) - 1) * substeps + sub + 1) % _RELEASE_INTERVAL == 0
+            ):
+                if state.grad_fn is not None:
+                    anchors.append(state.grad_fn)
         _check_finite(state, stop)
         states.append(state)
-    return torch.stack(states, dim=-2)
+    return _stack_solution(states, anchors)
 
 
 def _norm(values: torch.Tensor) -> float:
@@ -1490,6 +1546,8 @@ def integrate_adaptive(
     first_time, last_time = times[0], times[-1]
     following = 1
     attempts = 0
+    anchors: list[torch.autograd.graph.Node] = []
+    accepted = 0
     while following < count:
         if attempts >= control.max_steps:
             raise IntegrationAbort(
@@ -1578,6 +1636,10 @@ def integrate_adaptive(
                     )
             following += 1
         time, state, slope = new_time, new, new_slope
+        if _WORKER:
+            accepted += 1
+            if accepted % _RELEASE_INTERVAL == 0 and state.grad_fn is not None:
+                anchors.append(state.grad_fn)
         factor = (
             control.max_factor
             if ratio == 0.0
@@ -1587,7 +1649,7 @@ def integrate_adaptive(
             )
         )
         size = magnitude * factor
-    return torch.stack(outputs, dim=-2)
+    return _stack_solution(outputs, anchors)
 
 
 class Method(ValueModel):

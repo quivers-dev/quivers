@@ -6,7 +6,6 @@ import json
 import math
 import re
 from pathlib import Path
-import subprocess
 
 import panproto
 import pytest
@@ -14,7 +13,7 @@ import torch
 
 from quivers.dsl import parse
 from quivers.transpile import transpile, UnsupportedConstruct
-from tests.transpile._tools import require_tool, require_scheme
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 RUNTIME = Path(__file__).resolve().parents[1] / "src/quivers/transpile"
@@ -268,7 +267,7 @@ def test_pyro_emitted_event_validators_keep_inactive_branches_lazy(name, guarded
 def test_stan_event_validator_helpers_typecheck(name, tmp_path):
     path = tmp_path / "validator.stan"
     path.write_bytes(_rendered(name, "stan"))
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,
@@ -321,7 +320,7 @@ println("ok")
     )
     path = tmp_path / "validators.jl"
     path.write_text(source)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(path)],
         capture_output=True,
         text=True,
@@ -347,7 +346,7 @@ def test_scheme_scalar_validators_reject_noninteger_codes_and_bad_intervals(tmp_
     )
     path = tmp_path / "validators.scm"
     path.write_text(script)
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(path)],
         capture_output=True,
         text=True,

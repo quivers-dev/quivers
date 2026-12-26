@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from quivers._atomic import publish_once
 from quivers.experiments.data import PIN_ALGORITHM, checked_data_reader, file_digest
 from quivers.layers import (
     SNAPSHOT_SUFFIX,
@@ -231,7 +232,7 @@ def write_derived_layers(
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(staged, path)
+        publish_once(staged, path)
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)

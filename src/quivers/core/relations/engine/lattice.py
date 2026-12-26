@@ -31,6 +31,7 @@ import didactic.api as dx
 import numpy as np
 import torch
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_VALUE, ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.evaluate import (
@@ -165,7 +166,7 @@ class LatticeMachine(ValueModel):
             raise ProductiveEpsilonCycleError(
                 "fixed-word path sum requires closure of a productive epsilon cycle"
             )
-        order = np.bincount(labels)[np.unique(labels[sources[inner]])].max()
+        order = np.bincount(_indices(labels))[np.unique(labels[sources[inner]])].max()
         if closure is not None and order > closure:
             raise RelationLimitError("fixed-word closure exceeds max_closure_size")
 

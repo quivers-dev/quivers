@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import pathlib
 import re
-import shutil
-import subprocess
 
 import pytest
 
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
+from tests.transpile._tools import find_tool, run_tool
 
 DYNAMIC = ("pyro", "numpyro", "pymc", "edward2", "turing", "gen", "webppl", "church")
 
@@ -135,11 +134,11 @@ def test_stan_defines_a_recursive_pure_callee_as_a_function() -> None:
 
 @pytest.mark.requires_tool("stanc")
 def test_stanc_accepts_the_recursive_function(tmp_path: pathlib.Path) -> None:
-    stanc = shutil.which("stanc")
+    stanc = find_tool("stanc")
     assert stanc is not None
     source = tmp_path / "recursive.stan"
     source.write_bytes(transpile(parse(RECURSIVE), target="stan"))
-    completed = subprocess.run(
+    completed = run_tool(
         [stanc, "--o", str(tmp_path / "recursive.hpp"), str(source)],
         capture_output=True,
         text=True,

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers._lazy import lazy_module
 from quivers.core.relations.engine.backend import (
     Leaf,
@@ -41,10 +42,12 @@ else:
 def _ranges(starts: IntArray, counts: IntArray) -> tuple[IntArray, IntArray]:
     """Expand ``[start, start + count)`` ranges into flat indices and owners."""
     total = int(counts.sum())
-    owners = np.repeat(np.arange(len(starts), dtype=np.int64), counts)
+    owners = np.repeat(np.arange(len(starts), dtype=np.int64), _indices(counts))
     if not total:
         return np.zeros(0, dtype=np.int64), owners
-    first = np.repeat(starts - np.concatenate(([0], np.cumsum(counts)[:-1])), counts)
+    first = np.repeat(
+        starts - np.concatenate(([0], np.cumsum(counts)[:-1])), _indices(counts)
+    )
     return first + np.arange(total, dtype=np.int64), owners
 
 
@@ -222,7 +225,7 @@ def components_in_order(
     cross = ~inner
     cs, ct = labels[sources[cross]], labels[targets[cross]]
     pairs = np.unique(np.stack((cs, ct)), axis=1) if len(cs) else np.zeros((2, 0), int)
-    indegree = np.bincount(pairs[1], minlength=number)
+    indegree = np.bincount(_indices(pairs[1]), minlength=number)
     order = np.argsort(pairs[0], kind="stable")
     ps, pt = pairs[0][order], pairs[1][order]
     starts = np.searchsorted(ps, np.arange(number + 1))

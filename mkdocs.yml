@@ -706,6 +706,7 @@ nav:
       - Collapse: api/effects/collapse.md
       - Conjugate marginals: api/effects/conjugate.md
       - Reparameterization: api/effects/reparam.md
+    - WebAssembly: api/wasm.md
     - Transpile:
       - Overview: api/transpile/index.md
       - Plan: api/transpile/plan.md

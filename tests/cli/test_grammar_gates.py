@@ -9,10 +9,11 @@ following line.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests._checkout import checkout_files
 
 from quivers.cli.migrations._common import parse_validated_source
 
@@ -22,21 +23,7 @@ _TRAILING = re.compile(rb"[ \t]+(?=\r?\n|\Z)")
 
 
 def _qvr_files() -> list[Path]:
-    listed = subprocess.run(
-        [
-            "git",
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "*.qvr",
-        ],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
+    listed = checkout_files(REPO_ROOT, "*.qvr", untracked=True)
     return [
         REPO_ROOT / name
         for name in sorted(listed)

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Literal, cast
@@ -57,7 +58,7 @@ from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.numbers import NumberDomain, decide
-from quivers.qiec.primitives import IMPLEMENTATIONS
+from quivers.qiec.primitives import IMPLEMENTATIONS, _worker_product
 from quivers.qiec.recurrences import (
     constant_scalar_fold,
     recurrence_kind,
@@ -114,6 +115,11 @@ _READS_INDEX = re.compile(r"\bi\b")
 #: branch, an inner Python loop), which a step read through `torch.func`
 #: cannot do.
 _HOST_LINE = re.compile(r"\b(_select|_check_rows|_decide|if|else|for|while)\b")
+
+# Keep the worker's bounded product adjoint when the loop compiler
+# emits a broadcast directly, bypassing primitive dispatch.
+_BROADCAST_MUL = _worker_product if sys.platform == "emscripten" else None
+
 
 #: The binary primitives spelled as Python operators, which take Python
 #: numbers and tensors alike and fold on literals.
@@ -1072,7 +1078,16 @@ class _Compiler:
                 ):
                     return _Code(repr(folded), _INVARIANT, literal=folded)
             a, b = self.aligned(arguments, rank, axes)
-            text = f"({a} {operator} {b})"
+            if (
+                _BROADCAST_MUL is not None
+                and name == "mul_real"
+                and left.axes
+                and right.axes
+                and left.axes != right.axes
+            ):
+                text = f"{self.constant(_BROADCAST_MUL)}({a}, {b})"
+            else:
+                text = f"({a} {operator} {b})"
             return _Code(self.bind(text, level, ctx), level, axes, rank)
         if name in {"neg_real", "neg_int"}:
             (operand,) = arguments

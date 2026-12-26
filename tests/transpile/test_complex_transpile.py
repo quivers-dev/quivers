@@ -408,7 +408,7 @@ def test_target_scores_complex_programs_as_the_runtime_does(
 ) -> None:
     source, points, shapes, expected = _probe_case(case)
     image, ext, script_name = _BACKENDS_WITH_IMAGES[target]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     raw = _docker.run_probe(
         image=image,
@@ -461,10 +461,15 @@ console.log(JSON.stringify(posterior.support()));
         """import json
 from pathlib import Path
 import subprocess
+import sys
 
-result = subprocess.run(
-    ["webppl", "model.wppl"], capture_output=True, text=True, timeout=60
-)
+if sys.platform == "emscripten":
+    from tests.transpile._webppl import run_webppl
+    result = run_webppl(Path("model.wppl"), check=False)
+else:
+    result = subprocess.run(
+        ["webppl", "model.wppl"], capture_output=True, text=True, timeout=60
+    )
 if result.returncode:
     raise RuntimeError(result.stderr)
 support = next(line for line in result.stdout.splitlines() if line.startswith("["))

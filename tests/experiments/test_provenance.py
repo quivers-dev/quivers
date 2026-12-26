@@ -17,6 +17,7 @@ import io
 import json
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -278,9 +279,17 @@ def test_the_crate_validator_rejects_a_broken_crate(
 def test_a_swhid_is_the_git_blob_identifier(tmp_path: Path) -> None:
     assert swhid(b"hello\n") == "swh:1:cnt:ce013625030ba8dba906f756967f9e9ca394464a"
     module = write_program(tmp_path)
-    blob = subprocess.run(
-        ["git", "hash-object", str(module)], capture_output=True, text=True, check=True
-    ).stdout.strip()
+    if sys.platform == "emscripten":
+        from dulwich.objects import Blob
+
+        blob = Blob.from_string(module.read_bytes()).id.decode()
+    else:
+        blob = subprocess.run(
+            ["git", "hash-object", str(module)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
     assert swhid(module.read_bytes()) == f"swh:1:cnt:{blob}"
 
 

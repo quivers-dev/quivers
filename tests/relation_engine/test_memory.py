@@ -165,6 +165,12 @@ def _peak_rss(tmp_path: Path, steps: int, draws: int) -> int:
     (tmp_path / ".qvr").mkdir(exist_ok=True)
     path = tmp_path / f"fit{steps}_{draws}.qvr"
     path.write_text(_SOURCE.replace("STEPS", str(steps)).replace("DRAWS", str(draws)))
+    if sys.platform == "emscripten":
+        import js
+        from pyjs import run_sync
+
+        # Linux tracks VmHWM on the renderer process, outside its WASM heap.
+        return int(run_sync(js.measurePeak(path.read_text())))
     script = (
         "import resource, sys\n"
         "from quivers.cli import main\n"

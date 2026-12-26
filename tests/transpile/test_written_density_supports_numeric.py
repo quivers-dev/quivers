@@ -13,7 +13,6 @@ from __future__ import annotations
 import math
 import pathlib
 import re
-import subprocess
 
 import numpy as np
 import pytensor.tensor as pt
@@ -24,7 +23,7 @@ import torch.distributions as D
 from quivers.dsl.parser import parse
 from quivers.transpile import runtime_pymc, runtime_pyro, transpile
 from tests.transpile import _docker
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 from tests.transpile.test_numeric_equivalence import _BACKENDS_WITH_IMAGES
 
 type Case = tuple[str, tuple[float, ...], tuple[float, ...]]
@@ -127,7 +126,7 @@ def _jags_deviance(family: str, row: float, scratch: pathlib.Path) -> float | No
         'load dic\nmodel in "model.jags"\ndata in "data.R"\ncompile\ninitialize\n'
         'monitor deviance\nupdate 1\ncoda *, stem("draws")\nexit\n'
     )
-    finished = subprocess.run(
+    finished = run_tool(
         [require_tool("jags"), "run.cmd"],
         cwd=scratch,
         capture_output=True,
@@ -228,7 +227,7 @@ def test_a_target_gives_an_impossible_row_no_mass(
 ) -> None:
     _, inside, outside = _CASES[family]
     image, extension, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     rows = [*inside, *outside]
     source = transpile(parse(_source(family)), target=backend)

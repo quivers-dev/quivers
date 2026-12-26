@@ -27,5 +27,10 @@ RUN julia -e 'using PackageCompiler; \
                               sysimage_path="/opt/qvr-sysimage.so", \
                               cpu_target="generic")'
 
+# Initialize the image during the build, while Julia can still obtain
+# lazy artifacts. The comparison worker starts the same image offline.
+RUN julia --sysimage=/opt/qvr-sysimage.so --startup-file=no --quiet \
+    -e 'using Turing, Gen, Distributions, JSON3, FFTW'
+
 ENTRYPOINT ["julia", "--sysimage=/opt/qvr-sysimage.so", \
             "--startup-file=no", "--quiet"]

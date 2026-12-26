@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import pathlib
+import sys
 
 import pytest
 import torch
@@ -24,7 +25,10 @@ import torch
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
 from tests.transpile import _docker, _equivalence, _gallery_data, _offsets
-from tests.transpile._analytic_references import ANALYTIC_REFERENCES
+from tests.transpile._analytic_references import (
+    ANALYTIC_REFERENCES,
+    beta_regression_terms,
+)
 from tests.transpile.probes.qvr import QvrProbe
 
 
@@ -514,8 +518,13 @@ def reference_values(
     KeyError
         If the example has no declared reference.
     """
-    if example in ANALYTIC_REFERENCES:
-        formula = ANALYTIC_REFERENCES[example]
+    formula = ANALYTIC_REFERENCES.get(example)
+    if sys.platform == "emscripten" and example == "beta_regression":
+        # Even on identical observations raw Torch's float32 beta likelihood
+        # differs across targets. Check every term on both schedules and the
+        # frozen native pin separately in test_analytic_references.
+        formula = beta_regression_terms
+    if formula is not None:
         return tuple(
             float(sum(formula(dataset, point).values()).item())
             for point in _gallery_data.points_from_dataset(dataset)
@@ -1040,18 +1049,7 @@ def test_gallery_backend_logdensity_matches_qvr(
     log-density, up to the constant the target owes, at the ground-truth (θ_true, y)
     point set for `example`."""
     image, ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.docker_available():
-        raise RuntimeError(
-            "docker daemon not reachable; the session-scope "
-            "`_ensure_docker_environment` autouse fixture should have "
-            "started it"
-        )
-    if not _docker.image_available(image):
-        raise RuntimeError(
-            f"docker image {image!r} not available; the session-scope "
-            f"`_ensure_docker_environment` autouse fixture should have "
-            f"built it"
-        )
+    _docker.require_probe(image)
 
     cell = (backend, example.stem)
 

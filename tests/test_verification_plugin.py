@@ -70,19 +70,24 @@ def test_a_job_runs_its_tests_and_reports_the_rest(
     for index in range(1, suite.parts["library"].jobs + 1):
         job = f"library {index}/{suite.parts['library'].jobs}"
         part, _ = find_job(suite, job)
-        done = subprocess.run(
-            [
-                *(sys.executable, "-m", "pytest", "tests/test_ci_changes.py"),
-                *("-p", "tools.verification_plugin", "--verification-job", job),
-                *("-p", "no:cacheprovider", "-q", "-n", workers),
-                *("-m", "", "--dist", "loadscope"),
-            ],
-            cwd=ROOT,
-            env={**os.environ, "VERIFICATION_REPORTS": str(tmp_path)},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        if sys.platform == "emscripten":
+            from tests._browser_verification import run_job
+
+            done = run_job(job, int(workers), tmp_path)
+        else:
+            done = subprocess.run(
+                [
+                    *(sys.executable, "-m", "pytest", "tests/test_ci_changes.py"),
+                    *("-p", "tools.verification_plugin", "--verification-job", job),
+                    *("-p", "no:cacheprovider", "-q", "-n", workers),
+                    *("-m", "", "--dist", "loadscope"),
+                ],
+                cwd=ROOT,
+                env={**os.environ, "VERIFICATION_REPORTS": str(tmp_path)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
         # pytest exits with 5 when a job holds none of the file's tests.
         assert done.returncode in {0, 5}, done.stdout + done.stderr
         reports = [json.loads(path.read_text()) for path in tmp_path.glob("*.json")]

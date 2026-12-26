@@ -34,6 +34,7 @@ from types import ModuleType
 
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.interchange import (
     FloatArray,
@@ -92,7 +93,8 @@ def _trimmed(
     kept = forward & backward
     if not kept[machine.start]:
         return None
-    number = np.cumsum(kept) - 1
+    # These values become ArcWeight state IDs even on 32-bit workers.
+    number = np.cumsum(kept, dtype=np.int64) - 1
     arcs = np.flatnonzero(live)[kept[sources] & kept[targets]]
     return (
         int(number[machine.start]),
@@ -136,7 +138,8 @@ def _minimal(
         return None
     count = int(result.num_states)
     new_sources = np.repeat(
-        np.arange(count, dtype=np.int64), np.diff(np.asarray(result.arc_offsets))
+        np.arange(count, dtype=np.int64),
+        _indices(np.diff(np.asarray(result.arc_offsets))),
     )
     return (
         int(result.start),

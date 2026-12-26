@@ -2,11 +2,8 @@
 
 import dataclasses
 import math
-import os
 import pickle
 import random
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -17,6 +14,7 @@ from quivers._splines import MSplineBasis
 from quivers.continuous._cox import CoxPH, spline_values
 from quivers.continuous._interval import log_interval_mass
 from quivers.qiec._cox import CoxPH as ReferenceCoxPH
+from tests._fresh_python import fresh_python
 
 
 def _oracle(basis):
@@ -366,13 +364,7 @@ basis = MSplineBasis((0, 2), (), 0)
 assert CoxPH(basis, [1.], rate=2).log_prob(1).item() == -1
 assert Reference(basis, [1.], rate=2).log_prob(1) == -1
 """
-    completed = subprocess.run(
-        [sys.executable, "-c", source],
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    completed = fresh_python(source, timeout=60)
     assert completed.returncode == 0, completed.stderr
 
 

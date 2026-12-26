@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from quivers._lazy import lazy_module
+from quivers._numpy_indices import _indices
 
 if TYPE_CHECKING:
     import numpy as np
@@ -1257,7 +1258,9 @@ def _index_select(
 ) -> RationalTensor:
     if not isinstance(index, torch.Tensor):
         raise InexactOperation("index_select", "the index is not a tensor")
-    return _wrap(np.take(entries_of(value), index.detach().cpu().numpy(), axis=dim))
+    return _wrap(
+        np.take(entries_of(value), _indices(index.detach().cpu().numpy()), axis=dim)
+    )
 
 
 def _gather(

@@ -29,6 +29,57 @@ def _data(*shape: int, seed: int = 0) -> torch.Tensor:
     return torch.randn(*shape, generator=generator, dtype=torch.float64)
 
 
+@pytest.mark.parametrize("gradients", [(False, False), (True, True), (True, False)])
+def test_worker_product_keeps_fusible_means_visible(monkeypatch, gradients):
+    from quivers.core import signal
+    from quivers.qiec.primitives import _worker_product
+
+    calls = []
+    original = signal._mean_squared_product
+
+    def recording(*args):
+        calls.append(True)
+        return original(*args)
+
+    def compute(x, h):
+        table = _worker_product(x, h)
+        return torch.mean(_worker_product(table, table), -1)
+
+    monkeypatch.setattr(signal, "_mean_squared_product", recording)
+    monkeypatch.setattr(signal, "_native_squared_product_operator", lambda: None)
+    x = _data(1, 8, 1024).requires_grad_(gradients[0])
+    h = _data(4, 1, 1024).requires_grad_(gradients[1])
+    with torch.set_grad_enabled(any(gradients)):
+        _, graph = trace(compute, (x, h))
+        assert isinstance(graph, TracedGraph)
+        torch.testing.assert_close(graph.call((x, h)), (x * h).square().mean(-1))
+    assert calls == [True]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_tiled_product_keeps_broadcast_reduction_and_two_derivatives(reverse):
+    x = _data(1, 7, 5).requires_grad_()
+    factor = _data(3, 1, 5)
+    operands = (factor, x) if reverse else (x, factor)
+    actual = K._bounded_product(*operands, limit=3 * 2 * 5 * 8)
+    expected = torch.mul(*operands)
+    assert actual.grad_fn is not None
+    assert type(actual.grad_fn).__name__ == "_BroadcastProductBackward"
+
+    def check(y):
+        (first,) = torch.autograd.grad(y.sin().sum(), x, create_graph=True)
+        (second,) = torch.autograd.grad(first.sum(), x)
+        return y, first, second
+
+    torch.testing.assert_close(check(actual), check(expected))
+    factor.requires_grad_()
+    both = K._bounded_product(*operands, limit=1)
+    torch.testing.assert_close(
+        torch.autograd.grad(both.sum(), operands),
+        torch.autograd.grad(torch.mul(*operands).sum(), operands),
+    )
+
+
 def _close(actual: torch.Tensor, expected: np.ndarray) -> None:
     np.testing.assert_allclose(actual.detach().numpy(), expected, rtol=0, atol=ATOL)
 
@@ -397,6 +448,20 @@ def test_window_differentiates():
     value = _data(3, 8).requires_grad_()
     starts = torch.tensor([0, 3, 5])
     assert torch.autograd.gradcheck(lambda v: K.window(v, starts, 3, -1), (value,))
+
+
+@pytest.mark.parametrize("starts", [[], [0], [[3, 1], [3, 5]]])
+def test_vector_windows_accumulate_overlapping_and_repeated_samples(starts):
+    signal = _data(16)[::2].requires_grad_()
+    index = torch.tensor(starts, dtype=torch.long)
+    actual = K.window(signal, index, 3, -1)
+    expected = signal[index[..., None] + torch.arange(3)]
+    torch.testing.assert_close(actual, expected)
+    weights = torch.arange(actual.numel(), dtype=signal.dtype).reshape_as(actual)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, signal, weights),
+        torch.autograd.grad(expected, signal, weights),
+    )
 
 
 def test_concat_along_any_axis():

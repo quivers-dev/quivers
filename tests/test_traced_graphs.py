@@ -878,6 +878,32 @@ def test_opaque_calls_replay_whole() -> None:
     assert graph.calls <= 3
 
 
+def test_squared_product_can_mix_function_and_method_on_replay(monkeypatch):
+    """A small worker broadcast and the caller's square use different spellings."""
+    from quivers.qiec.primitives import _worker_product
+
+    def reduce(rows, weights):
+        product = _worker_product(rows, weights)
+        return torch.mean(product * product, -1)
+
+    fused = []
+    original = signal._mean_squared_product
+
+    def recording(*args):
+        fused.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(signal, "_mean_squared_product", recording)
+    rows = torch.ones(1, 3, 4, dtype=torch.float64)
+    weights = torch.ones(3, 1, 4, dtype=torch.float64)
+    with torch.no_grad():
+        _, graph = trace(reduce, (rows, weights))
+        assert isinstance(graph, TracedGraph)
+        changed = (rows + 1, weights * 3)
+        torch.testing.assert_close(graph.call(changed), reduce(*changed))
+    assert fused == [True]
+
+
 @pytest.mark.parametrize("access", ["escape", "read", "write", "physical"])
 def test_squared_product_mean_keeps_read_or_exposed_intermediates(
     monkeypatch: pytest.MonkeyPatch, access: str

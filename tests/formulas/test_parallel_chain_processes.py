@@ -34,6 +34,16 @@ def _run(script: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     """Run a script file with this interpreter and the test's import path."""
     path = tmp_path / "analysis.py"
     path.write_text(textwrap.dedent(script))
+    if sys.platform == "emscripten":
+        from tests._fresh_python import fresh_python
+
+        return fresh_python(
+            path.read_text(),
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)},
+            outputs=("executions.txt",),
+            timeout=300,
+        )
     return subprocess.run(
         [sys.executable, str(path)],
         capture_output=True,

@@ -9,7 +9,7 @@ import inspect
 from typing import cast
 from narwhals.typing import IntoDataFrame
 
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import pandas as pd
 import torch
 
@@ -94,7 +94,7 @@ def _encode_frame(value: object) -> dict:
     ------
     TypeError, ValueError
         If the frame contains duplicate columns or unsupported scalar values."""
-    frame = nw.from_native(cast(IntoDataFrame, value), eager_only=True).to_pandas()
+    frame = pandas_frame(cast(IntoDataFrame, value))
     if not frame.columns.is_unique:
         raise ValueError("artifact dataframe columns must be unique")
     return {

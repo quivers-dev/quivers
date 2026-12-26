@@ -132,6 +132,7 @@ _COMMAND_MODULES: dict[str, str] = {
     "lsp": "quivers.cli.lsp",
     "migrate": "quivers.cli.migrate",
     "kernel": "quivers.kernel.install",
+    "compile": "quivers.cli.compile",
     "transpile": "quivers.cli.transpile",
     "doc": "quivers.cli.doc",
     "test": "quivers.cli.test",
@@ -505,6 +506,57 @@ def build_parser() -> argparse.ArgumentParser:
         help=argparse.SUPPRESS,
     )
     kernel_run_f.add_argument("connection_file")
+
+    compile_sub = sub.add_parser(
+        "compile", help="Compile public QVR entries to an executable module."
+    )
+    compile_sub.add_argument("file", help="The .qvr file or dotted module path.")
+    compile_sub.add_argument("--target", choices=("wasm",), required=True)
+    compile_sub.add_argument(
+        "--root", action="append", help="Directory for resolving module imports."
+    )
+    compile_sub.add_argument(
+        "--export",
+        action="append",
+        required=True,
+        metavar="ENTRY",
+        help="Export [alias=]name[n=64,...][:mode[=steps]]. Repeat for multiple entries.",
+    )
+    compile_sub.add_argument(
+        "--mass-matrix",
+        action="append",
+        default=[],
+        metavar="NAME=TYPE",
+        help="Use identity, diagonal (default) or dense mass for a NUTS export.",
+    )
+    compile_sub.add_argument(
+        "--windowed",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Use the native windowed adaptation schedule for this NUTS export.",
+    )
+    compile_sub.add_argument(
+        "--warmup",
+        action="append",
+        default=[],
+        metavar="NAME=COUNT",
+        help="Adapt a NUTS export for COUNT iterations before retaining draws.",
+    )
+    compile_sub.add_argument(
+        "--unconstrained",
+        metavar="NAME",
+        action="append",
+        default=[],
+        help="Use unconstrained coordinates for this program export. Repeat for multiple exports.",
+    )
+    compile_sub.add_argument("--out", required=True, help="Path to the .wasm module.")
+    compile_sub.add_argument(
+        "--max-memory",
+        type=int,
+        default=256 * 1024 * 1024,
+        help="Maximum linear memory in bytes.",
+    )
 
     transpile_sub = sub.add_parser(
         "transpile",

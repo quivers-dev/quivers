@@ -109,6 +109,16 @@ def _log_beta(first: Tensor, second: Tensor) -> Tensor:
     return torch.lgamma(first) + torch.lgamma(second) - torch.lgamma(first + second)
 
 
+def _log_gamma_density(value: Tensor, concentration: Tensor, rate: Tensor) -> Tensor:
+    """Evaluate the LogGamma log density on broadcast tensors."""
+    log_rate = torch.log(rate)
+    return (
+        concentration * (log_rate + value)
+        - torch.exp(value + log_rate)
+        - torch.lgamma(concentration)
+    )
+
+
 class LogGamma(Distribution):
     """The log of a Gamma variable: ``y = log(g)`` for ``g ~ Gamma(a, r)``.
 
@@ -222,12 +232,7 @@ class LogGamma(Distribution):
         """
         if self._validate_args:
             self._validate_sample(value)
-        log_rate = torch.log(self.rate)
-        return (
-            self.concentration * (log_rate + value)
-            - torch.exp(value + log_rate)
-            - torch.lgamma(self.concentration)
-        )
+        return _log_gamma_density(value, self.concentration, self.rate)
 
     def entropy(self) -> Tensor:
         """``lgamma(a) - a * digamma(a) + a``, independent of the rate.
@@ -239,6 +244,17 @@ class LogGamma(Distribution):
         """
         a = self.concentration
         return torch.lgamma(a) - a * torch.digamma(a) + a + torch.zeros_like(self.rate)
+
+
+def _logit_beta_density(
+    value: Tensor, concentration1: Tensor, concentration0: Tensor
+) -> Tensor:
+    """Evaluate the LogitBeta log density on broadcast tensors."""
+    return (
+        concentration1 * F.logsigmoid(value)
+        + concentration0 * F.logsigmoid(-value)
+        - _log_beta(concentration1, concentration0)
+    )
 
 
 class LogitBeta(Distribution):
@@ -361,11 +377,7 @@ class LogitBeta(Distribution):
         """
         if self._validate_args:
             self._validate_sample(value)
-        return (
-            self.concentration1 * F.logsigmoid(value)
-            + self.concentration0 * F.logsigmoid(-value)
-            - _log_beta(self.concentration1, self.concentration0)
-        )
+        return _logit_beta_density(value, self.concentration1, self.concentration0)
 
     def entropy(self) -> Tensor:
         """``log B(a, b) - a (digamma(a) - digamma(a + b)) - b (digamma(b) - digamma(a + b))``.

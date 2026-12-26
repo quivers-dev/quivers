@@ -343,6 +343,41 @@ def time_limit(seconds: int) -> Iterator[None]:
     def stop(number: int, frame: FrameType | None) -> None:
         raise OutOfTime(f"it exceeded {seconds} seconds")
 
+    if sys.platform == "emscripten":
+        # No SIGALRM in a worker. Interrupt at the first Python line after
+        # the deadline, including the return from a blocking extension call.
+        monitor = sys.monitoring
+        tool = next(i for i in range(6) if monitor.get_tool(i) is None)
+        # The frame entering this context is above contextlib.__enter__.
+        # While a blocking call yields to JavaScript, the same interpreter
+        # may service a separate pyjs callback. Raising there would strand
+        # the suspended program and its caller.
+        owner = sys._getframe(2)
+        deadline = time.monotonic() + seconds
+        expired = False
+
+        def check_time(_code: object, _line: int) -> None:
+            nonlocal expired
+            if expired or time.monotonic() < deadline:
+                return
+            frame: FrameType | None = sys._getframe(1)
+            while frame is not owner:
+                if frame is None or frame.f_globals.get("__name__") == "pyjs.webloop":
+                    return
+                frame = frame.f_back
+            expired = True
+            stop(0, None)
+
+        monitor.use_tool_id(tool, "release comparison")
+        try:
+            monitor.register_callback(tool, monitor.events.LINE, check_time)
+            monitor.set_events(tool, monitor.events.LINE)
+            yield
+        finally:
+            monitor.clear_tool_id(tool)
+            monitor.free_tool_id(tool)
+        return
+
     previous = signal.signal(signal.SIGALRM, stop)
     signal.alarm(seconds)
     try:

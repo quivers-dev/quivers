@@ -2,13 +2,12 @@
 
 from pathlib import Path
 import json
-import subprocess
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec.types import IndexSum
 from quivers.transpile.qiec_ir import lower_qiec_ir
 from quivers.transpile._runtime_sources import javascript_runtime_source
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 RUNTIME = Path(__file__).parents[2] / "src/quivers/transpile"
@@ -107,7 +106,7 @@ def test_actual_scheme_specialization_preserves_static_extent_arithmetic(tmp_pat
     )
     path = tmp_path / "index-sums.scm"
     path.write_text(script)
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(path)],
         capture_output=True,
         text=True,
@@ -132,7 +131,7 @@ println("ok")
     )
     path = tmp_path / "index-sums.jl"
     path.write_text(script)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(path)],
         capture_output=True,
         text=True,

@@ -23,9 +23,11 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 
 from quivers.transpile.plan import target_name
+from tests.transpile._container import probe_command
 
 
 #: Whether the daemon has answered once this process; a daemon that has
@@ -86,6 +88,149 @@ def named_image_tags() -> tuple[str, ...] | None:
     if named is None:
         return None
     return tuple(f"{IMAGE_PREFIX}{image}" for image in named.split())
+
+
+def browser_probe(tag: str) -> str | None:
+    """Resolve the existing probe script for an installed browser runtime."""
+    if sys.platform != "emscripten":
+        return None
+    from importlib.util import find_spec
+
+    if tag == "panproto-test-node":
+        import js
+
+        if hasattr(js, "runWebPPL"):
+            return "webppl.py"
+    for module in ("pyro", "pymc"):
+        if tag == f"panproto-test-{module}" and find_spec(module) is not None:
+            return f"{module}.py"
+    return None
+
+
+def _external(tag: str) -> bool:
+    """Is this foreign language assigned to the CI comparison runner?"""
+    if sys.platform != "emscripten" or not tag.startswith(IMAGE_PREFIX):
+        return False
+    import js
+
+    return (
+        tag.removeprefix(IMAGE_PREFIX)
+        in str(getattr(js, "comparisonImages", "")).split()
+    )
+
+
+def _measure_target(request):
+    """Record the external reference tool even when its process fails."""
+    import js
+    from pyjs import run_sync
+
+    from tests._comparison import record_comparison
+
+    record_comparison(request["image"])
+    raw = run_sync(js.measureTarget(json.dumps(request)))
+    return raw
+
+
+def _comparison(image, script, scratch, extension, timeout):
+    """Send only the emitted target and probe files to the comparison runtime."""
+    import base64
+
+    request = {
+        "image": image.removeprefix(IMAGE_PREFIX),
+        "script": script.name,
+        "extension": extension,
+        "timeout": timeout,
+        "files": {
+            str(path.relative_to(scratch)): base64.b64encode(path.read_bytes()).decode()
+            for path in scratch.rglob("*")
+            if path.is_file()
+        },
+    }
+    raw = _measure_target(request)
+    result = json.loads(raw)
+    if isinstance(result, dict) and result.get("probe_exit") == 1:
+        raise RuntimeError(
+            f"probe container {image!r} exited 1\n"
+            f"stdout: {result['stdout']}\nstderr: {result['stderr']}"
+        )
+    (scratch / "result.json").write_text(raw)
+    return result
+
+
+def probe_available(tag: str) -> bool:
+    """Require each target in the browser just as in a named-image CI run."""
+    if sys.platform == "emscripten":
+        if browser_probe(tag) is None and not _external(tag):
+            raise RuntimeError(f"no comparison tool installed for {tag}")
+        return True
+    return image_available(tag)
+
+
+def require_probe(image: str) -> None:
+    """Require the selected reference tool on the host that runs it."""
+    if sys.platform != "emscripten" and not docker_available():
+        raise RuntimeError(
+            "docker daemon not reachable; the session-scope "
+            "`_ensure_docker_environment` autouse fixture should have "
+            "started it"
+        )
+    if not probe_available(image):
+        raise RuntimeError(
+            f"docker image {image!r} not available; the session-scope "
+            f"`_ensure_docker_environment` autouse fixture should have "
+            f"built it"
+        )
+
+
+def _browser_pyro(scratch: pathlib.Path) -> None:
+    """Score conditioned traces without booting LibTorch for every point set."""
+    import pyro
+    import torch
+
+    from tests.transpile.probes._scripts import pyro as driver
+
+    # The driver creates a fresh namespace for each emitted model. Pyro
+    # provides scopes for its process-wide state, including all three RNGs.
+    state = pyro.util.get_rng_state()
+    dtype = torch.get_default_dtype()
+    validate = torch.distributions.Distribution._validate_args
+    try:
+        torch.set_default_dtype(torch.float32)
+        with (
+            pyro.get_param_store().scope(),
+            pyro.validation_enabled(),
+            torch.enable_grad(),
+        ):
+            driver.main(scratch)
+    except Exception as error:
+        raise RuntimeError(f"Pyro probe failed: {error}") from error
+    finally:
+        pyro.util.set_rng_state(state)
+        torch.set_default_dtype(dtype)
+        torch.distributions.Distribution.set_default_validate_args(validate)
+
+
+def _browser_result(scratch: pathlib.Path, entry: str, timeout: float) -> dict | list:
+    """Mount the probe inputs under /io in an isolated CPython interpreter."""
+    from tests._fresh_python import fresh_python
+
+    bootstrap = f"""
+import os, runpy, sys
+os.symlink(os.getcwd(), "/io")
+sys.path[:0] = ["/io", "/repo"]
+runpy.run_path({("/io/" + entry)!r}, run_name="__main__")
+"""
+    proc = fresh_python(
+        bootstrap,
+        cwd=scratch.resolve(),
+        inputs=(scratch,),
+        outputs=("result.json",),
+        timeout=timeout,
+    )
+    result = scratch / "result.json"
+    if proc.returncode or not result.is_file():
+        raise RuntimeError(f"{entry} browser probe failed: {proc.stderr}")
+    return json.loads(result.read_bytes())
 
 
 def image_available(tag: str) -> bool:
@@ -444,6 +589,27 @@ def run_probe(
     if result_path.exists():
         result_path.unlink()
 
+    browser_script = browser_probe(image)
+    if browser_script is not None:
+        if script.name != browser_script:
+            raise RuntimeError(f"expected {browser_script}, got {script.name}")
+        if browser_script == "pyro.py":
+            _browser_pyro(scratch)
+            return json.loads(result_path.read_bytes())
+        if browser_script == "webppl.py":
+            # WebPPL itself already runs in a disposable JS worker. Reuse
+            # the Python driver without loading a second copy of LibTorch.
+            from tests.transpile.probes._scripts import webppl
+
+            try:
+                webppl.main(scratch)
+            except ValueError as error:
+                # The standalone driver reports an invalid export as a
+                # failed probe. Preserve the diagnostic in either host.
+                raise RuntimeError(f"WebPPL probe failed: {error}") from error
+            return json.loads(result_path.read_bytes())
+        return _browser_result(scratch, "probe.py", timeout)
+
     # Each per-backend image carries `ENTRYPOINT ["python"]` (Python
     # backends) or its target-language equivalent (`julia`, `node`,
     # `jags`); the container takes the script path as the single
@@ -451,19 +617,9 @@ def run_probe(
     # entrypoint already provides it, so prefixing would run
     # `python python /io/probe.py` and the container fails with
     # "no such file: /io/python".
-    argv = [
-        "docker",
-        "run",
-        "--rm",
-        "-v",
-        f"{scratch.resolve()}:/io",
-        "-w",
-        "/io",
-        "-e",
-        f"FIXTURE_EXT={source_ext}",
-        image,
-        "/io/probe.py",
-    ]
+    if _external(image):
+        return _comparison(image, script, scratch, source_ext, timeout)
+    argv = probe_command(image, scratch, "probe.py", source_ext)
     cache_dir = probe_cache_dir()
     cache_path: pathlib.Path | None = None
     if cache_dir is not None:
@@ -530,6 +686,9 @@ __all__ = [
     "PROBE_IMAGES_ENV",
     "docker_available",
     "image_available",
+    "browser_probe",
+    "probe_available",
+    "require_probe",
     "image_id",
     "image_present",
     "named_image_tags",
@@ -576,18 +735,12 @@ def run_probe_script(
     result_path = scratch / "result.json"
     if result_path.exists():
         result_path.unlink()
+    if browser_probe(image) is not None and script.suffix == ".py":
+        return _browser_result(scratch, script.name, timeout)
+    if _external(image):
+        return _comparison(image, script, scratch, None, timeout)
     completed = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "-v",
-            f"{scratch.resolve()}:/io",
-            "-w",
-            "/io",
-            image,
-            f"/io/{script.name}",
-        ],
+        probe_command(image, scratch, script.name),
         capture_output=True,
         text=True,
         timeout=timeout,

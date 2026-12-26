@@ -69,11 +69,12 @@ means a published example doesn't compile or doesn't run.
 from __future__ import annotations
 
 import re
-import subprocess
 import traceback
 from pathlib import Path
 
 import pytest
+
+from tests._checkout import checkout_files
 
 from quivers.dsl.literate import is_literate_path
 from quivers.dsl.literate.blocks import marker_before, scan_blocks
@@ -145,17 +146,9 @@ def _iter_md_files() -> list[Path]:
     """
     files: list[Path] = []
     for root in _DOC_ROOTS:
-        listed = subprocess.run(
-            ["git", "ls-files", "-z", "--", str(root.relative_to(_REPO_ROOT))],
-            cwd=_REPO_ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
+        listed = checkout_files(_REPO_ROOT, str(root.relative_to(_REPO_ROOT)))
         files.extend(
-            sorted(
-                _REPO_ROOT / name for name in listed.split("\0") if name.endswith(".md")
-            )
+            sorted(_REPO_ROOT / name for name in listed if name.endswith(".md"))
         )
     return files
 

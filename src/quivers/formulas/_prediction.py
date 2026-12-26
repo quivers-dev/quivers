@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, Mapping, Never, SupportsIndex
 
 import didactic.api as dx
 from formulae.matrices import DesignMatrices
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 from narwhals.typing import IntoDataFrame
 import numpy as np
 import pandas as pd
@@ -545,7 +545,7 @@ def prepare_prediction(
     if missing is not None:
         if plan.preparation_data is None:
             raise ValueError("mi() prediction requires the retained training rows")
-        original = nw.from_native(plan.preparation_data, eager_only=True).to_pandas()
+        original = pandas_frame(plan.preparation_data)
         selection = response_formula.modifiers.subset or RowSelection(
             size=len(original), positions=tuple(range(len(original)))
         )
@@ -649,7 +649,7 @@ def prepare_prediction_rows(
         raise ValueError(
             "trial overrides require a count family with a trial parameter"
         )
-    frame = nw.from_native(new_data, eager_only=True).to_pandas()
+    frame = pandas_frame(new_data)
     residual = (
         residual_at(fit.residual, data, frame, include=incl_autocor, data2=data2)
         if fit.residual is not None

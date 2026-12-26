@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 import inspect
 from types import MappingProxyType
 
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 from narwhals.typing import IntoDataFrame
 
 from quivers.modeling.refit import RefitRecipe, SnapshotPolicy, _snapshot
@@ -41,7 +41,7 @@ def capture_recipe[Result](
             values["seed"] = seed
         bound = signature.bind(**values)
         # An integer response keeps the category coding of the original rows.
-        with zero_coded_columns(nw.from_native(data, eager_only=True).to_pandas()):
+        with zero_coded_columns(pandas_frame(data)):
             return fitter(*bound.args, **bound.kwargs)
 
     return RefitRecipe(

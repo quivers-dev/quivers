@@ -1,9 +1,8 @@
 """Guide tracing resolves its module independently of package import order."""
 
-import subprocess
-import sys
-
 import pytest
+
+from tests._fresh_python import fresh_python
 
 
 @pytest.mark.parametrize("first", ["quivers.inference", "quivers.effects"])
@@ -39,7 +38,5 @@ assert registry.names == ("z",), registry.names
 assert "y" not in registry.names
 assert torch.equal(before, torch.get_rng_state())
 '''
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
-    )
+    result = fresh_python(script, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr

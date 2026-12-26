@@ -10,6 +10,8 @@ from pathlib import Path
 
 if sys.platform == "win32":
     import msvcrt
+elif sys.platform == "emscripten":
+    from quivers._worker_lock import worker_lock
 else:
     import fcntl
 
@@ -82,9 +84,32 @@ def exclusive_file_lock(lock_path: Path) -> Iterator[None]:
             finally:
                 stream.seek(0)
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        elif sys.platform == "emscripten":
+            with worker_lock("file", str(lock_path.resolve())):
+                yield
         else:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             try:
                 yield
             finally:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def publish_once(staged: Path, target: Path) -> None:
+    """Install a private staging file without overwriting an existing entry.
+
+    Native filesystems publish a hard link. Emscripten's worker-private
+    filesystem lacks hard links. Reserve the destination exclusively and
+    replace the reservation in the same synchronous worker turn. Callers
+    must tolerate the staging file having been consumed.
+    """
+    if sys.platform != "emscripten":
+        os.link(staged, target)
+        return
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.close(fd)
+        os.replace(staged, target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise

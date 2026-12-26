@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import math
+import sys
 from types import MappingProxyType
 from typing import Literal
 
@@ -379,6 +380,43 @@ def _partial(name: str, function: Callable[..., torch.Tensor]) -> Implementation
         return _refuse_new_nan(name, function(*arguments), *arguments)
 
     return apply
+
+
+def _worker_product(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+    """Replay the operand checks under the current gradient mode.
+
+    Parameters
+    ----------
+    left, right
+        Two real operands of a multiplication.
+
+    Returns
+    -------
+    torch.Tensor
+        The elementwise product.
+    """
+    # An opaque call hides the multiply from the graph's product-square-
+    # mean fusion. Only the adjoint with a single varying factor needs it.
+    if (
+        left is right
+        or not torch.is_grad_enabled()
+        or type(left) is not torch.Tensor
+        or type(right) is not torch.Tensor
+        or left.requires_grad == right.requires_grad
+        or left.ndim < 2
+        or right.ndim != left.ndim
+        or left.numel() * right.numel() < (1 << 23)
+    ):
+        return torch.mul(left, right)
+    from quivers._traced import opaque_call
+    from quivers.qiec.axis_kernels import _PRODUCT_TILE_BYTES, _bounded_product
+
+    # numel(left) * numel(right) counts shared axes twice. Keep small
+    # broadcasts visible too, even when both operands have a long axis.
+    width = math.prod(map(max, left.shape, right.shape))
+    if width * left.element_size() <= _PRODUCT_TILE_BYTES:
+        return torch.mul(left, right)
+    return opaque_call(_bounded_product, left, right)
 
 
 def _total(function: Callable[..., torch.Tensor]) -> Implementation:
@@ -1886,7 +1924,12 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
         "sub_real", (REAL, REAL), REAL, "arithmetic", _total(torch.sub), total=True
     ),
     _signature(
-        "mul_real", (REAL, REAL), REAL, "arithmetic", _total(torch.mul), total=True
+        "mul_real",
+        (REAL, REAL),
+        REAL,
+        "arithmetic",
+        _total(_worker_product if sys.platform == "emscripten" else torch.mul),
+        total=True,
     ),
     _signature("div_real", (REAL, REAL), REAL, "arithmetic", _quotient),
     _signature(

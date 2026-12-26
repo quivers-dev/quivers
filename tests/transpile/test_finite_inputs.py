@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 import pathlib
-import subprocess
 from collections.abc import Callable
 from typing import cast
 
@@ -36,7 +35,7 @@ from quivers.transpile import (
     transpile,
 )
 from tests.transpile._offsets import owed_offset
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 
 DECLARATIONS = """\
 object Shade : {red, green, blue}
@@ -231,7 +230,7 @@ def graph_joint(
         'load dic\nmodel in "model.bug"\ndata in "data.R"\ncompile\ninitialize\n'
         'monitor deviance\nupdate 1\ncoda *, stem("draws")\nexit\n'
     )
-    finished = subprocess.run(
+    finished = run_tool(
         [require_tool("jags"), "run.cmd"],
         cwd=scratch,
         capture_output=True,
@@ -283,7 +282,7 @@ def church_accepts(source: str, c: str, scratch: pathlib.Path) -> bool:
     path.write_text(
         emitted + "\n(model " + " ".join(values[name] for name in order) + ")\n"
     )
-    finished = subprocess.run(
+    finished = run_tool(
         [require_scheme(), "--script", str(path)],
         capture_output=True,
         text=True,

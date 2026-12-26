@@ -2,8 +2,6 @@
 
 import hashlib
 import json
-import subprocess
-import sys
 
 import numpy as np
 import pandas as pd
@@ -15,6 +13,7 @@ from quivers.dsl.emit import module_to_source
 from quivers.inference import AutoNormalGuide, MCMC, MCMCResult, SVI
 from quivers.modeling import ArtifactFactory, load_fit, save_fit
 from quivers.modeling._artifact_codec import _Codec
+from tests._fresh_python import fresh_python
 
 
 def _forbid(*args, **kwargs):
@@ -409,9 +408,7 @@ assert typing.get_type_hints(save_fit)
 assert typing.get_type_hints(load_fit)
 assert 'quivers.formulas' not in sys.modules
 """
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True
-    )
+    result = fresh_python(script)
     assert result.returncode == 0, result.stderr
 
 

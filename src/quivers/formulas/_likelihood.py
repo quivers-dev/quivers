@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 from narwhals.typing import IntoDataFrame
 import numpy as np
 import torch
@@ -121,7 +121,7 @@ def prepare_likelihood_rows(
         raise ValueError(
             "fresh likelihood rows require a retained formula prediction plan"
         )
-    frame = nw.from_native(new_data, eager_only=True).to_pandas()
+    frame = pandas_frame(new_data)
     if len(frame) < 1 or not frame.columns.is_unique:
         raise ValueError("new_data requires nonempty rows and unique column names")
     fitted_response = fit._response_data

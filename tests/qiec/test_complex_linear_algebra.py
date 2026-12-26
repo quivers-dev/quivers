@@ -77,12 +77,18 @@ def _run(compiled, name: str, *arguments) -> torch.Tensor:
         ("solved", (_rows(_G), tuple(_B.tolist())), np.linalg.solve(_G, _B), False),
         ("factor", (_rows(_H),), np.linalg.cholesky(_H), False),
         ("inverted", (_rows(_G),), np.linalg.inv(_G), False),
-        ("logdet", (_rows(_H),), np.linalg.slogdet(_H)[1], True),
+        # Keep the test ID independent of the LAPACK build's final digit.
+        pytest.param(
+            "logdet", (_rows(_H),), np.linalg.slogdet(_H)[1], True, id="logdet"
+        ),
         ("singular", (_rows(_G),), np.linalg.svd(_G, compute_uv=False), True),
         ("dagger", (_rows(_G),), _G.conj().T, False),
         ("product", (_rows(_G), _rows(_H)), _G @ _H, False),
         ("mixed", (_rows(_G), tuple(_V.tolist())), _G @ _V, False),
-        ("determinant", (_rows(_G),), np.linalg.det(_G), False),
+        # LAPACK builds can differ in the final digit of the reference.
+        pytest.param(
+            "determinant", (_rows(_G),), np.linalg.det(_G), False, id="determinant"
+        ),
     ],
 )
 def test_complex_kernels_match_numpy(compiled, name, arguments, expected, real):

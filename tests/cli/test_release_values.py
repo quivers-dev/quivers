@@ -646,18 +646,24 @@ def test_another_release_than_the_named_one_is_refused(
 
 def test_the_previous_release_is_tagged_on_another_commit(tmp_path: Path) -> None:
     """A release the chain names early, and the one checked out, are passed over."""
+    from tests.packages._support import git
+
     origin, clone = tmp_path / "origin", tmp_path / "clone"
-    git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.org"]
-    git += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
-    subprocess.run([*git, "init", "-q", str(origin)], check=True)
+    origin.mkdir()
+    git(origin, "init", "-q")
+    git(origin, "config", "user.name", "a")
+    git(origin, "config", "user.email", "a@example.org")
+    git(origin, "config", "commit.gpgsign", "false")
+    git(origin, "config", "tag.gpgsign", "false")
+    expected = {}
     for name in ("v0.9.0", "v0.10.0"):
-        commit = ["commit", "-q", "--allow-empty", "-m", name]
-        subprocess.run([*git, "-C", str(origin), *commit], check=True)
-        subprocess.run([*git, "-C", str(origin), "tag", "-am", name, name], check=True)
-    subprocess.run([*git, "-C", str(origin), "tag", "notes"], check=True)
-    subprocess.run([*git, "clone", "-q", str(origin), str(clone)], check=True)
+        git(origin, "commit", "-q", "--allow-empty", "-m", name)
+        expected[name] = git(origin, "rev-parse", "HEAD")
+        git(origin, "tag", "-am", name, name)
+    git(origin, "tag", "notes")
+    git(tmp_path, "clone", "-q", str(origin), str(clone))
     tags = release_tags(clone)
-    assert set(tags) == {"v0.9.0", "v0.10.0"}
+    assert tags == expected
     chain = ("v0.9.0", "v0.10.0", "v0.11.0", "HEAD")
     assert latest_release(chain, tags, "another") == "v0.10.0"
     assert latest_release(chain, tags, tags["v0.10.0"]) == "v0.9.0"
@@ -920,15 +926,25 @@ def test_a_revision_is_read_with_its_manifests_and_data(tmp_path: Path) -> None:
     for name, text in {**kept, **left}.items():
         (repository / name).parent.mkdir(parents=True, exist_ok=True)
         (repository / name).write_text(text)
-    git = ["git", "-C", str(repository)]
-    author = ["-c", "user.name=a", "-c", "user.email=a@example.org"]
-    subprocess.run([*git, "init", "-q"], check=True)
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run(
-        [*git, *author, "-c", "commit.gpgsign=false", "commit", "-qm", "one"],
-        check=True,
-    )
-    subprocess.run([*git, "tag", "one"], check=True)
+    if sys.platform == "emscripten":
+        from tests.packages._support import git as run_git
+
+        run_git(repository, "init")
+        run_git(repository, "config", "user.name", "a")
+        run_git(repository, "config", "user.email", "a@example.org")
+        run_git(repository, "add", "--all")
+        run_git(repository, "commit", "-m", "one")
+        run_git(repository, "tag", "one")
+    else:
+        git = ["git", "-C", str(repository)]
+        author = ["-c", "user.name=a", "-c", "user.email=a@example.org"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run(
+            [*git, *author, "-c", "commit.gpgsign=false", "commit", "-qm", "one"],
+            check=True,
+        )
+        subprocess.run([*git, "tag", "one"], check=True)
     (repository / "docs/ccg/ccg/lexicon.qvr").write_text("object A : FinSet 3\n")
     (repository / "docs/later.qvr").write_text("object B : FinSet 2\n")
     tree = tmp_path / "tree"

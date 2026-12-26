@@ -13,7 +13,6 @@ from __future__ import annotations
 import ast
 import json
 import pathlib
-import subprocess
 
 import pytest
 
@@ -23,10 +22,9 @@ from quivers.qiec.execution import run_named
 from quivers.transpile import Lower, transpile
 from quivers.transpile.ir import IRDeterministic
 from quivers.transpile.qiec_ir import analyze_qiec_capabilities, capabilities_for_target
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
-SCHEME_EXECUTABLE = require_scheme()
 
 LENGTH = 24
 
@@ -138,7 +136,7 @@ def test_julia_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
         + transpile(parse(SHARED), target="turing").decode()
         + f"\nprintln(qiec_shared({_POINT}))\n"
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -156,8 +154,8 @@ def test_scheme_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
         transpile(parse(SHARED), target="church")
         + f"(display (qiec_shared (_qvr-qiec-tuple (list {point})))) (newline)\n".encode()
     )
-    completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+    completed = run_tool(
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -193,7 +191,7 @@ def test_stan_declares_each_shared_binding_as_a_typed_local(
     assert function.count("real qv___argument_") == 2
     program = tmp_path / "lifted.stan"
     program.write_text(source)
-    subprocess.run(
+    run_tool(
         [require_tool("stanc"), str(program), "--o", str(tmp_path / "lifted.hpp")],
         check=True,
         capture_output=True,

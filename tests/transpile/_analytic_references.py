@@ -68,3 +68,30 @@ def kumaraswamy_terms(
 ANALYTIC_REFERENCES: dict[
     str, Callable[[_gallery_data.GalleryDataset, Point], dict[str, torch.Tensor]]
 ] = {"kumaraswamy_bounded_outcome": kumaraswamy_terms}
+
+
+def beta_regression_terms(
+    dataset: _gallery_data.GalleryDataset,
+    point: Point,
+    *,
+    dtype: torch.dtype = torch.float32,
+) -> dict[str, torch.Tensor]:
+    """Recompute the independent priors and the conditional beta density."""
+    b0, b1, phi = (
+        torch.as_tensor(point.params[name], dtype=dtype)
+        for name in ("beta_0", "beta_1", "phi")
+    )
+    observations = _gallery_data.observations_for_point(dataset, point)
+    x, y = (observations[name].to(dtype) for name in ("x", "y"))
+    group = observations["out_idx"].long()
+    eta = b0[group] + b1[group] * x
+    precision = phi[group]
+    prior = td.Normal(torch.tensor(0.0, dtype=dtype), torch.tensor(5.0, dtype=dtype))
+    return {
+        "beta_0": prior.log_prob(b0).sum(),
+        "beta_1": prior.log_prob(b1).sum(),
+        "phi": td.HalfCauchy(torch.tensor(2.5, dtype=dtype)).log_prob(phi).sum(),
+        "y": td.Beta(eta.sigmoid() * precision, (-eta).sigmoid() * precision)
+        .log_prob(y)
+        .sum(),
+    }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -114,6 +115,10 @@ def git(directory: Path, *arguments: str) -> str:
     str
         Standard output, stripped.
     """
+    if sys.platform == "emscripten":
+        from ._browser import fixture_git
+
+        return fixture_git(directory, arguments)
     completed = subprocess.run(
         ["git", *arguments], cwd=directory, capture_output=True, check=True, text=True
     )
@@ -187,11 +192,7 @@ def bare_clone(working: Path, bare: Path) -> str:
     str
         Its ``file://`` URL.
     """
-    subprocess.run(
-        ["git", "clone", "--quiet", "--bare", str(working), str(bare)],
-        check=True,
-        capture_output=True,
-    )
+    git(working, "clone", "--quiet", "--bare", str(working), str(bare))
     return bare.resolve().as_uri()
 
 

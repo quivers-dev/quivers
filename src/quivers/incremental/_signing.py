@@ -21,6 +21,7 @@ import os
 import secrets
 from pathlib import Path
 
+from quivers._atomic import publish_once
 from quivers.incremental.store import StoreError
 
 _TAG = b"qvr-signed-1\n"
@@ -61,7 +62,7 @@ def signing_key() -> bytes:
     """The user's cache signing key, made on first use.
 
     A missing key is made from the operating system's random source and
-    written to a private file of its own before it is linked into place,
+    written to a private file of its own before it is published,
     so processes that start together agree on one key.
 
     Returns
@@ -87,12 +88,12 @@ def signing_key() -> bytes:
                 with os.fdopen(descriptor, "wb") as handle:
                     handle.write(secrets.token_bytes(_KEY_BYTES))
                 try:
-                    os.link(staged, path)
+                    publish_once(staged, path)
                 except FileExistsError:
                     # another process made the key first; read its key
                     pass
             finally:
-                staged.unlink()
+                staged.unlink(missing_ok=True)
         key = path.read_bytes()
     except OSError as error:
         raise StoreError(

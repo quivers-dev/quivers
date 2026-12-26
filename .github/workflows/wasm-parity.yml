@@ -1,0 +1,291 @@
+name: WASM parity
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/wasm-parity.yml"
+      - "tools/torch-wasm/**"
+      - "src/quivers/targets/wasm/**"
+      - "tests/qiec/test_wasm*.py"
+      - "tests/test_wasm_parity.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-parity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  QUIVERS_SKIP_DOCKER: "1"
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    outputs:
+      matrix: ${{ steps.inventory.outputs.matrix }}
+      bundle: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-environment
+        with:
+          extras: arcweight,data,dev,diagnostics,docs,formulas,layers,lsp,repl,targets
+          tools: node
+      - name: Verify pinned worker and test archives
+        run: |
+          PYTHONPATH=tools/torch-wasm python -c '
+          import build
+          build.fetch(build.ROOT / ".venv/torch-wasm-cache", offline=False, test=True)'
+      - name: Resolve the gallery and collect native tests
+        id: inventory
+        run: |
+          git fetch --depth=1 --no-tags origin tag v0.72.0
+          test "$(git rev-parse 'v0.72.0^{commit}')" = 54f72f4bd445501bbbda38058e16aa5812d8ff0c
+          python tools/fetch_gallery_packages.py
+          python tools/torch-wasm/ci.py plan "$RUNNER_TEMP/bundle"
+      - name: Prepare the pinned Emscripten and Panproto sources
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-emscripten
+          bash tools/torch-wasm/install-emsdk.sh
+          git clone --quiet --depth 1 --branch v0.79.0 https://github.com/panproto/panproto.git "$RUNNER_TEMP/panproto"
+      - name: Build the CPython worker and offline test archive
+        env:
+          RUSTUP_TOOLCHAIN: "1.100.1"
+        run: |
+          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cargo test --locked --manifest-path tools/torch-wasm/assembler/Cargo.toml \
+            --target-dir .venv/torch-wasm-cache/worker-target --bin worker-stack
+          python tools/torch-wasm/build.py "$RUNNER_TEMP/bundle/runtime" --panproto "$RUNNER_TEMP/panproto"
+          python tools/torch-wasm/suite.py "$RUNNER_TEMP/bundle/suite" --gallery docs/examples/source
+      - name: Verify offline training, gradients and inference
+        run: |
+          tools/package-index/node_modules/.bin/playwright install chromium
+          node tools/torch-wasm/check.mjs "$RUNNER_TEMP/bundle/runtime"
+      # Check the complete collection here, before the execution jobs queue.
+      # The final job accounts for missing IDs alongside the individual results.
+      - name: Compare the full browser and native inventories
+        id: collection
+        run: python tools/torch-wasm/ci.py run "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/collection" 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && (steps.collection.outcome == 'success' || steps.collection.outcome == 'failure') }}
+        with:
+          name: wasm-results-0
+          path: ${{ runner.temp }}/collection/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+  probes:
+    needs: build
+    if: always() && !cancelled() && needs.build.outputs.bundle != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle
+      - name: Install the browser
+        run: |
+          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
+          tools/package-index/node_modules/.bin/playwright install chromium
+      # Check worker transports alongside the full matrix.
+      # The matrix still runs every ID and counts it exactly once.
+      - name: Exercise offline parallel chains and compiler probes
+        run: |
+          # Check both dynamic loader orders in fresh interpreters.
+          migration=tests/cli/test_migrate_chain.py::test_v018_to_v019_additive_hop_is_byte_preserving_and_validated
+          quotation=tests/dsl/deductions/test_authored_reindexed_proofs.py::test_reindexed_proof_query_retains_the_target_refusal
+          suite=(node tools/torch-wasm/suite.mjs "$RUNNER_TEMP/bundle/runtime" "$RUNNER_TEMP/bundle/suite" --runslow)
+          # Exercise the timer across an actual browser sleep and ask a
+          # fresh interpreter to read the release's distribution laws.
+          "${suite[@]}" \
+            tests/cli/test_release_values.py::test_time_that_ends_is_no_refusal_of_the_program \
+            tests/cli/test_release_values.py::test_each_difference_is_reported \
+            tests/cli/test_release_values.py::test_a_release_that_does_not_import_is_unfinished \
+            tests/cli/test_release_values.py::test_an_exported_commit_migrates_and_runs_programs \
+            tests/cli/test_release_values.py::test_a_package_that_is_not_fetched_leaves_nothing_compared
+          "${suite[@]}" "$migration" "$quotation" \
+            tests/cli/test_migrate_chain.py::test_release_hop_checks_and_preserves_untouched_released_source
+          "${suite[@]}" "$quotation" "$migration"
+          # A dependency can target an older surface even when the caller
+          # never invokes the migration CLI. Exercise that loader in isolation.
+          "${suite[@]}" tests/packages/test_language_surface.py
+          "${suite[@]}" tests/cli/test_migrate_idempotence.py \
+            tests/dsl/test_theory_signatures.py tests/dsl/test_parser_packaging.py
+          "${suite[@]}" \
+            'tests/test_doc_blocks.py::test_literate_document_examples_pass[docs/reference/qvr/relation-declarations.qvr.md]' \
+            'tests/transpile/test_complex_laws.py::test_complex_normal_draws_score_as_the_runtime_does[0-factored-pymc]' \
+            tests/transpile/test_expected_offsets.py::test_probe_scratch_root_differs_between_processes \
+            tests/transpile/test_qiec_ranked_target_observation.py::test_actual_stan_compiler_accepts_the_selected_answer \
+            tests/ode/test_solvers.py::test_grouped_rk4_worker_keeps_the_graph_alive_in_sections \
+            tests/qiec/test_spectral_kernels.py::test_checked_rdft_band_uses_bounded_transforms \
+            tests/test_runtime_dependencies.py \
+            tests/qiec/test_wasm.py::test_realized_functor_preserves_written_axes \
+            tests/qiec/test_wasm.py::test_checked_axis_round_trip \
+            tests/qiec/test_wasm.py::test_prefix_axes_slices_and_product_gradients \
+            'tests/qiec/test_case_defaults.py::test_a_default_and_its_expansion_agree[wasm]' \
+            tests/qiec/test_tensor_compile.py::test_a_position_projection_compiles_only_where_its_check_holds \
+            tests/dsl/test_written_axis_order.py::test_the_instance_computation_compiles_to_a_tensor_function \
+            tests/dsl/test_reused_plan_host_data.py \
+            tests/cli/test_release_values.py::test_the_previous_release_is_tagged_on_another_commit \
+            tests/test_positions.py::test_short_series_replays_a_boolean_finiteness_guard \
+            'tests/transpile/test_finite_inputs_numeric.py::test_a_host_scores_the_positions_and_no_other_number[pyro-object]' \
+            tests/qiec/test_wasm_text.py::test_quote_string \
+            tests/qiec/test_tabulation.py::test_squared_table_mean_preserves_warm_scores_and_derivatives \
+            tests/qiec/test_axis_kernels.py::test_worker_product_keeps_fusible_means_visible \
+            tests/qiec/test_tabulation.py::test_paired_product_tiles_can_start_between_channels \
+            tests/test_forward_plan.py::test_sampling_and_full_traces_share_a_guarded_draw \
+            tests/dsl/deductions/test_binder_slots.py \
+            tests/dsl/deductions/test_text_slots.py \
+            tests/test_docs_bibliography.py \
+            tests/packages/test_continuity.py::test_rewritten_history_does_not_continue \
+            tests/test_signal_kernels.py::test_tiled_rdft_preserves_sample_axis_and_adjoint \
+            tests/benchmarks/parity/test_harness.py::test_large_worker_input_cycles_refresh_every_leaf \
+            tests/packages/test_workspace.py::test_parallel_checks_preserve_linked_package_pins_and_diagnostics \
+            tests/cli/test_provenance_cli.py::test_verify_source_reports_continuity \
+            tests/cli/test_provenance_cli.py::test_a_claim_from_files_only \
+            tests/cli/test_provenance_cli.py::test_an_unresolvable_file_source \
+            tests/packages/test_derivation_lens.py::test_the_restricted_lens_relates_sources_to_chosen_targets \
+            tests/cli/test_editor_release.py::test_vscode_archive_matches_release_sources \
+            tests/cli/test_optional_renderers.py::test_plain_cli_does_not_require_rich \
+            tests/test_verification.py::test_pruning_drops_the_durations_of_tests_that_are_gone \
+            tests/cli/test_migrate_chain.py::test_v014_hop_uses_pinned_v015_parser \
+            tests/test_stan_image_installation.py \
+            tests/dsl/meta/test_library_store.py::test_a_later_process_reuses_the_persisted_library \
+            tests/dsl/test_scan_initial_binding.py::test_qvr_check_reports_an_unbound_initial_state_without_a_traceback \
+            tests/cli/test_ci_cli.py::test_runs_as_python_module \
+            tests/packages/test_resolution.py::test_selection_takes_the_largest_minimum_never_a_newer_version \
+            tests/packages/test_continuity.py::test_joined_history_continues \
+            tests/cli/test_repl_tui.py::test_real_textual_app_executes_qiec_run_end_to_end \
+            tests/transpile/test_analytic_references.py::test_beta_regression_replays_each_density_term \
+            tests/kernel/test_protocol.py \
+            tests/lsp/test_protocol.py \
+            tests/test_families_new.py::TestConditionalHorseshoe::test_quadrature_normalisation_sanity \
+            tests/test_signal_kernels.py::test_vector_filter_replay_can_differentiate_the_coefficients \
+            tests/test_lazy_module.py::test_two_threads_reading_at_once_execute_the_module_once \
+            tests/cli/test_migrate_chain.py::test_concurrent_parser_compilation_uses_one_locked_unique_build \
+            tests/incremental/test_store.py::test_refreshing_a_pointer_never_exposes_a_mixed_record \
+            tests/transpile/test_pyro_transport.py \
+            tests/test_values.py::test_deep_nesting_compares_and_hashes_without_recursion \
+            'tests/relation_engine/test_arcweight_provenance.py::test_a_log_composition_folds_as_arcweight_does[0-balanced, depth 2]' \
+            tests/relation_engine/test_engine_values.py::test_recipes_are_compared_by_their_trees \
+            tests/test_structural.py::test_deep_terms_compare_and_hash_without_recursion \
+            tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \
+            tests/formulas/test_parallel_chain_processes.py \
+            tests/formulas/test_parallel_chains.py::test_model_interface_chains_in_two_processes_equal_the_serial_run \
+            tests/transpile/test_stan_scalar_intervals.py::test_compiler_rejects_an_undeclared_model_variable \
+            'tests/transpile/test_boolean_unary_render.py::test_actual_webppl_scalar_and_lifted_not_match_piecewise_law[source0]' \
+            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-pyro]' \
+            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-pymc]' \
+            'tests/transpile/test_bernoulli_logits_numeric.py::test_target_scores_the_reference_joint[drawn-webppl]' \
+            tests/transpile/test_qiec_host_runtimes.py::test_python_recursion_runs_on_a_trampoline
+
+  browser:
+    needs: build
+    if: always() && !cancelled() && needs.build.outputs.bundle != ''
+    runs-on: ubuntu-latest
+    name: Browser (${{ matrix.job.name }})
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        job: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: ./.github/actions/probe-image
+        with: { image: bugs, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: edward2, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: jags, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: julia, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: numpyro, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: stan, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: languages, images: "${{ matrix.job.oracles }}" }
+      - name: Run the assigned tests offline in Chromium
+        env:
+          INDEX: ${{ matrix.job.index }}
+          QVR_WASM_ORACLES: ${{ matrix.job.oracles }}
+        run: |
+          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
+          tools/package-index/node_modules/.bin/playwright install chromium
+          if [[ " $QVR_WASM_ORACLES " == *" emcc "* ]]; then
+            bash tools/torch-wasm/install-emsdk.sh
+            source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          fi
+          python tools/torch-wasm/ci.py run "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/results" "$INDEX"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: wasm-results-${{ matrix.job.index }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: error
+          retention-days: 3
+
+  parity:
+    needs: [build, probes, browser]
+    if: always() && !cancelled() && needs.build.outputs.bundle != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: wasm-results-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+      - name: Account for every native test
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          PROBES_RESULT: ${{ needs.probes.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          python tools/torch-wasm/ci.py summarize "$RUNNER_TEMP/bundle/plan.json" "$RUNNER_TEMP/results" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$BUILD_RESULT" = success && test "$PROBES_RESULT" = success && test "$BROWSER_RESULT" = success

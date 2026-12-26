@@ -8,11 +8,11 @@ reference machine runs in float64 and is compared at ``rel=1e-9``.
 from __future__ import annotations
 
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests._fresh_python import fresh_python
 import torch
 import torch.distributions as D
 
@@ -280,17 +280,11 @@ def test_qvr_check_reports_an_unbound_initial_state_without_a_traceback(
 ) -> None:
     path = tmp_path / "model.qvr"
     path.write_text(VECTOR.replace("init=start", "init=missing"))
-    done = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; from quivers.cli import main; "
-            "sys.argv = ['qvr', 'check', sys.argv[1]]; sys.exit(main())",
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    done = fresh_python(
+        "import sys; from quivers.cli import main; "
+        "sys.argv = ['qvr', 'check', sys.argv[1]]; sys.exit(main())",
+        str(path),
+        inputs=(path,),
     )
     output = done.stdout + done.stderr
     assert done.returncode == 1

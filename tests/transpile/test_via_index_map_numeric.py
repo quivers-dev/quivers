@@ -325,7 +325,7 @@ def _target_log_densities(
     """Run the docker-backed probe for ``backend``; return ``None``
     when the image is absent so the caller can skip."""
     image, ext, script_name = _BACKENDS[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         return None
     script_path = pathlib.Path(__file__).parent / "probes" / "_scripts" / script_name
     points_json = [{"params": pt.params, "data": pt.data} for pt in points]

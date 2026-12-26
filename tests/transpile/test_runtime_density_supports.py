@@ -12,7 +12,6 @@ import json
 import math
 import pathlib
 import re
-import subprocess
 
 import pytest
 import torch
@@ -23,7 +22,8 @@ import quivers.transpile
 from quivers.continuous.inline import _HalfStudentT
 from quivers.dsl.parser import parse
 from quivers.transpile import transpile
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
+from tests.transpile._webppl import run_webppl
 
 type Value = int | float | list[float] | list[list[float]]
 """An observation, as the emitted program's data carries it."""
@@ -266,7 +266,7 @@ def _church_scores(
         + f"\n(for-each (lambda (x) (display (dist-score {call} x)) (newline))\n"
         + f"  '({' '.join(_scheme(value) for value in values)}))\n"
     )
-    finished = subprocess.run(
+    finished = run_tool(
         [require_scheme(), "--script", str(program)],
         capture_output=True,
         text=True,
@@ -297,7 +297,7 @@ def _webppl_scores(call: str, values: Sequence[Value]) -> list[float]:
         f"\nconst law = ({call});\n"
         f"{json.dumps(list(values))}.forEach(x => console.log(String(law.score(x))));\n"
     )
-    finished = subprocess.run(
+    finished = run_tool(
         [require_tool("node"), "-"],
         input=_WEBPPL_LIBRARY + (_TRANSPILE / "runtime_webppl.js").read_text() + query,
         capture_output=True,
@@ -365,7 +365,7 @@ def test_a_folded_draw_is_never_negative(
             program
             + "\ndisplay(JSON.stringify(map(function(i) { return model(); }, _.range(200))));\n"
         )
-        command = [require_tool("webppl"), str(path)]
+        finished = run_webppl(path)
     else:
         path = tmp_path / "draws.scm"
         path.write_text(
@@ -373,9 +373,9 @@ def test_a_folded_draw_is_never_negative(
             + "\n(for-each (lambda (i) (display (model)) (newline)) (iota 200))\n"
         )
         command = [require_scheme(), "--script", str(path)]
-    finished = subprocess.run(
-        command, capture_output=True, text=True, check=True, timeout=120
-    )
+        finished = run_tool(
+            command, capture_output=True, text=True, check=True, timeout=120
+        )
     draws = [
         float(text) for text in re.findall(r"-?\d+\.?\d*(?:e-?\d+)?", finished.stdout)
     ]

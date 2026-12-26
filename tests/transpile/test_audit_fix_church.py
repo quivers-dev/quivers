@@ -36,7 +36,6 @@ Covered defects:
 from __future__ import annotations
 
 import pathlib
-import subprocess
 
 
 from quivers.dsl.parser import parse
@@ -45,7 +44,7 @@ from quivers.transpile._builtin_spellings import BUILTIN_SPELLINGS, NativeCall
 from quivers.transpile._pipeline import parser_registry
 from tests.transpile import _equivalence, _gallery_data
 from tests.transpile.probes._protocol import Point
-from tests.transpile._tools import require_scheme
+from tests.transpile._tools import require_scheme, run_tool
 from tests.transpile.probes.church import ChurchProbe
 from tests.transpile.probes.qvr import QvrProbe
 
@@ -107,7 +106,7 @@ def _run_scheme(interpreter: str, program: str, scratch: pathlib.Path) -> str:
     scratch.mkdir(parents=True, exist_ok=True)
     scm = scratch / "_church_runtime_check.scm"
     scm.write_text(program)
-    completed = subprocess.run(
+    completed = run_tool(
         [interpreter, "--script", str(scm)],
         capture_output=True,
         text=True,

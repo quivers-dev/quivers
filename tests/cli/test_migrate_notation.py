@@ -8,12 +8,12 @@ here, so a file that adds one without the quotation meaning is caught.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from quivers.cli.migrations._common import MigrationError
+from tests._checkout import release_blobs
 from tests.cli._migration_support import (
     assert_identity,
     migrate_feature,
@@ -79,25 +79,7 @@ RELEASED = "v0.72.0"
 
 
 def _released_sources() -> list[tuple[str, str]]:
-    names = subprocess.run(
-        ["git", "ls-tree", "-r", "--name-only", RELEASED],
-        cwd=ROOT,
-        capture_output=True,
-        check=True,
-        text=True,
-    ).stdout.splitlines()
-    wanted = [
-        name
-        for name in names
-        if not name.startswith("grammars/") and name.endswith((".qvr", ".md"))
-    ]
-    batch = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        cwd=ROOT,
-        input="".join(f"{RELEASED}:{name}\n" for name in wanted).encode(),
-        capture_output=True,
-        check=True,
-    ).stdout
+    wanted, batch = release_blobs(ROOT, RELEASED)
     found: list[tuple[str, str]] = []
     cursor = 0
     for name in wanted:

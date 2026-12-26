@@ -10,6 +10,7 @@ present but off the new commit's ancestry.
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,10 @@ def _joined(tmp_path: Path, old: Path, *, rewrite: bool) -> tuple[str, str]:
 
 
 def _mktree(directory: Path, listing: str) -> str:
+    if sys.platform == "emscripten":
+        from ._browser import fixture_git
+
+        return fixture_git(directory, ["mktree"], listing)
     completed = subprocess.run(
         ["git", "mktree"],
         cwd=directory,

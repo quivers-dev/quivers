@@ -395,10 +395,9 @@ def test_kernel_tiles_respect_budget_even_when_event_width_exceeds_it(monkeypatc
 
 
 def test_density_helpers_import_without_optional_statistics_or_plotting_packages():
-    import os
     from pathlib import Path
-    import subprocess
-    import sys
+
+    from tests._fresh_python import fresh_python
 
     code = """import sys
 import torch
@@ -413,13 +412,7 @@ result=density_ratio(samples,samples+1)
 assert torch.isfinite(result.log_ratio)
 assert not any(name in sys.modules for name in ('scipy','arviz','xarray'))
 """
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=Path(__file__).resolve().parents[1],
-        env=os.environ,
-        capture_output=True,
-        text=True,
-    )
+    result = fresh_python(code, cwd=Path(__file__).resolve().parents[1])
     assert result.returncode == 0, result.stderr
 
 

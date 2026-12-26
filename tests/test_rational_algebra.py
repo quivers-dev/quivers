@@ -88,6 +88,19 @@ def test_membership_is_rationality() -> None:
     assert finite.tolist() == [True, False, False]
 
 
+def test_exact_index_select_accepts_long_indices_without_truncating() -> None:
+    values = rational([Fraction(1, 3), Fraction(2, 5)])
+    indices = torch.tensor([1, 0, 1], dtype=torch.long)
+    assert exact_value(values.index_select(0, indices)) == (
+        Fraction(2, 5),
+        Fraction(1, 3),
+        Fraction(2, 5),
+    )
+    # On wasm32 an unchecked narrowing conversion would select entry zero.
+    with pytest.raises((IndexError, OverflowError)):
+        values.index_select(0, torch.tensor([2**32], dtype=torch.long))
+
+
 def test_infinities_are_outside_the_rational_field() -> None:
     endpoints = rational([float("-inf"), 0, float("inf")])
     assert RATIONAL.contains(endpoints).tolist() == [False, True, False]

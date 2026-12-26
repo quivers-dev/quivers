@@ -296,6 +296,11 @@ def tree_at(revision: str, *, repository: Path) -> dict[str, Document]:
         If the revision does not exist or a document's id disagrees with its
         path.
     """
+    if sys.platform == "emscripten":
+        committed = repository / "releases" / "HEAD" / "lexicons"
+        if revision != "HEAD" or not committed.is_dir():
+            raise ValueError(f"No committed lexicon snapshot for {revision}")
+        return read_tree(committed)
     listed = subprocess.run(
         ["git", "ls-tree", "-r", "--name-only", revision, "--", "lexicons"],
         cwd=repository,

@@ -22,6 +22,8 @@ values agree to 1e-10 relative and gradients to 1e-8.
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pytest
 import scipy.fft
@@ -112,8 +114,19 @@ def test_multitaper_csd(parity: ParityRecorder) -> None:
     }
 
     def reference(values: Inputs) -> torch.Tensor:
-        spectra = torch.fft.rfft(values["x"] * values["tapers"][:, None, :], dim=-1)
-        band = spectra[..., BAND_START : BAND_START + BAND_WIDTH]
+        frequencies = slice(BAND_START, BAND_START + BAND_WIDTH)
+        if sys.platform == "emscripten":
+            # The full transform and its real input each take 700 MiB.
+            # Tile both directions before broadcasting, retaining only the
+            # requested band. SplitBackward joins sensor derivatives only.
+            bands = []
+            for chunk in values["x"].split(24):
+                tapered = chunk * values["tapers"][:, None, :]
+                bands.append(torch.fft.rfft(tapered, dim=-1)[..., frequencies].clone())
+            band = torch.cat(bands, dim=1)
+        else:
+            tapered = values["x"] * values["tapers"][:, None, :]
+            band = torch.fft.rfft(tapered, dim=-1)[..., frequencies]
         csd = torch.einsum("kcf,kdf->cd", band, band.conj())
         return _likelihood(values, csd.abs().sum(-1))
 

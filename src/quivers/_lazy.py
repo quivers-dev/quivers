@@ -41,6 +41,9 @@ import didactic.api as dx
 
 from quivers._values import HeldValue
 
+if sys.platform == "emscripten":
+    from quivers._worker_lock import worker_lock
+
 __all__ = ["LazyExport", "LazyModule", "lazy_exports", "lazy_module", "lazy_package"]
 
 _EXPORTS: dict[str, dict[str, LazyExport]] = {}
@@ -314,7 +317,12 @@ class LazyModule(ModuleType):
         """
         target = object.__getattribute__(self, "_LazyModule__target")
         if target is None:
-            target = import_module(object.__getattribute__(self, "__name__"))
+            name = object.__getattribute__(self, "__name__")
+            if sys.platform == "emscripten":
+                with worker_lock("import", name):
+                    target = import_module(name)
+            else:
+                target = import_module(name)
             object.__setattr__(self, "_LazyModule__target", target)
         return target
 

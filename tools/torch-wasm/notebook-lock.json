@@ -1,0 +1,10 @@
+{
+  "jupyterlite.tgz": ["https://registry.npmjs.org/@jupyterlite/services/-/services-0.9.0.tgz", "bc81092bf1bc404d6873ed4dd509c368575ef8b1b649eb2562e79d576f68240b"],
+  "jupyterlab.tgz": ["https://registry.npmjs.org/@jupyterlab/services/-/services-7.7.0.tgz", "fae17f80e99ee3e96e4bad84768e8c77f27ecee5419f0f39becbf44c47696a7d"],
+  "signaling.tgz": ["https://registry.npmjs.org/@lumino/signaling/-/signaling-2.1.6.tgz", "18143ace1e1d304ac8b09ff071b81389defd37403401eb9a897118d5b1d505a1"],
+  "coreutils.tgz": ["https://registry.npmjs.org/@lumino/coreutils/-/coreutils-2.2.3.tgz", "87e7ac52da1450e1ddd06e5bd031946707668663f685eb8cf2be4110a8d95304"],
+  "algorithm.tgz": ["https://registry.npmjs.org/@lumino/algorithm/-/algorithm-2.0.5.tgz", "bd77d2990257890184eede770633381cbe065cf3410cd7b25977dce11158b951"],
+  "jupyterlite.LICENSE": ["https://raw.githubusercontent.com/jupyterlite/jupyterlite/v0.9.0/LICENSE", "574f8a9cab1ec418be4a8e00ba19d0629446a5b47d182f821331a6b09f2326dd"],
+  "jupyterlab.LICENSE": ["https://raw.githubusercontent.com/jupyterlab/jupyterlab/v4.7.0/LICENSE", "56b2e89eae0571033d778a9790872f17ee219c723b826399052522ddb94b2853"],
+  "lumino.LICENSE": ["https://raw.githubusercontent.com/jupyterlab/lumino/6586ee6a167e39a2fb8e1e0a0056919fd0e65044/LICENSE", "b0da99e8c73e7fdad117622971e6d16379fd01b5d0b60589de7133b6fec59422"]
+}

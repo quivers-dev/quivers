@@ -14,13 +14,12 @@ from __future__ import annotations
 
 import pathlib
 import re
-import subprocess
 
 import pytest
 
 from quivers.dsl import parse
 from quivers.transpile import transpile
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 
 TARGETS = (
     "stan",
@@ -135,7 +134,7 @@ def test_stan_states_the_specialization_on_a_scalar() -> None:
         r"real qiec_get_prior\w*at_1\(real qv_x\) \{ return qv_x; \}", text
     )
     assert "real a = base; real b = 2.0; real w = a+b;" in text
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("stanc"), "--info", "-"],
         input=emitted,
         capture_output=True,
@@ -156,7 +155,7 @@ def test_jags_compiles_the_row_program(tmp_path: pathlib.Path) -> None:
     (tmp_path / "run.txt").write_text(
         'model in "model.txt"\ndata in "data.txt"\ncompile\ninitialize\nexit\n'
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("jags"), "run.txt"],
         cwd=tmp_path,
         capture_output=True,

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import shutil
 import stat
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -612,6 +613,42 @@ def test_package_assets_take_precedence_over_repository_assets(
     assert _assets.vcs_root() == package_root
 
 
+@pytest.fixture
+def parser_compiler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the runner's Emscripten compiler for the source-only install."""
+    if sys.platform != "emscripten":
+        return
+    import base64
+    import json
+    from types import SimpleNamespace
+
+    import js
+    from pyjs import run_sync
+
+    from quivers._grammar_build import _grammar_source_digest
+    from tests._comparison import record_comparison
+
+    def compile_snapshot(command, **kwargs):
+        # The runner selects its own paths and flags. Only the digest of
+        # the browser's immutable snapshot crosses the worker boundary.
+        root = Path(command[command.index("-I") + 1]).parent
+        request = {"image": "emcc", "digest": _grammar_source_digest(root)}
+        record_comparison("emcc")
+        data = run_sync(js.measureTarget(json.dumps(request)))
+        Path(command[-1]).write_bytes(base64.b64decode(json.loads(data), validate=True))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(_grammar, "_compiler_for_platform", lambda: "emcc")
+    monkeypatch.setattr(
+        _grammar,
+        "subprocess",
+        SimpleNamespace(
+            run=compile_snapshot, CalledProcessError=subprocess.CalledProcessError
+        ),
+    )
+
+
+@pytest.mark.usefixtures("parser_compiler")
 def test_packaged_source_snapshot_compiles_without_prebuilt_library(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1028,20 +1065,29 @@ def test_concurrent_parser_compilation_uses_one_locked_unique_build(
         output = Path(command[-1])
         with calls_lock:
             calls.append(output)
-        time.sleep(0.05)
+        if sys.platform == "emscripten":
+            from tests._concurrent import suspend
+
+            suspend(0.05)
+        else:
+            time.sleep(0.05)
         output.write_bytes(b"shared-library")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(_grammar.subprocess, "run", compile_once)
     checked: list[Path] = []
     monkeypatch.setattr(_grammar, "_require_target_architectures", checked.append)
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        results = tuple(
-            executor.map(
-                lambda _index: _grammar._compile_parser(snapshot, "v0.test"),
-                range(2),
-            )
-        )
+
+    def build(_index: int) -> Path:
+        return _grammar._compile_parser(snapshot, "v0.test")
+
+    if sys.platform == "emscripten":
+        from tests._concurrent import overlapping
+
+        results = tuple(overlapping(build, 2, 2))
+    else:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = tuple(executor.map(build, range(2)))
 
     assert results[0] == results[1]
     assert results[0].read_bytes() == b"shared-library"

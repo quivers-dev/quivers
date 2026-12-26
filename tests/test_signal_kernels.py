@@ -601,3 +601,28 @@ def test_segmented_fir_keeps_forward_ad_with_the_native_backend_available():
     torch.testing.assert_close(
         tangent, torch.tensor([1.0, 1.5, 1.0, 1.5], dtype=x.dtype), rtol=0.0, atol=0.0
     )
+
+
+@pytest.mark.parametrize("axis, length", [(1, 11), (-1, None), (0, 6)])
+@pytest.mark.parametrize("norm", ["backward", "forward", "ortho"])
+def test_tiled_rdft_preserves_sample_axis_and_adjoint(monkeypatch, axis, length, norm):
+    x = torch.arange(7 * 8 * 9, dtype=torch.float64).reshape(7, 8, 9).requires_grad_()
+    monkeypatch.setattr(S, "_RFFT_SCRATCH", 128)
+
+    def derivatives(y):
+        (first,) = torch.autograd.grad(
+            torch.view_as_real(y).square().sum(), x, create_graph=True
+        )
+        (second,) = torch.autograd.grad(first.sum(), x)
+        return y, first, second
+
+    actual = S.rdft(x, axis, length, norm)
+    expected = torch.fft.rfft(x, n=length, dim=axis, norm=norm)
+    cotangent = torch.randn_like(expected)
+    for y in (actual, expected):
+        assert y.requires_grad
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, x, cotangent, retain_graph=True),
+        torch.autograd.grad(expected, x, cotangent, retain_graph=True),
+    )
+    torch.testing.assert_close(derivatives(actual), derivatives(expected))

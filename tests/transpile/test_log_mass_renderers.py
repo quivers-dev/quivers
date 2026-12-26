@@ -2,7 +2,6 @@
 
 import ast
 from pathlib import Path
-import subprocess
 
 import pytest
 import torch
@@ -10,7 +9,7 @@ import torch
 from quivers.dsl import parse
 from quivers.transpile import transpile, UnsupportedConstruct
 from quivers.transpile.qiec_ir import capabilities_for_target
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 ROOT = Path(__file__).parents[2] / "src/quivers/transpile"
@@ -88,7 +87,7 @@ def test_actual_scheme_unit_mass(tmp_path):
         transpile(parse(SOURCE), target="church")
         + b"\n(display (qiec_mass))\n(newline)\n"
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(script)],
         capture_output=True,
         text=True,
@@ -107,7 +106,7 @@ def test_actual_julia_bridge_retains_replication_prefix(target, tmp_path):
         (ROOT / f"runtime_qiec_{target}.jl").read_text()
         + '\nstruct RawMass\n log_normalizer\nend\n@assert _qvr_qiec_log_mass(RawMass(() -> log(0.5)), 1, (2, 3)) == fill(3log(0.5), 2)\nprintln("ok")\n'
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         capture_output=True,
         text=True,

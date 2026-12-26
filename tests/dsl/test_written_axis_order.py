@@ -132,11 +132,6 @@ def test_the_instance_computation_runs_on_its_realized_layout() -> None:
     _close(program.run(name, argument).value, [1.0, 3.0, 5.0])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the tensor compiler cannot lift a tabulated axis through a gather at "
-    "a literal position, as in `for i : Fin d. m[i, 0]`, with or without a functor",
-)
 def test_the_instance_computation_compiles_to_a_tensor_function() -> None:
     program = load(FIXTURES / "single.qvr")
     assert program.qiec is not None

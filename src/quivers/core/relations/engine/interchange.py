@@ -25,6 +25,7 @@ import didactic.api as dx
 import numpy as np
 import numpy.typing as npt
 
+from quivers._numpy_indices import _indices
 from quivers._values import ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.topology import RelationTopology
@@ -171,7 +172,8 @@ class MachineArrays(ValueModel):
     def arc_sources(self) -> IntArray:
         """The source state of each arc, from the offsets."""
         return np.repeat(
-            np.arange(self.num_states, dtype=np.int64), np.diff(self.arc_offsets)
+            np.arange(self.num_states, dtype=np.int64),
+            _indices(np.diff(self.arc_offsets)),
         )
 
     def validate(self) -> None:
@@ -290,12 +292,14 @@ def leaf_arrays(topology: RelationTopology) -> tuple[MachineArrays, LeafTables]:
     )
     if "tied_slot" in _faults.ACTIVE:
         # a tied weight read from the slot after its own
-        shared = np.bincount(all_slots, minlength=len(topology.weight_names)) > 1
+        shared = (
+            np.bincount(_indices(all_slots), minlength=len(topology.weight_names)) > 1
+        )
         wrong = shared[all_slots]
         all_slots = np.where(
             wrong, (all_slots + 1) % len(topology.weight_names), all_slots
         )
-    counts = np.bincount(sources, minlength=states)
+    counts = np.bincount(_indices(sources), minlength=states)
     counts[0] = len(initial)
     offsets = np.concatenate(([0], np.cumsum(counts))).astype(np.int64)
     final_slot = np.full(states, -1, dtype=np.int64)

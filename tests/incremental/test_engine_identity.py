@@ -116,7 +116,6 @@ def test_an_edit_that_keeps_size_and_time_changes_the_identity_in_a_new_process(
     status = source_tree.stat()
     source_tree.write_text("SCALE = 3.0\n")
     os.utime(source_tree, ns=(status.st_atime_ns, status.st_mtime_ns))
-    engine._file_digest.cache_clear()
     assert _identity_after_restart() != before
 
 

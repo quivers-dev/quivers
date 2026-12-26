@@ -375,6 +375,11 @@ class DualAveraging:
         return adapter
 
 
+def _covariance_weights(n: int) -> tuple[float, float]:
+    """Return the factors on the sample covariance and identity, respectively."""
+    return n / (n + 5.0), 1e-3 * (5.0 / (n + 5.0))
+
+
 class WelfordCovariance:
     """Welford-style online covariance accumulator.
 
@@ -459,9 +464,7 @@ class WelfordCovariance:
             return torch.eye(self._dim)
         cov = self._m2 / float(self._n - 1)
         if self._regularise:
-            n = float(self._n)
-            shrink = n / (n + 5.0)
-            jitter = 1e-3 * (5.0 / (n + 5.0))
+            shrink, jitter = _covariance_weights(self._n)
             if self._diagonal:
                 cov = shrink * cov + jitter * torch.ones(self._dim)
             else:

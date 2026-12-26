@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import torch
 from narwhals.typing import IntoDataFrame
 
@@ -139,7 +139,7 @@ def _smooth_contribution(
         or transform.state is None
     ):
         raise ValueError(f"{term!r} is not a fitted s(), t2(), or gp() term")
-    frame = nw.from_native(new_data, eager_only=True).to_pandas()
+    frame = pandas_frame(new_data)
     draws = {
         site: value.double() if value.is_floating_point() else value
         for site, value in get_draws().items()

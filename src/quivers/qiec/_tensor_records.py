@@ -12,45 +12,51 @@ fields retain the floating operand's dtype and device.
 """
 
 from __future__ import annotations
-from collections.abc import Callable
+
 import operator
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import cast
 
 import torch
-from torch import fx
 
-from quivers.qiec._tensor_compile import (
-    TensorCompileError,
-    _Expr,
-    _Lower,
-    _emit,
+from quivers.qiec._tensor_compile import _guarded
+from quivers.qiec._tensor_contraction import _operands
+from quivers.qiec._tensor_lower import (
     _extent,
     _gather,
-    _guarded,
     _lift,
     _literal,
+    _Lower,
+    _parameter,
     _shape,
 )
-from quivers.qiec._tensor_contraction import _operands
+from quivers.qiec._tensor_plan import TensorCompileError, TensorPlan, _Expr, build_plan
+from quivers.qiec._tensor_torch import emit
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.elimination import free_locals
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.module import QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.terms import (
-    Computation,
+    Bind,
+    CallAddress,
     Comprehension,
+    Computation,
     Gather,
     If,
     LiteralValue,
     Local,
     PrimitiveApplication,
+    Projection,
     RecordConcat,
     RecordValue,
     TensorValue,
     Traverse,
+    TupleValue,
     Value,
 )
 from quivers.qiec.types import BOOL, INT, REAL, RecordType, TypeExpr
-from quivers.qiec.canonical import tensor_shape
 
 _INT64 = torch.iinfo(torch.int64)
 
@@ -103,83 +109,9 @@ _HOST = {
     "or": operator.or_,
     "not": operator.not_,
     "add_int": _add_int,
+    "sub_int": lambda a, b: _add_int(a, -b),
     "select_int": _choose,
 }
-
-
-def _write(
-    x: torch.Tensor, slot: int, value: torch.Tensor | int | bool, axis: int
-) -> torch.Tensor:
-    """Copy the selected source slice into a new tensor.
-
-    Parameters
-    ----------
-    x, slot, value, axis
-        Original tensor, index, replacement and indexed axis.
-
-    Returns
-    -------
-    torch.Tensor
-        An independent tensor, unchanged for an index outside the axis.
-    """
-    result = x.clone()
-    if 0 <= slot < x.shape[axis]:
-        if axis == 0:
-            result[slot] = value
-        else:
-            result[:, slot : slot + 1, :] = value
-    elif axis == 1 and isinstance(value, torch.Tensor):
-        # The original select evaluates both branches. An empty copy keeps
-        # its zero derivative for an unselected row, even if only the row
-        # requires gradients. Multiplying by zero could alter the result.
-        result[:, :0, :] = value[:, :0, :]
-    return result
-
-
-def emit_structure(
-    graph: fx.Graph, x: _Expr, args: tuple[fx.Node | float | int, ...]
-) -> fx.Node:
-    """Emit a product, host operation or immutable slice replacement.
-
-    Parameters
-    ----------
-    graph, x, args
-        Destination, checked expression and its emitted operands.
-
-    Returns
-    -------
-    fx.Node
-        The value in the generated function.
-
-    Raises
-    ------
-    TensorCompileError
-        An operation is outside the supported product fragment.
-    """
-    if x.op == "record":
-        return graph.call_function(
-            RuntimeRecord, (), {"labels": x.labels, "values": args}
-        )
-    if x.op == "structure:write":
-        return graph.call_function(_write, (*args, x.number))
-    if x.op == "structure:fill":
-        return graph.call_method("new_full", (args[0], x.shape, x.number))
-    if x.op == "structure:mask":
-        return graph.call_method("new_tensor", args, {"dtype": torch.bool})
-    if x.op == "structure:row":
-        return graph.call_method("unsqueeze", (args[0], 0))
-    if x.op.startswith("host:"):
-        name = x.op[5:]
-        if name == "add_int" and not _host(x):
-            return graph.call_function(operator.add, args)
-        if name == "not" and not _host(x):
-            return graph.call_function(torch.logical_not, args)
-        if name == "select_int" and not _host(x):
-            # A zero-dimensional tensor still requires a device read to
-            # decide a host choice, even though its shape is empty.
-            raise TensorCompileError("expected a host integer choice")
-        return graph.call_function(_HOST[name], args)
-    raise TensorCompileError("unsupported structured operation")
 
 
 def _host(x: _Expr) -> bool:
@@ -297,6 +229,16 @@ class _Product(_Lower):
         _Split, TensorCompileError
             A branch still needs a decision or depends on tensor data.
         """
+        if (
+            self.values_only
+            and not self.nested
+            and isinstance(c, Bind)
+            and not isinstance(c.first, CallAddress)
+            and c.binder not in free_locals(c.then)
+        ):
+            # A discharged clause may discard a reply. Evaluate it anyway.
+            self.computation(c.first, env, active)
+            return self.computation(c.then, env, active)
         if isinstance(c, If):
             test = self.value(c.condition, env)
             if not _host(test):
@@ -339,7 +281,7 @@ class _Product(_Lower):
             self.nested -= 1
         # Retain strict arguments even if the selected branch ignores them.
         # Projecting a computed product must not hide an invalid gather.
-        if result.op == "record" and isinstance(v, RecordValue):
+        if result.op == "record" and isinstance(v, (RecordValue, TupleValue)):
             self.strict.extend(result.args)
         elif not self.nested and result.op not in ("record", "singleton", "range"):
             self.strict.append(result)
@@ -366,6 +308,16 @@ class _Product(_Lower):
         if isinstance(v, LiteralValue) and type(v.value) is int:
             if not _INT64.min <= v.value <= _INT64.max:
                 raise TensorCompileError("expected a signed 64-bit integer literal")
+        if self.values_only and isinstance(v, TupleValue):
+            items = tuple(self.value(x, env) for x in v.items)
+            return _Expr(
+                "record", (), items, labels=tuple(f"item{i}" for i in range(len(items)))
+            )
+        if self.values_only and isinstance(v, Projection):
+            product = self.value(v.value, env)
+            if product.op != "record" or not 0 <= v.position < len(product.args):
+                raise TensorCompileError("unresolved product projection")
+            return product.args[v.position]
         if isinstance(v, RecordValue):
             items = tuple(self.value(f.value, env) for f in v.fields)
             items = tuple(
@@ -429,6 +381,12 @@ class _Product(_Lower):
                     if len(axes) == 2 and axes[0].number == 1 and not x.uses(axes[0]):
                         row = _lift(axes[1], x)
                         return _Expr("structure:row", (1, *row.shape), (row,))
+                if isinstance(body, LiteralValue) and type(body.value) in (int, bool):
+                    return _Expr(
+                        "fill_metadata",
+                        _shape(v.result_type),
+                        (self.value(body, local),),
+                    )
                 if isinstance(body, LiteralValue) and isinstance(body.value, float):
                     return _Expr(
                         "structure:fill",
@@ -447,25 +405,37 @@ class _Product(_Lower):
         return result
 
 
-def prepare_record(
-    module: QiecModule, ps: tuple[Local, ...], body: Computation
-) -> Callable[..., RuntimeRecord]:
-    """Compile a pure tensor program that returns a closed record.
+@dataclass(frozen=True)
+class Decision:
+    """Choose one continuation after evaluating a metadata condition.
 
     Parameters
     ----------
-    module, ps, body
-        Checked module, specialized arguments and computation body.
+    test, yes, no
+        Plans over the same ordered input leaves.
+    """
+
+    test: TensorPlan
+    yes: TensorPlan | Decision
+    no: TensorPlan | Decision
+
+
+def flatten_inputs(
+    ps: tuple[Local, ...], *, scalar_reals: bool = False
+) -> tuple[
+    dict[Local, _Expr], tuple[_Expr, ...], tuple[TypeExpr, ...], tuple[type, ...]
+]:
+    """Form a common parameter tree and its ordered leaves.
+
+    Parameters
+    ----------
+    ps, scalar_reals
+        Specialized parameters and whether Real scalars can occupy input slots.
 
     Returns
     -------
-    Callable
-        A prepared routine accepting canonical records and tensor arguments.
-
-    Raises
-    ------
-    TensorCompileError
-        Control flow or types fall outside the supported fragment.
+    tuple
+        Environment, inputs, tensor types and host metadata types.
     """
     tensors: list[_Expr] = []
     types: list[TypeExpr] = []
@@ -493,14 +463,95 @@ def prepare_record(
                 labels=tuple(f.label for f in t.row.fields),
             )
         if t == INT or t == BOOL:
-            metadata.append(_Expr("metadata", ()))
+            metadata.append(
+                _Expr("metadata", (), kind="integer" if t == INT else "truth")
+            )
             kinds.append(int if t == INT else bool)
             return metadata[-1]
-        tensors.append(_Expr("parameter", _shape(t)))
+        tensors.append(
+            _Expr("parameter", ()) if scalar_reals and t == REAL else _parameter(t)
+        )
         types.append(t)
         return tensors[-1]
 
     env = {p: flatten(p.type) for p in ps}
+    return env, tuple(tensors + metadata), tuple(types), tuple(kinds)
+
+
+def lower_product(
+    module: QiecModule,
+    body: Computation,
+    env: dict[Local, _Expr],
+    inputs: tuple[_Expr, ...],
+    like: _Expr,
+    *,
+    values_only: bool = False,
+    path: tuple[bool, ...] = (),
+) -> TensorPlan | Decision:
+    """Specialize a tree of pure computations before choosing a backend.
+
+    Parameters
+    ----------
+    module, body, env, inputs, like
+        Specialized region, argument identities and real allocation exemplar.
+    values_only, path
+        Permit erasure of unused discharge addresses and record decisions.
+
+    Returns
+    -------
+    TensorPlan or Decision
+        Verified leaves and any bounded host control.
+
+    Raises
+    ------
+    TensorCompileError
+        More decisions are needed than the compiler supports.
+    """
+    lower = _Product(module, like, path)
+    lower.values_only = values_only
+    try:
+        result = lower.computation(body, env, frozenset())
+    except _Split as split:
+        if len(path) >= 2:
+            raise TensorCompileError("too many host decisions") from None
+        yes, no = (
+            lower_product(
+                module,
+                body,
+                env,
+                inputs,
+                like,
+                values_only=values_only,
+                path=(*path, choice),
+            )
+            for choice in (True, False)
+        )
+        return Decision(build_plan(inputs, split.args[0]), yes, no)
+    return build_plan(inputs, result, strict=tuple(lower.strict))
+
+
+def prepare_record(
+    module: QiecModule, ps: tuple[Local, ...], body: Computation
+) -> Callable[..., RuntimeRecord]:
+    """Compile a pure tensor program that returns a closed record.
+
+    Parameters
+    ----------
+    module, ps, body
+        Checked module, specialized arguments and computation body.
+
+    Returns
+    -------
+    Callable
+        A prepared routine accepting canonical records and tensor arguments.
+
+    Raises
+    ------
+    TensorCompileError
+        Control flow or types fall outside the supported fragment.
+    """
+    env, inputs, types, kinds = flatten_inputs(ps)
+    tensors = inputs[: len(types)]
     like = next(
         (
             x
@@ -511,36 +562,28 @@ def prepare_record(
     )
     if like is None:
         raise TensorCompileError("expected a real tensor")
-    inputs = tuple(tensors + metadata)
 
-    def build(path: tuple[bool, ...]) -> Callable[..., RuntimeRecord]:
-        """Compile all leaves below this prefix of host decisions.
+    def build(tree: TensorPlan | Decision) -> Callable[..., RuntimeRecord]:
+        """Compile each leaf once and select a branch at invocation.
 
         Parameters
         ----------
-        path
-            Static decision prefix.
+        tree
+            Numerical plans and metadata decisions.
 
         Returns
         -------
         Callable
-            The generated branch or a dispatch between two continuations.
+            A positional record kernel.
 
         Raises
         ------
         TensorCompileError
-            A path exceeds the branch limit or lacks a product result.
+            A leaf lacks a record result.
         """
-        lower = _Product(module, like, path)
-        try:
-            result = lower.computation(body, env, frozenset())
-        except _Split as split:
-            if len(path) >= 2:
-                raise TensorCompileError("too many host decisions") from None
-            condition = _emit(
-                inputs, split.args[0], reference=False, real_input=inputs.index(like)
-            )
-            yes, no = build((*path, True)), build((*path, False))
+        if isinstance(tree, Decision):
+            condition = emit(tree.test, reference=False, real_input=inputs.index(like))
+            yes, no = build(tree.yes), build(tree.no)
 
             def branch(*args: object) -> RuntimeRecord:
                 """Evaluate only the chosen continuation.
@@ -558,21 +601,17 @@ def prepare_record(
                 return (yes if condition(*args) else no)(*args)
 
             return branch
-        if result.op != "record":
+        if tree.nodes[tree.result].op != "record":
             raise TensorCompileError("expected a record result")
         return cast(
             Callable[..., RuntimeRecord],
-            _emit(
-                inputs,
-                result,
-                reference=False,
-                strict=tuple(lower.strict),
-                real_input=inputs.index(like),
-            ),
+            emit(tree, reference=False, real_input=inputs.index(like)),
         )
 
-    invoke = build(())
-    validate = _guarded(tuple(types), tuple(tensors), lambda *args: args[0])
+    invoke = build(lower_product(module, body, env, inputs, like))
+    validate = _guarded(
+        tuple(types), tuple(x.shape for x in tensors), lambda *args: args[0]
+    )
     plan = tuple(env.values())
 
     def checked(*args: object) -> RuntimeRecord:

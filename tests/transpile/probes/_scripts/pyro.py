@@ -19,12 +19,10 @@ import pathlib
 import pyro
 import torch
 
-from _reshape import (
-    export_payload,
-    load_export_names,
-    load_tables,
-    reshape_point,
-)
+if __package__:
+    from ._reshape import export_payload, load_export_names, load_tables, reshape_point
+else:
+    from _reshape import export_payload, load_export_names, load_tables, reshape_point
 
 
 def _tensor(value):
@@ -64,8 +62,7 @@ def _position_inputs(source: str) -> set[str]:
     }
 
 
-def main() -> None:
-    io = pathlib.Path("/io")
+def main(io: pathlib.Path = pathlib.Path("/io")) -> None:
     source = (io / "source.py").read_text()
     points = json.loads((io / "points.json").read_text())
     shapes, dtypes = load_tables(io)

@@ -12,12 +12,14 @@ every field of a `StructuralPlan` with a work budget, is bound.
 from __future__ import annotations
 
 from importlib import import_module
+import sys
 from types import ModuleType
 from typing import Protocol
 
 import didactic.api as dx
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers._values import ValueModel, opaque_by_value
 from quivers.core.relations.engine.backend import (
     Leaf,
@@ -39,7 +41,9 @@ from quivers.core.relations.engine.reference import _reached, components_in_orde
 from quivers.core.relations.queries import RelationLimitError
 
 
-_UNBOUNDED = 1 << 62
+# ArcWeight converts both budgets to Rust usize. Keep the native sentinel
+# where it fits and use the widest representable value on wasm32.
+_UNBOUNDED = min(1 << 62, 2 * sys.maxsize + 1)
 """The budget passed to ArcWeight for a limit Quivers leaves unbounded."""
 
 
@@ -191,7 +195,7 @@ class SourceRows(ValueModel):
         """
         pairs = np.diff(self.offsets)
         rows = len(pairs) // leaves
-        owner = np.repeat(np.arange(rows * leaves), pairs) % leaves
+        owner = np.repeat(np.arange(rows * leaves), _indices(pairs)) % leaves
         mask = np.isin(owner, kept)
         counts = pairs.reshape(rows, leaves)[:, kept].reshape(-1)
         return SourceRows(
@@ -243,10 +247,10 @@ def provenance_sources(prov: ArcWeightProvenance) -> tuple[SourceRows, SourceRow
     kinds = np.empty(int(offsets[-1]), dtype=np.uint8)
     indices = np.empty(int(offsets[-1]), dtype=np.int64)
     # within a row, the passed arcs first and then the final weights
-    arc_rows = np.repeat(rows, arc_counts)
+    arc_rows = np.repeat(rows, _indices(arc_counts))
     at = offsets[arc_rows] + np.arange(len(arc_indices)) - arc_offsets[arc_rows]
     kinds[at], indices[at] = 0, arc_indices
-    final_rows = np.repeat(rows, final_counts)
+    final_rows = np.repeat(rows, _indices(final_counts))
     at = (
         offsets[final_rows]
         + arc_counts[final_rows]
@@ -385,7 +389,9 @@ class ArcWeightBackend:
         count = len(np.asarray(arrays.arc_offsets)) - 1
         arc_offsets = np.asarray(arrays.arc_offsets, dtype=np.int64)
         targets = np.asarray(arrays.arc_targets, dtype=np.int64)
-        sources = np.repeat(np.arange(count, dtype=np.int64), np.diff(arc_offsets))
+        sources = np.repeat(
+            np.arange(count, dtype=np.int64), _indices(np.diff(arc_offsets))
+        )
         final_mask = np.asarray(arrays.final_weights) != 0
         finals = np.flatnonzero(final_mask)
         start = int(arrays.start)

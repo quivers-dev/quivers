@@ -9,7 +9,7 @@ from typing import Literal
 
 import didactic.api as dx
 from formulae.matrices import DesignMatrices
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 import numpy as np
 from narwhals.typing import IntoDataFrame
 
@@ -342,7 +342,7 @@ def build_predictor_graph(
             raise TypeError(
                 f"distributional parameter {name!r} requires a formula or NonlinearExpression"
             )
-    frame = nw.from_native(data, eager_only=True).to_pandas()
+    frame = pandas_frame(data)
     integer_names = frozenset(
         str(name) for name in frame.columns if frame[name].dtype.kind in "biu"
     )

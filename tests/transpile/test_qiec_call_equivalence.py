@@ -76,7 +76,7 @@ def test_a_called_helper_scores_the_reference_joint(
     backend: str, scratch: pathlib.Path
 ) -> None:
     image, ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     points = _points()
     source = transpile(parse(_source()), target=backend)

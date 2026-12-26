@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Literal
 
 import didactic.api as dx
-import narwhals as nw
+from quivers.formulas._frames import pandas_frame
 from narwhals.typing import IntoDataFrame
 import numpy as np
 import pandas as pd
@@ -892,7 +892,7 @@ def residual_law(
         and term.kind not in ("fcor", "sar")
     )
     student = elliptical.df is not None
-    frame = nw.from_native(data, eager_only=True).to_pandas().reset_index(drop=True)
+    frame = pandas_frame(data).reset_index(drop=True)
     rows = len(frame)
     history = np.asarray(response, dtype=np.float64).reshape(rows)
     se_source = dict(modifiers.sources).get("standard_error") if known else None

@@ -22,6 +22,7 @@ import panproto
 
 from quivers.gat import (
     Carrier,
+    EquationViolation,
     FiniteModel,
     ModelRefused,
     ModelVerification,
@@ -554,6 +555,30 @@ def _run(
         ) from error
 
 
+def _counterexample(verdict: ModelVerification) -> EquationViolation:
+    """Select a reproducible witness to the first refuted equation.
+
+    Panproto enumerates assignments in the iteration order of a hash
+    table of variables. That order can differ on wasm32. The GAT adapter
+    already orders the bindings by name, so compare their QVR spellings.
+
+    Parameters
+    ----------
+    verdict : ModelVerification
+        A verdict with at least one violation.
+
+    Returns
+    -------
+    EquationViolation
+        The first equation's least assignment in that order.
+    """
+    first = verdict.violations[0].equation
+    return min(
+        (v for v in verdict.violations if v.equation == first),
+        key=lambda v: tuple((e.key, render_value(e.value)) for e in v.assignment),
+    )
+
+
 def check_laws_hold(
     where: str, model: FiniteModel, value: TheoryValue, line: int, col: int
 ) -> ModelVerification:
@@ -583,7 +608,7 @@ def check_laws_hold(
     """
     verdict = verify_model(model, laws_as_equations(value.theory), MAX_ASSIGNMENTS)
     if verdict.violations:
-        violation = verdict.violations[0]
+        violation = _counterexample(verdict)
         member = value.member("eq", violation.equation) or value.member(
             "rule", violation.equation
         )

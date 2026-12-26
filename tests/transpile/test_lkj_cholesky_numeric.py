@@ -135,7 +135,7 @@ def test_matrix_dimension_reaches_the_runtime(backend: str, call: str) -> None:
 @pytest.mark.parametrize("backend", sorted(set(_BACKENDS_WITH_IMAGES) - _REFUSED))
 def test_target_scores_the_factor(backend: str, scratch: pathlib.Path) -> None:
     image, extension, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     module = parse(_SOURCE)
     source = transpile(module, target=backend)

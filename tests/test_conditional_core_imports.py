@@ -1,9 +1,8 @@
 """Core prediction grids do not import the optional formula/data stack."""
 
-import os
-import subprocess
-import sys
 import textwrap
+
+from tests._fresh_python import fresh_python
 
 
 def test_core_grid_model_and_summaries_without_frame_dependencies():
@@ -29,13 +28,7 @@ assert result.summary().mean.shape == (2,)
 assert prediction_grid({'x': [0.]}, conditions={}).rows == ((0.,),)
 assert not {'pandas', 'narwhals', 'formulae'} & sys.modules.keys()
 """
-    completed = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(script)],
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        timeout=90,
-    )
+    completed = fresh_python(textwrap.dedent(script), timeout=90)
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
@@ -62,11 +55,5 @@ grid = prediction_grid({'x': [0., 1.]}, conditions=frame)
 assert grid.to_mapping() == {'z': (-1., 1., -1., 1.), 'g': ('a', None, 'a', None), 'x': (0., 0., 1., 1.)}
 assert 'pandas' not in sys.modules
 """
-    completed = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(script)],
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        timeout=90,
-    )
+    completed = fresh_python(textwrap.dedent(script), timeout=90)
     assert completed.returncode == 0, completed.stdout + completed.stderr

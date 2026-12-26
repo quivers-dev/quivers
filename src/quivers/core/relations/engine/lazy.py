@@ -24,6 +24,7 @@ from __future__ import annotations
 import didactic.api as dx
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import (
@@ -180,7 +181,7 @@ class _Node:
             self.budget.add_work(len(produced.owner))
             order = np.argsort(produced.owner, kind="stable")
             produced = produced.take(order)
-            counts = np.bincount(produced.owner, minlength=len(missing))
+            counts = np.bincount(_indices(produced.owner), minlength=len(missing))
             base = sum(len(part.owner) for part in self._store)
             starts = base + np.concatenate(([0], np.cumsum(counts)[:-1]))
             for state, start, count in zip(

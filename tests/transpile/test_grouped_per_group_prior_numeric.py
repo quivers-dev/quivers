@@ -232,7 +232,7 @@ def test_the_oracle_rejects_a_class_per_row(
 )
 def test_target_scores_the_reference_joint(backend: str, scratch: pathlib.Path) -> None:
     image, ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     source = transpile(parse(_FIXTURE.read_text()), target=backend)
     script = pathlib.Path(__file__).parent / "probes" / "_scripts" / script_name

@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import copy
 import pickle
-import subprocess
-import sys
 import textwrap
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -25,6 +23,7 @@ from quivers._values import (
     ValueModel,
     opaque_by_value,
 )
+from tests._fresh_python import fresh_python
 
 
 def _read_only(values: np.ndarray) -> np.ndarray:
@@ -232,9 +231,7 @@ def test_quivers_imports_and_compares_buffers_without_numpy():
         print(same, differ, hashed)
         """
     )
-    done = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=False
-    )
+    done = fresh_python(script)
     assert done.returncode == 0, done.stderr
     assert done.stdout.split() == ["True", "True", "True"]
 

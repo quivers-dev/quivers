@@ -17,20 +17,21 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
 import textwrap
 import tomllib
-from importlib import metadata
+from functools import cache
 from pathlib import Path
 
 from packaging.requirements import Requirement
 
 import quivers
+from tests._checkout import distribution_records
+from tests._fresh_python import fresh_python
 
 SRC = Path(quivers.__file__).resolve().parent
 
-PYPROJECT = SRC.parents[1] / "pyproject.toml"
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 OPTIONAL_INTEGRATIONS: dict[str, str] = {
     "quivers.cli.repl_tui": "repl",
@@ -50,6 +51,11 @@ OPTIONAL_INTEGRATIONS: dict[str, str] = {
     "quivers.packages._grant_discovery": "layers",
 }
 """The modules, or packages with every module below them, that need an extra."""
+
+if sys.platform == "emscripten":
+    # The worker publishes cell events via postMessage. Its kernel must
+    # import in the plain runtime, with neither ipykernel nor ZeroMQ.
+    del OPTIONAL_INTEGRATIONS["quivers.kernel.quivers_kernel"]
 
 TARGET_RUNTIME_SOURCES = frozenset(
     {
@@ -139,6 +145,16 @@ def _key(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+@cache
+def _inventory() -> dict[str, dict[str, list[str]]]:
+    """Use the same native reference environment for both import probes."""
+    if sys.platform == "emscripten":
+        records = json.loads(PYPROJECT.with_name("distributions.json").read_bytes())
+    else:
+        records = distribution_records()
+    return {_key(name): record for name, record in records.items()}
+
+
 def _closure(requirements: list[str]) -> frozenset[str]:
     """The distributions that requirements install, transitively.
 
@@ -168,8 +184,7 @@ def _closure(requirements: list[str]) -> frozenset[str]:
                 continue
             seen.add(key)
             pending.extend(
-                (Requirement(text), wanted)
-                for text in metadata.requires(requirement.name) or []
+                (Requirement(text), wanted) for text in _inventory()[key[0]]["requires"]
             )
     return frozenset(name for name, _ in seen)
 
@@ -188,11 +203,9 @@ def _top_level_names(distributions: frozenset[str]) -> frozenset[str]:
         Every top-level package or module of those distributions.
     """
     names: set[str] = set()
-    for distribution in metadata.distributions():
-        if _key(distribution.metadata["Name"]) not in distributions:
-            continue
-        for path in distribution.files or ():
-            top = path.parts[0].split(".")[0]
+    for distribution in distributions:
+        for root in _inventory()[distribution]["roots"]:
+            top = root.split(".")[0]
             if top.isidentifier():
                 names.add(top)
     return frozenset(names)
@@ -258,18 +271,8 @@ def test_a_plain_install_imports_every_module_it_provides() -> None:
     assert isinstance(dependencies, list) and isinstance(optional, dict)
     runtime = _top_level_names(_closure(dependencies))
     allowed = sorted(runtime | set(sys.stdlib_module_names) | {"quivers"})
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            _IMPORT_ALL,
-            json.dumps(allowed),
-            json.dumps(_module_names()),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
+    completed = fresh_python(
+        _IMPORT_ALL, json.dumps(allowed), json.dumps(_module_names()), timeout=900
     )
     assert completed.returncode == 0, completed.stderr
     failures: dict[str, list[str]] = json.loads(completed.stdout)

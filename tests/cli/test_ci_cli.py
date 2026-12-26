@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests._fresh_python import fresh_python
 
 from quivers.cli import main
 
@@ -74,11 +74,14 @@ def test_missing_configuration(
 
 def test_runs_as_python_module(tmp_path: Path) -> None:
     """``python -m quivers.cli`` is how the source checks run ``qvr``."""
-    completed = subprocess.run(
-        [sys.executable, "-m", "quivers.cli", "ci", "layout", "--root", str(tmp_path)],
-        capture_output=True,
-        text=True,
-        check=False,
+    completed = fresh_python(
+        "quivers.cli",
+        "ci",
+        "layout",
+        "--root",
+        str(tmp_path),
+        module=True,
+        inputs=(tmp_path,),
     )
     assert completed.returncode == 1
     assert "qvr-ci.toml does not exist" in completed.stderr

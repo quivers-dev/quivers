@@ -29,6 +29,14 @@ from typing import Any
 
 _NATIVE_MANIFEST_VERSION = 1
 _NATIVE_LIBRARY_STEM = "qvr_grammar"
+# Every revision uses the same five C names for its layout
+# scanner. Keep those pointers local even when a migration
+# loads an older parser before the current one.
+_EMSCRIPTEN_FLAGS = (
+    "-sSIDE_MODULE=2",
+    "-sEXPORTED_FUNCTIONS=_tree_sitter_qvr",
+    "-fvisibility=hidden",
+)
 
 
 def _packaged_grammar_dir() -> Path:
@@ -89,7 +97,12 @@ def _compiler() -> str:
 
 
 def _compile_command(
-    compiler: str, source_dir: Path, sources: list[Path], output: Path
+    compiler: str,
+    source_dir: Path,
+    sources: list[Path],
+    output: Path,
+    *,
+    wasm: bool = False,
 ) -> list[str]:
     if sys.platform == "win32" and Path(compiler).name.lower() in {"cl", "cl.exe"}:
         return [
@@ -106,7 +119,7 @@ def _compile_command(
     flags = [
         *shlex.split(os.environ.get("CPPFLAGS", "")),
         *shlex.split(os.environ.get("CFLAGS", "")),
-        *_architecture_flags(),
+        *([] if wasm else _architecture_flags()),
         "-O2",
         "-shared",
     ]
@@ -277,17 +290,32 @@ def _file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _compile_shared_lib_to(grammar_dir: Path, output: Path) -> None:
+def _compile_shared_lib_to(
+    grammar_dir: Path,
+    output: Path,
+    *,
+    compiler: str | None = None,
+    flags: tuple[str, ...] = (),
+    wasm: bool = False,
+) -> None:
     """Compile the generated parser into exactly ``output``."""
 
     source_files = _grammar_source_files(grammar_dir)
     sources = [source for source in source_files if source.suffix == ".c"]
     output.parent.mkdir(parents=True, exist_ok=True)
-    command = _compile_command(_compiler(), grammar_dir / "src", sources, output)
-    subprocess.run(command, cwd=output.parent, check=True)
+    command = _compile_command(
+        compiler or _compiler(), grammar_dir / "src", sources, output, wasm=wasm
+    )
+    subprocess.run([*command, *flags], cwd=output.parent, check=True)
     if not output.is_file():
         raise FileNotFoundError(f"QVR parser compiler did not produce {output}")
-    _require_target_architectures(output)
+    if wasm:
+        # An Emscripten side module targets the worker even on a Mac.
+        with output.open("rb") as library:
+            if library.read(8) != b"\0asm\x01\0\0\0":
+                raise OSError(f"{output} is not a WebAssembly module")
+    else:
+        _require_target_architectures(output)
 
 
 def _native_manifest_data(grammar_dir: Path, library: Path) -> dict[str, Any]:
@@ -300,6 +328,63 @@ def _native_manifest_data(grammar_dir: Path, library: Path) -> dict[str, Any]:
         "library": library.name,
         "platform": sysconfig.get_platform(),
     }
+
+
+def _bundle_parsers(
+    grammar_dir: Path,
+    output_root: Path,
+    *,
+    compiler: str | None = None,
+    flags: tuple[str, ...] = (),
+    extension: str | None = None,
+    platform: str | None = None,
+) -> dict[str, str]:
+    """Map current and historical parser assets to installation paths."""
+    extension = extension or _shared_lib_extension()
+    files: dict[str, str] = {}
+
+    def bundle(
+        source: Path, output: Path, stem: str, manifest_name: str, package: str
+    ) -> None:
+        library = output / f"{stem}{extension}"
+        manifest = output / manifest_name
+        _compile_shared_lib_to(
+            source,
+            library,
+            compiler=compiler,
+            flags=flags,
+            wasm=platform == "emscripten-wasm32",
+        )
+        payload = _native_manifest_data(source, library)
+        if platform is not None:
+            payload["platform"] = platform
+        manifest.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        files[str(library)] = f"{package}/{library.name}"
+        files[str(manifest)] = f"{package}/{manifest.name}"
+
+    bundle(
+        grammar_dir,
+        output_root / "current",
+        _NATIVE_LIBRARY_STEM,
+        "manifest.json",
+        "quivers/dsl/_grammar_native",
+    )
+    for snapshot in sorted((grammar_dir / "vcs" / "parsers").iterdir()):
+        source = snapshot / "source"
+        if not (source / "src" / "parser.c").is_file():
+            continue
+        package = f"quivers/cli/migrations/_grammar_vcs/parsers/{snapshot.name}"
+        files[str(source / "src")] = f"{package}/source/src"
+        bundle(
+            source,
+            output_root / "migrations" / snapshot.name,
+            "qvr",
+            "native-manifest.json",
+            package,
+        )
+    return files
 
 
 def _validate_native_manifest(

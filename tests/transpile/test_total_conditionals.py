@@ -1,14 +1,13 @@
 """Graph targets eagerly select only branches with a closed domain proof."""
 
 from pathlib import Path
-import subprocess
 
 import pytest
 
 from quivers.dsl import parse
 from quivers.qiec.primitives import primitive
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import run_tool, require_tool
 
 
 FIXTURE = Path(__file__).parent / "fixtures/steps/call_lowered_pure.qvr"
@@ -55,7 +54,7 @@ def test_actual_jags_total_nested_conditionals_match_independent_piecewise_oracl
     command.write_text(
         f'model in "{model}"\ndata in "{data}"\ncompile, nchains(1)\ninitialize\nmonitor mean\nupdate 1\ncoda *, stem("{stem}")\nexit\n'
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("jags"), str(command)],
         capture_output=True,
         text=True,

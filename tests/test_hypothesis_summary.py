@@ -221,6 +221,8 @@ def test_original_integer_capacity_refused_before_float_cast(value, dtype):
 def test_missing_or_empty_sample_axes_refused(shape):
     with pytest.raises(ValueError, match="chain and draw"):
         hypothesis_summary(torch.empty(shape))
+    with pytest.raises(ValueError, match="chain and draw"):
+        hypothesis_summary(torch.full(shape, float("nan")))
 
 
 @pytest.mark.parametrize(

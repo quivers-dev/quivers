@@ -646,6 +646,30 @@ def test_formula_rejections_follow_brms_restrictions():
         fitted.posterior_epred(new_data=data.assign(t=data.t + 10), num_samples=1)
 
 
+def test_student_loo_at_large_degrees_preserves_float_scores_and_gradients():
+    layout = _layout("cosy(time = t, gr = g)", student_law=True)
+    nu = torch.tensor(1024.0, dtype=torch.float32, requires_grad=True)
+    y = FRAME["y"].to_numpy()
+    law = ResidualResponse(
+        layout,
+        nu.new_zeros(len(y)),
+        nu.new_ones(len(y)),
+        {"cosy": nu.new_tensor(0.3)},
+        nu,
+    )
+    scores = law.loo_log_prob(nu.new_tensor(y))
+    assert scores.dtype == nu.dtype
+    for start, length in zip(layout.starts, layout.lengths, strict=True):
+        rows = list(layout.order[start : start + length])
+        cov = _block_covariance("cosy", length, 1.0)
+        expected = _loo_oracle(y[rows], np.zeros(length), cov, nu.item())
+        np.testing.assert_allclose(
+            scores.detach().numpy()[rows], expected, rtol=FIT_RTOL, atol=FIT_ATOL
+        )
+    (gradient,) = torch.autograd.grad(scores.sum(), nu)
+    assert torch.isfinite(gradient) and gradient != 0
+
+
 @pytest.mark.parametrize("method", ["svi", "nuts"])
 def test_formula_cosy_student_scores_brms_loo_from_replayed_draws(method):
     data = _series_frame(seed=8, groups=2, length=4)

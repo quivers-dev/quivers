@@ -2,7 +2,6 @@
 
 import ast
 import math
-import subprocess
 
 import pytest
 import torch
@@ -19,7 +18,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecLetValue,
     IRQiecReturn,
 )
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 
@@ -122,7 +121,7 @@ def test_actual_scheme_lazy_branch_bindings(tmp_path):
         _render("church")
         + b"\n(display (qiec_guarded -0.2)) (newline) (display (qiec_guarded 0.2)) (newline)\n"
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(script)],
         capture_output=True,
         text=True,
@@ -149,7 +148,7 @@ def test_actual_julia_lazy_branch_bindings(target, tmp_path):
         + _render(target)
         + b"\nprintln(qiec_guarded(-0.2))\nprintln(qiec_guarded(0.2))\n"
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         capture_output=True,
         text=True,
@@ -170,7 +169,7 @@ def test_stan_keeps_branch_locals_inside_conditional_blocks_and_typechecks(tmp_p
     assert "qiec_conditional_0" in text
     program = tmp_path / "lazy.stan"
     program.write_bytes(source)
-    subprocess.run(
+    run_tool(
         [require_tool("stanc"), str(program), "--o", str(tmp_path / "lazy.hpp")],
         capture_output=True,
         text=True,

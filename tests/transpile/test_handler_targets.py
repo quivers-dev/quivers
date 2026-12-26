@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import pathlib
 import re
-import subprocess
 
 import pytest
 
@@ -27,7 +26,7 @@ from tests._handler_programs import HANDLERS, random_body
 from tests._target_runtimes import pymc_log_density, pyro_log_density
 from tests.dsl.test_handler_fitting import DISCOURSE, STORE
 from tests.dsl.test_handler_parameters import COUNTED, NESTED, SHOTS
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 _Y4 = [0.4, -0.3, 0.9, 0.2]
@@ -69,7 +68,7 @@ def test_stan_states_the_answers() -> None:
         "real <lower = 0> base_value = base; }"
     )
     require_tool("stanc")
-    completed = subprocess.run(
+    completed = run_tool(
         ["stanc", "--info", "-"], input=emitted, capture_output=True, timeout=120.0
     )
     assert completed.returncode == 0, completed.stderr.decode()
@@ -90,7 +89,7 @@ def test_jags_compiles_the_emitted_model(tmp_path: pathlib.Path) -> None:
     (tmp_path / "run.txt").write_text(
         'model in "model.txt"\ndata in "data.txt"\ncompile\ninitialize\nexit\n'
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [jags, "run.txt"], cwd=tmp_path, capture_output=True, text=True, timeout=120.0
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
@@ -103,7 +102,7 @@ def test_stan_states_a_conditional_of_the_branches() -> None:
     block = text[text.index("transformed parameters") : text.index("model {")]
     assert block.count("?") == 2
     assert "w*" in block.replace(" ", "")
-    completed = subprocess.run(
+    completed = run_tool(
         ["stanc", "--info", "-"], input=emitted, capture_output=True, timeout=120.0
     )
     assert completed.returncode == 0, completed.stderr.decode()
@@ -268,7 +267,7 @@ def test_julia_threads_the_parameters(tmp_path: pathlib.Path) -> None:
             + transpile(parse(source), target="turing").decode()
             + f"\nprintln({called})\n"
         )
-        completed = subprocess.run(
+        completed = run_tool(
             ["julia", "--startup-file=no", str(script)],
             check=True,
             capture_output=True,
@@ -293,7 +292,7 @@ def test_scheme_threads_the_parameters(tmp_path: pathlib.Path) -> None:
         script.write_bytes(
             transpile(parse(source), target="church") + f"\n{called}".encode()
         )
-        completed = subprocess.run(
+        completed = run_tool(
             [scheme, "--script", str(script)],
             check=True,
             capture_output=True,

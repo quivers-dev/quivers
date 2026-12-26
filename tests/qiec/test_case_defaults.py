@@ -1124,6 +1124,17 @@ def _stated(module: QiecModule) -> str:
     return str(values)
 
 
+def _wasm(module: QiecModule) -> str:
+    """Run a named branch, two defaults and a recursive call through the Wasm ABI."""
+    from quivers.targets.wasm import compile_wasm
+    from tests.qiec.test_wasm import Engine
+
+    engine = Engine(compile_wasm(module, "run"))
+    value = engine.call("run", {"v": 0.5}).item()
+    assert value == 3221.0
+    return str(value)
+
+
 def _polynomial(module: QiecModule) -> str:
     """The refusal of a match in a polynomial law."""
     with pytest.raises(PolynomialLawUnsupported) as refused:
@@ -1135,6 +1146,7 @@ type Probe = Callable[[QiecModule], str]
 
 PROBES: Mapping[str, tuple[str, Probe]] = {
     "value": (_PLAIN, _value),
+    "wasm": (_PLAIN, _wasm),
     "stored": (_PLAIN, _stored),
     "identity": (_PLAIN, _identified),
     "discharge": (_HANDLED, _discharged),

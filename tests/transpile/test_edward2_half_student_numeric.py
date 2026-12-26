@@ -46,7 +46,7 @@ def assert_half_student_measurement(result):
 
 def test_edward2_half_student_density_support_derivatives_and_sampling(scratch):
     image = "panproto-test-edward2"
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     directory = scratch / "half-student-edward2"
     directory.mkdir(parents=True)
@@ -96,7 +96,7 @@ def test_edward2_relaxed_categories_preserve_scalar_and_row_temperatures(
         shapes["tau"] = [2]
         dtypes["tau"] = "float"
     image = "panproto-test-edward2"
-    if not _docker.image_available(image):
+    if not _docker.probe_available(image):
         raise RuntimeError(f"docker image {image!r} not available")
     script = Path(__file__).parent / "probes" / "_scripts" / "edward2.py"
     result = _docker.run_probe(

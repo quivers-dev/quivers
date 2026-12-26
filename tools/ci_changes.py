@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from collections.abc import Mapping
+from importlib import import_module
 from pathlib import Path
 
 type EventValue = str | int | bool | None | list[EventValue] | dict[str, EventValue]
@@ -36,6 +38,19 @@ def _revision(value: EventValue) -> str:
     return value
 
 
+def _git_output(repository: Path, *args: str) -> bytes:
+    """Read the exact local objects, including in a mounted browser checkout."""
+    command = ["git", *args]
+    if sys.platform == "emscripten":
+        try:
+            return import_module("qvr_browser_git").run(list(args), repository)
+        except Exception as error:
+            raise subprocess.CalledProcessError(
+                1, command, stderr=str(error).encode()
+            ) from error
+    return subprocess.check_output(command, cwd=repository, stderr=subprocess.PIPE)
+
+
 def _ensure_commit(repository: Path, revision: str) -> None:
     """Fetch one exact commit only when the checkout lacks it.
 
@@ -51,19 +66,10 @@ def _ensure_commit(repository: Path, revision: str) -> None:
     subprocess.CalledProcessError
         If the origin has no such commit.
     """
-    exists = subprocess.run(
-        ["git", "cat-file", "-e", f"{revision}^{{commit}}"],
-        cwd=repository,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    if exists.returncode:
-        subprocess.run(
-            ["git", "fetch", "--no-tags", "--depth=1", "origin", revision],
-            cwd=repository,
-            check=True,
-        )
+    try:
+        _git_output(repository, "cat-file", "-e", f"{revision}^{{commit}}")
+    except subprocess.CalledProcessError:
+        _git_output(repository, "fetch", "--no-tags", "--depth=1", "origin", revision)
 
 
 def tree_difference(repository: Path, base: str, head: str) -> list[str]:
@@ -96,9 +102,8 @@ def tree_difference(repository: Path, base: str, head: str) -> list[str]:
     """
     for revision in (base, head):
         _ensure_commit(repository, _revision(revision))
-    paths = subprocess.check_output(
-        ["git", "diff", "--no-renames", "--name-only", "-z", base, head, "--"],
-        cwd=repository,
+    paths = _git_output(
+        repository, "diff", "--no-renames", "--name-only", "-z", base, head, "--"
     )
     return [
         path.decode(errors="surrogateescape") for path in paths.split(b"\0") if path
@@ -126,9 +131,7 @@ def _parents(repository: Path, revision: str) -> list[str]:
         If the commit can be neither found nor fetched.
     """
     _ensure_commit(repository, revision)
-    text = subprocess.check_output(
-        ["git", "cat-file", "commit", revision], cwd=repository
-    )
+    text = _git_output(repository, "cat-file", "commit", revision)
     header = text.partition(b"\n\n")[0].decode(errors="replace")
     return re.findall(r"^parent (\w+)$", header, re.MULTILINE)
 

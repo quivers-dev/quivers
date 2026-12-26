@@ -10,13 +10,12 @@ whether numpy is available, so the two cannot share a process.
 
 from __future__ import annotations
 
-import subprocess
-import sys
 import textwrap
 
 import numpy as np
 
 from quivers.core.relations.engine.reference import components_in_order
+from tests._fresh_python import fresh_python
 
 _PREAMBLE = textwrap.dedent(
     '''
@@ -91,12 +90,7 @@ _RUN = _PREAMBLE + textwrap.dedent(
 
 
 def _script(source: str, mode: str) -> list[str]:
-    done = subprocess.run(
-        [sys.executable, "-W", "ignore", "-c", source, mode],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    done = fresh_python(source, mode, ignore_warnings=True)
     assert done.returncode == 0, done.stderr
     return done.stdout.split()
 

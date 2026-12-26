@@ -1,0 +1,28 @@
+[package]
+name="qvr-panproto"
+version="0.1.0"
+edition="2024"
+[lib]
+name="_native"
+crate-type=["cdylib"]
+[dependencies]
+panproto-gat.workspace = true
+panproto-expr-parser.workspace = true
+pythonize.workspace = true
+pyo3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+yaml_serde.workspace = true
+rustc-hash.workspace = true
+panproto-schema.workspace = true
+panproto-parse.workspace = true
+tree-sitter.workspace = true
+panproto-check.workspace = true
+panproto-protocols.workspace = true
+panproto-inst.workspace = true
+panproto-grammars.workspace = true
+panproto-expr.workspace = true
+panproto-vcs.workspace = true
+panproto-project.workspace = true
+panproto-lens.workspace = true
+panproto-mig.workspace = true

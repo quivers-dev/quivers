@@ -21,8 +21,6 @@ import math
 import os
 import pathlib
 import re
-import subprocess
-import sys
 import tempfile
 from collections.abc import Sequence
 from typing import Literal
@@ -2007,17 +2005,13 @@ def test_probe_scratch_root_differs_between_processes() -> None:
     change.
     """
     repo_root = pathlib.Path(__file__).resolve().parents[2]
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import tests.transpile._gallery_data as g;"
-            "print(g.probe_scratch('offset-probe-root'))",
-        ],
+    from tests._fresh_python import fresh_python
+
+    completed = fresh_python(
+        "import tests.transpile._gallery_data as g;"
+        "print(g.probe_scratch('offset-probe-root'))",
         cwd=repo_root,
         env={**os.environ, "PYTHONPATH": str(repo_root)},
-        capture_output=True,
-        text=True,
         timeout=300,
     )
     assert completed.returncode == 0, (
@@ -2124,18 +2118,7 @@ def test_backend_offset_matches_registry(cell: tuple[str, str]) -> None:
     """
     backend, stem = cell
     image, source_ext, script_name = _BACKENDS_WITH_IMAGES[backend]
-    if not _docker.docker_available():
-        raise RuntimeError(
-            "docker daemon not reachable; the session-scope "
-            "`_ensure_docker_environment` autouse fixture should have "
-            "started it"
-        )
-    if not _docker.image_available(image):
-        raise RuntimeError(
-            f"docker image {image!r} not available; the session-scope "
-            f"`_ensure_docker_environment` autouse fixture should have "
-            f"built it"
-        )
+    _docker.require_probe(image)
 
     example = _example_path(stem)
     dataset = _gallery_data.load_gallery_data(example)
