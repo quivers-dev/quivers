@@ -15,6 +15,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - The compiler now handles a repeated extent in a finite type such as `Fin n + Fin n`. It previously tried to bind `n` twice when choosing the representation of a value.
 - An integer position in `Fin n` has the same representation at every extent. Compiling a guarded call to `argmin` now preserves the empty-input branch.
 - Package interface checks follow an inherited item back to the signature that declares it.
+- A deduction can quote a lexical span even when no rule mentions that span. Quoted constructor names now resolve through arguments captured by local functions.
+- Deduction closure now rejects negative variable indices in scoped rule inputs, including inputs that do not occur in the conclusion.
 
 ### Changed
 
