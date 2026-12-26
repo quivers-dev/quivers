@@ -60,7 +60,23 @@ def _axis(typing: KernelTyping, name: str, position: int) -> IndexTerm:
 
 
 def _width(typing: KernelTyping) -> IndexTerm:
-    """Check a shared seed row or the carried rows of a previous reduction."""
+    """Check a shared seed row or the carried rows of a previous reduction.
+
+    Parameters
+    ----------
+    typing
+        The operand types at the window reduction.
+
+    Returns
+    -------
+    IndexTerm
+        The dimension shared by the initial state and each result row.
+
+    Raises
+    ------
+    KernelTypeError
+        If the seed is neither one real row nor one real row for each query.
+    """
     element, axes = split_tensor(_NAME, "initial", typing.operands[8])
     if element == REAL:
         if len(axes) == 1:

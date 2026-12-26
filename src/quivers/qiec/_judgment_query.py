@@ -45,7 +45,26 @@ from quivers.structural.theories.judgments import (
 def judgment_types(
     query: JudgmentQuery, families: SignatureFamilies
 ) -> tuple[tuple[TypeExpr, ...], TypeExpr]:
-    """Derive the argument and result types from the modes and the term families."""
+    """Derive the argument and result types from the modes and the term families.
+
+    Parameters
+    ----------
+    query
+        The declaration and the argument modes of the requested judgment.
+    families
+        The types of object terms in this signature.
+
+    Returns
+    -------
+    tuple[tuple[TypeExpr, ...], TypeExpr]
+        The input types and either Bool for checking or the two alternatives for
+        inference.
+
+    Raises
+    ------
+    ValueError
+        If the declaration, context or output mode cannot describe the request.
+    """
     form = next((f for f in query.forms if f.name == query.name), None)
     if form is None:
         raise ValueError("the queried judgment has no declaration")
@@ -90,7 +109,25 @@ def judgment_types(
 def validate_judgment(
     definition: HandlerDef, query: JudgmentQuery, registry: KernelRegistry, module: str
 ) -> None:
-    """Validate the complete system, its nominal constructors and the handled operation."""
+    """Validate the complete system, its nominal constructors and the handled operation.
+
+    Parameters
+    ----------
+    definition
+        The checked operation and its result type.
+    query
+        The judgment, its rules and the operation requested.
+    registry
+        The constructors available to the checked program.
+    module
+        The module that owns the term constructors.
+
+    Raises
+    ------
+    KernelError
+        If the rules, term representations or operation types disagree with the
+        declaration.
+    """
     try:
         JudgmentSystem(query.signature, query.forms, query.rules)
         families = signature_families(query.signature, module)
@@ -133,7 +170,22 @@ def validate_judgment(
 def judgment_handler(
     definition: HandlerDef, query: JudgmentQuery, module: str
 ) -> RuntimeHandler:
-    """Run the existing structural solver over a request's checked term values."""
+    """Run the existing structural solver over a request's checked term values.
+
+    Parameters
+    ----------
+    definition
+        The checked operation and its result type.
+    query
+        The judgment, its rules and the operation requested.
+    module
+        The module that owns the term constructors.
+
+    Returns
+    -------
+    RuntimeHandler
+        The solver and the check on its returned values.
+    """
     system = JudgmentSystem(query.signature, query.forms, query.rules)
     families = signature_families(query.signature, module)
     form = system.forms[query.name]
@@ -153,6 +205,20 @@ def judgment_handler(
         )
 
     def inject(label: str, payload: object) -> RuntimeConstructor | RuntimeVariant:
+        """Inject an inference result before or after variant erasure.
+
+        Parameters
+        ----------
+        label
+            The inferred alternative, Ok or Err.
+        payload
+            The inferred value or a reason for refusal.
+
+        Returns
+        -------
+        RuntimeConstructor | RuntimeVariant
+            The result in the representation expected by the calling program.
+        """
         if isinstance(output_type, TypeApplication):
             return RuntimeConstructor(
                 constructor=alternatives[label],
@@ -163,11 +229,49 @@ def judgment_handler(
         return RuntimeVariant(label=label, payload=payload)
 
     def read(value: object, sort: str) -> Term:
+        """Read a checked syntax constructor at a given sort.
+
+        Parameters
+        ----------
+        value
+            The runtime representation of a term.
+        sort
+            The expected sort.
+
+        Returns
+        -------
+        Term
+            The syntax tree passed to the solver.
+
+        Raises
+        ------
+        TypeError
+            If the argument is not a term constructor.
+        """
         if not isinstance(value, RuntimeConstructor):
             raise TypeError(f"expected a term of sort {sort!r}")
         return families.term(value, sort)
 
     def evaluate(argument: object, context: ClauseContext) -> object:
+        """Apply the structural rules to one goal.
+
+        Parameters
+        ----------
+        argument
+            The inputs in the order fixed by the judgment modes.
+        context
+            The runtime context of this request.
+
+        Returns
+        -------
+        object
+            The truth of the goal or the result of inferring its output.
+
+        Raises
+        ------
+        TypeError
+            If an input does not represent a term or datum of its declared sort.
+        """
         assert isinstance(argument, tuple)
         values = iter(argument)
         actuals: list[GoalArgument | None] = []
@@ -220,6 +324,18 @@ def judgment_handler(
         return inject("Ok", value)
 
     def valid(value: object) -> bool:
+        """Check the result before resuming the caller.
+
+        Parameters
+        ----------
+        value
+            The proposed result of the handler.
+
+        Returns
+        -------
+        bool
+            Whether its representation matches the requested operation.
+        """
         if not infer:
             return (
                 isinstance(value, bool)

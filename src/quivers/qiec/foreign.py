@@ -1327,7 +1327,13 @@ class JudgmentQuery(QiecModel):
 
     @dx.model_validator()
     def _check_records(self) -> None:
-        """Resolve the structural types after the QIEC imports they depend on."""
+        """Resolve the structural types after the QIEC imports they depend on.
+
+        Raises
+        ------
+        ValueError
+            If the signature, forms or rules have the wrong declaration type.
+        """
         from quivers.structural.signature import Signature
         from quivers.structural.theories.judgments import JudgmentForm, JudgmentRule
 

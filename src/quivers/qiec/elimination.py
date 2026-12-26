@@ -3456,6 +3456,18 @@ def erased_variant(
 
     Foreign handlers returning variants use the same representation as
     injections and cases in the surrounding program.
+
+    Parameters
+    ----------
+    module
+        The module in which the nominal family is declared.
+    variant
+        The structural alternatives in row order.
+
+    Returns
+    -------
+    tuple[TypeApplication, tuple[ConstructorDecl, ...]]
+        The applied family and its constructors in the same order.
     """
     eraser = _Eraser(module, {})
     erased = eraser.type(variant)

@@ -407,7 +407,19 @@ class _Product(_Lower):
         )
 
     def _discrete_mask(self, x: _Expr) -> bool:
-        """Accept only lifted predicates over discrete inputs and host scalars."""
+        """Accept only lifted predicates over discrete inputs and host scalars.
+
+        Parameters
+        ----------
+        x
+            The expression used as a predicate.
+
+        Returns
+        -------
+        bool
+            Whether every leaf is discrete and every operation preserves a
+            discrete predicate.
+        """
         if not x.shape:
             return _host(x)
         if x in self.discrete:
@@ -544,7 +556,23 @@ class _Product(_Lower):
 
 
 def _erase_record(x: _Expr) -> _Expr:
-    """Apply the first-order record convention to symbolic arguments."""
+    """Apply the first-order record convention to symbolic arguments.
+
+    Parameters
+    ----------
+    x
+        The symbolic argument in canonical field order.
+
+    Returns
+    -------
+    _Expr
+        The nested product with singleton records projected to their field.
+
+    Raises
+    ------
+    TensorCompileError
+        If an empty record has no product representation.
+    """
     if x.op != "record":
         return x
     if not x.args:
@@ -554,7 +582,27 @@ def _erase_record(x: _Expr) -> _Expr:
 
 
 def _restore_record(x: _Expr, result: TypeExpr, like: _Expr) -> _Expr:
-    """Recover canonical result labels after closure specialization."""
+    """Recover canonical result labels after closure specialization.
+
+    Parameters
+    ----------
+    x
+        The specialized product or leaf.
+    result
+        The checked type before erasure.
+    like
+        The tensor used to materialize real constants.
+
+    Returns
+    -------
+    _Expr
+        The result tree with the labels of the checked record.
+
+    Raises
+    ------
+    TensorCompileError
+        If the product does not have the required number of fields.
+    """
     if not isinstance(result, RecordType):
         if x.op == "literal" and isinstance(x.number, float):
             return _Expr("structure:fill", (), (like,), x.number)
@@ -634,6 +682,11 @@ def prepare_record(
         -------
         _Expr
             Its symbolic value with one placeholder per leaf.
+
+        Raises
+        ------
+        TensorCompileError
+            If a leaf has no supported tensor shape.
         """
         nonlocal size
         if isinstance(t, RecordType) and t.row.tail is None:
