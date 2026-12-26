@@ -101,6 +101,15 @@ the family is `meaning.Proofs` and its constructors are `meaning.proof_end` and
 `meaning.proof_entry`. Each entry carries the source proof indices, the mapped
 category index, the proof, its weight, and the remaining rows.
 
+With `deriving (Fold) for meaning.Proofs`, we can call
+`meaning.Proofs.fold[Real](empty, step, rows)` to sum the masses of proofs with a given
+interpretation. The algebra `empty` maps `Unit` to zero. The algebra `step` takes one
+`meaning.proof_entry.Fields[Real]`. For a span deduction, the pattern
+`meaning.proof_entry.fields[i, j, cat, t](proof, weight, rest)` binds both the category `cat`
+and its image `t`, so we can call `meaning[i, j, cat, t](proof)` to decide whether to add
+`exp(weight)` to `rest`. Here `rest` is the sum for the remaining rows. For the deduction's own
+`D.Proofs`, the corresponding pattern has just the three indices `i, j, cat`.
+
 The [weighted deduction guide](../../guides/deduction.md) and the
 [parsing tutorial](../../tutorials/qvr/11-parsing-and-search.md) build deductions step by step.
 
