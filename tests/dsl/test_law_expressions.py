@@ -71,6 +71,8 @@ def _refusal(source: str) -> str:
         "seconds(later(by = x, t = t)) - x = seconds(t)",
         "sum([seconds(s), seconds(t)]) = seconds(t) + seconds(s)",
         "before(s, t) || before(t, s) = true",
+        "not before(s, t) = select(before(s, t), false, true)",
+        "select(before(s, t), true, false) = before(s, t)",
         "seconds(t) = seconds(t) when seconds(t) > 0.0",
         "before(r, t) = true when before(r, s) && before(s, t)",
         "1.0 / seconds(t) * seconds(t) = 1.0 when seconds(t) != 0.0",

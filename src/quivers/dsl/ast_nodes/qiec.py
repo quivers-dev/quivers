@@ -2320,11 +2320,17 @@ class QiecRelationTerm(dx.Model):
         The name or the decoded symbol.
     value
         The integer, or the offset added to a name (``k + 1``).
+    arguments
+        Operands of arithmetic, a call, a vector literal, or a projection.
+        For an application, ``name`` is the operator or computation.
     """
 
-    form: Literal["integer", "name", "symbol", "eps"]
+    form: Literal[
+        "integer", "name", "symbol", "eps", "binary", "call", "vector", "component"
+    ]
     name: str = ""
     value: int = 0
+    arguments: tuple[QiecRelationTerm, ...] = ()
 
 
 class QiecRelationStateRef(dx.Model):
@@ -2373,11 +2379,18 @@ class QiecRelationDomain(dx.Model):
         range.
     low, high
         The half-open integer range ``low..high`` when ``object`` is None.
+    lower, upper
+        A static parameter in place of a literal endpoint before specialization.
+    width
+        The number of coordinates of a vector over the alphabet, if any.
     """
 
     object: str | None = None
     low: int = 0
     high: int = 0
+    lower: str | None = None
+    upper: str | None = None
+    width: int | str | None = None
 
 
 class QiecRelationBinder(dx.Model):
@@ -2579,6 +2592,10 @@ class QiecRelationDecl(Statement):
         Ordered direction and finite alphabet names.
     body
         The states, marks, arcs, schemata, and table clause, in source order.
+    parameters
+        The static natural numbers of a relation family.
+    template, actuals
+        For an application, the family and its static arguments.
     source
         The file a table-backed relation reads, relative to the module.
     pin
@@ -2596,6 +2613,9 @@ class QiecRelationDecl(Statement):
     n_states: int | None = None
     tapes: tuple[QiecRelationTape, ...] = ()
     body: tuple[QiecRelationItem, ...] = ()
+    parameters: tuple[str, ...] = ()
+    template: str | None = None
+    actuals: tuple[int | str, ...] = ()
     source: str | None = None
     pin: str | None = None
     docs: tuple[str, ...] = ()

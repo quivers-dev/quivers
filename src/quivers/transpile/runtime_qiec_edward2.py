@@ -202,6 +202,7 @@ _qvr_qiec_host_math.update(
         "real_to_int": lambda value: tf.cast(_qvr_qiec_tf_trunc(value), tf.int32),
         "select_real": lambda c, a, b: tf.where(c, a, b),
         "select_int": lambda c, a, b: tf.where(c, a, b),
+        "select_bool": lambda c, a, b: tf.where(c, a, b),
         "bool_to_real": lambda value: tf.cast(value, tf.float32),
         "bool_to_int": lambda value: tf.cast(value, tf.int32),
         "erf": _qvr_qiec_tf("math.erf"),

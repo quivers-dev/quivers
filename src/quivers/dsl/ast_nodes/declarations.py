@@ -76,6 +76,7 @@ from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 from quivers.dsl.ast_nodes.qiec import (
     DerivingClass,
     QiecBinder,
+    QiecComputation,
     QiecTypeExpr,
     QiecValueParameter,
 )
@@ -988,7 +989,8 @@ class ProgramDecl(Statement):
     ``return (a: x, b: y)``, or a returned value ``return_value`` that is
     not a name or a tuple of names, such as ``return 0``. A returned value
     is also the final step, a let of `RETURNED_VALUE`, which
-    ``return_vars`` names.
+    ``return_vars`` names. A final case or pattern binding instead binds
+    that local to the checked ``return_computation``.
     """
 
     name: str
@@ -1003,6 +1005,7 @@ class ProgramDecl(Statement):
     return_vars: tuple[str, ...] = ()
     return_labels: tuple[str, ...] | None = None
     return_value: LetExprNode | None = None
+    return_computation: QiecComputation | None = None
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

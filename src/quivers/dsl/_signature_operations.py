@@ -68,7 +68,12 @@ from quivers.qiec.identifiers import (
 )
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.kinds import TypeBinder
-from quivers.qiec.names import member_name, split_module, declaration_of
+from quivers.qiec.names import (
+    hidden_member_name,
+    member_name,
+    split_module,
+    declaration_of,
+)
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -1180,6 +1185,12 @@ class SignatureOperations:
 
     def declare_all(self) -> None:
         """Declare every operation of the signature."""
+        scoped = any(
+            rule.scopes
+            for system in self.elaborator._deductions.values()
+            if (presented := system.presentation_cell[0]) is not None
+            for rule in presented.presentation.rules
+        )
         for sort in self.sorts:
             if self.binding:
                 for variable_sort in self.signature.variable_sorts:
@@ -1187,6 +1198,8 @@ class SignatureOperations:
                     if self.kind(variable_sort) == "object":
                         self._declare_subst(sort, variable_sort)
                     self._declare_occurs(sort, variable_sort)
+                    if scoped:
+                        self._declare_occurs(sort, variable_sort, outside=True)
             if self.comparable:
                 self._declare_eq(sort)
             if self.orderable:
@@ -1710,8 +1723,14 @@ class SignatureOperations:
             ("body", "value"),
         )
 
-    def _declare_occurs(self, sort: str, variable_sort: str) -> None:
-        """Declare ``Sig.S.occurs.V``.
+    def outside_scope(self, sort: str, variable_sort: str) -> str:
+        """Name the private scope predicate for a sort and variable space."""
+        return hidden_member_name(self.op(sort, "occurs", variable_sort), "outside")
+
+    def _declare_occurs(
+        self, sort: str, variable_sort: str, *, outside: bool = False
+    ) -> None:
+        """Declare the occurrence test or its private scope-checking variant.
 
         Parameters
         ----------
@@ -1719,8 +1738,30 @@ class SignatureOperations:
             The sort of the term.
         variable_sort : str
             The sort of the variable.
+        outside
+            Test for an invalid index in the current scope instead of equality.
         """
-        name = self.op(sort, "occurs", variable_sort)
+
+        def operation(of: str) -> str:
+            return (
+                self.outside_scope(of, variable_sort)
+                if outside
+                else self.op(of, "occurs", variable_sort)
+            )
+
+        def matches(found: Local, index: Value) -> Computation:
+            value = Var(local=found)
+            if outside:
+                return Return(
+                    value=self.prim(
+                        "or",
+                        self.prim("lt_int", value, self.integer(0)),
+                        self.prim("ge_int", value, index),
+                    )
+                )
+            return Return(value=self.prim("eq_int", value, index))
+
+        name = operation(sort)
         family = self.type_of(sort)
 
         def body(parameters: tuple[Local, ...]) -> Computation:
@@ -1757,9 +1798,7 @@ class SignatureOperations:
                     (found,) = fields
                     if sort != variable_sort:
                         return Return(value=self.boolean(False))
-                    return Return(
-                        value=self.prim("eq_int", Var(local=found), Var(local=index))
-                    )
+                    return matches(found, Var(local=index))
                 declared = self.constructor(constructor)
                 checks: list[Computation] = []
                 for position, (field_sort, local) in enumerate(
@@ -1771,15 +1810,13 @@ class SignatureOperations:
                     if self.kind(field_sort) == "object":
                         checks.append(
                             self.call(
-                                self.op(field_sort, "occurs", variable_sort),
+                                operation(field_sort),
                                 Var(local=local),
                                 inner,
                             )
                         )
                     elif field_sort == variable_sort:
-                        checks.append(
-                            Return(value=self.prim("eq_int", Var(local=local), inner))
-                        )
+                        checks.append(matches(local, inner))
                 return self._any(checks)
 
             return self.case(Var(local=term), sort, BOOL, branch)

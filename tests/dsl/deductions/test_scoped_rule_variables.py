@@ -515,3 +515,53 @@ def test_a_sort_whose_terms_hold_no_variable_is_refused():
         "whose terms have variables; a scope bounds the free variables of such a "
         "term"
     ) in " ".join(str(raised.value).split())
+
+
+def test_vacuous_rule_rejects_negative_indices_in_closure_and_search():
+    assert _outcomes("""
+import std.semiring
+object Domain : FinSet 1
+
+syntax Logic
+    sorts
+        Term : object
+        Formula : object
+    constructors
+        Const : Term
+        Pred : Term -> Formula
+        All : (x : Term).Formula -> Formula
+
+deduction Checker[W = std.semiring.Boolean] : Domain -> Domain
+    atoms good
+    constructor ask : Nat, Logic.Term -> Item
+    rule scope[T : Logic.Term[N]] : ask(N, T) |- good
+
+define accepted(i : Int) : Bool !{} =
+    let term = Logic.Term.var(i)
+    let facts = Checker.weighted_cons(Checker.ask(0, term), true, Checker.weighted_nil)
+    let found <- Checker.Certificate.search(facts, Checker.good, 100, 500)
+    case found
+        Checker.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+define reaches(i : Int) : Bool !{} =
+    let term = Logic.Term.var(i)
+    let facts = Checker.weighted_cons(Checker.ask(0, term), true, Checker.weighted_nil)
+    let items <- Checker.closure(facts)
+    Checker.WeightedItems.fold[Bool](u -> false, cell, items)
+where
+    define cell(row : Checker.Item * Bool * Bool) : Bool !{} =
+        case row
+            (Checker.good, true, _) =>
+                return true
+            (_, _, rest) =>
+                return rest
+
+test "scope at world zero excludes free indices" =
+    expect not accepted(0)
+    expect not accepted(-1)
+    expect not reaches(0)
+    expect not reaches(-1)
+""") == {"scope at world zero excludes free indices": "passed"}

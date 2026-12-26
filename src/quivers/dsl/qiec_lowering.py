@@ -156,6 +156,7 @@ from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
     replace_locals as _replace_locals,
 )
+from quivers.dsl._list_resumptions import list_resume
 from quivers.dsl.let_expr_traversal import let_expr_children, substitute_let_expr
 from quivers.dsl.pure_builtins import (
     BUILTIN_REGISTRY,
@@ -3046,9 +3047,7 @@ class _DidacticGadtProjection:
         GADTDeclarationError
             If the argument cannot be expressed.
         """
-        if isinstance(
-            term, (TypeVariable, TypeApplication, FunctionType, EqualityType)
-        ):
+        if is_type(term):
             return self._type_term(term, scope)
         if isinstance(term, IndexVariable):
             return scope[term.name]
@@ -3127,9 +3126,7 @@ class _DidacticGadtProjection:
         DidacticSortExpr
             The sort expression for the term's own sort.
         """
-        if isinstance(
-            term, (TypeVariable, TypeApplication, FunctionType, EqualityType)
-        ):
+        if is_type(term):
             return self.type_codes()
         if isinstance(term, (EffectVariable, EffectRef)):
             return self.effect_codes()
@@ -3308,6 +3305,7 @@ class _Elaborator(
         self.computation_signatures: ScopedNames[ComputationSignature] = ScopedNames(
             self.import_scope
         )
+        self._explicit_judgments: dict[tuple[str, int], str] = {}
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
         # The computations a guard calls, lowered with the guards before the
         # module's other computations and kept as they were lowered.
@@ -3469,14 +3467,33 @@ class _Elaborator(
         # A signature's sort families are ordinary families: a user family's
         # constructor may take a field of a sort, so they are declared first.
         self._declare_structural_declarations()
-        self._declare_constructors()
-        self._validate_indexed_language()
+        # Some constructor telescopes range over a sort the deduction
+        # declares, such as the term sort of a proof row. Its family header
+        # is available now, but the fields need the actual indexed proof
+        # family and its sorts. Keep the ordinary declaration order otherwise.
+        deferred = self._declare_constructors()
+        if not deferred:
+            self._validate_indexed_language()
         self._declare_program_instances()
         self._build_registry()
         term_guards = self._uses_deduction_term_guards()
         if not term_guards:
             self._declare_deduction_guard_operations()
         self._declare_deduction_declarations(defer_guards=term_guards)
+        if deferred:
+            for declaration, keys in deferred:
+                self._declare_family_constructors(declaration)
+                constructors = self._family_constructors[declaration.name]
+                for key, (_, constructor) in zip(keys, constructors, strict=True):
+                    if key in self.constructors:
+                        self._fail(
+                            declaration,
+                            f"duplicate constructor {key!r}",
+                            code="qiec-duplicate",
+                        )
+                    self.constructors[key] = constructor
+            self._validate_indexed_language()
+            self._build_registry()
         self._check_forward_types()
         self._declare_structural_signatures()
 
@@ -3830,7 +3847,9 @@ class _Elaborator(
                 constructors=constructor_ids,
             )
 
-    def _declare_constructors(self) -> None:
+    def _declare_constructors(
+        self,
+    ) -> tuple[tuple[surface.QiecFamilyDecl, tuple[str, ...]], ...]:
         """Lower every constructor against the family that declares it.
 
         A family's constructors are lowered when a tensor axis first ranges
@@ -3840,6 +3859,12 @@ class _Elaborator(
         first constructor of a name is known by it, a later one by its
         family's name and its own.
 
+        Returns
+        -------
+        tuple of pairs
+            Families whose constructors need a deduction's index sort
+            and the constructor names reserved in source order.
+
         Raises
         ------
         QiecDiagnosticError
@@ -3848,14 +3873,43 @@ class _Elaborator(
         declarations = cast(
             tuple[surface.QiecFamilyDecl, ...], self._items(surface.QiecFamilyDecl)
         )
+        deductions = tuple(
+            item.name + MEMBER_SEPARATOR
+            for item in self.source.syntax.statements
+            if isinstance(item, surface.DeductionDecl)
+        )
+        postponed: set[str] = set()
         for declaration in declarations:
-            self._declare_family_constructors(declaration)
+            if deductions and any(
+                isinstance(binder, surface.QiecIndexBinder)
+                and isinstance(binder.sort, surface.QiecUserIndexSort)
+                and binder.sort.name not in self.index_sorts
+                and binder.sort.name.startswith(deductions)
+                for constructor in declaration.constructors
+                for binder in constructor.binders
+            ):
+                postponed.add(declaration.name)
+            else:
+                self._declare_family_constructors(declaration)
+        reserved: set[str] = set()
+        deferred = []
         for declaration in declarations:
-            for name, constructor in self._family_constructors[declaration.name]:
-                key = name
-                if key in self.constructors:
-                    key = f"{declaration.name}.{name}"
-                self.constructors[key] = constructor
+            late = declaration.name in postponed
+            keys = []
+            for position, authored in enumerate(declaration.constructors):
+                key = authored.name
+                if key in self.constructors or key in reserved:
+                    key = f"{declaration.name}.{key}"
+                if late:
+                    keys.append(key)
+                    reserved.add(key)
+                else:
+                    self.constructors[key] = self._family_constructors[
+                        declaration.name
+                    ][position][1]
+            if late:
+                deferred.append((declaration, tuple(keys)))
+        return tuple(deferred)
 
     def _declare_family_constructors(self, declaration: surface.QiecFamilyDecl) -> None:
         """Lower one family's constructors, once.
@@ -4877,6 +4931,56 @@ class _Elaborator(
             and statement.of_prelude
         }
 
+    def _law_result(
+        self,
+        declaration: surface.QiecComputationDecl,
+        parameters: tuple[TypeExpr, ...],
+        result: TypeExpr,
+    ) -> TypeExpr:
+        """Resolve the implicit plate of a directly returned law.
+
+        Parameters
+        ----------
+        declaration, parameters, result
+            The source and its declared input and output types.
+
+        Returns
+        -------
+        TypeExpr
+            For a family applied directly to tensor parameters, the
+            declared scalar law under the leading batch axes. Register
+            the full type before checking callers, including forward calls.
+            A signature without a body or a more complex computation can
+            state the same type explicitly as ``(Sampleable[A])[Fin n]``.
+        """
+        body = declaration.body
+        if sampled_element(result) is None or not isinstance(
+            body, surface.QiecReturnComputation
+        ):
+            return result
+        call = body.value
+        if not isinstance(call, surface.LetExprCall):
+            return result
+        family = self.distribution_families.get(call.func)
+        if family is None or family.compositional:
+            return result
+        actual = {
+            p.name: t for p, t in zip(declaration.parameters, parameters, strict=True)
+        }
+        axes: tuple[IndexTerm, ...] = ()
+        for spec, arg in zip(
+            self._family_application_parameters(call, family), call.args, strict=True
+        ):
+            if not isinstance(arg, surface.LetExprVar) or arg.name not in actual:
+                continue
+            shape = tensor_shape(actual[arg.name])
+            if shape is None or spec.constraint in ("structured", "numeric"):
+                continue
+            count = len(shape[1]) - spec.rank
+            if count > len(axes):
+                axes = tuple(shape[1][:count])
+        return tensor_type(result, axes) if axes else result
+
     def _declare_computation_signatures(
         self, *, only: frozenset[str] | None = None
     ) -> None:
@@ -4923,7 +5027,11 @@ class _Elaborator(
                 name=declaration.name,
                 telescope=telescope,
                 parameters=parameters,
-                result=self._lower_type(declaration.result_type, telescope),
+                result=self._law_result(
+                    declaration,
+                    parameters,
+                    self._lower_type(declaration.result_type, telescope),
+                ),
                 effects=self._lower_row(
                     declaration.effects,
                     ("computations", declaration.name, "effects"),
@@ -5232,7 +5340,12 @@ class _Elaborator(
             for parameter in declaration.parameters
         )
         predicates = self._lower_row_predicates(declaration.binders, telescope)
-        result_type = self._lower_type(declaration.result_type, telescope)
+        signature = self.computation_signatures.get(name)
+        result_type = (
+            signature.result
+            if signature is not None
+            else self._lower_type(declaration.result_type, telescope)
+        )
         context = CheckContext(locals=parameters).with_rows(
             row_theory(
                 (*(parameter.type for parameter in parameters), result_type),
@@ -5263,7 +5376,7 @@ class _Elaborator(
                     declaration.effects,
                     ("computations", name, "effects"),
                 ),
-                result=self._lower_type(declaration.result_type, telescope),
+                result=result_type,
             ),
             origin=self._origin(
                 declaration,
@@ -6325,6 +6438,43 @@ class _Elaborator(
                     path,
                     statics=authored.static_arguments,
                 )
+            if not candidates and self._binds_statics(authored.constructor):
+                family = self.distribution_families[authored.constructor]
+                binders = family.effective_shape_signature.telescope
+                if len(authored.static_arguments) != len(binders):
+                    self._fail(
+                        authored,
+                        f"distribution {family.name!r} takes {len(binders)} static arguments",
+                        code="qiec-distribution",
+                    )
+                sizes = tuple(
+                    self._lower_index(
+                        arg
+                        if isinstance(arg, surface.QiecIndexLiteral)
+                        else self._type_syntax_as_index(arg),
+                        binder.sort,
+                        scope,
+                        static_bindings,
+                    )
+                    for arg, binder in zip(
+                        authored.static_arguments, binders, strict=True
+                    )
+                )
+                return self._lower_family_application(
+                    surface.LetExprCall(
+                        func=authored.constructor,
+                        args=authored.fields,
+                        arg_names=authored.field_names,
+                        line=authored.line,
+                        col=authored.col,
+                    ),
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    expected,
+                    sizes=sizes,
+                )
             if not candidates:
                 self._fail(
                     authored,
@@ -7012,6 +7162,20 @@ class _Elaborator(
             return refused
         family, separator, member = name.rpartition(".")
         if not separator or family not in self.families:
+            return f"unknown computation {name!r}"
+        if member in ("shift", "occurs"):
+            prefix = name + "."
+            choices = sorted(
+                source_spelling(key)
+                for key in self.computation_signatures
+                if key.startswith(prefix)
+            )
+            if choices:
+                operations = ", ".join(f"`{key}`" for key in choices)
+                return (
+                    f"unknown computation {name!r}: name the variable sort "
+                    f"after {member!r}. Available operations: {operations}"
+                )
             return f"unknown computation {name!r}"
         derived = "".join(part.capitalize() for part in member.split("_"))
         return (
@@ -8301,7 +8465,8 @@ class _Elaborator(
         path: tuple[str | int, ...],
         expected: TypeExpr | None = None,
         reserved_batch_ndims: int | None = None,
-    ) -> DistributionValue:
+        sizes: tuple[IndexTerm, ...] = (),
+    ) -> Value:
         """Lower ``Family(args...)`` to a distribution construction.
 
         Named arguments select one complete family schema. A checked
@@ -8324,11 +8489,13 @@ class _Elaborator(
             it supplies the event shape of a family no parameter fixes.
         reserved_batch_ndims : int or None
             Intrinsic base batch axes retained by an enclosing Independent.
+        sizes : tuple[IndexTerm, ...]
+            Static sizes written at a declared family application.
 
         Returns
         -------
-        DistributionValue
-            The construction, typed by the family's sample type.
+        Value
+            A single construction or a tensor of constructions.
 
         Raises
         ------
@@ -8338,6 +8505,10 @@ class _Elaborator(
         """
         record = self.distribution_families[authored.func]
         parameters = self._family_application_parameters(authored, record)
+        target = tensor_shape(expected) if expected is not None else None
+        axes: tuple[IndexTerm, ...] = ()
+        if target is not None and sampled_element(target[0]) is not None:
+            expected, axes = target
         reserve = reserved_batch_ndims
         if record.name == "Independent":
             from quivers._independent import independent_ndims
@@ -8371,7 +8542,7 @@ class _Elaborator(
                 continue
             numeric = (
                 parameter.constraint
-                not in ("boolean", "sampleable", "bijection", "numeric")
+                not in ("boolean", "sampleable", "bijection", "numeric", "structured")
                 and "integer" not in parameter.constraint
             )
             if (
@@ -8419,9 +8590,9 @@ class _Elaborator(
                     (*path, position),
                     reserved_batch_ndims=reserve,
                 )
-            elif (parameter.rank > 0 or reserve is not None and numeric) and isinstance(
-                argument, surface.LetExprList
-            ):
+            elif (
+                parameter.rank > 0 or (reserve is not None or axes) and numeric
+            ) and isinstance(argument, surface.LetExprList):
                 value: Value = self._lower_tensor_literal(
                     argument,
                     scope,
@@ -8442,7 +8613,10 @@ class _Elaborator(
                     if numeric
                     and parameter.rank == 0
                     and not (
-                        reserve is not None and isinstance(argument, surface.LetExprVar)
+                        reserve is not None
+                        and isinstance(argument, surface.LetExprVar)
+                        or axes
+                        and not isinstance(argument, surface.LetExprLiteral)
                     )
                     else None,
                 )
@@ -8491,12 +8665,37 @@ class _Elaborator(
                 if parameter.name == refusal.parameter
             )
             self._fail(place, refusal.message, code=refusal.code)
+        # A tensor of laws retains its batch indices outside Sampleable.
+        # Keep the family's native event and parameter axes intact.
+        positions: list[tuple[PlateAxis, Local]] = []
+        inner = context
+        if axes:
+            for size in axes:
+                index = self._shared_local("law_index", INT, inner)
+                positions.append((PlateAxis(name=index.name, size=size), index))
+                inner = inner.extend(index)
+            arguments = [
+                (
+                    name,
+                    self._at_positions(
+                        arg,
+                        param.rank,
+                        tuple(positions),
+                        reserve,
+                        inner,
+                        authored,
+                        f"parameter {name!r} of {record.name!r}",
+                    ),
+                )
+                for param, (name, arg) in zip(parameters, arguments, strict=True)
+            ]
         # Use the same sample-carrier and dependent-shape rules as the kernel.
         value = DistributionValue(
             family=record.id,
             name=record.name,
             arguments=tuple(arguments),
             result_type=expected or sampleable_type(record.element),
+            static_arguments=sizes,
             origin=self._origin(authored, path, "distribution"),
             plate=PlateShape(
                 batch=tuple(
@@ -8506,7 +8705,7 @@ class _Elaborator(
             ),
         )
         argument_types = {
-            name: self._value_type(argument, context, authored)
+            name: self._value_type(argument, inner, authored)
             for name, argument in arguments
         }
         try:
@@ -8523,9 +8722,16 @@ class _Elaborator(
                     code=error.code,
                 )
             self._fail_kernel(authored, error)
-        value = value.with_(result_type=result_type)
-        self._value_type(value, context, authored)
-        return value
+        result: Value = value.with_(result_type=result_type)
+        for i in reversed(range(len(positions))):
+            result = Comprehension(
+                binder=positions[i][1],
+                extent=axes[i],
+                body=result,
+                result_type=tensor_type(result_type, axes[i:]),
+            )
+        self._value_type(result, context, authored)
+        return result
 
     def _applied_law(
         self,
@@ -12146,7 +12352,14 @@ class _Elaborator(
             If the callee is undeclared, or the static arguments do not
             instantiate its telescope.
         """
+        if target := self._explicit_judgments.get(
+            (authored.callee, len(authored.arguments))
+        ):
+            authored = authored.with_(callee=target)
         signature = self.computation_signatures.get(authored.callee)
+        traversal = list_resume(self, authored, scope, context, path, static_bindings)
+        if traversal is not None:
+            return traversal
         if (
             signature is None
             and authored.callee == "traverse"

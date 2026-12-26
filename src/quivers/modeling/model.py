@@ -718,8 +718,8 @@ class Model:
         Parameters
         ----------
         path : str or Path
-            A ``.qvr`` or ``.qvr.md`` file; the modules it imports are found
-            below its directory.
+            A ``.qvr`` or ``.qvr.md`` file. A package module resolves imports
+            in its build and a loose file resolves them below its directory.
         entry : str or None
             Program to select.
         families : FamilyCatalog or None

@@ -374,14 +374,41 @@ def test_a_held_body_has_the_importers_source_positions() -> None:
     assert second.origin.line != first.origin.line
 
 
-def test_an_edit_lowers_what_reaches_it_again(held: _Recorded) -> None:
+def test_a_body_edit_lowers_its_own_module_again(held: _Recorded) -> None:
     _check("alpha", ALPHA)
     held.lowered.clear()
     _check("alpha", ALPHA, shapes=SHAPES.replace("r * r", "r * r * 3.0"))
     assert sorted(held.lowered) == IMPORTED[1:]
     held.lowered.clear()
-    _check("alpha", ALPHA, base=BASE.replace("2.0", "4.0"))
-    assert sorted(held.lowered) == IMPORTED
+    _check(
+        "alpha",
+        ALPHA,
+        shapes=SHAPES.replace("r * r", "r * r * 3.0"),
+        base=BASE.replace("2.0", "4.0"),
+    )
+    assert held.lowered == ["lib.base:scale"]
+
+
+def test_private_edit_reuses_callers_but_new_interface_invalidates(
+    held: _Recorded,
+) -> None:
+    base = (
+        "define helper(x : Real) : Real !{} =\n    return x * 2.0\n\n"
+        + BASE.replace("return x * 2.0", "helper(x)")
+    )
+    _check("alpha", ALPHA, base=base)
+    held.lowered.clear()
+    edited = base.replace("return x * 2.0", "let y = x * 3.0\n    return y + 1.0")
+    after = _check("alpha", ALPHA, base=edited)
+    assert sorted(held.lowered) == ["lib.base:helper", "lib.base:scale"]
+    with imported_bodies.using_held_bodies(imported_bodies.ProcessBodies()):
+        assert dumps(after) == dumps(_check("alpha", ALPHA, base=edited))
+    held.lowered.clear()
+    changed = edited.replace("scale(x : Real)", "scale(value : Real)").replace(
+        "helper(x)", "helper(value)"
+    )
+    _check("alpha", ALPHA, base=changed)
+    assert sorted(held.lowered) == sorted([*IMPORTED, "lib.base:helper"])
 
 
 @pytest.mark.parametrize(
@@ -603,6 +630,21 @@ def test_a_later_process_reads_the_bodies_an_earlier_one_stored(
             core = _check(root, text)
         assert sorted(lowered) == expected
         assert dumps(core) == _fresh(root, text)
+
+
+def test_stored_callers_survive_changes_to_the_callees_body(
+    store: ArtifactStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, _ = _stored(store, monkeypatch)
+    with imported_bodies.using_held_bodies(first):
+        _check("alpha", ALPHA)
+    edited = BASE.replace("return x * 2.0", "let y = x * 3.0\n    return y + 1.0")
+    second, lowered = _stored(store, monkeypatch)
+    with imported_bodies.using_held_bodies(second):
+        after = _check("alpha", ALPHA, base=edited)
+    assert lowered == ["lib.base:scale"]
+    with imported_bodies.using_held_bodies(imported_bodies.ProcessBodies()):
+        assert dumps(after) == dumps(_check("alpha", ALPHA, base=edited))
 
 
 def test_another_engine_reads_no_stored_body(

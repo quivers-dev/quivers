@@ -28,6 +28,11 @@ The programs are read in batches, each in a process of its own that `--through`
 can start under another command. `--work` keeps what was found, so a run that
 is stopped goes on from its last file when it is started again.
 
+Use `--outcome FILE` only for trusted QVR files, up to four relative paths
+present in both trees of this shard. Each release has 75 seconds to run their
+tests, properties, examples and closed pure scalar definitions. The two sets
+of outcomes must agree. They count separately from the program comparisons.
+
 The exit status is one when a program differs, when its time or its process
 ends before its runs do, or when a control goes unseen. A program with no
 comparison is counted in the class of its cause, and never as one that agrees.
@@ -59,8 +64,9 @@ from pathlib import Path
 
 import didactic.api as dx
 
-from tests.cli.release_values import alias_scores
+from tests.cli.release_values import alias_scores, outcomes
 from tests.cli.release_values.compiled_densities import REFUSED
+from tests.cli.release_values.fixtures import assemble_fragments, migration_units
 from tests.cli.release_values.gp_scores import verified_gp
 from tests.cli.release_values.migrate_programs import (
     MigratedUnit,
@@ -341,6 +347,7 @@ def extract_revision(revision: str, target: Path, repository: Path) -> None:
         if path.endswith(CARRIED) and Path(path).parts[0] in tops
     ]
     extract_paths(revision, files, target, repository)
+    assemble_fragments(target)
 
 
 _PROGRAM = re.compile(r"^\s*(?:export\s+)?program\s+\w", re.MULTILINE)
@@ -659,7 +666,12 @@ def migrate(
 
 
 def run_module(
-    name: str, job: Path, release: Release, batches: Batches
+    name: str,
+    job: Path,
+    release: Release,
+    batches: Batches,
+    *,
+    timeout: int | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a module of this package on a job, under a release.
 
@@ -673,6 +685,8 @@ def run_module(
         The release.
     batches : Batches
         The command the process is started under.
+    timeout : int or None
+        The wall time in seconds allowed for a whole job, if set.
 
     Returns
     -------
@@ -683,6 +697,7 @@ def run_module(
     return subprocess.run(
         [*batches.through, *module, str(job.resolve())],
         cwd=job.parent,
+        timeout=timeout,
         env=environment(release),
         stderr=subprocess.PIPE,
         text=True,
@@ -1667,7 +1682,8 @@ def compare_migrated(
         The findings, by file and program.
     """
     batches = batches or Batches()
-    units = shard(import_units(before), part)
+    available = import_units(before)
+    units = shard(available, part)
     refused = migrate(
         written or before,
         work / "after",
@@ -1675,7 +1691,7 @@ def compare_migrated(
         working=working,
         work=work,
         batches=batches,
-        units=units,
+        units=migration_units(available, units),
     )
     return compare(
         before,
@@ -1689,13 +1705,53 @@ def compare_migrated(
     )
 
 
+def compare_outcomes(
+    files: tuple[str, ...],
+    before: Path,
+    after: Path,
+    *,
+    previous: Release,
+    working: Release,
+    work: Path,
+    batches: Batches,
+) -> list[str]:
+    """Check explicitly trusted fixtures independently of the program counts."""
+    observations: list[dict[str, dict[str, str]]] = []
+    with tempfile.TemporaryDirectory(dir=work) as directory:
+        job = Path(directory) / "job.json"
+        for label, release, root in (
+            ("before", previous, before),
+            ("after", working, after),
+        ):
+            output = Path(directory) / f"{label}.json"
+            task = outcomes.Job(
+                root=str(root.resolve()), files=files, output=str(output.resolve())
+            )
+            job.write_text(task.model_dump_json())
+            try:
+                done = run_module("outcomes", job, release, batches, timeout=75)
+            except subprocess.TimeoutExpired:
+                return [f"{label}: outcome comparison exceeded 75 seconds"]
+            if done.returncode:
+                return [f"{label}: {ending(done)}"]
+            observed = json.loads(output.read_text())
+            if set(observed) != set(files) or not all(observed.values()):
+                return [f"{label}: missing outcomes for {files}"]
+            observations.append(observed)
+            for file in files:
+                print(f"{label}: {file}: {len(observed[file])} outcomes")
+    return outcomes.discrepancies(observations[0], observations[1], tolerance=TOLERANCE)
+
+
 def unseen_controls(
     revision: str, previous: Release, working: Release
 ) -> list[Finding]:
     """The controls of a release that the comparison does not flag.
 
-    Each control is read by both releases as it stands, without migration,
-    so every program in it must differ.
+    Read each control without migration. A release that corrects a numerical
+    error can use the same text twice. When a hop preserves all the old
+    meanings, compare paired inputs with deliberate changes to the answer
+    and score. A broken or refused replay cannot witness either change.
 
     Parameters
     ----------
@@ -1720,11 +1776,40 @@ def unseen_controls(
     controls = CONTROLS / revision
     if not controls.is_dir():
         raise FileNotFoundError(f"no control program for {revision} in {CONTROLS}")
+    before, after = controls / "before", controls / "after"
+    expected = controls / "differences.toml"
+    paired = before.exists() or after.exists() or expected.exists()
+    if not paired:
+        before = after = controls
     with tempfile.TemporaryDirectory(prefix="release-values-") as work:
         findings = compare(
-            controls, controls, previous=previous, working=working, work=Path(work)
+            before, after, previous=previous, working=working, work=Path(work)
         )
-    return [finding for finding in findings if finding.outcome != "differs"]
+    if not findings:
+        raise ValueError(f"no control program ran for {revision}")
+    if not paired:
+        return [finding for finding in findings if finding.outcome != "differs"]
+    kinds = {"value": "the value is ", "score": "the log joint density is "}
+    wanted = {
+        (file, name): kinds[kind]
+        for file, programs in tomllib.loads(expected.read_text()).items()
+        for name, kind in programs.items()
+    }
+    if set(wanted) != {(item.path, item.program) for item in findings} or set(
+        wanted.values()
+    ) != set(kinds.values()):
+        raise ValueError(
+            f"{revision} requires controls for both a changed value and a changed score"
+        )
+    return [
+        item
+        for item in findings
+        if item.outcome != "differs"
+        or item.disagrees
+        or item.disagreed
+        or item.runtime != "compiled"
+        or not item.detail.startswith(wanted[item.path, item.program])
+    ]
 
 
 def failed(findings: Iterable[Finding]) -> list[Finding]:
@@ -1780,6 +1865,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     source.add_argument("--ref", metavar="REVISION")
     parser.add_argument("--migrated", type=Path, metavar="DIRECTORY")
     parser.add_argument("--shard", default="1/1", metavar="PART/PARTS")
+    parser.add_argument("--outcome", action="append", default=[], metavar="FILE")
     parser.add_argument("--require-pins", action="store_true")
     parser.add_argument("--fetch", action="store_true")
     parser.add_argument("--work", type=Path, metavar="DIRECTORY")
@@ -1787,6 +1873,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--through", default="", metavar="COMMAND")
     parser.add_argument("--seconds", type=int, default=900)
     given = parser.parse_args(arguments)
+    if len(given.outcome) > 4 or len(set(given.outcome)) != len(given.outcome):
+        parser.error("choose at most four distinct outcome files")
     installed = installed_version(given.previous)
     if installed != given.revision:
         parser.error(f"{given.previous} holds {installed}, and not {given.revision}")
@@ -1861,6 +1949,19 @@ def main(arguments: Sequence[str] | None = None) -> int:
             shortage = too_few(findings, reviewed, given.shard)
             if shortage:
                 print(shortage)
+                return 1
+        if given.outcome:
+            issues = compare_outcomes(
+                tuple(given.outcome),
+                before,
+                given.migrated or work / "after",
+                previous=previous,
+                working=working,
+                work=work,
+                batches=batches,
+            )
+            if issues:
+                print("outcome checks failed:\n" + "\n".join(issues))
                 return 1
     return int(bool(failed(findings)))
 

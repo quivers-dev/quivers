@@ -21,7 +21,8 @@ import weakref
 import pytest
 
 from quivers.dsl import Compiler, parse
-from quivers.qiec.erasure import erase_axes, is_axis_erased
+from quivers.qiec.erasure import erase_axes, is_axis_erased, module_layout
+from tests.evidence.counters import CallCounter
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module, nodes, rewrite
@@ -102,6 +103,22 @@ def test_erasure_returns_an_axis_erased_module_and_only_it_is_one() -> None:
     assert is_axis_erased(erase_axes(module))
     assert not declaration_registry(module).axis_erased
     assert declaration_registry(erased).axis_erased
+
+
+def test_a_negative_erasure_check_is_kept_until_the_result_is_requested() -> None:
+    """Only the first question and the eventual rewrite read the layout."""
+    source = _checked()
+    module = source.with_(computations=tuple(reversed(source.computations)))
+    with CallCounter({"layouts": module_layout}) as calls:
+        assert not is_axis_erased(module)
+        assert not is_axis_erased(module)
+        assert calls.counts["layouts"] == 1
+        changed = erase_axes(module)
+        assert changed is not module
+        assert not is_axis_erased(module)
+        assert erase_axes(module) is changed
+        assert calls.counts["layouts"] == 2
+    assert is_axis_erased(changed)
 
 
 def test_a_join_claims_its_sum_and_the_erased_module_checks() -> None:

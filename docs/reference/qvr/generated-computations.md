@@ -14,7 +14,7 @@ can display the generated definition, and diagnostics in it point to the origina
 | `interpret` | a checked case fold over a lexical deduction's indexed proof family | the named effects of the rule and axiom operations |
 | `define p = parser(...)` | a finite family of items and a [deduction](../../guides/deduction.md#the-framework) instantiated from rule schemata and bundles, searched from the goal | the search runtime of a deduction |
 | `syntax` | a checked family per object sort, its term operations, and, with oriented equations, its normalizer ([Object languages](object-languages.md)) | none: the families and operations are ordinary checked code |
-| `judgment` | a checker, inferencer, and chart over the syntax's terms, run on the host ([Object languages](object-languages.md#judgments)) | the agenda engine of the deduction runtime |
+| `judgment J` | [`J.check` and `J.infer`](object-languages.md#judgments) on terms of the declared syntax | a handled `Compute` request to the structural judgment solver |
 | `encoder` | a typed `Compute[Term, Code]` request and a named computation | an attached PyTorch [encoder](../../guides/structural-compression-signatures-and-encoders.md#encoder-blocks) |
 | `decoder` | a typed `Compute[Code, Term]` request and computations for the negative log-likelihood | an attached PyTorch [decoder](../../guides/structural-compression-decoders-and-losses.md#decoder-blocks) |
 | `loss` | a named computation that calls its encoder and decoder | the attachments the loss reaches |
@@ -28,6 +28,20 @@ the same way and can qualify it through imports, as in `L.G.Item`
 `Program.entry_points()` lists the public [entry points](execution-and-tooling.md#list-entry-points)
 of a compiled module. The generated helpers are visible in the checked module, but their names are
 not part of the interface, and a caller selects a documented entry.
+
+## Judgment declarations
+
+A call to `J.check` takes all the arguments of the judgment in declaration order. It returns
+`true` if the solver finds a derivation. A call to `J.infer` leaves out the single `out`
+argument and returns the value the solver found for it or a description of the failure.
+Both calls can omit the context when checking a closed term. For instance, given the
+[typing judgment](object-languages.md#judgments) `Ty`, we can ask whether a term has
+a particular type with `Ty.check(t, ty)`, or ask which type it has with `Ty.infer(t)`.
+
+The compiler generates a member on demand. Each member handles its own `Compute` request,
+so its effect row is empty. The checked module records the syntax and the rules needed
+to run the solver. A transpilation target that lacks the solver reports `judgment-query`
+for computations that call either member.
 
 ## Deduction declarations
 
@@ -100,6 +114,15 @@ also generates its own proof rows. If the interpretation is named `meaning`,
 the family is `meaning.Proofs` and its constructors are `meaning.proof_end` and
 `meaning.proof_entry`. Each entry carries the source proof indices, the mapped
 category index, the proof, its weight, and the remaining rows.
+
+With `deriving (Fold) for meaning.Proofs`, we can call
+`meaning.Proofs.fold[Real](empty, step, rows)` to sum the masses of proofs with a given
+interpretation. The algebra `empty` maps `Unit` to zero. The algebra `step` takes one
+`meaning.proof_entry.Fields[Real]`. For a span deduction, the pattern
+`meaning.proof_entry.fields[i, j, cat, t](proof, weight, rest)` binds both the category `cat`
+and its image `t`, so we can call `meaning[i, j, cat, t](proof)` to decide whether to add
+`exp(weight)` to `rest`. Here `rest` is the sum for the remaining rows. For the deduction's own
+`D.Proofs`, the corresponding pattern has just the three indices `i, j, cat`.
 
 The [weighted deduction guide](../../guides/deduction.md) and the
 [parsing tutorial](../../tutorials/qvr/11-parsing-and-search.md) build deductions step by step.

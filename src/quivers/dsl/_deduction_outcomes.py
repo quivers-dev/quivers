@@ -694,10 +694,8 @@ def declare_outcomes(
             span=_SPAN,
             start=system.start,
             item_type=system.item,
-            item_constructors=tuple(
-                (name, constructor.id)
-                for name, constructor in system.constructors.items()
-            ),
+            item_constructors=system.term_labels,
+            data_types=system.data_label_types,
             empty=empty_id,
             entry=entry_id,
         )

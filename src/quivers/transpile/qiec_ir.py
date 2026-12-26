@@ -3571,6 +3571,7 @@ type QiecFeature = Literal[
     "search",
     "deduction-outcomes",
     "deduction-linear-goal",
+    "judgment-query",
     "text-relation-query",
     "string-graph-query",
     "deduction-rule-guard",
@@ -4744,6 +4745,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         | fo.DeductionWitness
         | fo.DeductionQuotient
         | fo.TextRelationQuery
+        | fo.JudgmentQuery
         | fo.TapeSymbols
         | fo.StringGraphQuery
         | fo.StringGraphBeliefQuery,
@@ -4816,6 +4818,11 @@ def outcome_capability_diagnostics(
             _outcome_dependents(module, fo.DeductionLinearGoal),
             "deduction-linear-goal",
             "has no checked runtime for certified linear deduction goals",
+        ),
+        (
+            _outcome_dependents(module, fo.JudgmentQuery),
+            "judgment-query",
+            "has no checked runtime for structural judgment inference or checking",
         ),
         (
             _outcome_dependents(module, fo.TextRelationQuery | fo.TapeSymbols),

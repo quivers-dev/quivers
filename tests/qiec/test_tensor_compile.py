@@ -1,6 +1,7 @@
 """Numerical and refusal tests for the prepared tensor entry point."""
 
 import gc
+from types import MethodType
 import weakref
 
 import didactic.api as dx
@@ -570,6 +571,7 @@ def test_reference_products_with_equal_explicit_batch_axes(dtype, size):
     w = expr("parameter", (size, 13, 5))
     dot = expr("matmul", (size, 7, 5), (x, w))
     run = _tensor_compile._emit((x, w), dot, reference=True, real_input=0)
+    assert isinstance(run, MethodType)
     assert any(n.target == torch.bmm for n in run.__self__.graph.nodes)
     rng = torch.Generator().manual_seed(112)
     a = torch.randn(size, 13, 7, dtype=dtype, generator=rng).mT.requires_grad_()
@@ -613,7 +615,13 @@ define checked(x : Real[Fin 2]) : Real[Fin 2] !{} =
 
 @pytest.mark.parametrize(
     ("rows", "width", "block", "expand"),
-    [(16, 64, 16, True), (64, 256, 64, False), (65, 8, 64, False)],
+    [
+        (1, 512, 64, False),
+        (2, 512, 64, True),
+        (16, 64, 16, True),
+        (64, 256, 64, False),
+        (65, 8, 64, False),
+    ],
 )
 def test_materialized_input_adjoint_bound(rows, width, block, expand):
     expr = _tensor_compile._Expr
@@ -621,6 +629,7 @@ def test_materialized_input_adjoint_bound(rows, width, block, expand):
     w = expr("parameter", (4, width, block))
     product = expr("matmul", (4, rows, block), (x, w))
     kernel = _tensor_compile._emit((x, w), product, reference=False, real_input=0)
+    assert isinstance(kernel, MethodType)
     assert any(n.target == "expand" for n in kernel.__self__.graph.nodes) is expand
     compare(
         kernel,
@@ -653,8 +662,11 @@ def test_a_position_projection_compiles_only_where_its_check_holds():
     p = loads(POSITIONS)
     x = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
     torch.testing.assert_close(p.compile_tensor("gather")(x), x)
-    for name in ("wider", "pick"):
-        with pytest.raises(TensorCompileError, match="^a checked position projection$"):
+    for name, line in (("wider", 4), ("pick", 6)):
+        with pytest.raises(
+            TensorCompileError,
+            match=rf"^<source>:{line}: {name}: a checked position projection$",
+        ):
             p.compile_tensor(name)
     with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
         p.run("wider", torch.zeros(4, dtype=torch.float64), fuel=1000)

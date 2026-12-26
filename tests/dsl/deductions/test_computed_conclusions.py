@@ -913,3 +913,38 @@ def _built(source: str) -> set[Ground]:
 
 def test_the_agenda_engine_builds_strings() -> None:
     assert ("said", text_ground("helpshim"), ("atom", "ok")) in _built(YIELD)
+
+
+def test_a_conclusion_helper_can_reuse_its_callers_pattern_names() -> None:
+    """The callee's x is fresh even when the caller uses x after the call."""
+    _passes(
+        HEADER
+        + """
+family Box : Type deriving (Eq)
+    constructor One : Int -> Box
+
+define unbox(b : Box) : Int !{} =
+    let One(x) = b
+    return x
+
+define query(s : Box) : Int !{} =
+    let One(x) = s
+    let n <- unbox(One(3))
+    return x + n
+
+deduction D[W = std.semiring.Boolean] : Domain -> Domain
+    constructor ask : Box -> Item
+    constructor done : Int -> Item
+    rule q : ask(S) |- done(query(S))
+"""
+        + QUERIES
+        + """
+define facts() : D.WeightedItems !{} =
+    return D.weighted_cons(D.ask(One(7)), true, D.weighted_nil)
+
+test "the caller retains the seven after the helper reads three" =
+    expect proves(facts(), D.done(10))
+    expect closes(facts(), D.done(10))
+    expect not proves(facts(), D.done(6))
+"""
+    )

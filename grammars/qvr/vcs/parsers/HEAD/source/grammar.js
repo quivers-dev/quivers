@@ -761,13 +761,21 @@ module.exports = grammar({
       optional(field('docs', $.doc_comment_group)),
       'relation',
       field('name', $.identifier),
-      '[', 'algebra', '=', field('algebra', $.relation_algebra),
-      optional($._relation_state_count), ']',
-      optional($._relation_source),
-      $._newline,
-      $._indent,
-      repeat1(choice(field('entries', $._relation_entry), $._newline)),
-      $._dedent,
+      choice(
+        seq(
+          optional(bracketedList($, '[', field('parameters', $.qiec_index_binder), ']')),
+          '[', 'algebra', '=', field('algebra', $.relation_algebra),
+          optional($._relation_state_count), ']',
+          optional($._relation_source),
+          $._newline,
+          $._indent,
+          repeat1(choice(field('entries', $._relation_entry), $._newline)),
+          $._dedent,
+        ),
+        seq('=', field('template', $.identifier),
+          bracketedList($, '[', field('actuals', choice($.integer, $.identifier)), ']'),
+          $._newline),
+      ),
     ),
 
     _relation_state_count: $ => seq(',', 'states', '=', field('states', $.integer)),
@@ -897,9 +905,17 @@ module.exports = grammar({
       field('name', $.identifier), ':', field('domain', $._relation_domain),
     ),
 
-    _relation_domain: $ => choice($.identifier, $.relation_range),
+    _relation_domain: $ => choice($.identifier, $.relation_range, $.relation_vector_domain),
 
-    relation_range: $ => seq(field('low', $.integer), '..', field('high', $.integer)),
+    relation_vector_domain: $ => seq(
+      field('alphabet', $.identifier), '[', 'Fin', field('extent', $._relation_extent), ']',
+    ),
+
+    _relation_extent: $ => choice($.integer, $.identifier),
+
+    relation_range: $ => seq(
+      field('low', $._relation_extent), '..', field('high', $._relation_extent),
+    ),
 
     /* ``for x : A, y : B when GUARD`` repeats its indented entries for
      * every binding the guard accepts, the first binder varying slowest. */
@@ -955,19 +971,42 @@ module.exports = grammar({
 
     relation_guard_group: $ => seq('(', field('guard', $._relation_guard), ')'),
 
-    /* A symbol, a schema variable, an integer, or a variable plus or
-     * minus an integer, in a guard or an index. */
+    /* Keep the original offset node for the additive level. */
     _relation_term: $ => choice(
-      $.identifier, $.string, $.integer, $.relation_offset,
+      $.identifier, $.string, $.integer, $.relation_offset, $.relation_product,
+      $.relation_term_group, $.relation_call, $.relation_vector, $.relation_component,
     ),
 
-    relation_offset: $ => seq(
-      field('base', $.identifier),
+    relation_offset: $ => prec.left(4, seq(
+      field('base', $._relation_term),
       field('operator', $.relation_offset_operator),
-      field('offset', $.integer),
-    ),
+      field('offset', $._relation_term),
+    )),
 
     relation_offset_operator: _ => choice('+', '-'),
+
+    relation_product: $ => prec.left(5, seq(
+      field('left', $._relation_term),
+      field('operator', $.relation_product_operator),
+      field('right', $._relation_term),
+    )),
+
+    relation_product_operator: _ => choice('*', '/', '%'),
+
+    relation_term_group: $ => seq('(', field('term', $._relation_term), ')'),
+
+    relation_call: $ => seq(
+      field('function', $.identifier),
+      parenthesizedList($, field('arguments', $._relation_term)),
+    ),
+
+    relation_vector: $ => choice(
+      seq('[', ']'), bracketedList($, '[', field('elements', $._relation_term), ']'),
+    ),
+
+    relation_component: $ => seq(
+      field('vector', $.identifier), '[', field('index', $._relation_term), ']',
+    ),
 
     relation_state_ref: $ => seq(field('name', $.identifier), $._relation_indices),
 
@@ -3976,8 +4015,23 @@ module.exports = grammar({
       $._newline,
       $._indent,
       repeat(choice(field('steps', choice($._program_step, $.report_step)), $._newline)),
-      $.return_step,
+      choice(
+        $.return_step,
+        $.qiec_case_computation,
+        alias($.program_pattern_return, $.qiec_pure_binding),
+      ),
       $._dedent,
+    ),
+
+    // A constructor or record pattern can start the final computation.
+    // Ordinary names and tuples remain program-step binders.
+    program_pattern_return: $ => seq(
+      'let',
+      field('binder', choice($.qiec_constructor_pattern, $.qiec_record_pattern)),
+      '=',
+      field('value', $._qiec_value),
+      $._newline,
+      field('then', $._qiec_computation),
     ),
 
     _program_binders: $ => bracketedList($, '[', field('binders', choice($.typed_program_param, $._qiec_static_binder)), ']'),

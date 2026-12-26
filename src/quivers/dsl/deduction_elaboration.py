@@ -8301,22 +8301,16 @@ class _Context:
         bound: Value = Var(local=bindings[scope.bound])
         if width:
             bound = self.primitive("add_int", bound, _int(width))
+        # Shifting at the upper bound leaves a negative index untouched.
+        # Check both endpoints directly, including inside a vacuous rule.
         return self.bind(
-            "raised",
-            term.type,
+            "outside",
+            BOOL,
             self.operation(
-                operations.op(sort, "shift", variable),
-                Var(local=term),
-                bound,
-                _int(1),
+                operations.outside_scope(sort, variable), Var(local=term), bound
             ),
-            lambda raised: self.bind(
-                "in_scope",
-                BOOL,
-                self.same_term(Var(local=raised), Var(local=term), term.type),
-                lambda same: If(
-                    condition=Var(local=same), then=admitted, otherwise=rejected()
-                ),
+            lambda outside: If(
+                condition=Var(local=outside), then=rejected(), otherwise=admitted
             ),
         )
 

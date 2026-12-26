@@ -1051,6 +1051,7 @@ def _interpret_module_language(
                 statements=tuple(checking),
                 imported=_imported_code(graph, spans),
                 checking=True,
+                specialized=tuple(system.checking_specialized),
                 spellings=spellings,
                 abstract=(*system.abstract, *system.bound_folds),
                 deduction_families=tuple(system.deduction_families),

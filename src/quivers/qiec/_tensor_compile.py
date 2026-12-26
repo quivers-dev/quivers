@@ -42,6 +42,8 @@ from quivers.qiec.terms import (
     FieldProjection,
     FromOrdinal,
     Gather,
+    Lambda,
+    LetRec,
     LetValue,
     LiteralValue,
     Local,
@@ -49,11 +51,13 @@ from quivers.qiec.terms import (
     SumCase,
     SumInjection,
     PrimitiveApplication,
+    Projection,
     RecordValue,
     Reduction,
     Return,
     TensorKernel,
     Traverse,
+    TupleValue,
     Value,
     Var,
 )
@@ -72,6 +76,10 @@ from quivers.qiec.evaluator import RuntimeRecord
 
 class TensorCompileError(ValueError):
     """A checked computation lies outside the dense tensor fragment."""
+
+
+class _SpecializeFunctions(TensorCompileError):
+    """A call needs the checked module's existing first-order translation."""
 
 
 type Shape = tuple[int, ...]
@@ -462,7 +470,13 @@ _POINTWISE = {
     "add_real": operator.add,
     "sub_real": operator.sub,
     "select_real": torch.where,
+    "select_bool": torch.where,
     "gt_real": operator.gt,
+    "lt_real": operator.lt,
+    "le_real": operator.le,
+    "ge_real": operator.ge,
+    "eq_real": operator.eq,
+    "ne_real": operator.ne,
     "sqrt": _sqrt,
     "exp": torch.exp,
     "softplus": F.softplus,
@@ -518,6 +532,8 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
         body = x
         shape = (n, *body.shape)
         if not body.uses(axis):
+            if body.op in ("mean", "sum", "prod", "amin", "amax", "sum_axis"):
+                return _Expr("repeat", shape, (body,))
             raise TensorCompileError(
                 "a constant tabulation requires explicit expansion"
             )
@@ -557,7 +573,16 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
                 else:
                     args.append(x)
             return _point(body.op, shape, tuple(args))
-        if body.op in ("column", "mean", "softmax_axis") and body.args[0].uses(axis):
+        if body.op in (
+            "column",
+            "mean",
+            "sum",
+            "prod",
+            "amin",
+            "amax",
+            "sum_axis",
+            "softmax_axis",
+        ) and body.args[0].uses(axis):
             child = lift(body.args[0])
             return _Expr(body.op, shape, (child,))
         if body.op == "rms":
@@ -673,6 +698,8 @@ class _Lower:
         TensorCompileError
             The call recurses or leaves the supported fragment.
         """
+        if isinstance(c, LetRec):
+            raise _SpecializeFunctions("local functions need static specialization")
         if isinstance(c, Return):
             return self.value(c.value, env)
         if isinstance(c, Bind):
@@ -698,7 +725,13 @@ class _Lower:
                 self.functions[c.callee], c.static_arguments
             )
             used = free_locals(body)
-            if any(p not in used for p in ps):
+            # Lifted functions in the same group can share a captured
+            # environment. Reading an unused local is total. Keep refusing
+            # an unused expression whose evaluation could fail.
+            if any(
+                p not in used and not (isinstance(v, Var) and v.local in env)
+                for p, v in zip(ps, c.arguments, strict=True)
+            ):
                 raise TensorCompileError("unused call argument")
             actual = {
                 p: self.value(v, env) for p, v in zip(ps, c.arguments, strict=True)
@@ -753,11 +786,22 @@ class _Lower:
             for binding in v.bindings:
                 local[binding.binder] = self.value(binding.value, local)
             return self.value(v.body, local)
+        if isinstance(v, Lambda):
+            raise _SpecializeFunctions("function arguments must be statically known")
+        if isinstance(v, TupleValue) and all(isinstance(item, Var) for item in v.items):
+            # First-order specialization packs a call's arguments into a
+            # product. Only project locals, preserving all strict evaluations.
+            return _Expr("tuple", (), tuple(self.value(item, env) for item in v.items))
+        if isinstance(v, Projection):
+            source = self.value(v.value, env)
+            if source.op == "tuple":
+                return source.args[v.position]
+            raise TensorCompileError("expected a product of local arguments")
         if isinstance(v, RecordValue):
             fields = tuple(self.value(f.value, env) for f in v.fields)
             # Projection may discard a field. A computed field could raise
             # on evaluation even when no later projection reads it.
-            if any(field.op != "parameter" for field in fields):
+            if any(field.op not in ("parameter", "record") for field in fields):
                 raise TensorCompileError("expected a record of tensor parameters")
             return _Expr("record", (), fields, labels=tuple(f.label for f in v.fields))
         if isinstance(v, FieldProjection):
@@ -817,7 +861,9 @@ class _Lower:
                 "softmax_axis",
                 "log_softmax_axis",
             ) and tuple((o.name, o.value) for o in v.options) == (("axis", -1),):
-                return _Expr(v.kernel, _shape(v.result_type), args)
+                shape = static_shape(v.result_type)
+                if shape is not None and all(n > 0 for n in shape):
+                    return _Expr(v.kernel, shape, args)
         if isinstance(v, Comprehension):
             product = _operands(v)
             if product is not None and not product[2]:
@@ -830,14 +876,15 @@ class _Lower:
             body = self.value(v.body, {**env, v.binder: axis})
             return _lift(axis, body)
         if isinstance(v, Reduction):
-            if v.operator == "mean":
-                item = self.value(v.value, env)
-                if len(item.shape) == 1:
-                    return _Expr("mean", (), (item,))
             if v.operator == "sum" and isinstance(v.value, Comprehension):
                 value = v.value.body
                 if isinstance(value, LiteralValue) and value.value == 1:
                     return _literal(_extent(v.value.extent))
+            if v.operator in ("mean", "sum", "prod") and v.result_type == REAL:
+                item = self.value(v.value, env)
+                if len(item.shape) == 1:
+                    return _Expr(v.operator, (), (item,))
+            raise TensorCompileError(f"{v.operator} requires a static real vector")
         raise TensorCompileError(f"unsupported tensor term {type(v).__name__}")
 
 
@@ -1080,7 +1127,10 @@ def _emit(
             elif (
                 len(b.shape) == 3
                 and len(a.shape) == 2
-                and a.shape[0] <= b.shape[2]
+                # With one row, keep the matrix-vector lowering of
+                # matmul. Expanding the row across banks creates one
+                # extra bank of adjoints for every vector projection.
+                and 1 < a.shape[0] <= b.shape[2]
                 and b.shape[0] * a.shape[0] * a.shape[1] <= 8192
             ):
                 key = (a, b.shape[0])
@@ -1107,7 +1157,16 @@ def _emit(
             node = graph.call_method("squeeze", (selected, 1))
         elif x.op == "sum_first":
             node = graph.call_method("sum", (args[0], 0))
-        elif x.op in ("mean", "sum_axis", "amin", "amax"):
+        elif (
+            x.op == "gather"
+            and type(args[1]) is int
+            and 0 <= args[1] < x.args[0].shape[0]
+        ):
+            node = graph.call_method("select", (args[0], 0, args[1]))
+        elif x.op == "repeat":
+            expanded = graph.call_method("expand", (args[0], x.shape))
+            node = graph.call_method("clone", (expanded,))
+        elif x.op in ("mean", "sum", "prod", "sum_axis", "amin", "amax"):
             node = graph.call_method(
                 "sum" if x.op == "sum_axis" else x.op, (args[0], -1)
             )
@@ -1194,11 +1253,53 @@ def compile_tensor(
         )
         if refusal is not None:
             raise ExecutionFailure(refusal)
-    if isinstance(function.type.result, RecordType):
-        from quivers.qiec._tensor_records import prepare_record
+    origin = function.origin
+    location = f"{origin.file or origin.module}:{origin.line or 1}: {name}"
+    try:
+        product = isinstance(function.type.result, RecordType) or any(
+            isinstance(p.type, RecordType) for p in ps
+        )
+        try:
+            if product:
+                from quivers.qiec._tensor_records import prepare_record
 
-        return prepare_record(module, ps, body)
-    return _prepare(module, ps, body, reference=False)
+                return prepare_record(module, ps, body, location)
+            return _prepare(module, ps, body, reference=False)
+        except _SpecializeFunctions:
+            # Reuse closure conversion and specialization, including the
+            # existing cache. No tensor input participates in this decision.
+            from quivers.qiec.elimination import EliminationError, first_order_module
+
+            try:
+                lowered = first_order_module(module, elements=False)
+            except EliminationError as exc:
+                raise TensorCompileError(f"cannot specialize this call: {exc}") from exc
+            entry = next((c for c in lowered.computations if c.id == function.id), None)
+            if entry is None or (not product and entry.type != function.type):
+                raise TensorCompileError("specialization changed the entry type")
+            arguments, direct = _instantiate_computation(entry, static)
+            try:
+                if product:
+                    from quivers.qiec._tensor_records import prepare_record
+                    from quivers.qiec.substitution import (
+                        instantiate_telescope,
+                        substitute_type,
+                    )
+
+                    result = substitute_type(
+                        function.type.result,
+                        instantiate_telescope(function.telescope, static),
+                    )
+                    return prepare_record(
+                        lowered, ps, direct, location, erased=(arguments, result)
+                    )
+                return _prepare(lowered, arguments, direct, reference=False)
+            except TensorCompileError as exc:
+                raise TensorCompileError(
+                    f"expected statically known function calls: {exc}"
+                ) from exc
+    except TensorCompileError as exc:
+        raise TensorCompileError(f"{location}: {exc}") from exc
 
 
 def _prepare(

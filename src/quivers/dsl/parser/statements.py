@@ -126,6 +126,7 @@ from quivers.dsl.parser.qiec import (
     _QIEC_STATEMENT_KINDS,
     _walk_qiec_statement,
     _walk_binder,
+    _walk_computation,
     _walk_type as _walk_qiec_type,
     walk_deriving_field,
 )
@@ -1179,14 +1180,15 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
     for sv in t.fields(vid, "steps"):
         steps.append(_walk_program_step(t, sv))
     returned = ReturnStep()
-    # The terminal return_step is a positional child (the grammar
-    # spells it out after the `repeat($._program_step)` and before
-    # the dedent).
+    terminal = None
     for child in t.positional(vid):
         if t.kind(child) == "return_step":
             returned = _walk_return_step(t, child)
             break
-    returned_vars = returned.vars
+        if t.kind(child) in ("qiec_case_computation", "qiec_pure_binding"):
+            terminal = _walk_computation(t, child)
+            break
+    returned_vars = (RETURNED_VALUE,) if terminal is not None else returned.vars
     if returned.value is not None:
         steps.append(
             LetStep(
@@ -1210,6 +1212,7 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
         return_vars=returned_vars,
         return_labels=returned.labels,
         return_value=returned.value,
+        return_computation=terminal,
         docs=_decl_docs(t, vid),
         line=line,
         col=col,

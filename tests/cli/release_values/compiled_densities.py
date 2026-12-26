@@ -20,6 +20,7 @@ from quivers._values import HeldValue
 from quivers.continuous.programs import MonadicProgram
 from quivers.effects.program_module import once_sites, scanned_sites
 from quivers.modeling.model import BoundModel, Model
+from quivers.modeling.source import ProgramSource
 from quivers.qiec import builtins
 from quivers.qiec.distributions import DistributionBackend
 from quivers.qiec.effects import EffectRequest
@@ -27,6 +28,7 @@ from quivers.qiec.execution import ExecutionTraceEvent
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.terms import SiteValue
+from tests.cli.release_values.fixtures import fixture_root
 from tests.cli.release_values.records import (
     Decoded,
     DrawRecord,
@@ -312,7 +314,12 @@ class CompiledProgram:
         if key in self._bound:
             return self._bound[key]
         if self._model is None:
-            self._model = Model.from_file(self._path, entry=self._entry.name)
+            base = fixture_root(self._path)
+            if base is None:
+                self._model = Model.from_file(self._path, entry=self._entry.name)
+            else:
+                source = ProgramSource.of_file(self._path, roots=(base,))
+                self._model = Model(source, entry=self._entry.name)
         given = {name: tensor_input(decode(v)) for name, v in run.inputs.items()}
         roles = {parameter.name: parameter.role for parameter in self._entry.parameters}
         learned: list[tuple[str, torch.Tensor]] = []

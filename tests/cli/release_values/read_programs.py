@@ -59,6 +59,7 @@ from tests.cli.release_values.compiled_densities import (
     NoDensity,
     site_labels,
 )
+from tests.cli.release_values.fixtures import fixture_root
 from tests.cli.release_values.law_domains import Laws, family_laws, outside_domain
 from tests.cli.release_values.program_inputs import (
     STYLES,
@@ -833,7 +834,8 @@ def read_file(job: Job, file: FileRecord) -> FileRecord:
     try:
         with time_limit(job.seconds):
             path = Path(job.root) / file.path
-            module = load(path).qiec
+            base = fixture_root(path)
+            module = load(path, roots=(base,) if base is not None else None).qiec
             statements = parse(read_module_text(path), str(path)).statements
             declared = [s.name for s in statements if isinstance(s, ProgramDecl)]
             written = set(declared) | {

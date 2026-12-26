@@ -59,6 +59,36 @@ def _axis(typing: KernelTyping, name: str, position: int) -> IndexTerm:
     return axes[0]
 
 
+def _width(typing: KernelTyping) -> IndexTerm:
+    """Check a shared seed row or the carried rows of a previous reduction.
+
+    Parameters
+    ----------
+    typing
+        The operand types at the window reduction.
+
+    Returns
+    -------
+    IndexTerm
+        The dimension shared by the initial state and each result row.
+
+    Raises
+    ------
+    KernelTypeError
+        If the seed is neither one real row nor one real row for each query.
+    """
+    element, axes = split_tensor(_NAME, "initial", typing.operands[8])
+    if element == REAL:
+        if len(axes) == 1:
+            return axes[0]
+        if len(axes) == 2 and axes[0] == _axis(typing, "queries", 3):
+            return axes[1]
+    raise KernelTypeError(
+        f"kernel:{_NAME}:operands",
+        "initial must be a Real row or one Real row per query",
+    )
+
+
 def _callback_type(typing: KernelTyping) -> FunctionType:
     """Find the callback type from the accumulator width.
 
@@ -72,7 +102,7 @@ def _callback_type(typing: KernelTyping) -> FunctionType:
     FunctionType
         The type of a pure basis or its antiderivative at a scalar lag.
     """
-    width = _axis(typing, "initial", 8)
+    width = _width(typing)
     return FunctionType(
         parameter=REAL,
         result=tensor(REAL, (width,)),
@@ -103,7 +133,7 @@ def _rule(typing: KernelTyping) -> TypeExpr:
     stop = _axis(typing, "stops", 1)
     weight = _axis(typing, "weights", 2)
     query = _axis(typing, "queries", 3)
-    width = _axis(typing, "initial", 8)
+    width = _width(typing)
     if event != stop or event != weight:
         raise KernelTypeError(f"kernel:{_NAME}:axes", "event columns must use one axis")
     if typing.operands[4:8] != (REAL, REAL, REAL, BOOL):
@@ -352,7 +382,7 @@ def _apply_window(
     held : torch.Tensor
         A Boolean scalar choosing integration over held intervals.
     initial : torch.Tensor
-        The accumulator row each query starts with.
+        The shared accumulator row or one initial row per query.
     function : KernelFunction
         The pure basis in point mode or its antiderivative in held mode.
     parameters : tuple of torch.Tensor
@@ -395,7 +425,7 @@ def _apply_window(
         lags = torch.stack((end, begin), dim=-1).flatten()
     else:
         lags = upper
-    output = initial.expand(queries.numel(), initial.numel())
+    output = initial.expand(queries.numel(), initial.shape[-1])
     if query.numel() == 0:
         # Retain zero tangents without adding +0 to the initializer or
         # evaluating a basis outside its declared support.
@@ -403,10 +433,10 @@ def _apply_window(
         for parameter in parameters:
             if parameter.is_floating_point():
                 link = link + parameter.reshape(-1)[:0].sum()
-        return output.index_add(0, query, link.expand(0, initial.numel()))
+        return output.index_add(0, query, link.expand(0, initial.shape[-1]))
     rows = _basis_rows(function, lags, parameters)
     if interval:
-        end, begin = rows.reshape(query.numel(), 2, initial.numel()).unbind(1)
+        end, begin = rows.reshape(query.numel(), 2, initial.shape[-1]).unbind(1)
         rows = end - begin
     selected = torch.index_select(weights, 0, event)
     return _accumulate(output, rows, selected, query, event, starts.numel())

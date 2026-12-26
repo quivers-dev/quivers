@@ -44,6 +44,7 @@ from quivers.qiec.foreign import (
     DeductionWitness,
     StringGraphBeliefQuery,
     StringGraphQuery,
+    JudgmentQuery,
     TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
@@ -1257,6 +1258,22 @@ def validate_declared_laws(module: QiecModule) -> None:
             "qiec-declared-law",
         )
     for family in module.declared_families:
+        if len(family.contract.parameters) != len(family.parameter_types):
+            raise KernelError(
+                f"distribution {family.name!r} has the wrong number of parameter types",
+                "qiec-declared-law",
+            )
+        for parameter, declared in zip(
+            family.contract.parameters, family.parameter_types, strict=True
+        ):
+            if (
+                parameter.structured_type is not None
+                or isinstance(declared, RecordType)
+            ) and parameter.structured_type != declared:
+                raise KernelError(
+                    f"parameter {parameter.name!r} of {family.name!r} disagrees with its declared type",
+                    "qiec-declared-law",
+                )
         roles = [member.role for member in family.members]
         unknown = sorted(set(roles) - set(FAMILY_MEMBER_ROLES))
         missing = sorted(REQUIRED_FAMILY_MEMBERS - set(roles))
@@ -1265,6 +1282,16 @@ def validate_declared_laws(module: QiecModule) -> None:
                 f"distribution {family.name!r} must give log_density, and each "
                 f"member at most once, among {', '.join(FAMILY_MEMBER_ROLES)}; "
                 f"unknown {unknown}, missing {missing}",
+                "qiec-declared-law",
+            )
+        if family.contract.support == "extended_positive" and (
+            family.value_type != REAL
+            or "log_ccdf" not in roles
+            or MOMENT_MEMBERS.intersection(roles)
+        ):
+            raise KernelError(
+                f"extended_positive distribution {family.name!r} requires scalar Real, "
+                "log_ccdf and no finite moment declarations",
                 "qiec-declared-law",
             )
         for member in family.members:
@@ -1386,6 +1413,10 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 validate_linear_goal(handler, handler.foreign, registry, module.module)
             elif isinstance(handler.foreign, TextRelationQuery):
                 validate_text_relation(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, JudgmentQuery):
+                from quivers.qiec._judgment_query import validate_judgment
+
+                validate_judgment(handler, handler.foreign, registry, module.module)
             elif isinstance(handler.foreign, TapeSymbols):
                 _text_relation_contract.validate_tape_symbols(
                     handler, handler.foreign, registry

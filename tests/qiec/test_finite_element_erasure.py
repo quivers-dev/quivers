@@ -440,3 +440,44 @@ def test_arithmetic_on_known_integers_is_settled(
         term if value is None else LiteralValue(value=value, type=signature.result)
     )
     assert settled(term) == expected
+
+
+def test_repeated_extent_in_a_finite_sum_has_one_layout_binding() -> None:
+    """The two copies of n in the sum denote the same static parameter."""
+    source = """
+define right[n : Nat](i : Fin n) : Int !{} =
+    let s : Fin n + Fin n = inj[1](i)
+    return int(s)
+
+define ordinal(k : Int) : Int !{} =
+    let two <- right[2](from_int[Fin 2](k))
+    let five <- right[5](from_int[Fin 5](k))
+    return two * 10 + five
+"""
+    checked = Compiler(parse(source)).qiec_module
+    assert checked is not None
+    first = first_order_module(checked)
+    assert _run(first, "ordinal", torch.tensor(1)) == 36
+
+
+def test_position_of_a_fin_preserves_the_guard_on_an_empty_axis() -> None:
+    """As in Clocks, only a nonempty timeline has an earliest position."""
+    source = """
+define earliest[n : Nat](times : Real[Fin n]) : Int !{} =
+    if length(times) == 0 then
+        return -1
+    else
+        return int(argmin(times))
+
+define empty() : Int !{} =
+    earliest[0](for i : Fin 0. 0.0)
+
+define tied() : Int !{} =
+    earliest[3]([2.0, 1.0, 1.0])
+"""
+    checked = Compiler(parse(source)).qiec_module
+    assert checked is not None
+    first = first_order_module(checked)
+    for m in (checked, first):
+        assert _run(m, "empty") == -1
+        assert _run(m, "tied") == 1

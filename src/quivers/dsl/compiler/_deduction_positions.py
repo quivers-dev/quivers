@@ -99,6 +99,28 @@ def pattern_arguments(expr: ObjectExpr) -> tuple[ObjectExpr, ...]:
     return ()
 
 
+def uses_forms(decl: DeductionDecl) -> bool:
+    """Whether a deduction's span items carry a logical form.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        The deduction.
+
+    Returns
+    -------
+    bool
+        ``True`` with a ``binders`` block or a four-slot span pattern.
+    """
+    return bool(decl.binders) or any(
+        isinstance(pattern, ObjectEffectApply)
+        and pattern.effect == SPAN_SYMBOL
+        and len(pattern.args) >= 4
+        for rule in decl.rules
+        for pattern in (*rule.premises, rule.conclusion)
+    )
+
+
 def has_lexicon(decl: DeductionDecl) -> bool:
     """Whether a deduction takes its axioms from a lexicon.
 

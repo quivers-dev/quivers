@@ -135,12 +135,51 @@ after its codomain holds options in either case, and its codomain is an object w
 | `let x = expression` | pure binding |
 | `let x : T = expression` | the binding `let x = (expression : T)`, its value checked against `T` |
 | `report x = expression` | pure binding whose value a fit reports at each draw |
-| `let x <- program template[static](args)` | instantiate a program in the caller and bind its return |
+| `let x <- program template[static](args)` | run a program once and bind its return |
+| `let xs : A <- program template[static](args)` | run a program independently at each position of `A` |
 | `let x <- apply recipe` | apply a static morphism recipe or a morphism parameter |
 | `let x <- computation(args)` | bind the result of an addressed call |
 | `let xs <- traverse(values, x -> computation(x))` | call a computation once per value, in order |
 | `marginalize z : K <- FAMILY(...)` | sum the finite latent `z` out of the weight of the block it scopes |
+| `case value` | the final computation, with a branch for each case |
+| `let Constructor(x) = value` | the start of the final computation, if the pattern covers every possible value |
 | `return expression` | the program's value |
+
+A program may end with a `case` or a constructor or record binding. The branches
+and the steps after a pattern binding are computations, as in a `define`. They
+can read earlier draws. The coverage check applies here, too. For instance,
+`let D.Ok(x) = result` misses `D.Err(_)` at a `D.Result` type. To refuse the
+run on that branch, declare an instance of `Abort` at the error type.
+
+```qvr
+import std.data as D
+
+object Row : FinSet 1
+object Out : Real 1
+instance stop : Abort[String]
+
+define positive(x : Real) : D.Result[String, Real] !{} =
+    if x > 0.0 then
+        return D.Ok(x)
+    else
+        return D.Err("expected a positive value")
+
+program checked(x : Real) : Row -> Out
+    let result <- positive(x)
+    case result
+        D.Ok(v) =>
+            return v
+        D.Err(problem) =>
+            perform stop.abort[Real](problem)
+```
+
+A call to a definition may perform the same request. If no inner handler
+answers it, the program discards the rest of the run. The aborted trace has
+density zero, so `log_joint` gives it log density $-\infty$ regardless of any
+scores already accumulated. A caller asking for a value receives a
+`ProgramAborted` exception with diagnostic code `qiec-program-abort`.
+Its `payload` holds the error value. In QVR a test can install a handler
+on `stop` around the call and compare the payload with the expected error.
 
 A `let` expression may apply a family's constructor: written bare, opened from an import, or
 qualified by an import's alias, as in `let xs = D.Cons(1, D.Nil)`, or a constructor a deduction
@@ -894,13 +933,23 @@ error located at the call. A datum with more axes than the parameter it fills is
 runtimes, located at the call that fixes its type. Declare the parameter as a tensor and `map` over
 it inside the computation, as `standardize` does.
 
-A program may also draw from another program with `let x <- program sub(...)`, or destructure a pair
-with `let (a, b) <- program sub(...)`. The callee's sites are prefixed by the caller's binding: `x$z` on
-the reference machine and `x__z` in rendered targets. A draw from a program runs it once, so it takes
-no plate or axis annotation, and `let xs : A <- program sub(...)` is refused at the step. Independent
-runs are a `traverse` that calls the program once per index, as in
-`let xs <- traverse(for i : Fin 100. i, i -> sub(...))`; a program with static arguments is called
-there through a program that takes none.
+A program may draw from another program once with `let x <- program sub(...)`, or destructure a
+pair with `let (a, b) <- program sub(...)`. The caller's binding prefixes the names of the callee's
+sites. For instance, a site `z` in the program bound to `x` is `x$z` on the reference machine and
+`x__z` in rendered targets.
+
+With `let xs : A <- program sub(...)`, each position of `A` gets an independent run of `sub`
+given the same arguments. Suppose `sub` draws two waiting times at a site `t` and returns the
+smaller of the two. If `A` has three elements, `t` now holds three pairs of waiting times, and
+`xs` holds three minima. The run axis precedes the axes of each site. An observation in `sub`
+contributes once per run, so the log joint is the sum of the three runs' log joints.
+
+A call with an empty effect row (`!{}`) can compute each minimum from its own pair. A call that
+reads only shared values runs once. A call that reads a draw runs at each position of a single
+run axis. QVR names the offending step if it cannot plate the program, for instance if a call
+itself draws a sample. To call a program separately at each index, one can also write
+`let xs <- traverse(for i : Fin 100. i, i -> sub(...))`. This traverses the indices without
+collecting the draws at a single plated site.
 
 A call or draw binds the callee's input labels explicitly after its arguments.
 The labels include free host inputs such as `group_idx` or a scale, and the labels
@@ -1067,6 +1116,18 @@ A family with a fixed set of atoms has no values for the index object to name. I
 element of `Row`, whether `p` is one number or one number per element. An observation over `Row`
 reads its own element, and an observation over other rows names its index map with `via`.
 Without the index object there is one `z` for the block.
+
+When each observation or score contributes a weight for one element of `z`, QVR sums over the
+possible values of each element separately. But suppose that two coins independently come up
+heads with probability 0.25 and we observe a noisy count of heads. A single weight for that
+count depends on both coins. QVR thus sums over their **joint** values. The two ways of getting
+one head have total prior probability 0.375, and the weight for a count of one enters the sum
+with that probability.
+
+For `n` positions with `k` possibilities each, the joint sum visits $k^n$ configurations.
+For instance, `marginalize z : Class <- Categorical(probs=w) [over=Place]` has one position per
+`Place` and one possibility per `Class`. A joint block uses `logsumexp`, cannot sit inside
+a grouped marginalization, and is refused at the block if the count exceeds 65,536.
 
 The reductions are:
 

@@ -2,7 +2,7 @@
 
 A primitive relation is written with integer or named states, labels
 that are integers or symbol names, weights that are names, indexed
-names, or constants, and schemata (``for x in A when GUARD``) that
+names, or constants, and schemata (``for x : A when GUARD``) that
 repeat their entries for every accepted binding. A table-backed relation
 reads its arcs from a file. Expansion turns any of these into the
 ordered arcs, initial and final marks, and weight slots that the runtime
@@ -46,8 +46,9 @@ from quivers.dsl.ast_nodes import (
 )
 
 type Symbols = tuple[str, ...]
-type Value = str | int
-"""A bound value: a symbol name or an integer."""
+type Value = str | int | tuple[str, ...]
+"""A symbol, a finite vector of symbols, or an integer."""
+type GuardCall = Callable[[str, tuple[Value, ...]], Value]
 
 
 _WEIGHT_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -107,18 +108,38 @@ class Axis(dx.Model):
         The first integer of a range.
     size : int
         The number of entries.
+    width : int or None
+        The number of symbols per vector when the axis enumerates vectors.
     """
 
     label: str
     symbols: Symbols | None
     low: int
     size: int
+    width: int | None = None
+
+    def contains(self, value: Value) -> bool:
+        """Check membership without materializing a vector domain."""
+        if self.symbols is None:
+            return isinstance(value, int) and self.low <= value < self.low + self.size
+        if self.width is not None:
+            return (
+                isinstance(value, tuple)
+                and len(value) == self.width
+                and all(x in self.symbols for x in value)
+            )
+        return isinstance(value, str) and value in self.symbols
 
     def position(self, value: Value) -> int:
         """The entry of a bound value along this axis."""
         if self.symbols is None:
             assert isinstance(value, int)
             return value - self.low
+        if isinstance(value, tuple):
+            index = 0
+            for item in value:
+                index = index * len(self.symbols) + self.symbols.index(item)
+            return index
         assert isinstance(value, str)
         return self.symbols.index(value)
 
@@ -286,7 +307,9 @@ class _Builder:
         declaration: QiecRelationDecl,
         objects: Mapping[str, Symbols],
         alphabets: tuple[Symbols | None, ...],
+        call: GuardCall | None,
     ) -> None:
+        self.call = call
         self.declaration = declaration
         self.objects = objects
         self.alphabets = alphabets
@@ -297,10 +320,27 @@ class _Builder:
         self.final: list[RelationMark] = []
         self.slots: dict[str, WeightSlot] = {}
         self.fields: dict[str, WeightField] = {}
+        self._axes: dict[tuple[str | None, int, int, int | str | None], Axis] = {}
 
     # -- domains and values ------------------------------------------------
 
     def axis(self, binder: QiecRelationBinder) -> Axis:
+        domain = binder.domain
+        unresolved = (
+            domain.lower
+            or domain.upper
+            or (domain.width if isinstance(domain.width, str) else None)
+        )
+        if unresolved:
+            raise RelationExpansionError(
+                f"unknown static relation bound {unresolved!r}", binder.line, binder.col
+            )
+        key = (domain.object, domain.low, domain.high, domain.width)
+        if key not in self._axes:
+            self._axes[key] = self._axis(binder)
+        return self._axes[key]
+
+    def _axis(self, binder: QiecRelationBinder) -> Axis:
         domain = binder.domain
         if domain.object is None:
             if domain.low > domain.high:
@@ -324,6 +364,14 @@ class _Builder:
                 binder.line,
                 binder.col,
             )
+        if isinstance(domain.width, int):
+            return Axis(
+                label=f"{domain.object}[Fin {domain.width}]",
+                symbols=symbols,
+                low=0,
+                size=len(symbols) ** domain.width,
+                width=domain.width,
+            )
         return Axis(label=domain.object, symbols=symbols, low=0, size=len(symbols))
 
     def domain(self, binder: QiecRelationBinder) -> tuple[Axis, tuple[Value, ...]]:
@@ -331,6 +379,8 @@ class _Builder:
         values = axis.symbols
         if values is None:
             return axis, tuple(range(axis.low, axis.low + axis.size))
+        if axis.width is not None:
+            return axis, tuple(product(values, repeat=axis.width))
         return axis, values
 
     def value(
@@ -338,7 +388,17 @@ class _Builder:
         term: QiecRelationTerm,
         env: Mapping[str, Value],
         where: tuple[int, int],
+        axes: Mapping[str, Axis],
     ) -> Value:
+        if term.form in ("binary", "call", "component", "vector"):
+            args = tuple(self.value(arg, env, where, axes) for arg in term.arguments)
+            try:
+                return self.apply(term, args, env, axes)
+            except (ValueError, ArithmeticError) as error:
+                context = ", ".join(f"{key}={value!r}" for key, value in env.items())
+                raise RelationExpansionError(
+                    f"{error} (binding {context})", *where
+                ) from error
         if term.form == "integer":
             return term.value
         if term.form == "eps":
@@ -349,7 +409,7 @@ class _Builder:
             bound = env[term.name]
             if term.value == 0:
                 return bound
-            if isinstance(bound, str):
+            if not isinstance(bound, int):
                 raise RelationExpansionError(
                     f"{term.name!r} is bound to the symbol {bound!r}; only an "
                     "integer variable takes an offset",
@@ -363,6 +423,84 @@ class _Builder:
             )
         return term.name
 
+    def apply(
+        self,
+        term: QiecRelationTerm,
+        args: tuple[Value, ...],
+        env: Mapping[str, Value],
+        axes: Mapping[str, Axis],
+    ) -> Value:
+        """Compute a ground schema term, preserving symbol identity."""
+        op = term.name
+        if term.form == "vector":
+            vector = []
+            for value in args:
+                if not isinstance(value, str):
+                    raise ValueError("a relation vector contains alphabet symbols")
+                vector.append(value)
+            return tuple(vector)
+        if term.form == "component":
+            values = env.get(op)
+            index = args[0]
+            if (
+                not isinstance(values, tuple)
+                or not isinstance(index, int)
+                or not 0 <= index < len(values)
+            ):
+                raise ValueError(f"invalid vector index {op}[{index}]")
+            return values[index]
+        if term.form == "binary" or op == "pow":
+            if (
+                len(args) != 2
+                or not isinstance(args[0], int)
+                or not isinstance(args[1], int)
+            ):
+                raise ValueError(f"{op} requires two integers")
+            x, y = args[0], args[1]
+            if op == "+":
+                return x + y
+            if op == "-":
+                return x - y
+            if op == "*":
+                return x * y
+            if op == "/":
+                return x // y
+            if op == "%":
+                return x % y
+            if y < 0:
+                raise ValueError("a relation exponent must be nonnegative")
+            return pow(x, y)
+        if op == "int":
+            if len(args) == 1:
+                if isinstance(args[0], int):
+                    return args[0]
+                axis = axes.get(term.arguments[0].name)
+                if (
+                    axis is not None
+                    and axis.symbols is not None
+                    and isinstance(args[0], str)
+                ):
+                    return axis.symbols.index(args[0])
+            raise ValueError("int requires a bound symbol or integer")
+        if args and isinstance(args[0], tuple):
+            values = args[0]
+            if op == "distinct" and len(args) == 1:
+                return int(len(set(values)) == len(values))
+            if op == "contains" and len(args) == 2 and isinstance(args[1], str):
+                return int(args[1] in values)
+            if op == "snoc" and len(args) == 2 and isinstance(args[1], str):
+                return (*values, args[1])
+            if op == "remove_at" and len(args) == 2 and isinstance(args[1], int):
+                i = args[1]
+                if not 0 <= i < len(values):
+                    raise ValueError(f"invalid removal index {i}")
+                return values[:i] + values[i + 1 :]
+        if op in ("contains", "distinct", "remove_at", "snoc"):
+            raise ValueError(f"invalid vector arguments to {op}")
+        if self.call is None:
+            raise ValueError(f"unknown relation computation {op!r}")
+        return self.call(op, args)
+
     # -- labels ------------------------------------------------------------
 
     def label(
@@ -371,12 +509,15 @@ class _Builder:
         term: QiecRelationTerm,
         env: Mapping[str, Value],
         where: tuple[int, int],
+        axes: Mapping[str, Axis],
     ) -> int | None:
         if term.form == "eps":
             return None
         if term.form == "integer":
             return term.value
-        value = self.value(term, env, where)
+        value = self.value(term, env, where, axes)
+        if isinstance(value, tuple):
+            raise RelationExpansionError("a label is one symbol, not a vector", *where)
         if isinstance(value, int):
             return value
         symbols = self.alphabets[tape]
@@ -430,6 +571,7 @@ class _Builder:
         ref: QiecRelationStateRef,
         env: Mapping[str, Value],
         where: tuple[int, int],
+        axes: Mapping[str, Axis],
     ) -> int:
         if ref.number is not None:
             if self.declaration.n_states is None:
@@ -459,9 +601,9 @@ class _Builder:
             )
         offset = 0
         for binder, term in zip(binders, ref.indices, strict=True):
-            axis, values = self.domain(binder)
-            value = self.value(term, env, where)
-            if value not in values:
+            axis = self.axis(binder)
+            value = self.value(term, env, where, axes)
+            if not axis.contains(value):
                 shown = f"{value!r}" if isinstance(value, str) else str(value)
                 raise RelationExpansionError(
                     f"index {shown} of state {ref.name!r} is outside {axis.label}; "
@@ -493,9 +635,8 @@ class _Builder:
                     *where,
                 )
             name = constant_slot(value)
-            self.slots.setdefault(
-                name, WeightSlot(name=name, field=None, constant=value)
-            )
+            if name not in self.slots:
+                self.slots[name] = WeightSlot(name=name, field=None, constant=value)
             return name
         axes = self.weight_axes(weight, binders, where)
         if names_member(weight.name):
@@ -513,9 +654,10 @@ class _Builder:
             position = tuple(
                 axis.position(value) for axis, value in zip(axes, values, strict=True)
             )
-        self.slots.setdefault(
-            name, WeightSlot(name=name, field=weight.name, position=position)
-        )
+        if name not in self.slots:
+            self.slots[name] = WeightSlot(
+                name=name, field=weight.name, position=position
+            )
         return name
 
     def weight_axes(
@@ -574,16 +716,25 @@ class _Builder:
 
     # -- guards ------------------------------------------------------------
 
-    def holds(self, guard: QiecRelationGuard, env: Mapping[str, Value]) -> bool:
+    def holds(
+        self,
+        guard: QiecRelationGuard,
+        env: Mapping[str, Value],
+        axes: Mapping[str, Axis],
+    ) -> bool:
         if isinstance(guard, QiecRelationGuardAny):
-            return self.holds(guard.left, env) or self.holds(guard.right, env)
+            return self.holds(guard.left, env, axes) or self.holds(
+                guard.right, env, axes
+            )
         if isinstance(guard, QiecRelationGuardAll):
-            return self.holds(guard.left, env) and self.holds(guard.right, env)
+            return self.holds(guard.left, env, axes) and self.holds(
+                guard.right, env, axes
+            )
         if isinstance(guard, QiecRelationGuardNot):
-            return not self.holds(guard.operand, env)
+            return not self.holds(guard.operand, env, axes)
         if isinstance(guard, QiecRelationGuardMember):
             where = (guard.line, guard.col)
-            element = self.value(guard.element, env, where)
+            element = self.value(guard.element, env, where, axes)
             members = self.objects.get(guard.object)
             if members is None:
                 raise RelationExpansionError(
@@ -596,11 +747,19 @@ class _Builder:
                     f"integer {element}",
                     *where,
                 )
+            if isinstance(element, tuple):
+                raise RelationExpansionError(
+                    "alphabet membership tests a single symbol", *where
+                )
             return element in members
         assert isinstance(guard, QiecRelationGuardCompare)
         where = (guard.line, guard.col)
-        left = self.value(guard.left, env, where)
-        right = self.value(guard.right, env, where)
+        left = self.value(guard.left, env, where, axes)
+        right = self.value(guard.right, env, where, axes)
+        if isinstance(left, tuple) != isinstance(right, tuple):
+            raise RelationExpansionError(
+                "a vector compares with another vector", *where
+            )
         if isinstance(left, int) != isinstance(right, int):
             raise RelationExpansionError(
                 f"{guard.operator} compares the symbol "
@@ -612,7 +771,7 @@ class _Builder:
             return left == right
         if guard.operator == "!=":
             return left != right
-        if isinstance(left, str) or isinstance(right, str):
+        if not isinstance(left, int) or not isinstance(right, int):
             raise RelationExpansionError(
                 f"{guard.operator} orders integers; symbols compare with == and !=",
                 *where,
@@ -628,7 +787,10 @@ class _Builder:
     # -- entries -----------------------------------------------------------
 
     def bindings(
-        self, schema: QiecRelationSchema, env: Mapping[str, Value]
+        self,
+        schema: QiecRelationSchema,
+        env: Mapping[str, Value],
+        axes: Mapping[str, Axis],
     ) -> Iterator[tuple[dict[str, Value], dict[str, Axis]]]:
         domains: list[tuple[QiecRelationBinder, Axis, tuple[Value, ...]]] = []
         for binder in schema.binders:
@@ -642,14 +804,15 @@ class _Builder:
                 )
             axis, values = self.domain(binder)
             domains.append((binder, axis, values))
+        inner = {**axes, **{binder.name: axis for binder, axis, _ in domains}}
         for values in product(*(values for _, _, values in domains)):
             local = dict(env)
             local.update(
                 (binder.name, value)
                 for (binder, _, _), value in zip(domains, values, strict=True)
             )
-            if schema.guard is None or self.holds(schema.guard, local):
-                yield local, {binder.name: axis for binder, axis, _ in domains}
+            if schema.guard is None or self.holds(schema.guard, local, inner):
+                yield local, inner
 
     def item(
         self,
@@ -667,10 +830,10 @@ class _Builder:
                 )
             self.arcs.append(
                 RelationArc(
-                    source=self.state(item.source, env, where),
-                    target=self.state(item.target, env, where),
+                    source=self.state(item.source, env, where, axes),
+                    target=self.state(item.target, env, where, axes),
                     labels=tuple(
-                        self.label(tape, term, env, where)
+                        self.label(tape, term, env, where, axes)
                         for tape, term in enumerate(item.labels)
                     ),
                     slot=self.weight(item.weight, env, where, axes),
@@ -682,14 +845,13 @@ class _Builder:
             marks = self.initial if item.boundary == "initial" else self.final
             marks.append(
                 RelationMark(
-                    state=self.state(item.state, env, where),
+                    state=self.state(item.state, env, where, axes),
                     slot=self.weight(item.weight, env, where, axes),
                 )
             )
             return
         if isinstance(item, QiecRelationSchema):
-            for local, bound in self.bindings(item, env):
-                inner = {**axes, **bound}
+            for local, inner in self.bindings(item, env, axes):
                 for entry in item.body:
                     self.item(entry, local, inner)
             return
@@ -713,6 +875,7 @@ def expand_relation(
     declaration: QiecRelationDecl,
     objects: Mapping[str, Symbols],
     alphabets: tuple[Symbols | None, ...],
+    call: GuardCall | None = None,
 ) -> ExpandedRelation:
     """Expand a hand-written relation declaration.
 
@@ -725,6 +888,8 @@ def expand_relation(
     alphabets : tuple
         The symbol names of each tape's alphabet, or None for a numbered
         alphabet.
+    call : GuardCall or None
+        Evaluate a checked computation on bound schema values.
 
     Returns
     -------
@@ -736,7 +901,7 @@ def expand_relation(
     RelationExpansionError
         Located at the entry that does not expand.
     """
-    builder = _Builder(declaration, objects, alphabets)
+    builder = _Builder(declaration, objects, alphabets, call)
     for item in declaration.body:
         if isinstance(item, QiecRelationStates):
             builder.declare_states(item)

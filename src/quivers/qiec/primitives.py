@@ -1970,6 +1970,7 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     _signature("bool_to_int", (BOOL,), INT, "conversion", _to_integer, total=True),
     _signature("select_real", (BOOL, REAL, REAL), REAL, "boolean", _select),
     _signature("select_int", (BOOL, INT, INT), INT, "boolean", _select),
+    _signature("select_bool", (BOOL, BOOL, BOOL), BOOL, "boolean", _select),
     _signature("expm1", (REAL,), REAL, "math", _partial("expm1", torch.expm1)),
     _signature("log1p", (REAL,), REAL, "math", _partial("log1p", torch.log1p)),
     _signature("log2", (REAL,), REAL, "math", _partial("log2", torch.log2)),

@@ -188,11 +188,15 @@ generated as the JSON of their statements, so reading an entry decodes data and 
 store checks each entry's digest on every read, and an entry that does not decode is removed and
 lowered again. `--no-cache` keeps lowerings for the command only.
 
-The body of each computation of an imported module is lowered once for every program that imports the
-module, whichever file or package the program is in, and is kept in the project cache too. The key is
-the text of the module and of every module it can reach, without line and column positions, the
-instances the program supplies at builtin types, the way it is checked, and the engine identity. An
-edit to a module thus lowers its bodies again, and those of the modules that reach it, and no others.
+Suppose `shapes` imports `units` and calls `units.scale`. Editing the body of `scale` causes the
+compiler to lower the computations in `units` again. If the call in `shapes` depends only on the
+declaration of `scale`, the compiler can reuse its caller. Changing the type of `scale` invalidates
+that caller as well.
+
+The cache key includes the module's own declarations, the interfaces of the modules it reaches,
+the instances at builtin types, the checking options and the engine identity. An interface retains
+each computation's header and all other declarations in full. Line and column numbers do not enter
+the key. A body whose source positions cannot be recovered in its own module is lowered again.
 The stored form is data, and the kernel rechecks a body read from the cache before a program uses it.
 The importing program's own code, a functor application, a module that reaches a hole, and an
 instance written because the importing program asked for it are lowered by each program.
@@ -210,6 +214,32 @@ entry is read only when its signature is that key's: an unsigned entry, or one s
 key, such as a cache shipped inside someone else's project, is never loaded; it is removed and the
 module checked again. A key file that cannot be read or does not hold a key stops the run with
 `qiec-run-cache`, naming the file.
+
+### Reusing dependency checks
+
+Suppose two packages import the same twenty dependencies. Set `QVR_CACHE_DIR` to one directory
+before locking either package. After the first lock, `qvr lock` and `qvr build` can reuse the
+checked core hashes of all twenty dependencies in the second package. Both commands still load
+and link the sources, check visibility, interfaces and holes, and check the root package's own
+modules. The same comparisons against published hashes and lockfile pins apply on a cache hit.
+
+The `checked-pin` entries identify the sources of a module and its imports, the interpreted
+program, the active features and the engine. Editing an imported definition can thus prompt a
+fresh check even when its type stays the same. Moving a checkout leaves these identities intact
+for ordinary source files. A relation that reads a file also depends on the path used to resolve
+the table and on its bytes. Moving that checkout may trigger another check. Only successful
+checks enter the store. A failed check reports the error in the current checkout.
+
+For an offline CI build, save and restore `$QVR_CACHE_DIR` and the fetched sources and records
+under `.qvr/packages` alongside the checkout containing `qvr.lock`. Run `qvr build --offline`.
+Use `qvr cache list --namespace checked-pin` to inspect the entries and `qvr cache prune` to
+evict old entries.
+
+Each dependency entry signs the address and the core hash together with the account's cache key.
+Use the same private key across trusted runners only. Keep it outside the cache and away from
+untrusted jobs, including pull requests that can run arbitrary code. Anyone who can read the key
+can sign a check result. A runner with a different key checks the dependency again, as it does for
+a missing, corrupt or misplaced entry.
 
 ### Program data and sites
 
@@ -330,9 +360,19 @@ attention, including a guarded masked normalization that returns zero on
 an empty row. Use finite inputs and intermediate scores. Evaluation order
 and floating point rounding may differ from the reference machine.
 
+An ordering check can compare the current position with `amax(positions)`
+before appending a row to a cache. At a tie, `amax(positions) < position` is false.
+The compiler handles `sum`, `prod`, `amax` and `amin` over static real vectors,
+including comprehensions. If a computation takes a function argument, the
+compiler can specialize calls to known functions, including definitions
+in a local `where` block. A choice of function that depends on tensor data
+can prevent specialization.
+
 The explicit entry must have positive static extents. It can return a
-tensor or a closed record. For a record result, the inputs can themselves
-include closed records and scalar `Int` or `Bool` metadata. For instance,
+tensor or a closed record. In either case, the inputs can include
+closed records. A Python mapping at each level of the record must have
+exactly the declared fields, in any order. A field can hold a tensor,
+another record, or scalar `Int` or `Bool` metadata. For instance,
 one invocation of a decoder can return its next state as a field of a
 `RuntimeRecord`. Pass that state directly to the next invocation. Field
 labels must match the declaration. An integer cursor is a signed 64-bit
@@ -341,9 +381,14 @@ value. A compiled call keeps this cursor on the host. A call through
 either a Python integer or a scalar CPU tensor of the corresponding type.
 
 In a record computation the compiler can specialize up to two successive
-decisions on host metadata along each execution path. It declines to
-read a tensor to choose a branch. A launch thus need not synchronize an
-accelerator to decide which continuation to run.
+decisions on host metadata along each execution path. On the CPU a
+decision can also count positions in Boolean or integer metadata. For
+instance, a decoder can count cached positions in the current segment
+at or beyond the position of a proposed write.
+
+A call that needs such a count requires CPU inputs. The compiler rejects
+accelerator inputs to that call before reading any values. It also
+rejects branch decisions that depend on floating-point tensor values.
 
 Unsupported computations raise `ValueError` during preparation. Use
 [`Program.run`][quivers.program.Program.run] for effect handlers, traces,

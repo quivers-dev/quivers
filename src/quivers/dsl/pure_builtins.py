@@ -765,6 +765,7 @@ _BUILTIN_PRIMITIVES: Mapping[str, Mapping[tuple[TypeExpr, ...], str]] = {
     "select": {
         (BOOL, REAL, REAL): "select_real",
         (BOOL, INT, INT): "select_int",
+        (BOOL, BOOL, BOOL): "select_bool",
         (BOOL, COMPLEX, COMPLEX): "select_complex",
     },
     "complex": {(REAL, REAL): "complex", (REAL,): "real_to_complex"},

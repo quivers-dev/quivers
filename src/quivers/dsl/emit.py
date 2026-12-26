@@ -707,17 +707,30 @@ def _emit_option_value(value: OptionValue) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _emit_relation_term(term: QiecRelationTerm) -> str:
+def _emit_relation_term(term: QiecRelationTerm, required: int = 0) -> str:
     if term.form == "eps":
         return "eps"
     if term.form == "integer":
         return str(term.value)
     if term.form == "symbol":
         return _quote(term.name)
-    if term.value > 0:
-        return f"{term.name} + {term.value}"
-    if term.value < 0:
-        return f"{term.name} - {-term.value}"
+    if term.form == "binary":
+        left, right = term.arguments
+        precedence = 1 if term.name in ("+", "-") else 2
+        text = f"{_emit_relation_term(left, precedence)} {term.name} {_emit_relation_term(right, precedence + 1)}"
+        return f"({text})" if precedence < required else text
+    if term.form == "call":
+        return (
+            term.name + "(" + ", ".join(map(_emit_relation_term, term.arguments)) + ")"
+        )
+    if term.form == "vector":
+        return _emit_relation_indices(term.arguments)
+    if term.form == "component":
+        return term.name + _emit_relation_indices(term.arguments)
+    if term.value:
+        operator = "+" if term.value > 0 else "-"
+        text = f"{term.name} {operator} {abs(term.value)}"
+        return f"({text})" if required > 1 else text
     return term.name
 
 
@@ -744,8 +757,10 @@ def _emit_relation_weight(weight: QiecRelationWeight) -> str:
 def _emit_relation_binder(binder: QiecRelationBinder) -> str:
     domain = binder.domain
     text = (
-        domain.object if domain.object is not None else f"{domain.low}..{domain.high}"
+        domain.object or f"{domain.lower or domain.low}..{domain.upper or domain.high}"
     )
+    if domain.width is not None:
+        text += f"[Fin {domain.width}]"
     return f"{binder.name} : {text}"
 
 
@@ -864,7 +879,14 @@ def _emit_relation_recipe(
 
 def _emit_relation_decl(stmt: QiecRelationDecl, indent: int) -> str:
     lines = _doc_lines(stmt.docs, indent)
-    header = f"relation {stmt.name} [algebra={stmt.algebra}"
+    header = f"relation {stmt.name}"
+    if stmt.template is not None:
+        actuals = ", ".join(map(str, stmt.actuals))
+        lines.append(f"{_pad(indent)}{header} = {stmt.template}[{actuals}]")
+        return "\n".join(lines)
+    if stmt.parameters:
+        header += "[" + ", ".join(f"{name} : Nat" for name in stmt.parameters) + "]"
+    header += f" [algebra={stmt.algebra}"
     if stmt.n_states is not None:
         header += f", states={stmt.n_states}"
     header += "]"
@@ -4446,6 +4468,9 @@ def _emit_program(decl: ProgramDecl, indent: int) -> str:
         draws = draws[:-1]
     for step in draws:
         lines.extend(_emit_program_step(step, indent + 1))
+    if decl.return_computation is not None:
+        lines.extend(_emit_qiec_computation(decl.return_computation, indent + 1))
+        return "\n".join(lines)
     returned = ReturnStep(
         vars=() if decl.return_value is not None else decl.return_vars,
         labels=decl.return_labels,

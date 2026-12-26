@@ -159,13 +159,16 @@ class TemplateBindings(dx.Model):
     morphisms : dict[str, str]
         The declared morphism each morphism parameter takes.
     statics : dict[str, QiecStaticArgument]
-        The authored argument each dependent static binder takes.
+        The arguments used in types, including inferred finite sizes.
+    object_parameters : tuple[str, ...]
+        The formal objects of the template, excluding plates added for sizes.
     """
 
     objects: dict[str, str]
     values: dict[str, LetExprNode]
     morphisms: dict[str, str]
     statics: dict[str, QiecStaticArgument] = {}
+    object_parameters: tuple[str, ...] = ()
 
 
 def static_program_parameters(
@@ -546,7 +549,11 @@ def template_bindings(
             )
         values[binding.label] = binding.value
     return TemplateBindings(
-        objects=objects, values=values, morphisms=morphisms, statics=statics
+        objects=objects,
+        values=values,
+        morphisms=morphisms,
+        statics=statics,
+        object_parameters=tuple(objects),
     )
 
 
@@ -1004,6 +1011,14 @@ def _rename_step(
     }
     values, morphisms = bindings.values, bindings.morphisms
     statics = written_statics(bindings)
+    # A nested draw takes an object under its declared name, even if we
+    # computed its size for a Fin axis. A Nat serving as a plate instead
+    # passes its size, even if the checker added an object for the plate.
+    arguments = {
+        name: argument
+        for name, argument in bindings.statics.items()
+        if name not in bindings.object_parameters
+    }
     if isinstance(step, (SampleStep, ObserveStep)):
         variables: list[str] = []
         for name in step.vars:
@@ -1019,7 +1034,7 @@ def _rename_step(
         renamed = step.with_(
             vars=tuple(variables),
             static_args=rename_template_statics(
-                step.static_args, bindings.objects, bindings.morphisms, bindings.statics
+                step.static_args, bindings.objects, bindings.morphisms, arguments
             ),
             morphism=(
                 step.morphism
@@ -1048,7 +1063,7 @@ def _rename_step(
     if isinstance(step, MarginalizeStep):
         return step.with_(
             static_args=rename_template_statics(
-                step.static_args, bindings.objects, bindings.morphisms, bindings.statics
+                step.static_args, bindings.objects, bindings.morphisms, arguments
             ),
             var=rename.get(step.var, step.var),
             morphism=_rename_morphism(step.morphism, morphisms, rename),

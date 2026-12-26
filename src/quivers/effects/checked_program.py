@@ -85,7 +85,7 @@ from quivers.qiec.builtins import (
     param_handler,
     score_handler,
 )
-from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.canonical import ABORT, tensor_shape
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.distributions import RuntimeDistribution
@@ -96,7 +96,12 @@ from quivers.qiec.effects import (
     instantiate_effect,
 )
 from quivers.qiec.evaluator import Evaluator, RuntimeAttachments, RuntimeRequest
-from quivers.qiec.execution import CoreRuntimeProvider, host_argument
+from quivers.qiec.execution import (
+    CoreRuntimeProvider,
+    ProgramAborted,
+    host_argument,
+    program_abort_handler,
+)
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.module import (
     NamedComputation,
@@ -437,6 +442,12 @@ class CheckedProgram(MonadicProgram):
             )
         self._random = random
         self._score = score
+        self._aborts = tuple(
+            instance
+            for instance in module.instances
+            if instance.entry.effect.id == ABORT.id
+            and self._computation.type.effects.contains(instance.entry.instance)
+        )
         self._prior = prior
         # Each observation scored at the top of the body under a law of its
         # own becomes a draw of that law at its site, or, for the prior,
@@ -1165,7 +1176,19 @@ class CheckedProgram(MonadicProgram):
         installations: list[Installation] = []
         # Mirror Handle's row rule from the body outward. For instance, a
         # replay handler can introduce Score in a program that only drew.
-        for installation in reversed([*scores, *randoms, *params]):
+        aborts = [
+            Installation(
+                instance=instance,
+                runtime=program_abort_handler(
+                    self._module,
+                    cast(TypeExpr, instance.entry.effect.arguments[0]),
+                    result_type,
+                    instance.name,
+                ),
+            )
+            for instance in self._aborts
+        ]
+        for installation in reversed([*aborts, *scores, *randoms, *params]):
             instance = installation.instance.entry.instance
             if not row.contains(instance):
                 continue
@@ -1284,6 +1307,10 @@ class CheckedProgram(MonadicProgram):
         active.clear()
         try:
             output = evaluator.evaluate_validated(wrapper.body, registry, environment)
+        except ProgramAborted:
+            if joint:
+                return numbers.zero().new_full((), -math.inf)
+            raise
         finally:
             active.extend(entered)
         for handler in stack:

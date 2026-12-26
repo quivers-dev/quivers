@@ -92,11 +92,15 @@ from quivers.dsl.ast_nodes import (
     NatSlot,
     LetExprCall,
     LetExprNode,
+    LetExprVar,
     LexiconCategoryFixed,
     MetaDecl,
     Module,
     ObjectExpr,
+    QiecCaseComputation,
     QiecComputationDecl,
+    QiecEffectRow,
+    QiecValueParameter,
     QiecFamilyConstructor,
     QiecFamilyDecl,
     QiecStaticArgument,
@@ -110,6 +114,9 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.compiler._deduction_positions import (
     BOUND_SYMBOL,
+    SPAN_SYMBOL,
+    has_lexicon,
+    uses_forms,
     pattern_arguments,
     pattern_symbol,
     position_slots,
@@ -302,6 +309,10 @@ def _arities(decl: DeductionDecl) -> dict[str, int]:
             visit(entry.category.category)
         if entry.lf is not None:
             form(entry.lf)
+    # Lexical axioms introduce spans even without an explicit rule.
+    # Keep signature atoms open until the concrete deduction fixes them.
+    if has_lexicon(decl) and SPAN_SYMBOL in arities and not arities[SPAN_SYMBOL]:
+        arities[SPAN_SYMBOL] = 4 if uses_forms(decl) else 3
     return arities
 
 
@@ -1031,6 +1042,28 @@ def _inclusion(
     """
     spelling = _Spelling()
     name = _include_name(deduction, core, sort)
+    symbols = _core_constructors(core, deduction, sort)
+    if not symbols:
+        # No source spelling exists for a case with zero arms. Its result
+        # type is the extension's sort, which may now have constructors.
+        return QiecComputationDecl(
+            name=name,
+            parameters=(
+                QiecValueParameter(
+                    name="x", type_expr=QiecTypeName(name=member_name(prefix, sort))
+                ),
+            ),
+            result_type=QiecTypeName(name=member_name(deduction.name, sort)),
+            effects=QiecEffectRow(),
+            body=QiecCaseComputation(
+                scrutinee=LetExprVar(name="x"),
+                branches=(),
+                line=deduction.line,
+                col=deduction.col,
+            ),
+            line=deduction.line,
+            col=deduction.col,
+        )
     source_family = spelling(member_name(prefix, sort))
     target_family = spelling(member_name(deduction.name, sort))
     images_of = {"item": spelling(_include_name(deduction, core))} | {
@@ -1043,7 +1076,7 @@ def _inclusion(
         f"define __include(x : {source_family}) : {target_family} !{{}} =",
         "    case x",
     ]
-    for symbol in _core_constructors(core, deduction, sort):
+    for symbol in symbols:
         fields = sorts.get(symbol, ())
         source = spelling(member_name(prefix, symbol))
         target = spelling(member_name(deduction.name, symbol))

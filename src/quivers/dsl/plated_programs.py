@@ -58,6 +58,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprCall,
     LetExprIndex,
+    LetExprLambda,
     LetExprLiteral,
     LetExprNode,
     LetExprTuple,
@@ -66,6 +67,9 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes import QiecFinType, QiecIndexName
 from quivers.dsl.ast_nodes.qiec import (
+    QiecComputationDecl,
+    QiecConstructorValue,
+    QiecDistributionDecl,
     QiecIndexBinder,
     QiecNatSort,
     QiecTypeApplication,
@@ -451,10 +455,19 @@ class _Plating:
             expression = draw_argument_expression(written)
         except TemplateError:
             return argument
-        if not self.reads_run(expression):
-            return argument
+        shared = not self.reads_run(expression)
+        if shared:
+            if not own or step.morphism not in self.copies.scalar_laws:
+                return argument
+            # A declared law may receive a vector of scalar parameters,
+            # one per inner position. Show the repeated outer axis to the
+            # native parameter packer, even when the two sizes coincide.
+            rank = self.rank(expression)
+            natural = self._natural(step, position, argument)
+            if rank is None or natural is None or rank <= natural:
+                return argument
         extra: tuple[ObjectExpr, ...] = ()
-        if own:
+        if own and not shared:
             rank, natural = (
                 self.rank(expression),
                 self._natural(step, position, argument),
@@ -470,7 +483,7 @@ class _Plating:
             missing = len(own) + natural - rank
             if rank >= natural and missing > 0:
                 extra = own[:missing]
-        if isinstance(written, DrawArgName) and not extra:
+        if isinstance(written, DrawArgName) and not extra and not shared:
             return argument
         self.pure(step, name, expression)
         label = (
@@ -510,15 +523,22 @@ class _Plating:
             The rank, or ``None`` for a kernel that is no registered family.
         """
         record = FAMILIES.get(step.morphism)
-        if record is None:
+        law = self.copies.scalar_laws.get(step.morphism)
+        if record is not None:
+            parameters = record.parameters
+        elif law is not None:
+            parameters = law.parameters
+        else:
             return None
-        if isinstance(argument, DrawArgNamed):
-            for parameter in record.parameters:
-                if parameter.name == argument.parameter:
-                    return parameter.rank
-            return None
-        if position < len(record.parameters):
-            return record.parameters[position].rank
+        for index, parameter in enumerate(parameters):
+            if (
+                parameter.name == argument.parameter
+                if isinstance(argument, DrawArgNamed)
+                else index == position
+            ):
+                if isinstance(parameter, QiecValueParameter):
+                    return _rank(parameter.type_expr)
+                return parameter.rank
         return None
 
     def site(self, step: SampleStep | ObserveStep) -> None:
@@ -568,11 +588,15 @@ class _Plating:
                 for position, argument in enumerate(step.args)
             )
         )
-        self.steps.append(
-            step.with_(args=arguments, index=_product(self.plate), axes=axes)
-        )
-        record = FAMILIES.get(step.morphism)
-        self.varying[name] = None if record is None else len(own) + record.event_rank
+        index: ObjectExpr | None = _product(self.plate)
+        if isinstance(index, TypeName) and axes is not None and index.name in axes.over:
+            # An annotation naming an existing axis normally restates
+            # that axis. Here the two positions vary independently.
+            axes = axes.with_(over=(index.name, *axes.over))
+            index = None
+        self.steps.append(step.with_(args=arguments, index=index, axes=axes))
+        rank = self.copies.event_rank(step.morphism)
+        self.varying[name] = None if rank is None else len(own) + rank
 
     def _axes(
         self, step: SampleStep | ObserveStep, own: tuple[ObjectExpr, ...]
@@ -602,21 +626,18 @@ class _Plating:
             If the source does not name the axes of the site's value.
         """
         name = step.vars[0]
-        record = FAMILIES.get(step.morphism)
+        rank = self.copies.event_rank(step.morphism)
         over = () if step.axes is None else tuple(step.axes.over)
         if step.axes is not None and step.axes.iid_over:
             raise self.refuse(step, name, "its `iid over` axes repeat it already")
         labels = tuple(axis.name for axis in own if isinstance(axis, TypeName))
-        if record is None:
+        if rank is None:
             if own or over:
                 raise self.refuse(
                     step, name, "it draws through a kernel over axes of its own"
                 )
             return (), None
-        rank = record.event_rank
-        if rank == 0:
-            named = over if set(labels) <= set(over) else (*labels, *over)
-        elif over:
+        if rank == 0 or over:
             named = over if set(labels) <= set(over) else (*labels, *over)
         elif own:
             # The annotation of a vector or matrix draw is its event axis.
@@ -698,6 +719,67 @@ class _Plating:
         if len(step.vars) == 1 and len(returns) != 1:
             self.tuples.add(name)
 
+    def call(self, step: CallStep) -> None:
+        """Traverse the run indices with a pure computation.
+
+        Parameters
+        ----------
+        step : CallStep
+            The computation at one position of the plate.
+
+        Raises
+        ------
+        PlatedDrawError
+            When the step needs effects, program inputs or more than one
+            run index.
+        """
+        call = step.call
+        if (
+            call.callee not in self.copies.pure_calls
+            or step.bindings
+            or step.forwards_inputs
+        ):
+            raise self.refuse(
+                step,
+                step.name,
+                "only calls to computations with a closed, empty "
+                "effect row can run independently",
+            )
+        if not any(self.reads_run(arg) for arg in call.arguments):
+            self.steps.append(step)
+            self.shared[step.name] = None
+            self.varying.pop(step.name, None)
+            return
+        if len(self.plate) != 1:
+            raise self.refuse(
+                step, step.name, "a traversal of a computation takes one run axis"
+            )
+        # Use exactly the indices and per-run substitutions of a let.
+        # `traverse` binds the result of the computation at each index.
+        applied = QiecConstructorValue(
+            constructor=call.callee,
+            static_arguments=call.static_arguments,
+            fields=call.arguments,
+            line=call.line,
+            col=call.col,
+        )
+        self.pure(step, step.name, applied)
+        each = self.lifted(applied)
+        assert isinstance(each, LetExprTabulation)
+        run = LetExprVar(name=self.runs[0], line=call.line, col=call.col)
+        indices = each.with_(
+            binders=(each.binders[0].with_(axis=self.copies.positions(self.plate[0])),),
+            body=run,
+        )
+        function = LetExprLambda(
+            param=self.runs[0], body=each.body, line=call.line, col=call.col
+        )
+        traverse = call.with_(
+            callee="traverse", static_arguments=(), arguments=(indices, function)
+        )
+        self.steps.append(step.with_(call=traverse))
+        self.varying[step.name] = None
+
     def bind(self, step: LetStep) -> None:
         """Compute one let at every run, or once when every run shares it.
 
@@ -778,9 +860,7 @@ class _Plating:
                     "the runs would share it",
                 )
             elif isinstance(step, CallStep):
-                raise self.refuse(
-                    step, step.name, "it calls a computation, which runs once"
-                )
+                self.call(step)
             elif not isinstance(step, ReturnStep):
                 raise self.refuse(step, step.kind, "the form has no plate")
         returned: list[str] = []
@@ -835,6 +915,23 @@ class _Copies:
             for statement in module.statements
             if isinstance(statement, ProgramDecl)
         }
+        # Declared laws are checked after this expansion. A declaration
+        # of a scalar result already tells us that every written axis is
+        # independent. Leave aliases and abstract results to the checker.
+        self.scalar_laws = {
+            statement.name: statement
+            for statement in module.statements
+            if isinstance(statement, QiecDistributionDecl)
+            and isinstance(statement.result_type, QiecTypeName)
+            and statement.result_type.name in {"Real", "Int", "Bool"}
+        }
+        self.pure_calls = frozenset(
+            statement.name
+            for statement in module.statements
+            if isinstance(statement, QiecComputationDecl)
+            and not statement.effects.entries
+            and statement.effects.tail is None
+        )
         self.composites = frozenset(
             statement.name
             for statement in module.statements
@@ -852,6 +949,25 @@ class _Copies:
             for declaration in (tie.declaration, tie.target_declaration)
         )
         self.declared: list[ProgramDecl] = []
+
+    def event_rank(self, name: str) -> int | None:
+        """Read a family's event rank before lowering its members.
+
+        Parameters
+        ----------
+        name : str
+            The name at a sampling or observation site.
+
+        Returns
+        -------
+        int | None
+            The builtin rank, zero for a declared scalar law, or
+            ``None`` for a site whose event axes are unknown.
+        """
+        record = FAMILIES.get(name)
+        if record is not None:
+            return record.event_rank
+        return 0 if name in self.scalar_laws else None
 
     def elements(self, axis: TypeName) -> QiecTypeExpr:
         """The type of one element of a plate's axis.
@@ -872,6 +988,22 @@ class _Copies:
             init = self.objects.get(init.expr.name)
         if isinstance(init, TypeEnumSet | TypeAbstractAlphabet | TypeOfValues):
             return QiecTypeName(name=axis.name, line=axis.line, col=axis.col)
+        return self.positions(axis)
+
+    @staticmethod
+    def positions(axis: TypeName) -> QiecFinType:
+        """The positions of an axis in a tensor of site values.
+
+        Parameters
+        ----------
+        axis : TypeName
+            The plate's axis.
+
+        Returns
+        -------
+        QiecFinType
+            The positions irrespective of the type of the elements.
+        """
         return QiecFinType(
             extent=QiecIndexName(name=axis.name, line=axis.line, col=axis.col),
             line=axis.line,
@@ -1054,9 +1186,11 @@ class _Copies:
                     for label, at, column in places
                 ),
             )
+        # The plate adds leading axes to each returned value. It does
+        # not add a factor to the product of the values returned. The
+        # codomain checker already reads those leading axes as plates.
         return template.with_(
             name=name,
-            codomain=_product((*plate, *_factors(template.codomain))),
             type_params=parameters or None,
             binders=binders,
             value_parameters=tuple(values),

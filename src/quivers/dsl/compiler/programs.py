@@ -181,6 +181,7 @@ from quivers.dsl.ast_nodes import (
     LetExprMethodCall,
     LetExprProjection,
     LetExprNode,
+    LetExprRecord,
     LetExprString,
     LetExprTuple,
     LetExprUnaryOp,
@@ -1416,7 +1417,11 @@ def _writes_checked_tensors(
     for node in _authored_nodes(decl):
         # A local function can be called in a draw argument. The host step
         # interface only passes data, so keep the closure on the machine.
-        if isinstance(node, LetStep) and isinstance(node.value, LetExprLambda):
+        # Hoisting a distribution argument can also produce a record
+        # binding. Only the checked program knows the declared field order.
+        if isinstance(node, LetExprRecord) or (
+            isinstance(node, LetStep) and isinstance(node.value, LetExprLambda)
+        ):
             return True
         if isinstance(node, LetExprTabulation | LetExprReduction):
             return True
@@ -6209,7 +6214,8 @@ class _ProgramsMixin:
             if drawn_refusal is not None:
                 self._call_refusals[decl.name] = drawn_refusal
         if not step_program and (
-            any(_marginal_draw(step) is not None for step in decl.draws)
+            decl.return_computation is not None
+            or any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or parameter_law
             or self._enumerates_jointly(decl.name)

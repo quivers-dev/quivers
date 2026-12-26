@@ -1,8 +1,9 @@
 """Prepare pure, closed products with a bounded number of host decisions.
 
-Only Boolean tests of host metadata may choose a branch. Tensor inputs
-remain graph operands. Compile both branches and preserve strict evaluation
-within the selected path, including pre-branch work that the result drops.
+Host decisions may inspect scalar metadata and counts over Boolean or
+integer CPU metadata. Real tensor inputs remain graph operands. Compile both
+branches and preserve strict evaluation within the selected path, including
+pre-branch work that the result drops.
 
 Int and Bool metadata travel as Python integers and booleans. Int values
 have the machine's signed 64-bit range and wrapping arithmetic. A scalar
@@ -12,7 +13,7 @@ fields retain the floating operand's dtype and device.
 """
 
 from __future__ import annotations
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import operator
 from typing import cast
 
@@ -45,8 +46,10 @@ from quivers.qiec.terms import (
     PrimitiveApplication,
     RecordConcat,
     RecordValue,
+    Reduction,
     TensorValue,
     Traverse,
+    TupleValue,
     Value,
 )
 from quivers.qiec.types import BOOL, INT, REAL, RecordType, TypeExpr
@@ -160,6 +163,9 @@ def emit_structure(
         return graph.call_function(
             RuntimeRecord, (), {"labels": x.labels, "values": args}
         )
+    if x.op == "structure:count":
+        total = graph.call_method("sum", args)
+        return graph.call_method("item", (total,))
     if x.op == "structure:write":
         return graph.call_function(_write, (*args, x.number))
     if x.op == "structure:fill":
@@ -183,7 +189,7 @@ def emit_structure(
 
 
 def _host(x: _Expr) -> bool:
-    """Test that no tensor data influences a host decision.
+    """Test that only host metadata influences a decision.
 
     Parameters
     ----------
@@ -195,7 +201,7 @@ def _host(x: _Expr) -> bool:
     bool
         True for scalar literals, input metadata and their pure combinations.
     """
-    return x.op in ("metadata", "literal") or (
+    return x.op in ("metadata", "literal", "structure:count") or (
         x.op.startswith("host:") and not x.shape and all(_host(a) for a in x.args)
     )
 
@@ -266,15 +272,24 @@ class _Product(_Lower):
 
     Parameters
     ----------
-    module, like, path
-        Definitions, a floating operand for allocations and branch choices.
+    module, like, path, discrete
+        Definitions, a floating operand for allocations, branch choices and discrete inputs.
     """
 
-    def __init__(self, module: QiecModule, like: _Expr, path: tuple[bool, ...]) -> None:
+    def __init__(
+        self,
+        module: QiecModule,
+        like: _Expr,
+        path: tuple[bool, ...],
+        discrete: frozenset[_Expr],
+    ) -> None:
         super().__init__(module)
         self.like = like
+        self.discrete = discrete
+        self.cpu_only = False
         self.path = iter(path)
         self.strict: list[_Expr] = []
+        self.tested: set[_Expr] = set()
         self.nested = 0
 
     def computation(
@@ -307,6 +322,15 @@ class _Product(_Lower):
                 choice = next(self.path, None)
                 if choice is None:
                     raise _Split(test)
+                # Dispatch evaluated the whole predicate on the current call.
+                # Its bindings need no second evaluation for strictness. Keep
+                # tracking ordinary uses, e.g. the count returned as a field.
+                pending = [test]
+                while pending:
+                    item = pending.pop()
+                    if item not in self.tested:
+                        self.tested.add(item)
+                        pending.extend(item.args)
             return self.computation(c.then if choice else c.otherwise, env, active)
         if isinstance(c, Traverse):
             self.nested += 1
@@ -339,11 +363,72 @@ class _Product(_Lower):
             self.nested -= 1
         # Retain strict arguments even if the selected branch ignores them.
         # Projecting a computed product must not hide an invalid gather.
-        if result.op == "record" and isinstance(v, RecordValue):
-            self.strict.extend(result.args)
-        elif not self.nested and result.op not in ("record", "singleton", "range"):
+        if isinstance(v, (RecordValue, TupleValue)) and result.op in (
+            "record",
+            "tuple",
+        ):
+            pending = list(reversed(result.args))
+            while pending:
+                item = pending.pop()
+                if item.op in ("tuple", "record"):
+                    pending.extend(reversed(item.args))
+                else:
+                    self.strict.append(item)
+        elif not self.nested and result.op not in (
+            "record",
+            "tuple",
+            "singleton",
+            "range",
+        ):
             self.strict.append(result)
         return result
+
+    def remaining_strict(self) -> tuple[_Expr, ...]:
+        """Keep strict operations not discharged by dispatch or fusion.
+
+        Returns
+        -------
+        tuple of _Expr
+            Operands in source order. A fused gain performs the original
+            normalization. Its input remains strict at the original binding
+            so that a failed gather is reported before later operations.
+        """
+        fused = {
+            (x.args[0], x.number)
+            for x in self.strict
+            if x.op == "rms" and len(x.args) == 2
+        }
+        return tuple(
+            x.args[0]
+            if x.op == "rms" and len(x.args) == 1 and (x.args[0], x.number) in fused
+            else x
+            for x in self.strict
+            if x not in self.tested
+        )
+
+    def _discrete_mask(self, x: _Expr) -> bool:
+        """Accept only lifted predicates over discrete inputs and host scalars.
+
+        Parameters
+        ----------
+        x
+            The expression used as a predicate.
+
+        Returns
+        -------
+        bool
+            Whether every leaf is discrete and every operation preserves a
+            discrete predicate.
+        """
+        if not x.shape:
+            return _host(x)
+        if x in self.discrete:
+            return True
+        return (
+            x.op.startswith("host:")
+            and x.op != "host:select_int"
+            and all(self._discrete_mask(item) for item in x.args)
+        )
 
     def _value(self, v: Value, env: dict[Local, _Expr]) -> _Expr:
         """Lower records and scalar operations in the current scope.
@@ -366,6 +451,8 @@ class _Product(_Lower):
         if isinstance(v, LiteralValue) and type(v.value) is int:
             if not _INT64.min <= v.value <= _INT64.max:
                 raise TensorCompileError("expected a signed 64-bit integer literal")
+        if isinstance(v, TupleValue):
+            return _Expr("tuple", (), tuple(self.value(item, env) for item in v.items))
         if isinstance(v, RecordValue):
             items = tuple(self.value(f.value, env) for f in v.fields)
             items = tuple(
@@ -400,6 +487,27 @@ class _Product(_Lower):
                 if index.op == "axis" and index.number == 1:
                     return src.args[0]
             return _gather(src, self.value(v.index, env))
+        if (
+            isinstance(v, Reduction)
+            and v.operator == "sum"
+            and v.result_type == INT
+            and isinstance(v.value, Comprehension)
+            and isinstance(v.value.body, PrimitiveApplication)
+            and v.value.body.name == "select_int"
+        ):
+            # Count true positions without constructing the integer indicator.
+            # Only direct Boolean and Int vectors may enter the host predicate.
+            axis = _Expr("axis", (), number=_extent(v.value.extent))
+            indicator = self.value(v.value.body, {**env, v.value.binder: axis})
+            if indicator.op != "host:select_int":
+                raise TensorCompileError("expected a varying integer indicator")
+            mask, yes, no = indicator.args
+            if (yes.op, yes.number, no.op, no.number) == ("literal", 1, "literal", 0):
+                vector = _lift(axis, mask)
+                if self._discrete_mask(vector):
+                    self.cpu_only = True
+                    return _Expr("structure:count", (), (vector,))
+            raise TensorCompileError("expected an indicator over discrete metadata")
         if isinstance(v, PrimitiveApplication) and v.name in _HOST:
             if v.primitive != primitive(v.name).id:
                 raise TensorCompileError("nonstandard primitive")
@@ -447,15 +555,95 @@ class _Product(_Lower):
         return result
 
 
+def _erase_record(x: _Expr) -> _Expr:
+    """Apply the first-order record convention to symbolic arguments.
+
+    Parameters
+    ----------
+    x
+        The symbolic argument in canonical field order.
+
+    Returns
+    -------
+    _Expr
+        The nested product with singleton records projected to their field.
+
+    Raises
+    ------
+    TensorCompileError
+        If an empty record has no product representation.
+    """
+    if x.op != "record":
+        return x
+    if not x.args:
+        raise TensorCompileError("expected a nonempty record")
+    items = tuple(_erase_record(item) for item in x.args)
+    return items[0] if len(items) == 1 else _Expr("tuple", (), items)
+
+
+def _restore_record(x: _Expr, result: TypeExpr, like: _Expr) -> _Expr:
+    """Recover canonical result labels after closure specialization.
+
+    Parameters
+    ----------
+    x
+        The specialized product or leaf.
+    result
+        The checked type before erasure.
+    like
+        The tensor used to materialize real constants.
+
+    Returns
+    -------
+    _Expr
+        The result tree with the labels of the checked record.
+
+    Raises
+    ------
+    TensorCompileError
+        If the product does not have the required number of fields.
+    """
+    if not isinstance(result, RecordType):
+        if x.op == "literal" and isinstance(x.number, float):
+            return _Expr("structure:fill", (), (like,), x.number)
+        return x
+    fields = result.row.fields
+    if len(fields) == 1:
+        values = (x,)
+    elif x.op == "tuple" and len(fields) == len(x.args):
+        values = x.args
+    else:
+        raise TensorCompileError("expected a specialized product")
+    return _Expr(
+        "record",
+        (),
+        tuple(
+            _restore_record(value, field.type, like)
+            for value, field in zip(values, fields, strict=True)
+        ),
+        labels=tuple(field.label for field in fields),
+    )
+
+
 def prepare_record(
-    module: QiecModule, ps: tuple[Local, ...], body: Computation
-) -> Callable[..., RuntimeRecord]:
-    """Compile a pure tensor program that returns a closed record.
+    module: QiecModule,
+    ps: tuple[Local, ...],
+    body: Computation,
+    location: str,
+    *,
+    erased: tuple[tuple[Local, ...], TypeExpr] | None = None,
+) -> Callable[..., RuntimeRecord | torch.Tensor]:
+    """Compile a tensor program with closed record arguments or results.
 
     Parameters
     ----------
     module, ps, body
         Checked module, specialized arguments and computation body.
+    location
+        Source location of the entry for argument diagnostics.
+    erased
+        First-order parameters and the original result type when specialization
+        has erased record labels and collapsed singleton products.
 
     Returns
     -------
@@ -470,37 +658,65 @@ def prepare_record(
     tensors: list[_Expr] = []
     types: list[TypeExpr] = []
     metadata: list[_Expr] = []
-    kinds: list[type] = []
+    # Each call starts with the original arguments and appends a record's
+    # immediate fields as a contiguous group. Compute their offsets once,
+    # including when a record mixes tensors with host metadata.
+    records: list[tuple[int, str, tuple[str, ...], frozenset[str]]] = []
+    slots: list[int] = []
+    kinds: list[tuple[int, type]] = []
+    size = len(ps)
 
-    def flatten(t: TypeExpr) -> _Expr:
+    def flatten(t: TypeExpr, path: str, index: int) -> _Expr:
         """Assign tensor and metadata placeholders in canonical field order.
 
         Parameters
         ----------
         t
             A closed argument type.
+        path
+            Qualified field name.
+        index
+            Offset of this value in the expanded argument list.
 
         Returns
         -------
         _Expr
             Its symbolic value with one placeholder per leaf.
+
+        Raises
+        ------
+        TensorCompileError
+            If a leaf has no supported tensor shape.
         """
+        nonlocal size
         if isinstance(t, RecordType) and t.row.tail is None:
+            labels = tuple(f.label for f in t.row.fields)
+            records.append((index, path, labels, frozenset(labels)))
+            start = size
+            size += len(labels)
             return _Expr(
                 "record",
                 (),
-                tuple(flatten(f.type) for f in t.row.fields),
-                labels=tuple(f.label for f in t.row.fields),
+                tuple(
+                    flatten(f.type, f"{path}.{f.label}", start + i)
+                    for i, f in enumerate(t.row.fields)
+                ),
+                labels=labels,
             )
         if t == INT or t == BOOL:
             metadata.append(_Expr("metadata", ()))
-            kinds.append(int if t == INT else bool)
+            kinds.append((index, int if t == INT else bool))
             return metadata[-1]
-        tensors.append(_Expr("parameter", _shape(t)))
+        try:
+            shape = _shape(t)
+        except TensorCompileError as exc:
+            raise TensorCompileError(f"{path}: {exc}") from exc
+        slots.append(index)
+        tensors.append(_Expr("parameter", shape))
         types.append(t)
         return tensors[-1]
 
-    env = {p: flatten(p.type) for p in ps}
+    env = {p: flatten(p.type, p.name, i) for i, p in enumerate(ps)}
     like = next(
         (
             x
@@ -512,8 +728,21 @@ def prepare_record(
     if like is None:
         raise TensorCompileError("expected a real tensor")
     inputs = tuple(tensors + metadata)
+    plan = tuple(env.values())
+    if erased is not None:
+        env = {
+            arg: _erase_record(value)
+            for arg, value in zip(erased[0], plan, strict=True)
+        }
 
-    def build(path: tuple[bool, ...]) -> Callable[..., RuntimeRecord]:
+    discrete = frozenset(
+        x
+        for x, t in zip(tensors, types, strict=True)
+        if (shape := tensor_shape(t)) and shape[0] in (INT, BOOL)
+    )
+    cpu_only = False
+
+    def build(path: tuple[bool, ...]) -> Callable[..., RuntimeRecord | torch.Tensor]:
         """Compile all leaves below this prefix of host decisions.
 
         Parameters
@@ -529,9 +758,10 @@ def prepare_record(
         Raises
         ------
         TensorCompileError
-            A path exceeds the branch limit or lacks a product result.
+            A path exceeds the branch limit or lacks a tensor or record result.
         """
-        lower = _Product(module, like, path)
+        nonlocal cpu_only
+        lower = _Product(module, like, path, discrete)
         try:
             result = lower.computation(body, env, frozenset())
         except _Split as split:
@@ -542,7 +772,7 @@ def prepare_record(
             )
             yes, no = build((*path, True)), build((*path, False))
 
-            def branch(*args: object) -> RuntimeRecord:
+            def branch(*args: object) -> RuntimeRecord | torch.Tensor:
                 """Evaluate only the chosen continuation.
 
                 Parameters
@@ -552,30 +782,35 @@ def prepare_record(
 
                 Returns
                 -------
-                RuntimeRecord
+                RuntimeRecord or torch.Tensor
                     The selected continuation evaluated on the original arguments.
                 """
                 return (yes if condition(*args) else no)(*args)
 
             return branch
-        if result.op != "record":
-            raise TensorCompileError("expected a record result")
+        finally:
+            cpu_only |= lower.cpu_only
+        if erased is not None:
+            result = _restore_record(result, erased[1], like)
+        if result.op != "record" and not result.shape:
+            raise TensorCompileError("expected a record or tensor result")
         return cast(
-            Callable[..., RuntimeRecord],
+            Callable[..., RuntimeRecord | torch.Tensor],
             _emit(
                 inputs,
                 result,
                 reference=False,
-                strict=tuple(lower.strict),
+                strict=lower.remaining_strict(),
                 real_input=inputs.index(like),
             ),
         )
 
     invoke = build(())
     validate = _guarded(tuple(types), tuple(tensors), lambda *args: args[0])
-    plan = tuple(env.values())
+    gather = operator.itemgetter(*slots)
+    minimum, maximum = _INT64.min, _INT64.max
 
-    def checked(*args: object) -> RuntimeRecord:
+    def checked(*args: object) -> RuntimeRecord | torch.Tensor:
         """Check all arguments before dispatch.
 
         Parameters
@@ -585,8 +820,8 @@ def prepare_record(
 
         Returns
         -------
-        RuntimeRecord
-            The computed fields after validating tensor and metadata inputs.
+        RuntimeRecord or torch.Tensor
+            The result after validating tensor and metadata inputs.
 
         Raises
         ------
@@ -598,50 +833,48 @@ def prepare_record(
         """
         if len(args) != len(plan):
             raise TypeError("wrong number of arguments")
-        data = []
-        scalars = []
-
-        def unpack(x: _Expr, value: object) -> None:
-            """Collect leaves in the order established by flatten.
-
-            Parameters
-            ----------
-            x, value
-                Argument schema and the corresponding runtime value.
-
-            Raises
-            ------
-            TypeError
-                Record labels or metadata kinds disagree with the declaration.
-            ValueError
-                A host integer cannot be represented by the machine.
-            """
-            if x.op == "record":
-                if not isinstance(value, RuntimeRecord) or value.labels != x.labels:
-                    raise TypeError("expected the declared record fields")
-                for child, item in zip(x.args, value.values, strict=True):
-                    unpack(child, item)
-            elif x.op == "metadata":
-                # A record returned by Program.run represents its metadata
-                # with scalar CPU tensors. Do not synchronize accelerators.
-                if (
-                    type(value) is torch.Tensor
-                    and value.ndim == 0
-                    and value.device.type == "cpu"
-                    and value.dtype in (torch.int64, torch.bool)
-                ):
-                    value = value.item()
-                if type(value) is not kinds[len(scalars)]:
-                    raise TypeError("expected host metadata of the declared kind")
-                if type(value) is int and not _INT64.min <= value <= _INT64.max:
-                    raise ValueError("expected signed 64-bit integer metadata")
-                scalars.append(value)
+        values = list(args)
+        for index, path, labels, keys in records:
+            record = values[index]
+            if isinstance(record, RuntimeRecord) and record.labels == labels:
+                if len(record.values) != len(labels):
+                    raise ValueError(f"{location}: {path} has misaligned fields")
+                values.extend(record.values)
+            elif isinstance(record, Mapping):
+                if record.keys() != keys:
+                    missing = [k for k in labels if k not in record]
+                    extra = [k for k in record if k not in keys]
+                    raise TypeError(
+                        f"{location}: {path} has missing fields {missing!r} and extra fields {extra!r}"
+                    )
+                values.extend(record[k] for k in labels)
             else:
-                data.append(value)
+                raise TypeError(f"{location}: {path} expects fields {labels!r}")
 
-        for x, value in zip(plan, args, strict=True):
-            unpack(x, value)
-        validate(*data)
+        scalars = []
+        for index, kind in kinds:
+            value = values[index]
+            # Program.run represents metadata with scalar CPU tensors.
+            # Do not synchronize accelerators.
+            if (
+                type(value) is torch.Tensor
+                and value.ndim == 0
+                and value.device.type == "cpu"
+                and value.dtype in (torch.int64, torch.bool)
+            ):
+                value = value.item()
+            if type(value) is not kind:
+                raise TypeError("expected host metadata of the declared kind")
+            if type(value) is int and not minimum <= value <= maximum:
+                raise ValueError("expected signed 64-bit integer metadata")
+            scalars.append(value)
+
+        data = gather(values) if len(slots) > 1 else (values[slots[0]],)
+        prototype = validate(*data)
+        if cpu_only and prototype.device.type != "cpu":
+            raise TensorCompileError(
+                "counting metadata for a host decision requires CPU inputs"
+            )
         return invoke(*data, *scalars)
 
     return checked

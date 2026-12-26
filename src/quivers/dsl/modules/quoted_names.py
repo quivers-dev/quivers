@@ -431,7 +431,15 @@ def _carried(
     """
     carriers = {item.name: index for index, item in enumerate(decl.parameters)}
     found: set[int] = set()
-    _flow(decl.body, carriers, frozenset(carriers), computations, locals_, found)
+    bound = frozenset(carriers)
+    _flow(decl.body, carriers, bound, computations, locals_, found)
+    # A where definition may capture an outer argument even when the
+    # function itself is passed to a higher-order computation such as fold.
+    for local in decl.locals:
+        shadowed = frozenset(item.name for item in local.parameters)
+        captured = {k: i for k, i in carriers.items() if k not in shadowed}
+        if captured:
+            _flow(local.body, captured, bound | shadowed, computations, locals_, found)
     return tuple(sorted(found))
 
 

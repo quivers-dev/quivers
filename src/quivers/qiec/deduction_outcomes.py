@@ -11,6 +11,8 @@ import torch
 from quivers._positions import demand
 from quivers._values import HeldValue
 from quivers.core.algebras import LOG_PROB
+from quivers.qiec._deduction_terms import DeductionTerms
+from quivers.qiec._ground_values import MalformedTerm
 from quivers.qiec._lexical_outcome_plan import (
     OUTCOME_ALGORITHM,
     PROOF_ALGORITHM,
@@ -62,8 +64,6 @@ from quivers.qiec.types import (
     REAL,
     STRING,
     UNIT,
-    IndexConstructor,
-    IndexInstantiation,
     IndexLiteral,
     IndexVariable,
     TypeApplication,
@@ -80,7 +80,7 @@ from quivers.stochastic.forest import (
     fold_derivations_many,
     forest_folds,
 )
-from quivers.qiec.names import MEMBER_SEPARATOR, member_name
+from quivers.qiec.names import MEMBER_SEPARATOR
 
 if TYPE_CHECKING:
     from quivers.qiec.module import QiecModule
@@ -114,6 +114,30 @@ def proof_entry_type(
         ),
     )
     return indices, proof
+
+
+def outcome_terms(chart: DeductionOutcomes, registry: KernelRegistry) -> DeductionTerms:
+    """Resolve a lexical chart's item and data labels in its checked module.
+
+    Parameters
+    ----------
+    chart
+        The lexical chart shared by the proof and outcome queries.
+    registry
+        The checked declarations of its constructors and families.
+
+    Returns
+    -------
+    DeductionTerms
+        The same conversion between typed values and ground terms as for witnesses.
+    """
+    return DeductionTerms(
+        chart.item_type,
+        chart.item_constructors,
+        chart.data_types,
+        registry.constructors,
+        registry.families,
+    )
 
 
 def validate_outcome_adapter(
@@ -187,32 +211,12 @@ def validate_outcome_adapter(
         raise KernelError(
             "deduction outcome adapter has an invalid result family", "qiec-foreign"
         )
-    constructor_ids = dict(lexical.item_constructors)
+    bridge = outcome_terms(lexical, registry)
     item_prefix = lexical.item_type.constructor.name.removesuffix(
         f"{MEMBER_SEPARATOR}Item"
     )
-    for name, identity in constructor_ids.items():
-        constructor = registry.constructors.get(identity)
-        if (
-            constructor is None
-            or constructor.name != member_name(item_prefix, name)
-            or constructor.telescope
-            or lexical.item_type
-            != TypeApplication(
-                constructor=registry.families[constructor.family].type_constructor,
-                arguments=(),
-            )
-            or any(
-                field.type not in (lexical.item_type, INT)
-                for field in constructor.fields
-            )
-        ):
-            raise KernelError(
-                "deduction outcome adapter has an invalid item constructor",
-                "qiec-foreign",
-            )
-    span_fields = registry.constructors[constructor_ids[lexical.span]].fields
-    if tuple(field.type for field in span_fields) != (
+    bridge.validate(item_prefix, bridge.family_of[lexical.span])
+    if bridge.fields(lexical.span) != (
         INT,
         INT,
         *((lexical.item_type,) * (len(form.indices) - 2)),
@@ -221,36 +225,7 @@ def validate_outcome_adapter(
             "deduction outcome adapter does not preserve the span arguments",
             "qiec-foreign",
         )
-    terms = [
-        term
-        for rule in presentation.rules
-        for judgment in (
-            rule.conclusion,
-            *(premise.judgment for premise in rule.premises),
-        )
-        for term in judgment.arguments[2:]
-    ]
-    terms.extend(view.pattern for rule in presentation.rules for view in rule.views)
-    while terms:
-        term = terms.pop()
-        if isinstance(term, IndexConstructor):
-            label, arity = term.name, len(term.arguments)
-            terms.extend(term.arguments)
-        elif isinstance(term, IndexInstantiation):
-            terms.extend((term.body, *term.values))
-            continue
-        elif isinstance(term, IndexLiteral) and isinstance(term.value, str):
-            label, arity = term.value, 0
-        else:
-            continue
-        identity = constructor_ids.get(label)
-        if identity is None or tuple(
-            field.type for field in registry.constructors[identity].fields
-        ) != ((lexical.item_type,) * arity):
-            raise KernelError(
-                f"deduction outcome adapter does not preserve {label!r} at arity {arity}",
-                "qiec-foreign",
-            )
+    bridge.check_presentation(presentation)
 
     interface = registry.effects[definition.effect.id]
     if len(interface.operations) != 1 or len(definition.clauses) != 1:
@@ -515,6 +490,7 @@ def _lexical_forest(
     weights: torch.Tensor,
     *,
     reindexed: ReindexedDeductionProofs | None = None,
+    bridge: DeductionTerms | None = None,
 ) -> tuple[
     DerivationForest,
     dict[ParameterId | OccurrenceId, torch.Tensor],
@@ -534,6 +510,8 @@ def _lexical_forest(
     reindexed
         The optional proof projection that fixes a category and name per
         lexical row.
+    bridge
+        Typed conversions for a chart with data sorts, absent for plain items.
 
     Returns
     -------
@@ -576,10 +554,18 @@ def _lexical_forest(
     lexicon: dict[str, list[tuple[int, tuple[Ground, ...]]]] = {}
     for index, word in enumerate(semantics.words):
         fields = terms[index * arity : (index + 1) * arity]
-        args = tuple(
-            _ground(field, names, sort)
-            for field, sort in zip(fields, sorts, strict=True)
-        )
+        if bridge is None:
+            args = tuple(
+                _ground(field, names, sort)
+                for field, sort in zip(fields, sorts, strict=True)
+            )
+        else:
+            try:
+                args = tuple(
+                    bridge.read(field, semantics.item_type) for field in fields
+                )
+            except MalformedTerm as error:
+                raise InvalidHandlerError(str(error)) from error
         if reindexed is not None and args[0] != reindexed.entry_categories[index]:
             raise InvalidHandlerError(
                 f"deduction proof lexical entry {reindexed.entry_names[index]!r} "
@@ -631,6 +617,7 @@ def _chart_outcomes(
     key: str,
     normalize: bool,
     *,
+    bridge: DeductionTerms | None,
     context: ClauseContext,
 ) -> tuple[dict[Ground, torch.Tensor], int | None, int]:
     """Push full-span goal weights forward to the selected structural keys.
@@ -651,6 +638,8 @@ def _chart_outcomes(
         Whether to subtract the log total mass from each returned log weight.
     context
         The runtime trace hook, if the invocation has one.
+    bridge
+        Typed conversions for a chart with data sorts, absent for plain items.
 
     Returns
     -------
@@ -672,7 +661,9 @@ def _chart_outcomes(
     if key not in DEDUCTION_OUTCOME_KEYS or (key == "form" and len(span.indices) != 4):
         raise InvalidHandlerError(f"unavailable deduction outcome key {key!r}")
     projection = None if key == "item" else 2 if key == "category" else 3
-    forest, inputs, goals, _ = _lexical_forest(semantics, tokens, terms, weights)
+    forest, inputs, goals, _ = _lexical_forest(
+        semantics, tokens, terms, weights, bridge=bridge
+    )
     values = forest_folds(
         forest,
         goals,
@@ -1176,6 +1167,7 @@ def deduction_outcomes_handler(
     definition: HandlerDef,
     operation: OperationId,
     semantics: DeductionOutcomes,
+    bridge: DeductionTerms | None = None,
 ) -> RuntimeHandler:
     """Provide one chart query with the semantics fixed by its descriptor.
 
@@ -1187,6 +1179,8 @@ def deduction_outcomes_handler(
         The identity of its single linear operation.
     semantics
         The data specifying the chart and its typed inputs and result.
+    bridge
+        Typed conversions for a chart with data sorts, absent for plain items.
 
     Returns
     -------
@@ -1234,6 +1228,7 @@ def deduction_outcomes_handler(
             weights,
             key,
             normalized,
+            bridge=bridge,
             context=context,
         )
         numbers = context.attachments.numbers
@@ -1243,7 +1238,12 @@ def deduction_outcomes_handler(
             semantics.empty,
             semantics.entry,
             (
-                (_item(outcome, constructors, semantics, numbers), weight)
+                (
+                    bridge.write(outcome, numbers)
+                    if bridge is not None
+                    else _item(outcome, constructors, semantics, numbers),
+                    weight,
+                )
                 for outcome, weight in rows.items()
             ),
         )
@@ -1280,7 +1280,10 @@ def deduction_outcomes_handler(
 
 
 def deduction_proofs_handler(
-    definition: HandlerDef, operation: OperationId, semantics: DeductionProofs
+    definition: HandlerDef,
+    operation: OperationId,
+    semantics: DeductionProofs,
+    bridge: DeductionTerms | None = None,
 ) -> RuntimeHandler:
     """Provide a finite lexical proof list with existentially indexed rows.
 
@@ -1290,6 +1293,8 @@ def deduction_proofs_handler(
         The checked handler and its single linear operation.
     semantics
         The checked span grammar and proof row constructors.
+    bridge
+        Typed conversions for a chart with data sorts, absent for plain items.
 
     Returns
     -------
@@ -1344,7 +1349,7 @@ def deduction_proofs_handler(
             semantics if isinstance(semantics, ReindexedDeductionProofs) else None
         )
         forest, inputs, goals, occurrence_names = _lexical_forest(
-            semantics.chart, tokens, terms, weights, reindexed=reindexed
+            semantics.chart, tokens, terms, weights, reindexed=reindexed, bridge=bridge
         )
         try:
             by_goal = fold_derivations_many(

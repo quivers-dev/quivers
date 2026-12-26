@@ -3244,9 +3244,24 @@ def _infer_distribution(
                 parameter_plate = PlateShape(batch=batch, event=event)
             except (TypeError, ValueError) as error:
                 raise KernelError(str(error), "qiec-distribution") from error
-        expectation = _parameter_expectation(
-            parameter, actual, parameter_plate, family.event_rank
-        )
+        if parameter.structured_type is not None:
+            try:
+                sizes = family.effective_shape_signature.written_indices(
+                    value.static_arguments
+                )
+            except ValueError as error:
+                raise KernelError(str(error), "qiec-distribution") from error
+            wanted = substitute_type(
+                parameter.structured_type,
+                StaticSubstitution(types=(), indices=tuple(sizes.items()), effects=()),
+            )
+            expectation = (
+                None if context.converts(actual, wanted) else render_static(wanted)
+            )
+        else:
+            expectation = _parameter_expectation(
+                parameter, actual, parameter_plate, family.event_rank
+            )
         if expectation is not None:
             raise KernelError(
                 phrase(

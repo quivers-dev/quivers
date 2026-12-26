@@ -53,6 +53,8 @@ from quivers.dsl.patterns.resolution import (
     RBinder,
     RLiteral,
     ROr,
+    RVariable,
+    RWildcard,
     ResolvedPattern,
 )
 from quivers.dsl.patterns.statics import (
@@ -423,6 +425,36 @@ class _Match(ValueModel):
     path: tuple[str | int, ...]
     shared: frozenset[int]
     node: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+def _constructor_fold(
+    structure: MatchStructure,
+    clauses: tuple[_MatchClause, ...],
+    patterns: list[ResolvedPattern],
+) -> bool:
+    """Recognize one flat arm per constructor of a nonindexed family.
+
+    A structural fold maps even a constructor with an empty field. Its arm
+    is vacuous until the field's sort acquires inhabitants in an extension.
+    Each arm must still typecheck. Indexed, nested, repeated and guarded
+    patterns are subject to the ordinary redundancy check.
+    """
+    if not isinstance(structure, FamilyStructure) or structure.family.indices:
+        return False
+    if len(patterns) != len(structure.constructors) or any(
+        c.telescope for c in structure.constructors
+    ):
+        return False
+    keys = set()
+    for clause, pattern in zip(clauses, patterns, strict=True):
+        if clause.guard is not None or not isinstance(pattern, RAlternative):
+            return False
+        if pattern.statics or any(
+            not isinstance(arg, RVariable | RWildcard) for arg in pattern.arguments
+        ):
+            return False
+        keys.add(pattern.alternative.key)
+    return keys == {str(c.id) for c in structure.constructors}
 
 
 class _PatternElaboration:
@@ -1482,6 +1514,26 @@ class _PatternElaboration:
             motive, expected = self._lower_motive(
                 authored, from_kernel, scope, static_bindings
             )
+        if not authored.branches:
+            # Structural inclusions and folds may eliminate an empty sort.
+            # The decision tree needs a first row, but the kernel can check
+            # the empty case directly against its declared motive.
+            empty = self._structure(from_kernel)
+            if not isinstance(empty, FamilyStructure) or empty.constructors:
+                self._fail(
+                    authored,
+                    "an empty case requires an empty family",
+                    code="qiec-coverage",
+                )
+            if motive is None:
+                if expected is None or empty.family.indices:
+                    self._fail(
+                        authored,
+                        "an empty case needs a result motive",
+                        code="qiec-type",
+                    )
+                motive = CaseMotive(indices=(), result_type=expected)
+            return Case(scrutinee=scrutinee, motive=motive, branches=())
         clauses = tuple(
             _MatchClause(
                 pattern=branch.pattern,
@@ -1723,7 +1775,9 @@ class _PatternElaboration:
                 self._structure,
                 given_equations(context.givens),
             )
-            if report.redundant:
+            if report.redundant and not _constructor_fold(
+                self._structure(scrutinee_type), clauses, resolved
+            ):
                 self._report_redundancy(
                     report.redundant[0],
                     clauses,

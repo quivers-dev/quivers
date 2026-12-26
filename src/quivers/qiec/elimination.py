@@ -79,6 +79,8 @@ from quivers.qiec.coverage import (
     solve_equations,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
+from quivers.qiec.declared_families import DeclaredFamily
+from quivers.qiec.families import FamilyParameter
 from quivers.qiec.effects import (
     ComputationType,
     HandlerDef,
@@ -195,6 +197,7 @@ from quivers.qiec.types import (
     TypeVariable,
     VariantType,
     StaticArgument,
+    fin_extent,
     product_type,
     render_static,
 )
@@ -1131,20 +1134,29 @@ def _decides_layout(root: object, layout: FiniteLayout) -> frozenset[str]:
     names: set[str] = set()
     for application in open_applications(root):
         variables = _declared_names(application)
+        # Distinct occurrences can name the same extent (Fin n + Fin n).
+        # Only declaration variables admit a substitution by name.
+        extents = dict.fromkeys(
+            node.name
+            for node in nodes(application)
+            if isinstance(node, IndexVariable)
+            and node.sort == NAT
+            and node.identity is None
+            and node.size_of is None
+        )
         smallest = StaticSubstitution(
             types=tuple((name, UNIT) for name in variables),
-            # a size depends on an index only through the extent of a Fin
-            indices=tuple(
-                (node.name, IndexLiteral(value=1, sort=NAT))
-                for node in nodes(application)
-                if isinstance(node, IndexVariable) and node.sort == NAT
-            ),
+            indices=tuple((name, IndexLiteral(value=1, sort=NAT)) for name in extents),
         )
         if layout.size(substitute_type(application, smallest)) is not None:
             names |= variables
     for node in nodes(root):
         if isinstance(node, Ordinal):
-            names |= _declared_names(node.axis)
+            # A Fin element already is its position at every extent. Forcing
+            # specialization at zero would check unreachable argmin calls
+            # as if their operands had been declared with empty axes.
+            if fin_extent(node.axis) is None:
+                names |= _declared_names(node.axis)
         elif isinstance(node, FromOrdinal):
             shape = tensor_shape(node.result_type)
             names |= _declared_names(node.result_type if shape is None else shape[0])
@@ -2999,6 +3011,35 @@ class _Eraser:
             return type_.with_(arguments=arguments)
         return type_
 
+    def law(self, family: DeclaredFamily) -> DeclaredFamily:
+        """Erase a declaration and its contract with the member bodies.
+
+        Parameters
+        ----------
+        family
+            The declaration before record erasure.
+
+        Returns
+        -------
+        DeclaredFamily
+            A structured parameter retains the type of the erased value,
+            even when one field collapses to a scalar.
+        """
+        if not any(p.structured_type is not None for p in family.contract.parameters):
+            return family
+        types = self.term(family.parameter_types)
+        parameters = tuple(
+            FamilyParameter(
+                name=p.name, constraint=p.constraint, rank=p.rank, structured_type=t
+            )
+            if p.structured_type is not None
+            else p
+            for p, t in zip(family.contract.parameters, types, strict=True)
+        )
+        return family.with_(
+            parameter_types=types, contract=family.contract.with_(parameters=parameters)
+        )
+
     def term[T](self, term: T) -> T:
         """Erase every type and row operation in a term or declaration.
 
@@ -3408,6 +3449,32 @@ still be the module, and dropped when the module is collected.
 """
 
 
+def erased_variant(
+    module: str, variant: VariantType
+) -> tuple[TypeApplication, tuple[ConstructorDecl, ...]]:
+    """Return the type and ordered constructors for a closed first-order variant.
+
+    Foreign handlers returning variants use the same representation as
+    injections and cases in the surrounding program.
+
+    Parameters
+    ----------
+    module
+        The module in which the nominal family is declared.
+    variant
+        The structural alternatives in row order.
+
+    Returns
+    -------
+    tuple[TypeApplication, tuple[ConstructorDecl, ...]]
+        The applied family and its constructors in the same order.
+    """
+    eraser = _Eraser(module, {})
+    erased = eraser.type(variant)
+    assert isinstance(erased, TypeApplication)
+    return erased, eraser.variant_family(variant.row.labels).constructors
+
+
 def _translations(module: QiecModule) -> dict[tuple[Strategy, bool], Elimination]:
     """The cached translations of this very module object.
 
@@ -3566,6 +3633,7 @@ def eliminate(
         handlers=handlers,
         computations=computations,
         entries=tuple(eraser.term(item) for item in module.entries),
+        declared_families=tuple(eraser.law(item) for item in module.declared_families),
         abstract=module.abstract_among(computations, copies),
     )
     first_order = _weakened(draft, original)

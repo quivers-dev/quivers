@@ -308,7 +308,7 @@ class Module(ValueModel):
         terminate, is checked relative to it, and each instance discharges
         the property on the member it supplies.
     specialized
-        The computations of a run program that specialize generic code (a
+        The concrete computations in either program that specialize generic code (a
         functor's body, a computation with module parameters) at an
         instance, by name. The checking program judged their case analyses
         once, against the parameters' signatures, where a deduction bound
@@ -351,18 +351,15 @@ class Module(ValueModel):
         ValueError
             If a module that is not a checking program states an abstract
             computation (a module that runs defines every computation it
-            calls), or a checking program names a specialized computation.
+            calls), or a computation is both abstract and specialized.
         """
         if self.abstract and not self.checking:
             raise ValueError(
                 "only a checking program states abstract computations, and "
                 f"this module is run: it must define {self.abstract[0]!r}"
             )
-        if self.specialized and self.checking:
-            raise ValueError(
-                "a checking program judges generic code itself, so it has no "
-                f"specialized computations, and it names {self.specialized[0]!r}"
-            )
+        if self.specialized and not set(self.abstract).isdisjoint(self.specialized):
+            raise ValueError("a specialized computation cannot be abstract")
 
 
 __all__ = ["DeductionBound", "ImportedCode", "LineSpan", "Module"]

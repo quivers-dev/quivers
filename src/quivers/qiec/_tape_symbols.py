@@ -12,7 +12,6 @@ string graph rankings and beliefs return.
 
 from __future__ import annotations
 
-from quivers.qiec._text_relation import decode_word
 from quivers.qiec.builtins import compute_handler
 from quivers.qiec.effects import HandlerDef
 from quivers.qiec.evaluator import ClauseContext, RuntimeConstructor, RuntimeHandler
@@ -113,6 +112,10 @@ def tape_symbols_handler(
     RuntimeHandler
         A linear Compute attachment.
     """
+    # Structural judgments share the list helpers during elaboration.
+    # Only a running tape needs the numerical relation engine.
+    from quivers.qiec._text_relation import decode_word
+
     table = {symbol: index for index, symbol in enumerate(adapter.alphabet)}
     owner = f"tape {adapter.tape} of {adapter.relation!r}"
     text_id, split_id, _ = adapter.words

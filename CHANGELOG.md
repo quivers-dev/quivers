@@ -4,6 +4,54 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.99.0] - 2026-12-26
+
+### Fixed
+
+- `select` accepts two Boolean alternatives, including in signature equations.
+- Judgment inference preserves both success and failure results after lowering variants to first-order constructors. Compiling a relation leaves the numerical engine unloaded until execution.
+- `Model.from_file` resolves package links and keeps them for offline replay. A standalone source filename can contain a hyphen.
+- Nested program draws retain the values of static size arguments.
+- Declared distributions can take record parameters, including through an abstract module parameter. The same static sizes can be written at a distribution value and at an observation.
+- Weighted lexical proof and outcome queries preserve data sorts in categories and logical forms, including the modes of slashes.
+- Reindexing the axis of a tensor of records preserves each record.
+- An exported definition can call a generic computation at a closed instance of an open deduction signature. The compiler checks the cases against the signature once, including the required final case.
+- The compiler now accepts records and variants as type arguments to indexed families. The omission prevented Clocks and Spatial from loading in the Time Series workspace.
+- When a call to `shift` or `occurs` omits the variable sort, the diagnostic identifies the available sorts.
+- A deduction signature can derive a quotation when an extension introduces the first constructor of a sort. The generated inclusion and fold now check in this case.
+- Inlining a computation in a rule conclusion preserves the caller’s bindings when the two computations use the same local name.
+- The compiler now handles a repeated extent in a finite type such as `Fin n + Fin n`. It previously tried to bind `n` twice when choosing the representation of a value.
+- An integer position in `Fin n` has the same representation at every extent. Compiling a guarded call to `argmin` now preserves the empty-input branch.
+- Package interface checks follow an inherited item back to the signature that declares it.
+- A deduction can quote a lexical span even when no rule mentions that span. Quoted constructor names now resolve through arguments captured by local functions.
+- Deduction closure now rejects negative variable indices in scoped rule inputs, including inputs that do not occur in the conclusion.
+
+### Added
+
+- A QVR computation can call a structural judgment's `infer` and `check` operations. Inference returns the first solution in rule order. Checking asks whether any derivation proves the stated result.
+- An independent program draw can call pure computations and sample a declared scalar distribution. Each run has its own result, including when that result is a record. Repeated axis names preserve the separate run and sample dimensions.
+- `ordered_window_sum` can start with one accumulator per query. A second batch continues the sum of the first in event order.
+- A relation can take static sizes, index states by fixed-length vectors and use arithmetic or pure calls in its guards.
+- A fold can consume a constructor with hidden field types or a row of proofs indexed by the deduction's sort.
+- An unrestricted handler clause can resume for each element of a list. The checker distinguishes a closure's captured resources from other bindings in scope.
+- The axis reduction `median` computes the middle order statistic or the average of the middle pair exactly on rational inputs.
+- A declared clock on `extended_positive` can assign probability to never finishing. The generated checks include the atom at infinity.
+- A program can end in a case analysis or a binding that matches a record or constructor. An unhandled abort gives a replayed trace zero density.
+- A distribution value can carry a batch of parameters through a module interface. An observation can score the batch in one operation.
+
+### Changed
+
+- `qvr lock` and `qvr build` reuse signed checks of unchanged dependency modules across packages and checkouts that share a cache and its signing key. They still verify sources and pins on each run.
+- A change to an imported computation's body preserves the cached lowering of callers that depend only on its declaration.
+- The test runner checks pure expressions in the existing module registry when their bindings permit it. It also remembers when a module still needs its axis annotations.
+- Record computations reuse guards evaluated at dispatch and avoid normalizing a row twice when applying a gain.
+- `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, and integer counts over Boolean and integer CPU metadata. A compiled decoder can use these counts to reject an out-of-order write before updating its cache.
+- Pattern compilation reuses each decision tree’s decoded nodes and each family’s constructor descriptions when checking and lowering matches.
+
+### Migration
+
+- The 0.99.0 parser accepts additional relation schemas and program patterns. Migration validates the source with both parsers and preserves its spelling.
+
 ## [0.98.0] - 2026-12-25
 
 ### Added

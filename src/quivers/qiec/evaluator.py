@@ -546,7 +546,7 @@ def _runtime_field_value(value: HeldValue) -> HeldValue:
 def _immutable_parts(value: HeldValue) -> tuple[HeldValue, ...] | None:
     """The parts of a machine value that is immutable apart from them.
 
-    A tuple, a frozen set, a constructor value, a record, a variant and a
+    A tuple, frozen set, constructor value, record, variant, closure and
     law value (a distribution, whose argument mapping is frozen when it is
     constructed) are never mutated once built, so they share a part with
     every copy exactly when the part itself is shared. A law's backend is
@@ -574,6 +574,10 @@ def _immutable_parts(value: HeldValue) -> tuple[HeldValue, ...] | None:
         return value.values
     if isinstance(value, RuntimeVariant | RuntimeInjection):
         return (value.payload,)
+    if isinstance(value, RuntimeClosure):
+        # Group members rebuild their closures from the same bindings.
+        # Visiting bindings() would recursively recreate the group.
+        return tuple(item for _, item in _closure_captures(value))
     if isinstance(value, RuntimeDistribution):
         return tuple(value.arguments.values())
     return None
@@ -3134,6 +3138,25 @@ def _kernel_free_locals(
     return frozenset(free_locals((function, *group)))
 
 
+def _closure_captures(value: RuntimeClosure) -> Iterator[tuple[Local, HeldValue]]:
+    """Yield the bindings read by a closure or one of its local definitions.
+
+    Parameters
+    ----------
+    value : RuntimeClosure
+        A closure built in a lexical environment.
+
+    Yields
+    ------
+    tuple[Local, HeldValue]
+        A free local and the value the closure holds for it.
+    """
+    free = _kernel_free_locals(value.function, value.group)
+    for local, item in value.environment.items():
+        if local in free:
+            yield local, item
+
+
 def _map_tensors(
     value: HeldValue,
     replace: Callable[[torch.Tensor], torch.Tensor],
@@ -3187,10 +3210,7 @@ def _map_tensors(
     if isinstance(value, RuntimeClosure):
         environment = value.environment
         if all_tensors:
-            free = _kernel_free_locals(value.function, value.group)
-            environment = {
-                local: item for local, item in environment.items() if local in free
-            }
+            environment = dict(_closure_captures(value))
         return value.rebound(
             environment={
                 local: _map_tensors(item, replace, all_tensors=all_tensors)
@@ -4959,6 +4979,11 @@ class Evaluator:
                 _tensor_operand(self._value(value.value, environment), value.operator),
             )
         if isinstance(value, TensorKernel):
+            kernel = kernel_spec(value.kernel)
+            if kernel.identity:
+                # The checked axis changes type only. Keep the representation
+                # of its entries, including tuples of records.
+                return self._determinate(self._value(value.arguments[0], environment))
             return _kernel_value(
                 value,
                 tuple(
@@ -4970,7 +4995,7 @@ class Evaluator:
                         capture_all_tensors=spec.capture_all_tensors,
                     )
                     for spec, argument in zip(
-                        kernel_spec(value.kernel).operands,
+                        kernel.operands,
                         value.arguments,
                         strict=False,
                     )
@@ -7479,7 +7504,29 @@ class Evaluator:
                 f"declared member {callee.name!r} takes {len(parameters)} "
                 f"arguments, given {len(arguments)}"
             )
-        return self._run(body, Scope(zip(parameters, arguments, strict=True)), [], ())
+        scope = Scope(zip(parameters, arguments, strict=True))
+        # The member has no effects and returns a numeric value. When
+        # different points select different arms, map each arm over just
+        # those points so one nonarrival need not serialize the plate.
+        if isinstance(body, If) and evaluating():
+            self._tick()
+            condition = self._value(body.condition, scope)
+            if isinstance(condition, torch.Tensor) and depends_on_position(condition):
+                return branch(
+                    condition,
+                    lambda args: self._run(
+                        body.then, Scope(zip(parameters, args, strict=True)), [], ()
+                    ),
+                    lambda args: self._run(
+                        body.otherwise,
+                        Scope(zip(parameters, args, strict=True)),
+                        [],
+                        (),
+                    ),
+                    arguments,
+                )
+            body = body.then if decide(condition, "an if condition") else body.otherwise
+        return self._run(body, scope, [], ())
 
     def _enter_call(
         self,
@@ -8167,6 +8214,7 @@ class Evaluator:
             if not self._duplicable_value(value):
                 raise NonDuplicableContinuationError(
                     f"unrestricted resumption captures nonduplicable local {local.name!r}"
+                    f"{self._captured_resource(value)}"
                 )
         for frame in stack:
             # Returning through a call only restores its caller's environment.
@@ -8193,7 +8241,7 @@ class Evaluator:
                         raise NonDuplicableContinuationError(
                             f"unrestricted resumption captures nonduplicable "
                             f"parameter {local.name!r} of handler "
-                            f"{frame.definition.name!r}"
+                            f"{frame.definition.name!r}{self._captured_resource(value)}"
                         )
 
     def _check_pending_traversal_capture(self, frame: _TraverseFrame) -> None:
@@ -8217,14 +8265,15 @@ class Evaluator:
                 raise NonDuplicableContinuationError(
                     "unrestricted resumption captures a nonduplicable result "
                     "of a traversal"
+                    f"{self._captured_resource(value)}"
                 )
         for local in self._pending_bind_reads(frame.traversal.body):
-            if local != frame.traversal.binder and not self._duplicable_value(
-                frame.environment.get(local)
-            ):
+            value = frame.environment.get(local)
+            if local != frame.traversal.binder and not self._duplicable_value(value):
                 raise NonDuplicableContinuationError(
                     f"unrestricted resumption captures nonduplicable local "
                     f"{local.name!r} in a pending traversal"
+                    f"{self._captured_resource(value)}"
                 )
 
     def _check_pending_loop_capture(self, frame: _LoopFrame) -> None:
@@ -8247,14 +8296,15 @@ class Evaluator:
             if not self._duplicable_value(value):
                 raise NonDuplicableContinuationError(
                     "unrestricted resumption captures a nonduplicable state of a loop"
+                    f"{self._captured_resource(value)}"
                 )
         for local in self._pending_bind_reads(frame.loop.body):
-            if local not in frame.loop.binders and not self._duplicable_value(
-                frame.environment.get(local)
-            ):
+            value = frame.environment.get(local)
+            if local not in frame.loop.binders and not self._duplicable_value(value):
                 raise NonDuplicableContinuationError(
                     f"unrestricted resumption captures nonduplicable local "
                     f"{local.name!r} in a pending loop"
+                    f"{self._captured_resource(value)}"
                 )
 
     def _check_pending_bind_capture(self, frame: _BindFrame) -> None:
@@ -8285,12 +8335,12 @@ class Evaluator:
             reads = cached[1]
             self._bind_reads.move_to_end(key)
         for local in reads:
-            if local != frame.binder and not self._duplicable_value(
-                frame.environment.get(local)
-            ):
+            value = frame.environment.get(local)
+            if local != frame.binder and not self._duplicable_value(value):
                 raise NonDuplicableContinuationError(
                     f"unrestricted resumption captures nonduplicable local "
                     f"{local.name!r} in a pending bind"
+                    f"{self._captured_resource(value)}"
                 )
 
     @staticmethod
@@ -8345,6 +8395,29 @@ class Evaluator:
                 pending.extend((child, shadowed) for child in _children(term))
         return tuple(reads)
 
+    def _captured_resource(self, value: object) -> str:
+        """Name the first nonduplicable closure binding in a refused value.
+
+        Parameters
+        ----------
+        value : object
+            An already refused value, possibly an aggregate of closures.
+
+        Returns
+        -------
+        str
+            A description of the binding path, empty for a direct resource.
+        """
+        if isinstance(value, RuntimeClosure):
+            for local, item in _closure_captures(value):
+                if not self._duplicable_value(item):
+                    return f" closing over local {local.name!r}{self._captured_resource(item)}"
+        else:
+            for item in _immutable_parts(value) or ():
+                if not self._duplicable_value(item):
+                    return self._captured_resource(item)
+        return ""
+
     def _duplicable_value(self, value: object) -> bool:
         """Whether one captured value may be copied for another shot.
 
@@ -8358,9 +8431,8 @@ class Evaluator:
         bool
             True when the value is a scalar or a tensor, which the machine
             never mutates, an immutable aggregate (a tuple, set, constructor
-            value, record, variant, or law value) whose parts are all
-            duplicable, or an
-            attachment explicitly marked duplicable. Duplicability is asserted
+            value, record, variant, closure or law value) whose parts are
+            all duplicable, or an attachment explicitly marked duplicable. Duplicability is asserted
             rather than inferred, because `copy.copy` succeeding says nothing
             about whether copying is sound.
         """
