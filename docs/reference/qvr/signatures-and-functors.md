@@ -319,7 +319,13 @@ computations in scope, and the built-in functions, and it may calculate, compare
 literals. A computation is applied by a call, so one without parameters is written `unit()`. A
 name that is no declaration in scope is a variable of the law; its type is that of the
 parameters it fills. A computation's bare name is refused where it stands for a value, and names
-the function where a parameter takes one. Two clauses may follow the sides, in this order:
+the function where a parameter takes one.
+
+Either side may contain the constants `true` and `false`, the connectives `not`, `&&` and `||`,
+or a conditional `select(condition, x, y)`. For instance, `before(s, t) || before(t, s) = true`
+requires every pair of times to be comparable.
+
+Two clauses may follow the sides, in this order:
 
 - `when guard` restricts the law to the assignments at which the guard, a truth value, is true.
 - `within tolerance` states that the sides are close: corresponding numbers differ by at most the

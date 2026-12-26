@@ -470,6 +470,7 @@ _POINTWISE = {
     "add_real": operator.add,
     "sub_real": operator.sub,
     "select_real": torch.where,
+    "select_bool": torch.where,
     "gt_real": operator.gt,
     "lt_real": operator.lt,
     "le_real": operator.le,

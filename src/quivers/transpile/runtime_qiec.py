@@ -403,6 +403,7 @@ _qvr_qiec_primitives = {
     "bool_to_int": int,
     "select_real": lambda c, a, b: a if c else b,
     "select_int": lambda c, a, b: a if c else b,
+    "select_bool": lambda c, a, b: a if c else b,
     "expm1": _qvr_qiec_math.expm1,
     "log1p": _qvr_qiec_math.log1p,
     "log2": _qvr_qiec_math.log2,

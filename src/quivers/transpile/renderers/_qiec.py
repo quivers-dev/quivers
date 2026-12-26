@@ -3516,6 +3516,7 @@ _STAN_PRIMITIVES: dict[str, str] = {
     "bool_to_int": "({0} ? 1 : 0)",
     "select_real": "({0} ? {1} : {2})",
     "select_int": "({0} ? {1} : {2})",
+    "select_bool": "({0} ? {1} : {2})",
 }
 
 
