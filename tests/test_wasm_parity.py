@@ -74,6 +74,23 @@ def test_expired_program_leaves_the_browser_callback_running(monkeypatch):
     assert tools == [monitor.get_tool(i) for i in range(6)]
 
 
+def test_browser_export_requires_exact_checkout_bytes(tmp_path):
+    from tests._checkout import link_head
+
+    (tmp_path / "src").mkdir()
+    source = tmp_path / "src" / "empty.py"
+    source.write_bytes(b"")
+    # Git's empty blob. A modified file with the same path must be refused.
+    files = {"src/empty.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"}
+    (tmp_path / "checkout.json").write_text(json.dumps({"HEAD": files}))
+    exported = tmp_path / "exported"
+    link_head(tmp_path, ("src",), exported)
+    assert (exported / "src" / "empty.py").samefile(source)
+    source.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="differs from HEAD"):
+        link_head(tmp_path, ("src",), tmp_path / "stale")
+
+
 def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
     nodes = [f"tests/test_a.py::test_a[{i}]" for i in range(1801)]
     other = ["tests/test_b.py::test_b"]

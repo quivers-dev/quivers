@@ -48,7 +48,17 @@ def fresh_python(
                 setup += f"Path({str(root.resolve())!r}).mkdir(parents=True, exist_ok=True)\n"
             paths = root.rglob("*") if root.is_dir() else [root]
             for path in paths:
-                if path.is_file():
+                if path.is_dir():
+                    setup += f"Path({str(path.resolve())!r}).mkdir(parents=True, exist_ok=True)\n"
+                elif path.is_symlink() and path.readlink().is_absolute():
+                    # The verified HEAD export links to fixtures mounted at
+                    # the same paths in every worker, including parser history.
+                    setup += (
+                        f"p = Path({str(path.absolute())!r})\n"
+                        "p.parent.mkdir(parents=True, exist_ok=True)\n"
+                        f"p.symlink_to({str(path.readlink())!r})\n"
+                    )
+                elif path.is_file():
                     setup += (
                         f"p = Path({str(path.resolve())!r})\n"
                         "p.parent.mkdir(parents=True, exist_ok=True)\n"

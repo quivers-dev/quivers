@@ -423,6 +423,11 @@ def extract_paths(
         If the revision lacks one of them.
     """
     if sys.platform == "emscripten":
+        if revision == "HEAD" and repository == REPOSITORY:
+            from tests._checkout import link_head
+
+            link_head(repository, paths, target)
+            return
         from io import BytesIO
 
         from qvr_browser_git import run
@@ -478,13 +483,39 @@ def fetch_packages(root: Path, release: Release) -> None:
         if not tomllib.loads(manifest.read_text()).get("dependencies"):
             continue
         for verb in ("lock", "fetch"):
-            done = subprocess.run(
-                [release.python, "-W", "ignore", "-m", "quivers.cli", verb],
-                cwd=manifest.parent,
-                env=environment(release),
-                capture_output=True,
-                text=True,
-            )
+            command = [release.python, "-W", "ignore", "-m", "quivers.cli", verb]
+            if sys.platform == "emscripten":
+                from contextlib import chdir, redirect_stderr, redirect_stdout
+                from io import StringIO
+
+                from quivers.cli import main as cli
+
+                if release.python != sys.executable:
+                    raise ValueError(
+                        "a browser worker can run only its bundled interpreter"
+                    )
+                # Run both commands on this worker's filesystem so the lock
+                # and the complete package cache survive for the comparison.
+                stdout, stderr = StringIO(), StringIO()
+                with (
+                    chdir(manifest.parent),
+                    redirect_stdout(stdout),
+                    redirect_stderr(stderr),
+                    warnings.catch_warnings(),
+                ):
+                    warnings.simplefilter("ignore")
+                    status = cli([verb])
+                done = subprocess.CompletedProcess(
+                    command, status, stdout.getvalue(), stderr.getvalue()
+                )
+            else:
+                done = subprocess.run(
+                    command,
+                    cwd=manifest.parent,
+                    env=environment(release),
+                    capture_output=True,
+                    text=True,
+                )
             if done.returncode:
                 raise Unfetched(
                     "unfinished: nothing was compared, since the packages of "
@@ -720,17 +751,25 @@ def run_module(
 
         if release.python != sys.executable or batches.through:
             raise ValueError("a browser worker can run only its bundled interpreter")
-        inputs = [job.parent]
-        for directory in release.path:
-            location = Path(directory)
-            if location not in (
-                REPOSITORY,
-                REPOSITORY / "src",
-            ) and not location.is_relative_to(job.parent):
-                inputs.append(location)
-        if name == "migrate_programs":
+        # The job directory can also hold an entire exported checkout.
+        # Copy only the release paths absent from the bundled interpreter
+        # and the files the worker reads, including its append-only log.
+        inputs = set(map(Path, release.path)) - {REPOSITORY, REPOSITORY / "src"}
+        if name == "law_domains":
+            # The worker writes the installed families' constraints to this
+            # path. Only the migration and reader workers consume job files.
+            outputs = [str(job.resolve())]
+        elif name == "migrate_programs":
             migration = MigrationJob.model_validate_json(job.read_text())
-            inputs.extend((Path(migration.before), Path(migration.after)))
+            inputs.update(
+                (
+                    job,
+                    Path(migration.before),
+                    Path(migration.stage),
+                    Path(migration.after),
+                    Path(migration.output),
+                )
+            )
             outputs = [
                 str(Path(migration.after) / file)
                 for unit in migration.units
@@ -739,7 +778,7 @@ def run_module(
             outputs.append(migration.output)
         else:
             reading = Job.model_validate_json(job.read_text())
-            inputs.append(Path(reading.root))
+            inputs.update((job, Path(reading.root), Path(reading.output)))
             outputs = [reading.output]
         return fresh_python(
             f"{__package__}.{name}",
@@ -747,7 +786,9 @@ def run_module(
             ignore_warnings=True,
             module=True,
             cwd=job.parent,
-            inputs=tuple(dict.fromkeys(inputs)),
+            inputs=tuple(
+                path for path in sorted(inputs) if inputs.isdisjoint(path.parents)
+            ),
             outputs=tuple(outputs),
             env=environment(release),
         )

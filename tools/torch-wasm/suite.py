@@ -103,6 +103,8 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
         release_blobs,
     )
 
+    from tests.cli.release_values.compare_releases import EXPORTED
+
     urls = []
     wheels = []
     os.environ.setdefault("EM_CACHE", str(cache.resolve() / "emscripten"))
@@ -186,13 +188,8 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                         "scripts",
                         "demos",
                         ".config",
-                        "grammars/qvr/vcs/*.py",
-                        "grammars/qvr/queries",
+                        "grammars",
                         "editors",
-                        "grammars/qvr/src",
-                        "grammars/qvr/grammar.js",
-                        "grammars/qvr/tree-sitter.json",
-                        "grammars/qvr/package.json",
                         "docs",
                         "lexicons",
                         ".github",
@@ -206,7 +203,17 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                 .strip("\0")
                 .split("\0")
             )
+            # The worker has no .git. Keep HEAD's exact blob IDs so it can
+            # verify the mounted files instead of unpacking a second checkout.
+            tree = subprocess.check_output(
+                ["git", "ls-tree", "-rz", "HEAD", "--", *EXPORTED], cwd=build.ROOT
+            )
             inventory = {
+                "HEAD": {
+                    name: entry.split()[2]
+                    for record in tree.decode().rstrip("\0").split("\0")
+                    for entry, name in [record.split("\t", 1)]
+                },
                 "tracked": {
                     path: checkout_files(build.ROOT, path)
                     for path in (
@@ -231,6 +238,12 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                 set(paths) | set(inventory["including_untracked"]["*.qvr"])
             ):
                 if path.startswith(("src/quivers/", "grammars/qvr/vcs/.panproto/")):
+                    continue
+                if (
+                    path.startswith("grammars/qvr/vcs/parsers/")
+                    and "/source/src/" in path
+                ):
+                    # run_suite.py mounts these from the verified parser bundle.
                     continue
                 file = build.ROOT / path
                 if file.is_file() and not file.is_symlink():

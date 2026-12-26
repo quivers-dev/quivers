@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+import hashlib
 from pathlib import Path
 import json
 import subprocess
@@ -53,6 +55,29 @@ def checkout_files(root: Path, path: str, *, untracked: bool = False) -> list[st
         check=True,
     ).stdout
     return [name for name in listed.split("\0") if name]
+
+
+def link_head(root: Path, paths: Sequence[str], target: Path) -> None:
+    """Export Git's HEAD in the offline suite using verified mounted files."""
+    blobs = json.loads((root / "checkout.json").read_bytes())["HEAD"]
+    for path in paths:
+        names = [name for name in blobs if name == path or name.startswith(path + "/")]
+        if not names:
+            raise FileNotFoundError(f"No bundled HEAD path {path}")
+        for name in names:
+            source = (root / name).resolve(strict=True)
+            # Match Git's blob object format without buffering the largest
+            # generated parser sources in a second copy of WASM memory.
+            digest = hashlib.sha1(
+                f"blob {source.stat().st_size}\0".encode(), usedforsecurity=False
+            )
+            with source.open("rb") as stream:
+                hashlib.file_digest(stream, lambda: digest)
+            if digest.hexdigest() != blobs[name]:
+                raise ValueError(f"Bundled source differs from HEAD: {name}")
+            exported = target / name
+            exported.parent.mkdir(parents=True, exist_ok=True)
+            exported.symlink_to(source)
 
 
 def release_blobs(root: Path, release: str) -> tuple[list[str], bytes]:
