@@ -7009,6 +7009,20 @@ class _Elaborator(
         family, separator, member = name.rpartition(".")
         if not separator or family not in self.families:
             return f"unknown computation {name!r}"
+        if member in ("shift", "occurs"):
+            prefix = name + "."
+            choices = sorted(
+                source_spelling(key)
+                for key in self.computation_signatures
+                if key.startswith(prefix)
+            )
+            if choices:
+                operations = ", ".join(f"`{key}`" for key in choices)
+                return (
+                    f"unknown computation {name!r}: name the variable sort "
+                    f"after {member!r}. Available operations: {operations}"
+                )
+            return f"unknown computation {name!r}"
         derived = "".join(part.capitalize() for part in member.split("_"))
         return (
             f"unknown computation {name!r}: the family {family} has no member "

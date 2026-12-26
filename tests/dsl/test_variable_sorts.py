@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.compiler._deduction_terms import atom_term
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.program import Program
@@ -569,3 +570,28 @@ syntax A
     assert bool(invoke_entry(module, "A.F.occurs.H", (value, 2)).value)
     assert not invoke_entry(module, "A.F.occurs.H", (value, 1)).value
     assert invoke_entry(module, "A.F.show", (value,)).value == "And(Ref(#0), Ref(#2))"
+
+
+@pytest.mark.parametrize(
+    ("operation", "arguments", "result"),
+    [("shift", "t, 0, 1", "A.F"), ("occurs", "t, 0", "Bool")],
+)
+def test_a_missing_variable_sort_names_the_available_operation(
+    operation: str, arguments: str, result: str
+) -> None:
+    source = f"""
+syntax A
+    sorts
+        H : index
+        F : object
+    constructors
+        Ref : H -> F
+
+define missing(t : A.F) : {result} !{{}} =
+    A.F.{operation}({arguments})
+"""
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(source)
+    message = str(raised.value)
+    assert f"A.F.{operation}.H" in message
+    assert "deriving" not in message
