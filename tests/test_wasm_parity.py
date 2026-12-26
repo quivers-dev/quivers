@@ -214,6 +214,23 @@ def test_foreign_probe_rejects_unassigned_targets_and_unverified_inputs():
         measure(dict(request, files={"probe.py": ""}), ["stan"])
 
 
+def test_browser_that_never_collects_cannot_start_the_matrix(
+    tmp_path, runner, monkeypatch
+):
+    import subprocess
+
+    node = "tests/test_a.py::test_a"
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"jobs": {"library": [node]}, "skips": []}))
+    results = tmp_path / "results"
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1)
+    )
+    with pytest.raises(SystemExit, match="before it could collect"):
+        runner["run"](tmp_path, results, 0)
+    assert json.loads((results / "0-0.json").read_bytes())["missing"] == [node]
+
+
 def test_crash_continues_only_unstarted_cases_and_still_fails(
     tmp_path, runner, monkeypatch
 ):

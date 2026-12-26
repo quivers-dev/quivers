@@ -2,7 +2,7 @@ import {peakRSS} from "./peak.mjs";
 import {execFile} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {createRequire} from "node:module";
-import {readFile} from "node:fs/promises";
+import {readFile, stat} from "node:fs/promises";
 import {resolve, sep} from "node:path";
 const require = createRequire(new URL("../package-index/package.json", import.meta.url));
 const {chromium} = require("playwright");
@@ -12,6 +12,12 @@ if (!args.length) args.push("--runslow", "tests");
 const selection = process.env.QVR_WASM_SELECTION;
 const selected = selection ? JSON.parse(await readFile(selection, "utf8")) : null;
 const origin = "http://127.0.0.1:8075";
+const archives = ["suite.tar.gz", "checkout.tar.gz"];
+for (const name of archives) {
+  const {size} = await stat(resolve(suite, name));
+  // Leave headroom for the envelope under Chromium's 100 MiB message limit.
+  if (size >= 74 * 1024 ** 2) throw Error(name + " is too large for route.fulfill: " + size);
+}
 const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
 // The test host can run only a declared external target's reference probe.
 // This binding is absent from runtime.js and from ordinary browser runs.
@@ -188,7 +194,9 @@ self.closeNotebook = () => {
 };
 
 try {
-  const archives = [{url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"}];
+  const archives = ${JSON.stringify(archives)}.map(name => ({
+    url: new URL(name, import.meta.url).href, path: "/repo",
+  }));
   // Any example may import a dependency written for an older release.
   // Only isolated measurements use the smaller current-program runtime.
   const migrations = ${JSON.stringify(process.env.QVR_WASM_MEASUREMENT !== "1")};
@@ -232,7 +240,7 @@ try {
       return route.fulfill({body: await readFile(new URL(name, import.meta.url), "utf8")});
     if (name === "packages.json")
       return route.fulfill({json: [...JSON.parse(await readFile(resolve(build, name))), ...files]});
-    const isTestAsset = files.includes(name) || name === "webppl.js" || name === "stanc.js" || name === "suite.tar.gz" || name.startsWith("jspm/");
+    const isTestAsset = files.includes(name) || name === "webppl.js" || name === "stanc.js" || archives.includes(name) || name.startsWith("jspm/");
     const dir = resolve(isTestAsset ? suite : build);
     const path = resolve(dir, name);
     if (!path.startsWith(dir + sep)) return route.abort();

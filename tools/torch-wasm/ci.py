@@ -211,6 +211,8 @@ def run(bundle: Path, results: Path, index: int) -> None:
         )
         if report["exit"] is None:
             print(log.read_text()[-1500:])
+            if collect and not report["complete_collection_log"]:
+                raise SystemExit("Browser stopped before it could collect the suite")
             # Keep the crash report intact. A new process can still test
             # the remaining IDs, provided collection finished and at least
             # one test started. No progress means no restart.

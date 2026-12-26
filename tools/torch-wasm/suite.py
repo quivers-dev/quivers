@@ -148,7 +148,12 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
             else:
                 urls.append(path.name)
                 shutil.copyfile(path, out / path.name)
-        with tarfile.open(out / "suite.tar.gz", "w:gz", compresslevel=2) as bundle:
+        # Playwright encodes each fulfilled route as one base64 DevTools
+        # message. Keep the checkout and installed dependencies separate.
+        with (
+            tarfile.open(out / "suite.tar.gz", "w:gz", compresslevel=2) as bundle,
+            tarfile.open(out / "checkout.tar.gz", "w:gz", compresslevel=2) as checkout,
+        ):
             bundle.add(tmp, "vendor")
             # Preserve the Git stream and generated files independently of
             # the current source tree. The assertions run in Chromium.
@@ -229,7 +234,7 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
             }
             snapshot = Path(tmp) / "checkout.json"
             snapshot.write_text(json.dumps(inventory))
-            bundle.add(snapshot, "checkout.json")
+            checkout.add(snapshot, "checkout.json")
             snapshot.write_text(json.dumps(distribution_records()))
             bundle.add(snapshot, "distributions.json")
             snapshot.write_text(json.dumps(list(beta_inputs()), allow_nan=False))
@@ -247,7 +252,7 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                     continue
                 file = build.ROOT / path
                 if file.is_file() and not file.is_symlink():
-                    bundle.add(file, path, recursive=False)
+                    checkout.add(file, path, recursive=False)
     (out / "suite.json").write_text(json.dumps(urls))
 
 
