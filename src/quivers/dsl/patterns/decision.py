@@ -238,13 +238,14 @@ class Switch(Node):
     kind: Literal["switch"] = "switch"
 
 
-class DecisionTree(dx.Model):
+class DecisionTree(ValueModel):
     """A compiled match.
 
     Parameters
     ----------
     nodes
-        Every node, indexed by its ``id``.
+        Every node, indexed by its ``id``. ValueModel decodes this immutable
+        tuple once, so traversal does not rebuild it at every edge.
     root
         The root node.
     """

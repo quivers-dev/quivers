@@ -20,6 +20,7 @@ the same machinery with no change here.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cached_property
 from typing import Literal, Protocol, cast
 
 import didactic.api as dx
@@ -322,6 +323,11 @@ class FamilyStructure(ValueModel):
             The alternatives; the representative of a family a module hides
             is the ``"hidden"`` alternative named by the family.
         """
+        return self._alternatives
+
+    @cached_property
+    def _alternatives(self) -> tuple[Alternative, ...]:
+        """Reuse constructor descriptions across coverage and lowering."""
         hidden = representative(self.family)
         return tuple(
             Alternative(
