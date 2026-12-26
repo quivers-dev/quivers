@@ -21,6 +21,7 @@ from quivers.qiec.types import (
     BOOL,
     STRING,
     RowField,
+    TypeApplication,
     TypeExpr,
     TypeRow,
     VariantType,
@@ -108,6 +109,20 @@ def validate_judgment(
             ) != set(query.sequence):
                 raise ValueError("a context requires the standard list constructors")
         inputs, result = judgment_types(query, families)
+        if isinstance(result, VariantType) and isinstance(
+            definition.output_type, TypeApplication
+        ):
+            from quivers.qiec.elimination import erased_variant
+
+            result, constructors = erased_variant(module, result)
+            family = registry.family_for_type(result)
+            if (
+                tuple(registry.constructor(c) for c in family.constructors)
+                != constructors
+            ):
+                raise ValueError(
+                    "judgment result constructors differ from the erased variant"
+                )
         require_compute_signature(
             definition, product_type(*inputs), result, "judgment query"
         )
@@ -124,6 +139,28 @@ def judgment_handler(
     form = system.forms[query.name]
     scoped = system.scoped_position(form)
     infer = query.operation == "infer"
+
+    output_type = definition.output_type
+    alternatives = {}
+    if infer and isinstance(output_type, TypeApplication):
+        from quivers.qiec.elimination import erased_variant
+
+        _, variant = judgment_types(query, families)
+        assert isinstance(variant, VariantType)
+        _, constructors = erased_variant(module, variant)
+        alternatives = dict(
+            zip(variant.row.labels, (c.id for c in constructors), strict=True)
+        )
+
+    def inject(label: str, payload: object) -> RuntimeConstructor | RuntimeVariant:
+        if isinstance(output_type, TypeApplication):
+            return RuntimeConstructor(
+                constructor=alternatives[label],
+                static_arguments=output_type.arguments,
+                fields=(payload,),
+                result_type=output_type,
+            )
+        return RuntimeVariant(label=label, payload=payload)
 
     def read(value: object, sort: str) -> Term:
         if not isinstance(value, RuntimeConstructor):
@@ -173,14 +210,14 @@ def judgment_handler(
             solved = problem.full(goal.arguments[output])
             decoded = instantiate_pattern(solved, {}, query.signature)
         except (JudgmentFailure, PatternError) as error:
-            return RuntimeVariant(label="Err", payload=f"{query.name}: {error}")
+            return inject("Err", f"{query.name}: {error}")
         sort = form.arguments[output].sort
         value = (
             families.value(decoded, sort)
             if isinstance(decoded, Term)
             else machine_value(data_value_type(query.signature, sort), decoded, numbers)
         )
-        return RuntimeVariant(label="Ok", payload=value)
+        return inject("Ok", value)
 
     def valid(value: object) -> bool:
         if not infer:
@@ -189,6 +226,14 @@ def judgment_handler(
                 or isinstance(value, torch.Tensor)
                 and value.dtype == torch.bool
                 and value.ndim == 0
+            )
+        if isinstance(output_type, TypeApplication):
+            return (
+                isinstance(value, RuntimeConstructor)
+                and value.constructor in alternatives.values()
+                and value.result_type == output_type
+                and value.static_arguments == output_type.arguments
+                and len(value.fields) == 1
             )
         return isinstance(value, RuntimeVariant) and value.label in ("Err", "Ok")
 

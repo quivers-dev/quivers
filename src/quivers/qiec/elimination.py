@@ -3449,6 +3449,20 @@ still be the module, and dropped when the module is collected.
 """
 
 
+def erased_variant(
+    module: str, variant: VariantType
+) -> tuple[TypeApplication, tuple[ConstructorDecl, ...]]:
+    """Return the type and ordered constructors for a closed first-order variant.
+
+    Foreign handlers returning variants use the same representation as
+    injections and cases in the surrounding program.
+    """
+    eraser = _Eraser(module, {})
+    erased = eraser.type(variant)
+    assert isinstance(erased, TypeApplication)
+    return erased, eraser.variant_family(variant.row.labels).constructors
+
+
 def _translations(module: QiecModule) -> dict[tuple[Strategy, bool], Elimination]:
     """The cached translations of this very module object.
 

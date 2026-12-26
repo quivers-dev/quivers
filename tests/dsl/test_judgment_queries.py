@@ -100,6 +100,15 @@ define plain() : Bool !{} =
     )
 
 
+def test_first_order_inference_preserves_both_variant_alternatives():
+    from quivers.qiec.elimination import first_order_module
+
+    module = deserialize(dumps(first_order_module(_module())))
+    assert isinstance(module, QiecModule)
+    assert invoke_entry(module, "typed", ()).value
+    assert invoke_entry(module, "fails", ()).value
+
+
 def test_checks_and_inference_on_a_binder_and_a_stuck_application():
     module = _module()
     assert invoke_entry(module, "typed", ()).value
