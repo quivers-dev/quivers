@@ -120,3 +120,22 @@ def test_pattern_coverage() -> None:
     assert module_to_source(parse(printed)) == printed
     module = loads(printed).qiec
     assert sample_program(module, "uses", data={"x": 2.0}).value == 2.0
+
+
+def test_abort_after_draw() -> None:
+    """Discard earlier scores only on the runs that actually refused."""
+    source = PROGRAM.replace(
+        "program uses(x : Real) : Row -> Out",
+        """program uses : Row -> Out
+    let x <- sample Normal(loc=0.0, scale=1.0)
+    score point = 1.0""",
+    )
+    program = loads(source).morphism
+    assert isinstance(program, CheckedProgram)
+    x = torch.tensor([-2.0, 1.0, 0.0, 3.0], requires_grad=True)
+    given = {"x": x}
+    log_joint = program.log_joint(torch.zeros(4, 1), given)
+    ordinary = torch.distributions.Normal(0.0, 1.0).log_prob(x) + 1.0
+    torch.testing.assert_close(log_joint, torch.where(x > 0, ordinary, -torch.inf))
+    (gradient,) = torch.autograd.grad(log_joint.sum(), x)
+    torch.testing.assert_close(gradient, torch.where(x > 0, -x, 0.0))
