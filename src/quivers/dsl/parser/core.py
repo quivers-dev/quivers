@@ -569,6 +569,14 @@ def _syntax_error_message(
             snippet = snippet[: _SNIPPET_MAX - 3] + "..."
         detail = repr(snippet)
     message = f"{file_path}: syntax error at line {line}, col {col}: {detail}"
+    if src[pos:end].strip() == b"where" and any(
+        tree.kind(node) == "handler_decl"
+        and int(tree.consts(node)["start-byte"])
+        <= pos
+        < int(tree.consts(node)["end-byte"])
+        for node in tree.vertices
+    ):
+        message += ". Handler clauses take no local definitions. Move the helper outside the handler."
     if _PROGRAM_LINE.search(src) and not _RETURN_WORD.search(src):
         message += "; every program body must end with a return step"
     return message

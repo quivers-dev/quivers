@@ -156,6 +156,7 @@ from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
     replace_locals as _replace_locals,
 )
+from quivers.dsl._list_resumptions import list_resume
 from quivers.dsl.let_expr_traversal import let_expr_children, substitute_let_expr
 from quivers.dsl.pure_builtins import (
     BUILTIN_REGISTRY,
@@ -12351,6 +12352,9 @@ class _Elaborator(
             instantiate its telescope.
         """
         signature = self.computation_signatures.get(authored.callee)
+        traversal = list_resume(self, authored, scope, context, path, static_bindings)
+        if traversal is not None:
+            return traversal
         if (
             signature is None
             and authored.callee == "traverse"
