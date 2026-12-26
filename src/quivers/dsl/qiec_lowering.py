@@ -3046,9 +3046,7 @@ class _DidacticGadtProjection:
         GADTDeclarationError
             If the argument cannot be expressed.
         """
-        if isinstance(
-            term, (TypeVariable, TypeApplication, FunctionType, EqualityType)
-        ):
+        if is_type(term):
             return self._type_term(term, scope)
         if isinstance(term, IndexVariable):
             return scope[term.name]
@@ -3127,9 +3125,7 @@ class _DidacticGadtProjection:
         DidacticSortExpr
             The sort expression for the term's own sort.
         """
-        if isinstance(
-            term, (TypeVariable, TypeApplication, FunctionType, EqualityType)
-        ):
+        if is_type(term):
             return self.type_codes()
         if isinstance(term, (EffectVariable, EffectRef)):
             return self.effect_codes()
