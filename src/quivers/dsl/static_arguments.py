@@ -183,8 +183,10 @@ def rename_template_statics(
         name: QiecTypeName(name=target, line=line, col=col)
         for name, target in {**objects, **morphisms}.items()
     }
-    for name, argument in statics.items():
-        names.setdefault(name, argument)
+    # A size serving as a plate has a private object name as well.
+    # Nested static arguments need the original size, as do the types
+    # written in let expressions (see program_templates.written_statics).
+    names.update(statics)
     return tuple(rename_static_argument(argument, names) for argument in arguments)
 
 

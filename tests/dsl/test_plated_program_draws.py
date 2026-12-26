@@ -339,6 +339,22 @@ def test_a_plate_over_a_static_size_of_the_drawing_program() -> None:
     )
 
 
+def test_a_nested_traversal_reads_the_static_run_count() -> None:
+    source = (
+        "define twice(x : Real) : Real !{} =\n    return 2.0 * x\n\n"
+        + ONE
+        + "    let c <- twice(u)\n    return c\n\n"
+        + "program group[n : Nat](k : Real) : Once -> n\n"
+        + "    let g : n <- program one(k)\n    return g\n\n"
+        + "export program many(m : Real) : Draws -> Draws\n"
+        + "    let r <- program group[3](m)\n    return r\n"
+    )
+    result = loads(HEAD + source).run(
+        "many", data={"m": M}, sites={"r$u": tuple(U)}, seed=0
+    )
+    assert result.value.tolist() == pytest.approx([2 * u for u in U])
+
+
 def test_a_plate_over_named_values() -> None:
     _agree(
         ONE + "    return u\n" + _caller("one(m)", "Side", "Side"),
