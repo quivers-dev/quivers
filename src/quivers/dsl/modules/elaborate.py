@@ -2013,6 +2013,7 @@ class ModuleSystem:
         # The computations of the run program that specialize generic code,
         # by flat name; `emit` fills it.
         self.specialized: list[str] = []
+        self.checking_specialized: list[str] = []
         self.witnesses: list[Witness] = []
         # The region instances the programs emitted, whose scopes'
         # spellings `spellings` records; `emit` fills it.
@@ -9187,13 +9188,13 @@ class ModuleSystem:
     def _record_specialized(
         self, statement: Statement, context: Context, mode: Mode
     ) -> None:
-        """Record a run program's computation that specializes generic code.
+        """Record a concrete instance whose generic case analysis is checked.
 
         Generic code (a functor's body, a computation with module
         parameters) is checked once, in the checking program, at its
         parameters' signatures; a case analysis there is judged against
         the bound, which may admit constructors no instance has yet. Its
-        instances in the run program are not judged again for coverage or
+        concrete instances in either program are not judged again for coverage or
         redundancy (`quivers.dsl.ast_nodes.Module.specialized`); its
         ``where`` definitions are lowered with it.
 
@@ -9206,12 +9207,17 @@ class ModuleSystem:
         mode : Mode
             The program being built.
         """
-        if (
-            mode == "runtime"
-            and isinstance(statement, QiecComputationDecl)
-            and self.is_generic(self.generic(context.region))
+        if not isinstance(statement, QiecComputationDecl) or not self.is_generic(
+            self.generic(context.region)
         ):
+            return
+        if mode == "runtime":
             self.specialized.append(statement.name)
+        elif not self.is_generic(context.identity):
+            # An ordinary definition can call the template in the checking
+            # program too. Its concrete copy has the same case analysis as
+            # the generic declaration checked alongside it.
+            self.checking_specialized.append(statement.name)
 
     def _notation_resolvers(self, context: Context) -> tuple[ModuleNotations, ...]:
         """Who resolves notation references in a region: it, then its file."""

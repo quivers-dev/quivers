@@ -8,6 +8,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- An exported definition can call a generic computation at a closed instance of an open deduction signature. The compiler checks the cases against the signature once, including the required final case.
 - The compiler now accepts records and variants as type arguments to indexed families. The omission prevented Clocks and Spatial from loading in the Time Series workspace.
 - When a call to `shift` or `occurs` omits the variable sort, the diagnostic identifies the available sorts.
 - A deduction signature can derive a quotation when an extension introduces the first constructor of a sort. The generated inclusion and fold now check in this case.
