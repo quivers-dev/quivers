@@ -51,6 +51,7 @@ from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
     using_checked_verdicts,
 )
+from quivers.dsl.deduction_data import ConstructorPlaceError
 from quivers.dsl.deduction_schemata import IndexValueNameError
 from quivers.dsl.loading import check_past_codomains
 from quivers.dsl.modules import (
@@ -142,6 +143,27 @@ def _position_argument(error: BaseException) -> tuple[int | None, TypeExpr] | No
                 return current.argument[1], current.expected
             return None
         current = current.__cause__ or current.__context__
+    return None
+
+
+def _misplaced_constructor(error: BaseException) -> MisplacedConstructor | None:
+    """The constructor a refusal places in a slot that cannot hold it.
+
+    Parameters
+    ----------
+    error : BaseException
+        The compiler's refusal.
+
+    Returns
+    -------
+    MisplacedConstructor or None
+        The constructor and its slot, or None when the refusal is another.
+    """
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, ConstructorPlaceError):
+            return MisplacedConstructor(name=current.constructor, slot=current.slot)
+        current = current.__cause__
     return None
 
 
@@ -715,6 +737,21 @@ class MemberRead(dx.Model):
     name: str
 
 
+class MisplacedConstructor(dx.Model):
+    """A constructor's name the compiler refused in a slot of a deduction.
+
+    Parameters
+    ----------
+    name : str
+        The constructor, as written.
+    slot : str
+        What the slot holds, as the compiler spells it.
+    """
+
+    name: str
+    slot: str
+
+
 class CheckedFile(ValueModel):
     """What the target compiler finds when it checks one file of a unit.
 
@@ -761,6 +798,10 @@ class CheckedFile(ValueModel):
         The zero-based argument and required type of a call rejected
         for passing an integer. A missing position indicates a vector of
         integers rejected during static inference, before kernel checking.
+    misplaced : MisplacedConstructor or None
+        The constructor written where its value cannot stand, when that is
+        why the program does not check; `failure_line` and
+        `failure_column` place it.
     shared_index_value : str or None
         The index value a constraint names that is also a variable of the
         schema, when that is why the program does not check.
@@ -793,6 +834,7 @@ class CheckedFile(ValueModel):
     position_argument: tuple[int | None, TypeExpr] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    misplaced: MisplacedConstructor | None = None
     shared_index_value: str | None = None
     fault: str | None = None
 
@@ -1380,6 +1422,7 @@ class MigrationUnit(ValueModel):
         failed_at = 0
         failed_column = 0
         position_argument: tuple[int | None, TypeExpr] | None = None
+        misplaced: MisplacedConstructor | None = None
         shared_index_value: str | None = None
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
@@ -1414,6 +1457,7 @@ class MigrationUnit(ValueModel):
             if refused is not None:
                 failure = str(refused)
                 code, failed_in, failed_at, failed_column = _diagnostic(refused, flat)
+                misplaced = _misplaced_constructor(refused)
                 shared_index_value = _shared_index_value(refused)
             if (
                 refused is error
@@ -1546,6 +1590,7 @@ class MigrationUnit(ValueModel):
             failure_line=failed_at,
             failure_column=failed_column,
             position_argument=position_argument,
+            misplaced=misplaced,
             shared_index_value=shared_index_value,
         )
 

@@ -122,6 +122,31 @@ class DataTypeError(ValueError):
         self.col = col
 
 
+class ConstructorPlaceError(DataTypeError):
+    """A constructor's name written where its value cannot stand.
+
+    Parameters
+    ----------
+    message : str
+        What is wrong.
+    line : int
+        Where.
+    col : int
+        Where.
+    constructor : str
+        The constructor's name, as written.
+    slot : str
+        What the place holds, as the message spells it.
+    """
+
+    def __init__(
+        self, message: str, line: int, col: int, *, constructor: str, slot: str
+    ) -> None:
+        super().__init__(message, line, col)
+        self.constructor = constructor
+        self.slot = slot
+
+
 type _Where = tuple[int, int]
 """The source line and column a diagnostic blames."""
 
@@ -1819,7 +1844,8 @@ class _Typing:
         ------
         DataTypeError
             If the slot holds no value of the constructor's type, or the
-            constructor takes arguments.
+            constructor takes arguments; a `ConstructorPlaceError` when the
+            name is a constructor in scope where it is written.
         """
         name = expr.name
         denoted = self.constructs(name, node)
@@ -1840,31 +1866,43 @@ class _Typing:
             if expected is not None and expected[0] == "data"
             else None
         )
+        slot = (
+            "a symbol of the deduction or a position"
+            if expected is None or expected == _PLAIN
+            else _spell(expected)
+        )
         if found is None:
             types = denoted or tuple(owners)
             if not types and expected is not None and expected[0] == "data":
                 self.constructor(expected[1], name, node, expr)
-            place = (
-                "a symbol of the deduction or a position is expected"
-                if expected is None or expected == _PLAIN
-                else f"{_spell(expected)} is expected"
+            if not types:
+                self.fail(
+                    f"{name!r} is no symbol of the deduction and no constructor of "
+                    "the data its items hold",
+                    node,
+                    expr,
+                )
+            wrong = (
+                f"{name!r} is {self.described(types)}, written where {slot} is "
+                f"expected{advice}"
             )
-            self.fail(
-                f"{name!r} is {self.described(types)}, written where {place}{advice}"
-                if types
-                else f"{name!r} is no symbol of the deduction and no constructor of "
-                "the data its items hold",
-                node,
-                expr,
-            )
-        if found.fields:
-            self.fail(
+        elif found.fields:
+            wrong = (
                 f"{name!r} takes {len(found.fields)} arguments and is written with "
-                f"none{advice}",
-                node,
-                expr,
+                f"none{advice}"
             )
-        return expected
+        else:
+            return expected
+        if not denoted:
+            self.fail(wrong, node, expr)
+        place = expr if expr.line else node
+        raise ConstructorPlaceError(
+            f"deduction {self.deduction.name!r}: {wrong}",
+            place.line,
+            place.col,
+            constructor=name,
+            slot=slot,
+        )
 
     def owners_of(self, symbol: str, node: _Node) -> list[str]:
         """The data types a head names a constructor of, read where it is written.
