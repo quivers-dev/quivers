@@ -180,6 +180,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-effect-interchange",
         "qiec-effect-law",
         "qiec-elaboration",
+        "qiec-erasure",
         "qiec-forward-comparison-use",
         "qiec-forward-limit",
         "qiec-first-order",

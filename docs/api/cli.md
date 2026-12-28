@@ -65,6 +65,9 @@ Diagnostic codes:
 - `qiec-malformed`: an input the core accepts from outside the compiler (a
   QIEC module read as JSON, a trace address, a provenance record) is not a
   form the core defines.
+- `qiec-erasure`: a checked module records that its axis names, or the elements of
+  its finite types, are erased, and a declaration, a type or a term in it is not
+  held in that form, or the module is a checking program, which is never erased.
 - `qiec-foreign`: a foreign handler's semantics (a chart, witness, quotient,
   outcome adapter, linear goal, string graph, or text relation) does not
   match the families, constructors, or query signature of the handler it
