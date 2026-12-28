@@ -76,7 +76,7 @@ def _agree(
     assert float(machine.log_joint) == pytest.approx(expected, abs=1e-9)
 
 
-def _caller(call: str, codomain: str = "Draws", plate: str = "Draws") -> str:
+def _caller(call: str, codomain: str = "Real 1", plate: str = "Draws") -> str:
     """The program that draws ``one`` over a plate."""
     return (
         f"\nexport program many(m : Real) : Draws -> {codomain}\n"
@@ -84,16 +84,16 @@ def _caller(call: str, codomain: str = "Draws", plate: str = "Draws") -> str:
     )
 
 
-ONE = """program one(k : Real) : Once -> Once
+ONE = """program one(k : Real) : Once -> Real 1
     let u <- sample Normal(loc=k, scale=1.0)
 """
 
 
 def test_each_run_draws_its_own_site() -> None:
     source = (
-        "program one() : Once -> Once\n"
+        "program one() : Once -> Real 1\n"
         "    let u <- sample Uniform(low=0.0, high=1.0)\n    return u\n\n"
-        "export program many() : Draws -> Draws\n"
+        "export program many() : Draws -> Real 1\n"
         "    let us : Draws <- program one()\n    return us\n"
     )
     program = loads(HEAD + source)
@@ -138,11 +138,11 @@ def test_a_call_reads_the_inner_vector_of_each_run(static: str, plate: str) -> N
     source = (
         "define total[n : Nat](v : Real[Fin n], k : Real) : Real !{} =\n"
         "    return sum(v) + k\n\n"
-        "program one[n : Nat](k : Real) : Once -> Once\n"
+        "program one[n : Nat](k : Real) : Once -> Real 1\n"
         "    let v : n <- sample Normal(loc=k, scale=1.0)\n"
         f"    let c <- total{static}(v, k)\n"
         "    let y <- sample Normal(loc=c, scale=0.5)\n    return y\n"
-        + _caller("one[2](m)", plate, plate)
+        + _caller("one[2](m)", plate=plate)
     )
     _agree(
         source,
@@ -160,7 +160,7 @@ def test_a_call_over_two_run_axes_is_refused_at_the_call() -> None:
         "define twice(x : Real) : Real !{} =\n    return 2.0 * x\n\n"
         + ONE
         + "    let y <- twice(u)\n    return y\n"
-        + _caller("one(m)", "Draws * Two", "Draws * Two")
+        + _caller("one(m)", plate="Draws * Two")
     )
     text = HEAD + source
     with pytest.raises(CompileError, match="takes one run axis") as error:
@@ -193,7 +193,7 @@ def test_the_plate_indexes_returned_records() -> None:
 def test_a_shared_pure_call_has_one_value_for_all_runs() -> None:
     _agree(
         "define twice(x : Real) : Real !{} =\n    return 2.0 * x\n\n"
-        "program one(k : Real) : Once -> Once\n"
+        "program one(k : Real) : Once -> Real 1\n"
         "    let c <- twice(k)\n"
         "    let u <- sample Normal(loc=c, scale=1.0)\n    return u\n"
         + _caller("one(m)"),
@@ -207,7 +207,7 @@ def test_an_observation_is_scored_once_for_each_run() -> None:
     source = (
         ONE
         + "    observe y <- Normal(loc=u, scale=0.5)\n    return u\n"
-        + "\nexport program many(m : Real) : Draws -> Draws\n"
+        + "\nexport program many(m : Real) : Draws -> Real 1\n"
         + "    let r : Draws <- program one(m)\n    return r\n"
     )
     _agree(
@@ -239,7 +239,7 @@ def test_a_plated_site_takes_the_plate_in_front_of_its_own() -> None:
     _agree(
         ONE
         + "    let v : Two <- sample Normal(loc=u, scale=1.0)\n    return v\n"
-        + _caller("one(m)", "Draws * Two"),
+        + _caller("one(m)"),
         {"r$u": U, "r": V},
         sum(_normal(u, M) + sum(_normal(v, u) for v in row) for u, row in zip(U, V)),
         native=False,
@@ -251,9 +251,9 @@ def test_a_declared_sampler_keeps_its_clock_parameters(size: int) -> None:
     plate = "Two" if size == 2 else "Draws"
     source = (
         SHIFTED
-        + "\nprogram one(loc : Real[Fin 2]) : Once -> Two\n"
+        + "\nprogram one(loc : Real[Fin 2]) : Once -> Real 1\n"
         + "    let v : Two <- sample Shifted(loc=loc, scale=0.5)\n    return v\n"
-        + _caller("one([0.1, 0.4])", f"{plate} * Two", plate)
+        + _caller("one([0.1, 0.4])", plate=plate)
     )
     sampled = loads(HEAD + source).run("many", data={"m": M}, seed=0)
     assert sampled.value.shape == (size, 2)
@@ -277,7 +277,7 @@ def test_a_declared_sampler_reads_a_separate_location_per_run() -> None:
         + "\n"
         + ONE
         + "    let v : Two <- sample Shifted(loc=u, scale=0.5)\n    return v\n"
-        + _caller("one(m)", "Draws * Two")
+        + _caller("one(m)")
     )
     _agree(
         source,
@@ -294,7 +294,7 @@ def test_a_plated_argument_keeps_its_own_axis() -> None:
     _agree(
         ONE.replace("let u <-", "let u : Two <-")
         + "    let v : Two <- sample Normal(loc=u, scale=0.5)\n    return v\n"
-        + _caller("one(m)", "Draws * Two"),
+        + _caller("one(m)"),
         {"r$u": V, "r": [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]},
         sum(
             _normal(u, M) + _normal(v, u, 0.5)
@@ -321,15 +321,15 @@ def test_an_index_reads_one_runs_value() -> None:
 def test_a_simplex_draw_keeps_its_event_axis() -> None:
     weights = [[0.1, 0.9], [0.3, 0.7], [0.5, 0.5]]
     _agree(
-        "program one(k : Real) : Once -> Two\n"
+        "program one(k : Real) : Once -> Real 1\n"
         "    let w <- sample Dirichlet(concentration=[1.0, 2.0]) [over=Two]\n"
-        "    return w\n" + _caller("one(m)", "Draws * Two"),
+        "    return w\n" + _caller("one(m)"),
         {"r": weights},
         sum(math.log(2 * row[1]) for row in weights),
     )
 
 
-NESTED = """program leaf(c : Real) : Once -> Once
+NESTED = """program leaf(c : Real) : Once -> Real 1
     let w <- sample Normal(loc=c, scale=2.0)
     return w
 
@@ -352,7 +352,7 @@ def test_a_nested_plate_goes_inside_the_outer_one() -> None:
         NESTED
         + ONE
         + "    let v : Two <- program leaf(u)\n    return v\n"
-        + _caller("one(m)", "Draws * Two"),
+        + _caller("one(m)"),
         {"r$u": U, "r": V},
         sum(
             _normal(u, M) + sum(_normal(v, u, 2.0) for v in row) for u, row in zip(U, V)
@@ -363,9 +363,9 @@ def test_a_nested_plate_goes_inside_the_outer_one() -> None:
 
 def test_a_static_size_is_the_drawn_programs_own() -> None:
     _agree(
-        "program one[n : Nat](k : Real) : Once -> n\n"
+        "program one[n : Nat](k : Real) : Once -> Real 1\n"
         "    let v : n <- sample Normal(loc=k, scale=1.0)\n    return v\n"
-        + _caller("one[2](m)", "Draws * Two"),
+        + _caller("one[2](m)"),
         {"r": V},
         sum(_normal(v, M) for row in V for v in row),
     )
@@ -375,9 +375,9 @@ def test_a_plate_over_a_static_size_of_the_drawing_program() -> None:
     _agree(
         ONE
         + "    return u\n\n"
-        + "program group[n : Nat](k : Real) : Once -> n\n"
+        + "program group[n : Nat](k : Real) : Once -> Real 1\n"
         + "    let g : n <- program one(k)\n    return g\n"
-        + "\nexport program many(m : Real) : Draws -> Draws\n"
+        + "\nexport program many(m : Real) : Draws -> Real 1\n"
         + "    let r <- program group[3](m)\n    return r\n",
         {"r": U},
         sum(_normal(u, M) for u in U),
@@ -389,9 +389,9 @@ def test_a_nested_traversal_reads_the_static_run_count() -> None:
         "define twice(x : Real) : Real !{} =\n    return 2.0 * x\n\n"
         + ONE
         + "    let c <- twice(u)\n    return c\n\n"
-        + "program group[n : Nat](k : Real) : Once -> n\n"
+        + "program group[n : Nat](k : Real) : Once -> Real 1\n"
         + "    let g : n <- program one(k)\n    return g\n\n"
-        + "export program many(m : Real) : Draws -> Draws\n"
+        + "export program many(m : Real) : Draws -> Real 1\n"
         + "    let r <- program group[3](m)\n    return r\n"
     )
     result = loads(HEAD + source).run(
@@ -402,7 +402,7 @@ def test_a_nested_traversal_reads_the_static_run_count() -> None:
 
 def test_a_plate_over_named_values() -> None:
     _agree(
-        ONE + "    return u\n" + _caller("one(m)", "Side", "Side"),
+        ONE + "    return u\n" + _caller("one(m)", plate="Side"),
         {"r": U},
         sum(_normal(u, M) for u in U),
         native=False,
@@ -413,7 +413,7 @@ def test_two_draws_of_one_plate_are_separate_sites() -> None:
     source = (
         ONE
         + "    return u\n"
-        + "\nexport program many(m : Real) : Draws -> Draws\n"
+        + "\nexport program many(m : Real) : Draws -> Real 1\n"
         + "    let r : Draws <- program one(m)\n"
         + "    let s : Draws <- program one(m)\n    return s\n"
     )
@@ -426,7 +426,7 @@ MARGINAL = (
     + "        observe y <- Normal(loc=u, scale=1.0)\n    return u\n"
 )
 COMPONENT = (
-    "program one(k : Real) : Once -> Two\n"
+    "program one(k : Real) : Once -> Real 1\n"
     "    let w <- sample Dirichlet(concentration=[1.0, 2.0])\n    return w\n"
 )
 
@@ -462,7 +462,7 @@ def test_a_site_that_takes_no_axis_is_refused_where_it_is_written(
 @pytest.mark.parametrize("over", ["Two", "[Two]"])
 def test_a_family_over_one_axis_under_a_plate_is_compiled(over: str) -> None:
     _agree(
-        "export program many(m : Real) : Draws -> Draws * Two\n"
+        "export program many(m : Real) : Draws -> Real 1\n"
         f"    let r : Draws <- sample Normal(loc=m, scale=1.0) [over={over}]\n"
         "    return r\n",
         {"r": V},

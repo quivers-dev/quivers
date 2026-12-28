@@ -155,7 +155,9 @@ def test_both_machines_compute_the_closed_form_mean():
 _SHAPES = """
 object Resp : FinSet 2
 
-program model(a : Real[Fin 2, Fin 2], c : Real[Fin 3]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(a : Real[Fin 2, Fin 2], c : Real[Fin 3]) : Resp -> Measurement
     let s <- sample HalfNormal(scale=1.0)
     let m = {expr}
     observe y : Resp <- Normal(loc=m, scale=s)
@@ -225,7 +227,9 @@ def test_triangular_solve_checks_column_major_results_on_replay(invalid, extent)
     source = f"""
 object Resp : FinSet {extent}
 
-program model(a : Real[Fin {extent}, Fin {extent}], b : Real[Fin {extent}, Fin {extent}]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(a : Real[Fin {extent}, Fin {extent}], b : Real[Fin {extent}, Fin {extent}]) : Resp -> Measurement
     let solved = triangular_solve(a, transpose(b), lower=true)
     let m = sum(solved * solved)
     observe y : Resp <- Normal(loc=m, scale=1.0)
@@ -263,7 +267,9 @@ export model
 _TRANSPILED = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Measurement
     let scale <- sample HalfNormal(scale=1.0)
     let covariance = scale * scale * left
     let r = {expr}
@@ -770,7 +776,9 @@ def _agrees(joints: tuple[float, float]) -> bool:
 _COMPOSED = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Measurement
     let scale <- sample HalfNormal(scale=1.0)
     let covariance = scale * scale * left
     {body}
@@ -1090,7 +1098,9 @@ export model
 _COMPLEX_OPERANDS = """
 object Resp : FinSet 3
 
-program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Measurement
     let scale <- sample HalfNormal(scale=1.0)
     let z = complex(left, scale * transpose(left))
     let w = complex(v, scale * v)

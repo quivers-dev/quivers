@@ -39,6 +39,7 @@ from quivers.transpile import UnsupportedConstruct, transpile
 PLACED = """instance random : Random
 
 object Trial : FinSet 1
+object ResponseCode : Int
 object Row : FinSet 4
 object Place : FinSet 3
 object Many : FinSet 2000
@@ -78,7 +79,7 @@ def _mass(place: int, rate: float, places: int) -> float:
     return -rate * place - math.log(total)
 
 
-OBSERVED = """program seen(y : Int[Fin Row]) : Row -> Row
+OBSERVED = """program seen(y : Int[Fin Row]) : Row -> ResponseCode
     let rate <- sample HalfNormal(scale=1.0)
     observe y : Row <- Placed[3](rate=rate)
     return y
@@ -114,7 +115,7 @@ def test_an_observation_binds_the_written_size() -> None:
 @pytest.mark.parametrize("places", [2, 5])
 def test_a_sampler_draws_at_the_written_size(places: int) -> None:
     """Draws cover the written places with the written law's frequencies."""
-    source = f"""{PLACED}program drawn() : Many -> Many
+    source = f"""{PLACED}program drawn() : Many -> ResponseCode
     let y : Many <- sample Placed[{places}](rate=0.3)
     return y
 """
@@ -133,7 +134,7 @@ def test_a_sampler_draws_at_the_written_size(places: int) -> None:
 
 def test_a_marginalized_latent_is_drawn_at_the_written_size() -> None:
     """A block over a family without finite support draws at the written size."""
-    source = f"""{PLACED}program summed(y : Real) : Trial -> Trial
+    source = f"""{PLACED}program summed(y : Real) : Trial -> Real 1
     marginalize z <- Placed[3](rate=0.7)
         observe y <- Normal(loc=real(z), scale=1.0)
     return y
@@ -148,15 +149,15 @@ def test_a_marginalized_latent_is_drawn_at_the_written_size() -> None:
 
 def test_a_size_may_be_the_programs_own_binder() -> None:
     """A generic program passes its binder on, at each size it is run at."""
-    source = f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> Trial
+    source = f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> ResponseCode
     observe y <- Placed[k](rate=0.5)
     return y
 
-program two(y : Int) : Trial -> Trial
+program two(y : Int) : Trial -> ResponseCode
     let a <- program generic[2](y)
     return y
 
-program four(y : Int) : Trial -> Trial
+program four(y : Int) : Trial -> ResponseCode
     let a <- program generic[2 + 2](y)
     return y
 """
@@ -173,7 +174,7 @@ program four(y : Int) : Trial -> Trial
 def test_a_generic_program_runs_as_an_entry_at_a_given_size() -> None:
     """The size stays the program's binder until the entry is instantiated."""
     module = _lower(
-        f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> Trial
+        f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> ResponseCode
     observe y <- Placed[k + 1](rate=0.5)
     return y
 """
@@ -189,7 +190,7 @@ def test_a_generic_program_runs_as_an_entry_at_a_given_size() -> None:
         assert float(run.log_joint) == pytest.approx(_mass(1, 0.5, size + 1), rel=1e-12)
 
 
-SIZED = """program vector(y : Real[Fin Place]) : Place -> Place
+SIZED = """program vector(y : Real[Fin Place]) : Place -> Real 1
     observe y <- Sized[{sizes}](loc=[0.5, 1.0, 1.5])
     return y
 """
@@ -223,7 +224,7 @@ def test_sizes_that_do_not_fit_the_telescope_are_refused(
     draw: str, fragment: str
 ) -> None:
     """Each binder takes one size, and only binders take sizes."""
-    source = f"""{PLACED}program seen(y : Int) : Trial -> Trial
+    source = f"""{PLACED}program seen(y : Int) : Trial -> ResponseCode
     observe y <- {draw}
     return y
 """
@@ -232,7 +233,7 @@ def test_sizes_that_do_not_fit_the_telescope_are_refused(
     assert fragment in str(raised.value)
 
 
-INFERRED = """program seen(y : Real[Fin Place]) : Place -> Place
+INFERRED = """program seen(y : Real[Fin Place]) : Place -> Real 1
     observe y <- Plain(loc=[0.5, 1.0, 1.5])
     return y
 
@@ -295,12 +296,13 @@ def test_written_sizes_cross_the_wire_and_inferred_ones_leave_no_field() -> None
 
 
 _COUPLED = """object Trial : FinSet 1
+object ResponseCode : Int
 
 distribution Paired[n : Nat, m : Nat](a : Real[Fin (n + m)], b : Real[Fin (n + m + m)]) : Real
     define log_density(y : Real) : Real !{{}} =
         return y * (sum(for i : Fin n. 1.0) + 10.0 * sum(for j : Fin m. 1.0))
 
-program seen(a : Real[Fin {first}], b : Real[Fin {second}], y : Real) : Trial -> Trial
+program seen(a : Real[Fin {first}], b : Real[Fin {second}], y : Real) : Trial -> Real 1
     observe y <- Paired(a=a, b=b)
     return y
 

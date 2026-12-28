@@ -229,7 +229,9 @@ _REFUSALS = """
 object Row : FinSet 1
 object H : FinSet 4
 object G : FinSet 3
-program p : Row -> Row
+family Measurement : Type = Real
+
+program p : Row -> Measurement
     let v : H <- sample Normal(loc=0.0, scale=1.0)
     let w : G <- sample Normal(loc=0.0, scale=1.0)
     LET

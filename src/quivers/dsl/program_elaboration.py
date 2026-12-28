@@ -697,8 +697,10 @@ class CodomainElement(dx.Model):
         ``"declared"`` for a declared type, or ``"product"`` for a product
         type, whose components follow as the next ``parts`` subtrees.
     written
-        A declared type as the root module writes it, when the root can
-        name it, else ``None``.
+        The root spelling of a declared type or the literal size of a
+        finite position, when available.
+    data_sized
+        Whether an input tensor fixes the size of this position type.
     parts
         The number of component subtrees following a product node; zero
         for every other node.
@@ -707,6 +709,7 @@ class CodomainElement(dx.Model):
     kind: str
     written: str | None = None
     parts: int = 0
+    data_sized: bool = False
 
 
 class CodomainFactor(dx.Model):
@@ -11851,6 +11854,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             extent = fin_extent(type_)
             if isinstance(extent, IndexLiteral):
                 return (CodomainElement(kind="Fin", written=str(extent.value)),)
+            if (
+                isinstance(extent, IndexVariable)
+                and self._program_state is not None
+                and extent.name in self._program_state.open_extents
+            ):
+                return (CodomainElement(kind="Fin", data_sized=True),)
             return (CodomainElement(kind=type_.constructor.name),)
         return (CodomainElement(kind="declared", written=self._written_type(type_)),)
 

@@ -443,9 +443,9 @@ def test_selected_program_can_omit_another_programs_interval():
         _SOURCE
         + """
 object Start : FinSet 1
-object Result : FinSet 1
+object Result : Real 1
 
-program interval : Start -> Result
+program interval : Start -> Bool * Bool
     let out <- alias(true, false)
     return out
 

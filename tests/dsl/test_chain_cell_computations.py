@@ -358,7 +358,9 @@ object Row : FinSet 1
 define scaled[n : Nat](xs : Real[Fin n]) : Real !{} =
     return sum(xs)
 
-program law[n : Nat](xs : Real[Fin n]) : Row -> Row
+family Measurement : Type = Real
+
+program law[n : Nat](xs : Real[Fin n]) : Row -> Measurement
     let mean <- scaled[n](xs)
     observe y <- Normal(loc=mean, scale=1.0)
     return y

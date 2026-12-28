@@ -35,7 +35,7 @@ object C : FinSet {CHANNELS}
 object N : FinSet {SAMPLES}
 object One : FinSet 1
 
-program density(x : Real[Fin C, Fin N], tapers : Real[Fin K, Fin N]) : One -> One
+program density(x : Real[Fin C, Fin N], tapers : Real[Fin K, Fin N]) : One -> Real 1
     let s <- sample HalfNormal(scale=1.0)
     let t = for k : Fin K, c : Fin C, n : Fin N. x[c, n] * tapers[k, n]
     let m = mean(mean(mean(t * t)))

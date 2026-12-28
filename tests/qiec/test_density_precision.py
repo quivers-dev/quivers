@@ -578,7 +578,7 @@ def _source(family: str, parameters: dict[str, float | int]) -> str:
     return f"""
 object Resp : FinSet 1
 
-program model() : Resp -> Resp
+program model() : Resp -> Real 1
     let s <- sample {family}({arguments})
     observe y : Resp <- Normal(loc=0.0, scale=1.0)
     return y
@@ -704,7 +704,7 @@ def test_integer_inputs_score_literal_families_in_float64():
         """
 object Resp : FinSet 1
 
-program model() : Resp -> Resp
+program model() : Resp -> Int
     let s <- sample Poisson(rate=2.3)
     observe y : Resp <- Poisson(rate=1.5)
     return y
@@ -884,7 +884,7 @@ def _truncated_program(base: str, low: float, high: float | None):
         f"""
 object Resp : FinSet 1
 
-program model() : Resp -> Resp
+program model() : Resp -> Real 1
     let s <- sample Restrict(base={base}, low={low!r}{bound})
     observe y : Resp <- Normal(loc=0.0, scale=1.0)
     return y
@@ -1099,7 +1099,7 @@ def _horseshoe_exact(x: Number, a: dict[str, Number | int]) -> Number:
 _LET_PROGRAM = """
 object Resp : FinSet 3
 
-program model() : Resp -> Resp
+program model() : Resp -> Real 1
     let c = {expression}
     let s <- sample HalfNormal(scale=1.0)
     let sd = s + c
@@ -1218,7 +1218,7 @@ _VECTOR_PROGRAM = """
 object Resp : FinSet 1
 object K : FinSet {size}
 
-program model() : Resp -> Resp
+program model() : Resp -> Real 1
     let s{annotation} <- sample {family}({arguments}){over}
     observe y : Resp <- Normal(loc=0.0, scale=1.0)
     return y
@@ -1397,7 +1397,7 @@ _GP_LOCATIONS = {
 def _gp_program(locations: str, hyper: str, draws: str = "") -> Program:
     return loads(f"""
 object K : FinSet 3
-program model(x : {locations}) : K -> K
+program model(x : {locations}) : K -> Real 1
 {draws}    let f <- sample GP({hyper}, inputs=x) [over=K]
     return f
 export model

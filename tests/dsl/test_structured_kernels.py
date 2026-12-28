@@ -35,7 +35,9 @@ _S = 0.7
 _HEADER = """
 object Resp : FinSet 4
 
-program model(rows : Int[Fin 9], cols : Int[Fin 9], vals : Real[Fin 9], srows : Int[Fin 10], scols : Int[Fin 10], svals : Real[Fin 10], x : Real[Fin 4], obs : Bool[Fin 4], fst : Bool[Fin 4], ar : Real[Fin 2], ma : Real[Fin 1], cov : Real[Fin 4, Fin 4]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(rows : Int[Fin 9], cols : Int[Fin 9], vals : Real[Fin 9], srows : Int[Fin 10], scols : Int[Fin 10], svals : Real[Fin 10], x : Real[Fin 4], obs : Bool[Fin 4], fst : Bool[Fin 4], ar : Real[Fin 2], ma : Real[Fin 1], cov : Real[Fin 4, Fin 4]) : Resp -> Measurement
     let s <- sample HalfNormal(scale=1.0)
 {body}
     observe y : Resp <- Normal(loc=m, scale=s)

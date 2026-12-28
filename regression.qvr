@@ -1,6 +1,8 @@
 object Resp : FinSet 200
 
-program model : Resp -> Resp
+family Measurement : Type = Real
+
+program model : Resp -> Measurement
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let beta_x <- sample Normal(loc=0.0, scale=4.883378911472473)
     let beta_x_per_row = beta_x * x

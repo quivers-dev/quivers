@@ -69,7 +69,7 @@ def test_gmrf_family_density(parity: ParityRecorder) -> None:
 object Entry : FinSet {ENTRIES}
 object One : FinSet 1
 
-program density(rows : Int[Fin Entry], cols : Int[Fin Entry], vals : Real[Fin Entry], m : Real[Fin {NODES}]) : One -> One
+program density(rows : Int[Fin Entry], cols : Int[Fin Entry], vals : Real[Fin Entry], m : Real[Fin {NODES}]) : One -> Real 1
     observe w <- GaussianMarkov(loc=m, rows=rows, cols=cols, values=vals)
     return w
 
@@ -127,7 +127,7 @@ def test_arma_family_density(parity: ParityRecorder) -> None:
         f"""
 object One : FinSet 1
 
-program density(m : Real[Fin {LONG}], a : Real[Fin 2]) : One -> One
+program density(m : Real[Fin {LONG}], a : Real[Fin 2]) : One -> Real 1
     let s <- sample HalfNormal(scale=1.0)
     observe w <- ArmaSeries(loc=m, scale=s, ar=a)
     return w

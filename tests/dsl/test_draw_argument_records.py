@@ -27,7 +27,9 @@ distribution Flip(p : Real) : Int
 
 object T : FinSet 1
 
-program scored(y : Int, b : Real) : T -> T
+object Integers : Int
+
+program scored(y : Int, b : Real) : T -> Integers
     observe y <- Flip(p={argument})
     return y
 

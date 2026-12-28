@@ -2,8 +2,10 @@
 # observe: `scores` holds one logit vector per `Trial` row, and a datum
 # without the row axis is one logit vector every row shares.
 object Trial : FinSet 5
-program pick : Trial -> Trial
+object Integers : Int
+
+program pick : Trial -> Integers
     let bias <- sample Normal(loc=0.0, scale=1.0)
     observe choice : Trial <- Categorical(logits=scores)
-    return choice
+    return int(choice)
 export pick

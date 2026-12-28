@@ -58,7 +58,7 @@ def _hmm_source(steps: int) -> str:
     return f"""
 object One : FinSet 1
 
-program likelihood(start : Real[Fin {STATES}], transition : Real[Fin {STATES}, Fin {STATES}], emissions : Real[Fin {steps}, Fin {STATES}]) : One -> One
+program likelihood(start : Real[Fin {STATES}], transition : Real[Fin {STATES}, Fin {STATES}], emissions : Real[Fin {steps}, Fin {STATES}]) : One -> Real 1
     let alpha = fold(emissions, start, message -> emission -> map(transition, column -> logsumexp(message + column)) + emission)
     score evidence = logsumexp(alpha)
     let z <- sample Normal(loc=0.0, scale=1.0)
@@ -172,7 +172,7 @@ def _recursion_source(steps: int) -> str:
     return f"""
 object One : FinSet 1
 
-program recursion(a : Real, shocks : Real[Fin {steps}]) : One -> One
+program recursion(a : Real, shocks : Real[Fin {steps}]) : One -> Real 1
     let level = fold(shocks, 0.0, x -> u -> a * x + u)
     let w <- sample Normal(loc=0.0, scale=1.0)
     observe y : One <- Normal(loc=level, scale=1.0)
@@ -290,7 +290,7 @@ define system(a : Real[Fin {DIMENSION}, Fin {DIMENSION}], b : Real[Fin {DIMENSIO
     let xs <- O.rk4[{DIMENSION}, {steps}](field, x0, ts)
     return xs
 
-program linear(a : Real[Fin {DIMENSION}, Fin {DIMENSION}], b : Real[Fin {DIMENSION}], ts : Real[Fin Step], x0 : Real[Fin {DIMENSION}]) : One -> One
+program linear(a : Real[Fin {DIMENSION}, Fin {DIMENSION}], b : Real[Fin {DIMENSION}], ts : Real[Fin Step], x0 : Real[Fin {DIMENSION}]) : One -> Real 1
     let path <- system(a, b, ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)

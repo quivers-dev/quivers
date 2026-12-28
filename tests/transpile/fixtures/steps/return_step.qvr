@@ -1,6 +1,8 @@
 # Exercises ReturnStep with multiple variables.
 object Obs : FinSet 4
-program prog : Obs -> Obs
+family Measurement : Type = Real
+
+program prog : Obs -> Measurement * Measurement
     let a <- sample Normal(loc=0.0, scale=1.0)
     let b <- sample Normal(loc=0.0, scale=1.0)
     return (a, b)

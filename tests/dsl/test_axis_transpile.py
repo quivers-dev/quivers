@@ -26,7 +26,9 @@ from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
 _TRANSPILED = """
 object Resp : FinSet 3
 
-program model(x : Real[Fin 2, Fin 3], v : Real[Fin 3], i : Int[Fin 2, Fin 3], s : Int[Fin 3]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(x : Real[Fin 2, Fin 3], v : Real[Fin 3], i : Int[Fin 2, Fin 3], s : Int[Fin 3]) : Resp -> Measurement
     let scale <- sample HalfNormal(scale=1.0)
     let t = scale * x
     let r = {expr}

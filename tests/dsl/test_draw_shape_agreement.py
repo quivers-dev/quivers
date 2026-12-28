@@ -35,7 +35,9 @@ object K : FinSet 3
 object D : FinSet 2
 object I : FinSet 6
 object One : FinSet 1
-program p : One -> One
+family Measurement : Type = Real
+
+program p : One -> Measurement
     let x{annotation} <- sample {family}{options}
     return x
 export p

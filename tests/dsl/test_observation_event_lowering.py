@@ -91,7 +91,9 @@ def test_reference_invalid_runtime_status_does_not_fall_through_to_interval(code
 
 def test_optional_event_roles_are_inferred_in_the_same_input_contract():
     source = """object Row : FinSet 2
-program p : Row -> Row
+object Integers : Int
+
+program p : Row -> Integers
     observe y:Row <- Poisson(rate=1.2) [cens=c,cens_upper=u]
     return y
 export p

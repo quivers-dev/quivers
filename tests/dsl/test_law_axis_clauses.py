@@ -66,7 +66,9 @@ def _source(law: str, axes: str, draw: str, clause: str) -> str:
 object R : FinSet 4
 object A : FinSet 2
 object B : FinSet 3
-export program m(u : Real{shape}) : R -> R
+family Measurement : Type = Real
+
+export program m(u : Real{shape}) : R -> Measurement
     {step}
     return v
 """

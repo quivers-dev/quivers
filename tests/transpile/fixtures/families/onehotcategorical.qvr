@@ -1,7 +1,9 @@
 # The class axis is a vector event, not an observation plate.
 object Obs : FinSet 3
 object Dim : FinSet 3
-program onehotcategorical_fixture : Obs -> Obs
+object Integers : Int
+
+program onehotcategorical_fixture : Obs -> Integers
     observe y : Obs <- OneHotCategorical(probs=[0.2, 0.3, 0.5]) [over=Dim]
     return y
 export onehotcategorical_fixture

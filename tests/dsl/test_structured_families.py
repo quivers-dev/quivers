@@ -69,7 +69,9 @@ MASKED = {"ArmaSeries", "CovarianceSeries", "SarSeries"}
 
 def _observe_source(family: str) -> str:
     return f"""object Resp : FinSet 1
-program model(x : Real[Fin {N}], obs : Bool[Fin {N}], a : Real[Fin 1]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(x : Real[Fin {N}], obs : Bool[Fin {N}], a : Real[Fin 1]) : Resp -> Measurement
     let s <- sample HalfNormal(scale=1.0)
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let m = mu * x
@@ -84,7 +86,9 @@ def _sample_source(family: str) -> str:
         ARGUMENTS[family].replace("scale=s", "scale=0.7").replace("ar=a", f"ar=[{AR}]")
     )
     return f"""object Resp : FinSet 1
-program model(obs : Bool[Fin {N}]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(obs : Bool[Fin {N}]) : Resp -> Measurement
     let v <- sample {family}(loc={_literal((0.5 * X).tolist())}, {arguments})
     return v
 export model
@@ -270,7 +274,9 @@ def test_a_scalar_location_fills_the_event_axis_on_both_machines(family):
     compiled = loads(
         f"""object Resp : FinSet 1
 object Time : FinSet {N}
-program model(obs : Bool[Fin {N}]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(obs : Bool[Fin {N}]) : Resp -> Measurement
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y <- {family}(loc=mu, {SCALAR_FILLS[family]}) [over=Time]
     return y
@@ -296,7 +302,9 @@ export model
     filled = loads(
         f"""object Resp : FinSet 1
 object Time : FinSet {N}
-program model(obs : Bool[Fin {N}], m : Real[Fin {N}]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(obs : Bool[Fin {N}], m : Real[Fin {N}]) : Resp -> Measurement
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y <- {family}(loc=m, {SCALAR_FILLS[family]}) [over=Time]
     return y
@@ -314,7 +322,9 @@ export model
 CONSTRAINT = np.array([[1.0, 1.0, 1.0, 1.0], [1.0, -1.0, 0.0, 0.0]])
 CONSTRAINT_VALUE = np.array([0.5, 0.1])
 _CONSTRAINED = f"""object Resp : FinSet 1
-program model(m : Real[Fin {N}], cm : Real[Fin 2, Fin {N}], cv : Real[Fin 2]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(m : Real[Fin {N}], cm : Real[Fin 2, Fin {N}], cv : Real[Fin 2]) : Resp -> Measurement
     {{draw}} GaussianMarkov(loc=m, {_triples(GMRF_TRIPLES)}, constraint_matrix=cm, constraint_value=cv)
     return y
 export model
@@ -396,7 +406,9 @@ def test_constraint_arguments_are_refused_beside_a_null_space():
     with pytest.raises(QiecDiagnosticError, match="GaussianMarkov"):
         loads(
             f"""object Resp : FinSet 1
-program model(m : Real[Fin {N}], cm : Real[Fin 1, Fin {N}], cv : Real[Fin 1], v : Real[Fin {N}, Fin 1]) : Resp -> Resp
+family Measurement : Type = Real
+
+program model(m : Real[Fin {N}], cm : Real[Fin 1, Fin {N}], cv : Real[Fin 1], v : Real[Fin {N}, Fin 1]) : Resp -> Measurement
     observe y <- GaussianMarkov(loc=m, {_triples(GMRF_TRIPLES)}, null_space=v, constraint_matrix=cm, constraint_value=cv)
     return y
 export model

@@ -3,7 +3,9 @@
 object Row : FinSet 3
 object Col : FinSet 4
 morphism mn_kernel : Row * Col -> Row * Col [role=kernel, over=[Row, Col]] ~ MatrixNormal
-program prog : Row * Col -> Row * Col
+family Measurement : Type = Real
+
+program prog : Row * Col -> Measurement
     let m <- sample mn_kernel
     return m
 export prog

@@ -184,7 +184,7 @@ def test_source_reserved_axes_and_actual_data_agree_with_normal_oracle(
     axis = "" if rows is None else " : Row"
     source = (
         declaration
-        + f"""program model(x:Real[{shape_text}]) : Row -> Row
+        + f"""program model(x:Real[{shape_text}]) : Row -> Real 1
     observe y{axis} <- Independent(base=Normal(loc=x, scale=0.8), reinterpreted_batch_ndims={count})
     return y
 export model
@@ -219,7 +219,7 @@ def test_source_partial_and_matrix_events_preserve_all_axes(rows, count):
     source = f"""object Row : FinSet {rows or 1}
 object A : FinSet 2
 object B : FinSet 3
-program p(x:Real[{axes}]) : Row -> Row
+program p(x:Real[{axes}]) : Row -> Real 1
     observe y{index} <- Independent(base=Normal(loc=x,scale=1.0),reinterpreted_batch_ndims={count})
     return y
 export p

@@ -259,6 +259,10 @@ def _leaf_space(factor: LocatedCodomain, element: CodomainElement) -> tuple[str,
         return element.kind, (
             "Measurement" if element.kind == "Real" else "ComplexMeasurement"
         )
+    if factor.finite and element.data_sized:
+        # The 0.99 collector reads the position at the return. No finite
+        # object can name the number of categories in a host datum.
+        return _SPACES["Int"]
     if factor.finite and element.kind == "Fin" and element.written is not None:
         # The returned class can have a fixed size even where the old
         # codomain names the size of the observation plate.

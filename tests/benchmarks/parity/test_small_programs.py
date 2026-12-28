@@ -51,7 +51,7 @@ REGRESSION = f"""
 object Row : FinSet {ROWS}
 object Column : FinSet {COLUMNS}
 
-program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Real 1
     let beta : Column <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let mean = matmul(design, beta)
@@ -250,7 +250,7 @@ define trajectory(ts : Real[Fin {STEPS}], x0 : Real[Fin 1]) : Real[Fin {STEPS}, 
     let xs <- O.rk4[1, {STEPS}](logistic, x0, ts)
     return xs
 
-program growth(ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
+program growth(ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> Real 1
     let path <- trajectory(ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)

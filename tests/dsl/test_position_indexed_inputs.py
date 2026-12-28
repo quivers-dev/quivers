@@ -23,7 +23,9 @@ _TABLE = torch.tensor([[1.0, 2.0], [3.0, 4.0], [7.0, 8.0]], dtype=torch.float64)
 
 _SOURCE = """object Trial : FinSet 1
 
-export program fit(x : Real, q : Int) : Trial -> Trial
+family Measurement : Type = Real
+
+export program fit(x : Real, q : Int) : Trial -> Measurement
     let p = q + 1
     observe y <- Normal(loc={read}, scale=1.0)
     return y

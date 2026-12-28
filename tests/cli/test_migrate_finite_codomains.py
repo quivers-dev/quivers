@@ -183,3 +183,48 @@ program p : Row -> Row * Cat
     migrated = hop.migrate(source.encode()).decode()
     assert f"program p : Row -> {expected}\n" in migrated
     assert loads(migrated).qiec is not None
+
+
+_DYNAMIC = b"""object Trial : FinSet 5
+program pick : Trial -> Trial
+    let bias <- sample Normal(loc=0.0, scale=1.0)
+    observe choice : Trial <- Categorical(logits=scores)
+    return choice
+export pick
+"""
+
+
+def test_the_observed_classes_can_have_fewer_or_more_levels_than_rows() -> None:
+    migrated = hop.migrate(_DYNAMIC)
+    assert migrated == _DYNAMIC.replace(
+        b"program", b"object Integers : Int\n\nprogram"
+    ).replace(b"-> Trial", b"-> Integers").replace(
+        b"return choice", b"return int(choice)"
+    )
+    assert hop.migrate(migrated) == migrated
+    program = loads(migrated.decode())
+    for classes in (2, 6):
+        choice = (0, classes - 1, 0, 1, 0)
+        run = program.run(
+            "pick",
+            sites={"bias": 0.0},
+            data={"choice": choice, "scores": (0.0,) * classes},
+        )
+        assert isinstance(run.value, torch.Tensor)
+        assert torch.equal(run.value, torch.tensor(choice))
+
+
+def test_an_integer_position_cannot_replace_a_class_expected_by_a_caller() -> None:
+    source = (
+        _DYNAMIC
+        + b"""
+define caller(scores : Real[Fin 5, Fin 3], choice : (Fin 3)[Fin 5]) : (Fin 3)[Fin 5] !{random, score} =
+    let result <- pick[3](scores, choice)
+    return result
+"""
+    )
+    with READING_098_CODOMAINS.set(True):
+        assert loads(source.decode()).qiec is not None
+    with pytest.raises(MigrationError, match="previously checked.*Int.*Fin 3"):
+        hop.migrate(source)
+    assert not READING_098_CODOMAINS.get()

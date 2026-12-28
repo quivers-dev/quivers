@@ -21,7 +21,9 @@ MIXING = torch.tensor([[1.0, 0.3], [-0.2, 0.8]], dtype=torch.float64)
 HEAD = """
 object Row : FinSet 4
 object Basis : FinSet 2
-program model({inputs}) : Row -> Row
+family Measurement : Type = Real
+
+program model({inputs}) : Row -> Measurement
     let b : Basis <- sample Normal(loc=0.0, scale=1.0)
 {body}
     observe y : Row <- Normal(loc=eta, scale=1.0)

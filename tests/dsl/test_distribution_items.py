@@ -21,6 +21,7 @@ HEADER = "distribution Flip(p : Real) [support=boolean, p=unit_interval] : Int"
 
 SIGNATURE = f"""\
 object Trial : FinSet 1
+object ResponseCode : Int
 
 instance random : Random
 
@@ -53,11 +54,11 @@ module Coin : Law
 
 USE_ALONE = """
 module Use(L : Law)
-    export program observed(y : Int) : Trial -> Trial
+    export program observed(y : Int) : Trial -> ResponseCode
         observe y <- L.Flip(p=0.25)
         return y
 
-    export program drawn : Trial -> Trial
+    export program drawn : Trial -> ResponseCode
         let z <- sample L.Flip(p=0.25)
         return z
 """
@@ -65,11 +66,11 @@ module Use(L : Law)
 USE = f"""{USE_ALONE}
 module Applied = Use(Coin)
 
-program scored(y : Int) : Trial -> Trial
+program scored(y : Int) : Trial -> ResponseCode
     let r <- Applied.observed(y)
     return r
 
-program sampled : Trial -> Trial
+program sampled : Trial -> ResponseCode
     let r <- Applied.drawn()
     return r
 
@@ -124,7 +125,7 @@ def test_a_sealed_distribution_item_is_drawn_from_by_name() -> None:
         SIGNATURE
         + MODULE.replace("Coin : Law", "Coin :> Law")
         + """
-program scored(y : Int) : Trial -> Trial
+program scored(y : Int) : Trial -> ResponseCode
     observe y <- Coin.Flip(p=0.25)
     return y
 
@@ -220,6 +221,7 @@ def test_a_member_with_a_body_is_not_a_header() -> None:
 
 
 RECORD_LAW = """object Trial : FinSet 1
+object ResponseCode : Int
 
 signature Law
     family Params : Type
@@ -232,13 +234,13 @@ module Coin : Law
             return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
 
 module Use(L : Law)
-    export program observed(y : Int, p : L.Params) : Trial -> Trial
+    export program observed(y : Int, p : L.Params) : Trial -> ResponseCode
         observe y <- L.Flip(p=p)
         return y
 
 module Applied = Use(Coin)
 
-program scored(y : Int) : Trial -> Trial
+program scored(y : Int) : Trial -> ResponseCode
     let r <- Applied.observed(y, {bias = 0.25})
     return r
 
@@ -275,6 +277,7 @@ export define heads() : Real !{} =
 def test_distribution_declared_in_a_functor_over_a_record() -> None:
     """The functor refers to its parameter's type in the distribution header."""
     source = """object Trial : FinSet 1
+object ResponseCode : Int
 signature Rating
     family Params : Type
     define bias(p : Params) : Real !{}
@@ -292,7 +295,7 @@ module Rated(R : Rating)
 
 module Instance = Rated(RatingImpl)
 
-program scored(y : Int) : Trial -> Trial
+program scored(y : Int) : Trial -> ResponseCode
     observe y <- Instance.Flip(p={prob = 0.25})
     return y
 export scored

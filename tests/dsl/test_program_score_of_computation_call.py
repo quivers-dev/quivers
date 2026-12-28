@@ -32,7 +32,9 @@ import std.weights as Weights
 object Trial : FinSet 1
 
 {density}
-program rated(location : Real, y : Int) : Trial -> Trial
+object Integers : Int
+
+program rated(location : Real, y : Int) : Trial -> Integers
 {steps}
     return y
 

@@ -1295,7 +1295,7 @@ def test_a_vector_family_gathers_its_spread_literals(
 ) -> None:
     source = (
         "object Cat : FinSet 3\nobject Item : FinSet 5\n"
-        f"program prog : Cat -> Cat\n    {draw}\n    return pc\nexport prog\n"
+        f"program prog : Cat -> Real 1\n    {draw}\n    return pc\nexport prog\n"
     )
     module = _module(source)
     sampled = _sampled_types(module, "prog")["pc"]

@@ -28,7 +28,9 @@ define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
 define doubled(t : Real, x : Real[Fin 2]) : Real[Fin 2] !{} =
     return 2.0 * x
 
-program main : Row -> Row
+family Measurement : Type = Real
+
+program main : Row -> Measurement
     let xs <- O.rk4[1, 3](FIELD, [0.5], [0.0, 0.1, 0.2])
     return xs
 
@@ -75,7 +77,9 @@ define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
 define total(x : Real[Fin 2]) : Real !{} =
     return x[0] + 10.0 * x[1]
 
-program main HEADER: Row -> Row
+family Measurement : Type = Real
+
+program main HEADER: Row -> Measurement
     BINDING
     let s <- total(logistic)
     return s

@@ -17,7 +17,9 @@ from quivers.dsl import loads
 _SOURCE = """\
 object Row : FinSet 1
 
-export program fit(n : Int) : Row -> Row
+family Measurement : Type = Real
+
+export program fit(n : Int) : Row -> Measurement
     let mean = MEAN
     observe y <- Normal(loc=mean, scale=1.0)
     return y

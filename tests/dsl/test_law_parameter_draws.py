@@ -31,7 +31,9 @@ import std.weights as weights
 
 object Trial : FinSet 1
 
-program recorded(law : Sampleable[Real], time : Real, code : Int) : Trial -> Trial
+family Measurement : Type = Real
+
+program recorded(law : Sampleable[Real], time : Real, code : Int) : Trial -> Measurement
 {body}    return time
 
 define run_weighed(time : Real, code : Int) : Real * LogWeight !{{}} =

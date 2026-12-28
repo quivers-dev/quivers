@@ -20,7 +20,9 @@ _SOURCE = """\
 object State : FinSet SIZE
 object Row : FinSet 1
 
-export program fit : Row -> Row
+family Measurement : Type = Real
+
+export program fit : Row -> Measurement
     marginalize s : State <- Categorical(PARAMETER=q)
         observe y <- Normal(loc=w[s], scale=1.0)
     return y
@@ -30,7 +32,9 @@ _NESTED = """\
 object State : FinSet 3
 object Row : FinSet 1
 
-export program fit : Row -> Row
+family Measurement : Type = Real
+
+export program fit : Row -> Measurement
     marginalize r : State <- Categorical(probs=p)
         marginalize s : State <- Categorical(probs=q)
             let mean = w[r] + v[s]

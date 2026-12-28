@@ -101,7 +101,7 @@ object Node : FinSet {SIDE * SIDE}
 object Entry : FinSet {5 * SIDE * SIDE - 4 * SIDE}
 object One : FinSet 1
 
-program density({parameters}) : One -> One
+program density({parameters}) : One -> Real 1
     let s <- sample HalfNormal(scale=1.0)
 {body}
     observe w : {observed} <- Normal(loc=m, scale=s)
