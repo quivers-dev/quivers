@@ -2909,6 +2909,49 @@ def _chain_sequence(
     )
 
 
+def _relate_chain_shapes(
+    elaborator: _Elaborator,
+    node: LetStep,
+    cell: MarkovCell,
+    related: Sequence[tuple[str, StaticArgument, str, StaticArgument]],
+    code: str = "qiec-program",
+) -> None:
+    """Refuse a chain two of whose parts have shapes the chain sets equal.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module's elaborator.
+    node : LetStep
+        The scan's step, the refusal's location.
+    cell : MarkovCell
+        The chain's cell.
+    related : Sequence[tuple[str, StaticArgument, str, StaticArgument]]
+        Each pair of parts: what the first is, its count or type, what the
+        second is, and its count or type.
+    code : str
+        The refusal's code.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a pair is of two shapes.
+    """
+    for given, shape, required, other in related:
+        if shape != other:
+            elaborator._fail(
+                node,
+                phrase(
+                    f"in the marginalized chain over {cell.name!r}, {given} is ",
+                    mention_static(shape),
+                    f" and {required} is ",
+                    mention_static(other),
+                    ", which the chain sets equal",
+                ),
+                code=code,
+            )
+
+
 def _elaborate_marginal_chain(
     elaborator: _Elaborator,
     scan: ScanCall,
@@ -3058,18 +3101,20 @@ def _elaborate_marginal_chain(
     entry_type = substitute_type(
         signature.parameters[0], StaticSubstitution(indices=tuple(tied.items()))
     )
-    if per_position != entry_type:
-        elaborator._fail(
-            node,
-            phrase(
-                f"the marginalized chain feeds {cell.name!r} entries of ",
-                mention_static(per_position),
-                ", not the ",
-                mention_static(entry_type),
-                " it reads",
+    _relate_chain_shapes(
+        elaborator,
+        node,
+        cell,
+        (
+            (
+                "the type of an entry of the sequence",
+                per_position,
+                f"the type of {cell.entry!r}",
+                entry_type,
             ),
-            code="qiec-chain-entry",
-        )
+        ),
+        "qiec-chain-entry",
+    )
     passed, positional, row_statics, substitution = _scan_step_inputs(
         elaborator,
         row_name,
@@ -3088,25 +3133,23 @@ def _elaborate_marginal_chain(
     assert table_shape is not None
     # The number of states, a literal or an extent of the scanning program.
     states = table_shape[1][0]
-    # Unification binds static sizes, but cannot make unequal literals
-    # agree. Check all three counts before building the forward recursion.
+    # Unification binds static sizes, but cannot make unequal literals agree.
     initial_count = _size_of(weighed_states)
     previous_count = substitute_index(counted, substitution)
     next_count = _size_of(states)
-    if not initial_count == previous_count == next_count:
-        elaborator._fail(
-            node,
-            phrase(
-                f"the marginalized chain starts from {scan.init!r} with ",
-                mention_static(initial_count),
-                f" entries, but {cell.name!r} reads {cell.previous!r} over ",
-                mention_static(previous_count),
-                f" states and weighs {cell.latent!r} over ",
-                mention_static(next_count),
-                " states",
-            ),
-            code="qiec-program",
-        )
+    entries = f"the number of entries of {scan.init!r}"
+    _relate_chain_shapes(
+        elaborator,
+        node,
+        cell,
+        tuple(
+            (entries, initial_count, f"the number of states of {name!r}", count)
+            for name, count in (
+                (cell.previous, previous_count),
+                (cell.latent, next_count),
+            )
+        ),
+    )
     name = chain_helper(state.declaration.name, node.name)
     if name in elaborator.computation_signatures:
         elaborator._fail(
@@ -3634,17 +3677,61 @@ def _elaborate_gaussian_chain(
         name: substitute_type(component, substitution)
         for name, component in zip(steps.quantities, components, strict=True)
     }
-    if per_position != entry_type:
-        elaborator._fail(
-            node,
-            phrase(
-                f"the marginalized chain feeds {cell.name!r} entries of ",
-                mention_static(per_position),
-                ", not the ",
-                mention_static(entry_type),
-                " it reads",
+    _relate_chain_shapes(
+        elaborator,
+        node,
+        cell,
+        (
+            (
+                "the type of an entry of the sequence",
+                per_position,
+                f"the type of {cell.entry!r}",
+                entry_type,
             ),
-            code="qiec-chain-entry",
+        ),
+        "qiec-chain-entry",
+    )
+    located = [
+        ("transition", f"the state {cell.latent!r}", state_type),
+        *(
+            (
+                f"observation_{index}",
+                f"{observation.response!r}",
+                entry_type
+                if observation.response == cell.entry
+                else component_types[
+                    _helper_name(_CHAIN, f"observation_{index}_location")
+                ],
+            )
+            for index, observation in enumerate(chain.observations)
+        ),
+    ]
+    for role, drawn, drawn_type in located:
+        location = component_types[_helper_name(_CHAIN, f"{role}_location")]
+        spread_shape = tensor_shape(
+            component_types[_helper_name(_CHAIN, f"{role}_spread")]
+        )
+        _relate_chain_shapes(
+            elaborator,
+            node,
+            cell,
+            (
+                (
+                    f"the number of coordinates of the location of {drawn}",
+                    _vector_axis(location),
+                    f"the number of coordinates of {drawn}",
+                    _vector_axis(drawn_type),
+                ),
+                *(
+                    (
+                        f"the number of coordinates of the spread of {drawn}",
+                        axis,
+                        f"the number of coordinates of {drawn}",
+                        _vector_axis(drawn_type),
+                    )
+                    for axis in (() if spread_shape is None else spread_shape[1])
+                ),
+            ),
         )
     width_axis = _vector_axis(state_type)
     vector_type = tensor_type(REAL, (width_axis,))
@@ -3686,18 +3773,19 @@ def _elaborate_gaussian_chain(
             start = elaborator._declare_parameter(
                 scan.init, state_type, "data", scope, state, node
             )
-        if start.type != state_type:
-            elaborator._fail(
-                node,
-                phrase(
-                    f"the marginalized chain over {cell.name!r} starts from "
-                    f"{scan.init!r} of ",
-                    mention_static(start.type),
-                    ", not a state of ",
-                    mention_static(state_type),
+        _relate_chain_shapes(
+            elaborator,
+            node,
+            cell,
+            (
+                (
+                    f"the type of {scan.init!r}",
+                    start.type,
+                    f"the type of the state {cell.previous!r}",
+                    state_type,
                 ),
-                code="qiec-program",
-            )
+            ),
+        )
         initial_mean = _as_vector(Var(local=start), start.type)
     name = chain_helper(state.declaration.name, node.name)
     if name in elaborator.computation_signatures:
