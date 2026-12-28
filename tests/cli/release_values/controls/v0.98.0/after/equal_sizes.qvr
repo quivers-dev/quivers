@@ -1,0 +1,11 @@
+# The rows and the columns of this draw have one size. The mean ranges over the
+# rows, and the previous release read it along the columns in both runtimes, so
+# they agreed on a density that is not the program's.
+object Row : FinSet 2
+object Column : FinSet 2
+object Total : Real 1
+
+program crossed(mean : Real[Fin Row]) : Unit -> Total
+    let y : Row <- sample Normal(loc=mean, scale=0.5) [over=Column]
+    return sum(y)
+export crossed
