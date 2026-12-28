@@ -170,7 +170,7 @@ def _named_axes(
     )
 
 
-class FamilyParameter(dx.Model):
+class FamilyParameter(ValueModel):
     """One parameter of a distribution family.
 
     Parameters
