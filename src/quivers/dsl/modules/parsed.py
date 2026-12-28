@@ -22,6 +22,26 @@ _ELSEWHERE = (
 )
 
 
+def needs_interpretation(module: Module) -> bool:
+    """Whether a module holds a statement that interpretation resolves away.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+
+    Returns
+    -------
+    bool
+        False for a module that is its own interpretation, a flat program's
+        module and its checking program among them.
+    """
+    return not module.checking and any(
+        isinstance(statement, INTERPRETED_STATEMENT_TYPES)
+        for statement in module.statements
+    )
+
+
 def interpret_parsed(module: Module) -> Module:
     """Resolve the module language of a parsed module.
 
@@ -56,10 +76,7 @@ def interpret_parsed(module: Module) -> Module:
         If a functor's body or a signature match does not check for a reason
         of its own.
     """
-    if module.checking or not any(
-        isinstance(statement, INTERPRETED_STATEMENT_TYPES)
-        for statement in module.statements
-    ):
+    if not needs_interpretation(module):
         return module
     recorded = source_of(module)
     source = recorded or SourceText(text=module_to_source(module), label=_PRINTED_LABEL)
@@ -102,4 +119,4 @@ def interpret_parsed(module: Module) -> Module:
     return flat.module
 
 
-__all__ = ["interpret_parsed"]
+__all__ = ["interpret_parsed", "needs_interpretation"]

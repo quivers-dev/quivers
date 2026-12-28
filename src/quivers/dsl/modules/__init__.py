@@ -131,7 +131,7 @@ if TYPE_CHECKING:
         StandardLibraryLoader,
         MODULE_SUFFIXES,
     )
-    from quivers.dsl.modules.parsed import interpret_parsed
+    from quivers.dsl.modules.parsed import interpret_parsed, needs_interpretation
     from quivers.dsl.modules.sources import (
         load_file_graph,
         interpret_file,
@@ -220,6 +220,7 @@ __all__ = [
     "interpret_file",
     "interpret_module",
     "interpret_parsed",
+    "needs_interpretation",
     "refuse_unfilled",
     "interpret_source",
     "load_file_graph",

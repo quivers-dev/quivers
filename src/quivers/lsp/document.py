@@ -21,6 +21,7 @@ from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError
 from quivers.dsl.ast_nodes import (
     DefineDecl,
+    ExportDecl,
     ImportDecl,
     Module,
     OptionName,
@@ -64,7 +65,13 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 from quivers.dsl.constraints import check_constraints
 from quivers.dsl.literate.tangle import is_literate_path, tangle
-from quivers.dsl.modules import ModuleError, SourceMap, interpret, interpret_source
+from quivers.dsl.modules import (
+    ModuleError,
+    SourceMap,
+    interpret,
+    interpret_source,
+    needs_interpretation,
+)
 from quivers.dsl._symbol_families import enumerated_root, enumerated_symbols
 from quivers.dsl.parser import (
     FileNames,
@@ -477,8 +484,9 @@ class DocumentState:
     def _flat_module(self, module: Module) -> Module | None:
         """The program the document's diagnostics are computed on.
 
-        A document is checked as the root of a module graph, whether or not it
-        imports anything. The workspace reads open buffers over the files
+        A document is checked as the root of a module graph, which resolves
+        its imports and nested modules and checks its exports. One with none
+        of them is its own program. The workspace reads open buffers over the files
         below its roots. A refusal of the module system becomes a
         diagnostic at its position in this document or at the first
         import for a refusal elsewhere.
@@ -494,6 +502,10 @@ class DocumentState:
             The program to analyze, or ``None`` when the graph did not load
             (the refusal is then recorded).
         """
+        if not needs_interpretation(module) and not any(
+            isinstance(item, ExportDecl) for item in module.statements
+        ):
+            return module
         imports = [item for item in module.statements if isinstance(item, ImportDecl)]
         file = file_of_uri(self.uri)
         if imports and file is None:
