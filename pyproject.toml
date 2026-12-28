@@ -102,7 +102,7 @@ lsp = [
 ]
 targets = [
     "pyro-ppl>=1.9",
-    "pymc>=5.20",
+    "pymc>=6.1",
 ]
 
 [project.urls]
