@@ -19,7 +19,7 @@ from __future__ import annotations
 from quivers.cli.migrations._common import SchemaView
 from quivers.cli.migrations._features import Edit, Feature, RewriteExample, insert_at
 
-__all__ = ["DOCUMENTED"]
+__all__: list[str] = []
 
 DOCUMENTED = frozenset(
     {
