@@ -6,28 +6,95 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [0.99.0] - 2026-12-26
 
+### Changed
+
+- **Migrate sources before loading them with 0.99.0.** A finite codomain of a program holds the elements of its set, as a finite domain does. The codomain names one returned value and leaves the plates out: a program that observes one real number per `Row` is `Row -> Real 1`, where 0.98.0 accepted `Row -> Row`. A program that returns real numbers, Booleans, integers, records or elements of another set at a `FinSet`, a static size or an alphabet is refused. `qvr migrate` rewrites each such codomain to the space of what the program returns, and refuses a file at the place where the file cannot say what that is.
+- A vector law given one number, as in `Dirichlet(concentration=1.0)`, takes its length from its annotated axis, from `[over=K]`, or from the row at which the program returns it, such as `Real 3`. It previously took the length of any codomain. A draw whose length nothing fixes is refused with a message that asks for the axis. A draw whose length only the data give keeps that length in both runtimes.
+- The program a formula compiles to declares the space of its response as its codomain: `Resp -> Real 1`, `Resp -> Int` or the classes of the response. A joint formula declares one factor per response.
+- `transpile` and `Compiler` interpret a parsed module on entry, so a source that uses imports, nested modules, signatures or type families is accepted in parsed form.
+- A parameter of a draw is matched to the draw's axes by the objects the axes range over. An elementwise operation on tensors over two different declared objects is refused and names both. An axis of a parameter that ranges over an object the draw does not name is refused. `reindex_axis[Fin A](e)` reads `e` over the axis of `A`.
+- `RelaxedBernoulli`, `ContinuousBernoulli` and `RelaxedOneHotCategorical` require probabilities strictly inside the unit interval, or a simplex with every entry positive. These laws have no density at a probability of zero or one, and both runtimes refuse the boundary with one message.
+- A parameter, local binding, tabulation index, case variable, pattern variable or test binder may not be named `true`, `false` or `unit`, since every value expression reads these words as literals.
+- A constraint on a rule schema may not name an index value that a pattern of the schema binds as a variable. In `rules apply[e in Dir] where e == Fwd`, 0.97.0 read `Fwd` as the index value and 0.98.0 read it as the variable.
+- `MixtureNormal` with nonnegative `weights` whose sum differs from one is an unnormalized measure in a computation: `log_prob` includes the total weight and `log_mass` returns its logarithm. A draw or an observation of a mixture divides by the mass, so its score is unchanged.
+- A program input whose finite factor holds a fraction, `nan` or `inf` raises `ExecutionFailure` on both runtimes. The compiled runtime raised `ValueError`.
+- `discharge_module` holds an element of a finite family or sum as itself, so an entry takes and returns the constructors its declaration names. Pass `elements=True` to work with positions. An erased `QiecModule` records how it was erased, and one written by an earlier release whose erasure computed an axis is refused: erase it again from its source.
+- A certificate search that stops at its item limit or at a rule-use budget returns `Refuted` when a finite model of the rules contains the facts and excludes the goal. It returned `Incomplete` for every goal without a derivation, so a program that branches on `Incomplete` can now take the `Refuted` branch. A derivable goal is never refuted, and a goal that no finite model decides stays `Incomplete`.
+- NUTS takes a new subtree with probability `min(1, w_new / w_old)`, as Stan and Pyro do. On the non-centered Eight Schools model this roughly doubles the effective draws per gradient evaluation. Seeded NUTS results differ from those of 0.98.0.
+- Every stored lowering, fit, run, record and migrated package is keyed by the version and build of every package that Quivers requires, under every extra. A pass reported by `qvr test` is reused only by the build that produced it. Stored results are thus computed once more after upgrading.
+- A marginalized chain two of whose parts have different shapes is refused with one message at the scan, which names both parts and both shapes.
+- A refused composition of deductions is reported with the code `qiec-deduction`. Its code was `compile`.
+- `loo_model_weights` and `stacking_weights` refuse stacking and bootstrapped pseudo-BMA for a subsampled estimate, since both need the pointwise ELPD of every unit. Pseudo-BMA without the bootstrap is accepted. `loo_compare` of two subsampled estimates whose units overlap, without one set containing the other, compares them as independent estimates.
+- PSIS-LOO, WAIC and LOO-PIT refuse a log likelihood of `nan`, `inf` or `-inf` at a posterior draw and name the observations. `reloo` accepts `-inf`, because it refits the model without that observation.
+- The `diagnostics` and `formulas` extras require `arviz>=1.4`, and the `targets` extra requires `pymc>=6.1`. The lock holds torch 2.16.0, PyMC 6.5.1, PyTensor 3.4.1, pyro-ppl 1.9.3, ArviZ 1.4.0, pygls 3.0.0 and formulae 0.12.0.
+- `qvr lock` and `qvr build` reuse signed checks of unchanged dependency modules across packages and checkouts that share a cache and its signing key. They still verify sources and pins on each run.
+- A change to an imported computation's body preserves the cached lowering of callers that depend only on its declaration.
+- The test runner checks pure expressions in the existing module registry when their bindings permit it.
+- Record computations reuse guards evaluated at dispatch and avoid normalizing a row twice when applying a gain.
+- `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, and integer counts over Boolean and integer CPU metadata.
+- Pattern compilation reuses each decision tree's decoded nodes and each family's constructor descriptions when checking and lowering matches. A module's first-order forms are derived once per load.
+- The refusal of an abstract family used as a concrete type says what to declare instead. The refusal of an ill-typed body found when a module is rechecked names its computation.
+
 ### Fixed
 
+The first eight entries correct results that 0.98.0 returned without an error.
+
+- A parameter of a draw is read along the axes that range over its own objects, whatever their sizes. With two objects of one size, 0.97.0 and 0.98.0 could read a parameter along the wrong axis on either runtime. For instance, with `|N| = |C| = 2`, `observe y : N <- Normal(loc=u, scale=0.5) [over=C]` with `u` drawn over `N` scores -5.12629, where both runtimes of 0.98.0 gave -6.81953. With objects of different sizes those releases refused the program.
+- The parameters of a law nested in another are read by their objects as well. For `Independent(base=Normal(loc=x, scale=s), reinterpreted_batch_ndims=2)` with `x` over three objects of size two and `s` over the second, the log density is -26.78377, where both runtimes of 0.98.0 gave -9.76940.
+- A `score` in the body of an ungrouped `marginalize` with `reduction=sum` is counted once per value of the latent on the compiled runtime. It was added once after the reduction: a score of 2 over a Bernoulli latent gave -2.3128530, where the density is -0.3128530.
+- The input of a program over finite factors is held to its positions on the compiled runtime. Position -1 was read as the last element, so an observation of 0.5 under unit normals with means 0 to 3 scored -4.0439385 where the reference machine refuses. A position past the end or a fraction is refused before any run, at the program's line, with the parameter and the value.
+- A tensor comprehension that reduces a product of rows taken at two different outer positions aligns each row at its own axis. With equal extents, 0.97.0 and 0.98.0 returned a wrong value from `Program.run` and `compile_tensor`: for `mean(for d : Fin 2. q[i, d] * k[j, d])` at `q = [[1, 2], [3, 4]]` and `k = [[1, 1], [0, 1]]` they gave `[[1.0, 1.0], [3.0, 2.0]]`, and the value is `[[1.5, 1.0], [3.5, 2.0]]`.
+- `RelaxedBernoulli`, `ContinuousBernoulli` and `RelaxedOneHotCategorical` are computed from exact log-odds. The compiled runtime moved a probability into `[eps, 1 - eps]` first: for a probability of 1e-20 and a value of 0.3 at temperature 0.5 it gave -34.75, where the log density is -44.76. `OneHotCategorical` scored a category of probability 1e-20 at -36.04, where the log probability is -46.05, and `Multinomial` with probabilities `[1.0, 1e-20]` gave an observed second category no mass.
+- `loo_model_weights` returned wrong weights for subsampled estimates. In a two-model example whose pseudo-BMA weights are 0.217 and 0.783, stacking returned 0.5 and 0.5, and bootstrapped pseudo-BMA returned `nan` for both.
+- `qvr migrate` from 0.97.0 keeps the value of a program in the cases below, where the 0.98.0 migration changed it or reported success on source that the compiler refuses.
+    - It writes the division that 0.97.0 performed on `probs` in `Categorical`, `Multinomial`, `OneHotCategorical` and `RelaxedOneHotCategorical`, and on the `weights` of `MixtureNormal`, at every such argument, including undeclared data, gathered rows and lists with a computed entry.
+    - It converts the positions of a `topk` record that is used whole, and migrates `m[j, 1]` with `j : Fin 2` to `m[int(j), 1]`.
+    - It keeps a doc comment, a pragma or a block comment that opened an indented body as an ordinary comment, which is how 0.97.0 read it.
+    - It refuses, at its place, an object or symbol named `Complex` where it is used, a rule variable that has the name of a constructor in scope, and a binder named `true`, `false` or `unit`.
+- NUTS stops a trajectory where its ends turn back, whatever the units of the parameters. The turning check multiplied the momentum by the inverse metric, so under an adapted metric the lengths of trajectories depended on the units. The posterior that a run targets was correct.
+- An observation reads one weight for each of its entries when `weights=` names a tensor with the axes of its `over` clause, and a truncation bound applies to each entry. 0.98.0 refused these programs with "recorded events require scalar response events".
+- `x : Real 3 <- sample Normal(...)` and `observe x : Real 3 <- Normal(...)` draw or score one entry for each coordinate, at a shared parameter or at one for each. The compiled runtime of 0.98.0 refused them.
+- A written `Normalize(base=...)` under an annotation is read once at each element of the annotation. 0.98.0 accepted the program and then raised in both runtimes.
+- A parameter of a program drawn by another program ranges over the object the draw gives it. A parameter that names no declared axis and is given one value per row of an annotated draw is read along the rows when the draw also has `over` axes.
+- A `score` in the body of an ungrouped `marginalize` may read the latent, directly or through a `let`.
+- A solved static size, `[n : Nat]` or `[A : FinSet]`, reaches a comprehension's axis, an annotation, arithmetic such as `Fin (n + 1)`, a program called with it, and the final computation when a model is bound. A drawn program passes a `Nat` parameter to a nested draw whose parameter is a `FinSet`, and the nested body can use it as a plate, an axis and a size in a type.
+- A program may return, compute with or score its only domain parameter on the compiled runtime, and a finite factor of a product domain indexes when another factor is real.
+- A program that calls a program drawing from a learned kernel binds and is scored through `Model.bind`. The checked computation is given the compiled morphism's own weights, which an optimizer sees and gradients reach.
+- `Model.from_file` loads a program whose `interpret` declaration writes `reindex` or `mapped` over a deduction.
+- A step that names `Truncated` builds the same `Normalize(Restrict(...))` as a value of the family, so its bounds and base parameters may be computed. A law restricted to an interval of mass zero is refused by both runtimes, where the compiled runtime gave a density of infinity or `nan`. A `TruncatedNormal` far in a tail is scored and drawn from a logarithm of the mass measured from the nearer tail.
+- A distribution parameter such as `probs=normalize(w)` or `probs=softmax(w)` accepts a host datum `w` that the program does not declare. The cell of a marginalized chain accepts a computed draw argument such as `Categorical(probs=softmax(transition[z]))`.
+- `ZeroInflatedPoisson` and the other zero-inflated and hurdle families refuse a `zero_prob` outside the unit interval when the program is checked.
+- A draw from `MixtureNormal` with weights off the simplex, a kernel with a `OneHotCategorical` initializer, and weights bound by a local function are scored by both runtimes. One of the two refused each of them.
+- A discharged entry accepts the values its declaration names. In 0.98.0 an entry over a family refused its constructors with "does not inhabit Int" unless another entry of the module took a law over the family.
+- An axis may be named by a family applied to itself, as in `Real[Option[Option[Color]]]`, and an axis named by a sum does not depend on declaration order. A family that holds ever larger applications of itself no longer stops the compiler from finishing, and a guard's check does not depend on which of two mutually recursive families is read first.
+- A derived instance at a variant accepts a constructor named `p` or `q`. Property tests generate a family that is met again at a larger argument.
+- A schema whose `formers` clause gives a term of the wrong sort is refused at the clause, and the message names the rule that reads it. An internal error of the kernel during a run is reported as one.
+- A command whose own files change while it runs neither reads nor writes stored results.
+- `loo_compare` of subsampled estimates works with ArviZ 1.4. `loo` and `loo_compare` of a model with missing `mi()` responses return a value, where 0.98.0 raised "All tail values are the same".
+- Emitted PyMC programs with an LKJ prior build on PyMC 6.5, and they read `floatX` from `pymc.pytensorf`.
+- The language server checks a document that uses no other module as it is written.
 - `select` accepts two Boolean alternatives, including in signature equations.
 - Judgment inference preserves both success and failure results after lowering variants to first-order constructors. Compiling a relation leaves the numerical engine unloaded until execution.
 - `Model.from_file` resolves package links and keeps them for offline replay. A standalone source filename can contain a hyphen.
-- Nested program draws retain the values of static size arguments.
 - Declared distributions can take record parameters, including through an abstract module parameter. The same static sizes can be written at a distribution value and at an observation.
 - Weighted lexical proof and outcome queries preserve data sorts in categories and logical forms, including the modes of slashes.
 - Reindexing the axis of a tensor of records preserves each record.
 - An exported definition can call a generic computation at a closed instance of an open deduction signature. The compiler checks the cases against the signature once, including the required final case.
-- The compiler now accepts records and variants as type arguments to indexed families. The omission prevented Clocks and Spatial from loading in the Time Series workspace.
+- The compiler accepts records and variants as type arguments to indexed families.
 - When a call to `shift` or `occurs` omits the variable sort, the diagnostic identifies the available sorts.
-- A deduction signature can derive a quotation when an extension introduces the first constructor of a sort. The generated inclusion and fold now check in this case.
-- Inlining a computation in a rule conclusion preserves the caller’s bindings when the two computations use the same local name.
-- The compiler now handles a repeated extent in a finite type such as `Fin n + Fin n`. It previously tried to bind `n` twice when choosing the representation of a value.
-- An integer position in `Fin n` has the same representation at every extent. Compiling a guarded call to `argmin` now preserves the empty-input branch.
+- A deduction signature can derive a quotation when an extension introduces the first constructor of a sort.
+- Inlining a computation in a rule conclusion preserves the caller's bindings when the two computations use the same local name.
+- The compiler handles a repeated extent in a finite type such as `Fin n + Fin n`. An integer position in `Fin n` has the same representation at every extent, and compiling a guarded call to `argmin` preserves the empty-input branch.
 - Package interface checks follow an inherited item back to the signature that declares it.
-- A deduction can quote a lexical span even when no rule mentions that span. Quoted constructor names now resolve through arguments captured by local functions.
-- Deduction closure now rejects negative variable indices in scoped rule inputs, including inputs that do not occur in the conclusion.
+- A deduction can quote a lexical span even when no rule mentions that span. Quoted constructor names resolve through arguments captured by local functions.
+- Deduction closure rejects negative variable indices in scoped rule inputs, including inputs that do not occur in the conclusion.
 
 ### Added
 
+- A parameter may range over any of its draw's axes, in any order. With `|N| = 2` and `|C| = 4`, `observe y : N <- Normal(loc=u, scale=0.5) [over=C]` accepts `u : Real[Fin N]` and `u : Real[Fin C, Fin N]`. No transpile target writes such a parameter yet, and each refuses the program.
+- `quivers.qiec.finite_refutation` provides the certificate `FiniteRefutation` and its checker `refutation_defect`.
+- `quivers.incremental.engine_parts`, `dependency_identities` and `required_distributions` give the parts of the engine identity.
+- `trace` of a batch of matrices transpiles to PyMC.
 - A QVR computation can call a structural judgment's `infer` and `check` operations. Inference returns the first solution in rule order. Checking asks whether any derivation proves the stated result.
 - An independent program draw can call pure computations and sample a declared scalar distribution. Each run has its own result, including when that result is a record. Repeated axis names preserve the separate run and sample dimensions.
 - `ordered_window_sum` can start with one accumulator per query. A second batch continues the sum of the first in event order.
@@ -39,18 +106,17 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A program can end in a case analysis or a binding that matches a record or constructor. An unhandled abort gives a replayed trace zero density.
 - A distribution value can carry a batch of parameters through a module interface. An observation can score the batch in one operation.
 
-### Changed
-
-- `qvr lock` and `qvr build` reuse signed checks of unchanged dependency modules across packages and checkouts that share a cache and its signing key. They still verify sources and pins on each run.
-- A change to an imported computation's body preserves the cached lowering of callers that depend only on its declaration.
-- The test runner checks pure expressions in the existing module registry when their bindings permit it. It also remembers when a module still needs its axis annotations.
-- Record computations reuse guards evaluated at dispatch and avoid normalizing a row twice when applying a gain.
-- `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, and integer counts over Boolean and integer CPU metadata. A compiled decoder can use these counts to reject an out-of-order write before updating its cache.
-- Pattern compilation reuses each decision tree’s decoded nodes and each family’s constructor descriptions when checking and lowering matches.
-
 ### Migration
 
-- The 0.99.0 parser accepts additional relation schemas and program patterns. Migration validates the source with both parsers and preserves its spelling.
+- From 0.98.0, `qvr migrate` rewrites each finite codomain that does not hold what its program returns: to `Real 1`, `Int`, `Bool`, a declared type or a factor of a product. Where only the data fix the number of classes, the program returns `int(z)` at `Int`. A vector draw that took its length from the rewritten codomain gets `[over=X]` or its entries. Every other source keeps its spelling.
+- From 0.98.0, the migration refuses a file at a boundary probability written for a relaxed law, at a binder named `true`, `false` or `unit`, and at a constraint whose index value is also a schema variable. A new name or a new constraint would change what callers and data write, so the file is left for its author.
+- From 0.98.0, the migration refuses a file whose meta-phase declaration takes one of eight names the meta library now uses, such as `FoldCases`, at the declaration.
+- From 0.97.0, the migration normalizes the weights of a `MixtureNormal` in a computation, so a migrated program keeps its 0.97.0 value. Migrate 0.97.0 sources with this release: the 0.98.0 migration left several forms of `probs` and `weights` unchanged.
+
+### Known issues
+
+- A learned kernel of `Uniform`, `LogisticNormal`, `Horseshoe`, `RelaxedBernoulli` or `RelaxedOneHotCategorical` reads its network differently on the two runtimes, so the checked module and the compiled class can score differently. The compiled runtime, which inference uses, has the intended reading.
+- A tensor indexed by an element of an object, where another object has the same size, can be read along the wrong axis.
 
 ## [0.98.0] - 2026-12-25
 
@@ -78,7 +144,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - The order of axes in a tensor type specifies the layout, including when a functor abstracts over the axes. `Real[A, B]` and `Real[B, A]` give different orders for distinct axes even if the cardinalities agree. The migration checks selections, tabulations and reshaping operations against the old layout.
 - In QVR, `qvr migrate` rewrites `LKJCorrelationFactor` as `LKJCholesky`. Both names denoted the law of a Cholesky factor in the native runtime. In 0.97.0 the Stan, NumPyro, Pyro and PyMC renderers selected a law on correlation matrices for the former name. The Python morphism `LKJCorrelationFactor` remains available.
 - A kernel draws a value of its declared codomain. Class draws, observations and marginalization bind elements of the class type. Where a program performed arithmetic on a position, the migration makes the conversion explicit.
-- `Categorical(probs=p)` requires probabilities that sum to one. For unnormalized nonnegative weights, use `normalize` to divide each row by its sum. The migration checks literal probabilities and rewrites computations that used the implicit normalization of 0.97.0.
+- `Categorical(probs=p)` requires probabilities that sum to one. For unnormalized nonnegative weights, use `normalize` to divide each row by its sum. The migration rewrites literal probabilities and some of the computations that used the implicit normalization of 0.97.0. Migrate 0.97.0 sources with 0.99.0, which normalizes every argument that 0.97.0 divided by its sum.
 - Each round of chart construction adds new derivations to the previous chart. A program that reads a chart by position can thus observe a different listing order. The migration identifies these reads for review.
 - A package can state its language version in `package.language`. Lockfile format 5 records the language version and surface of a dependency. The resolver migrates fetched sources to the compiler's language version, and a publisher records the language of the released sources. A git dependency needs a language version or a lower bound on `quivers`.
 - The program schema `qvr_program_3` records whether a declared value type carries counting measure. To compare a program with an earlier version, extract both schemas with the same compiler.
