@@ -174,13 +174,26 @@ deduction K[W = std.semiring.Boolean] : Domain -> Domain [start=never]
     atoms start, never
     constructor s : Item -> Item
     constructor any : Item -> Item
+    constructor at : Item -> Item
     rule fresh : start |- any(T)
     rule grow : any(X) |- any(s(X))
+    rule zero : start |- at(start)
+    rule next : at(X) |- at(s(X))
 
-define k_search(items : Int, work : Int) : String !{} =
+# `at` of twenty steps needs its nineteen predecessors and `start`.
+define far(n : Int) : K.Item !{} =
+    if n <= 0 then
+        return K.start
+    else
+        let below <- far(n - 1)
+        return K.s(below)
+
+define k_search(goal : K.Item, items : Int, work : Int) : String !{} =
     let fs = K.weighted_cons(K.start, true, K.weighted_nil)
-    let result <- K.Certificate.search(fs, K.never, items, work)
+    let result <- K.Certificate.search(fs, goal, items, work)
     case result
+        K.WitnessResult.Proved(_) =>
+            return "proved"
         K.WitnessResult.Refuted =>
             return "refuted"
         K.WitnessResult.Incomplete(_) =>
@@ -188,10 +201,18 @@ define k_search(items : Int, work : Int) : String !{} =
         _ =>
             return "other"
 
-test "a limit on an infinite closure is incomplete, never refuted" =
-    let few = k_search(20, 100000)
-    let short = k_search(100000, 200)
+test "a limit refutes no goal that more items prove" =
+    let steps = far(20)
+    let few = k_search(K.at(steps), 20, 100000)
+    let more = k_search(K.at(steps), 200, 100000)
     expect few == "incomplete"
+    expect more == "proved"
+
+# No rule concludes `never`. The model needs work of its own to show it.
+test "a limit on an infinite closure refutes a goal no rule concludes" =
+    let few = k_search(K.never, 20, 100000)
+    let short = k_search(K.never, 100000, 200)
+    expect few == "refuted"
     expect short == "incomplete"
 """
 
@@ -205,7 +226,8 @@ TITLES = (
     "the occurs check refutes a cyclic instance",
     "an open item has every instance",
     "an instance that unification fixes is proved",
-    "a limit on an infinite closure is incomplete, never refuted",
+    "a limit refutes no goal that more items prove",
+    "a limit on an infinite closure refutes a goal no rule concludes",
 )
 
 

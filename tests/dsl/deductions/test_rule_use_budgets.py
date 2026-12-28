@@ -14,10 +14,12 @@ each verdict is worked out by hand from that reading:
 - ``a . b |- (a * a) * (b * b)`` copies on two branches, once on each, so
   a per-branch count proves it at budget 1 where a total count would need
   budget 2;
-- ``a |- b`` has no derivation at any budget, but the bound cuts new items
-  at every budget, so the search states the budget at which it stopped
-  rather than claiming a refutation; and a deduction whose bounded rule
-  cuts only items it already holds is refuted soundly.
+- ``a |- b`` has no derivation at any budget. The bound cuts new items at
+  every budget, so the closure alone does not decide the goal. `copy` keeps the
+  atoms of the structure it doubles, and no rule concludes a formula with
+  the one atom `b` from a structure with the one atom `a`, so a model that
+  reads a term as its set of atoms refutes the goal at every budget. A deduction whose bounded rule cuts only items it already holds
+  is refuted by its closure.
 """
 
 from __future__ import annotations
@@ -174,16 +176,17 @@ def _verdict(module: QiecModule, value: RuntimeConstructor) -> tuple[str, ...]:
         ("inner", 1, ("Proved",)),
         ("twice", 0, ("Incomplete", INCOMPLETE_AT_ZERO)),
         ("twice", 1, ("Proved",)),
-        ("absent", 0, ("Incomplete", INCOMPLETE_AT_ZERO)),
+        ("absent", 0, ("Refuted",)),
     ],
 )
 def test_the_bound_counts_uses_per_branch(contracting, query, budget, expected):
     assert _verdict(contracting, _run(contracting, query, budget)) == expected
 
 
-def test_a_goal_without_derivations_is_not_refuted_while_the_bound_cuts(contracting):
-    verdict = _verdict(contracting, _run(contracting, "absent", 1))
-    assert verdict[0] == "Incomplete"
+def test_a_goal_without_derivations_is_refuted_while_the_bound_cuts(contracting):
+    """The closure at budget 1 reaches the item limit; the model does
+    not depend on what the closure reached."""
+    assert _verdict(contracting, _run(contracting, "absent", 1)) == ("Refuted",)
 
 
 def test_a_negative_budget_makes_the_query_invalid(contracting):

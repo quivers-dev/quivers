@@ -39,8 +39,10 @@ from quivers.qiec.evaluator import (
     RuntimeRequest,
     TailResume,
 )
+from quivers.qiec.finite_refutation import refutation_defect
 from quivers.qiec.foreign import DeductionQuotient, DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
@@ -72,6 +74,7 @@ from quivers.qiec.rules import (
     match_index,
     schematic_variables,
 )
+from quivers.qiec._refutation_search import find_refutation
 from quivers.qiec._schematic_search import SchematicSearch, SchematicSorts
 from quivers.qiec._slot_normalizer import normalizing
 from quivers.qiec.serialization import fingerprint
@@ -236,6 +239,9 @@ CONVERSION_STEP = "StructuralConversion.next"
 #: The field of a rule node, under structural laws, holding the conversion
 #: from the rule's conclusion to the item the node proves.
 CONCLUSION = "conclusion"
+
+REFUTATION_WORK = 200_000
+"""The most work a query spends on a finite model that refutes its goal."""
 
 type WitnessMode = Literal["witness", "check_certificate", "check_step"]
 """A finite witness operation: search, certificate replay, or one rule step."""
@@ -1657,13 +1663,13 @@ class _WitnessQuery:
         Returns
         -------
         TailResume
-            A proof, a refutation once the closure under the declared depth
-            bound is complete without the goal, or an incomplete result when
-            an item or work limit cuts the closure off. Under budgets, the
-            proof uses each bounded rule within its budget on every branch,
-            a refutation needs a closure the budget cut nothing new from
-            (`quivers.qiec._graded_chart`), and otherwise the result is
-            incomplete at the budgets it states.
+            A proof, a refutation, or an incomplete result. The goal is
+            refuted once the closure under the declared depth bound is
+            complete without it, or by a finite model of the rules without
+            the goal (`undecided`). Under budgets, the proof uses each
+            bounded rule within its budget on every branch, and the closure
+            refutes the goal only when the budget cut nothing new from it
+            (`quivers.qiec._graded_chart`).
 
         Raises
         ------
@@ -1723,7 +1729,7 @@ class _WitnessQuery:
                 if item == goal:
                     return self.verdict(PROVED, self.materialize(item, evidence))
         except _Cutoff as error:
-            return self.verdict(INCOMPLETE, str(error))
+            return self.undecided(goal, str(error), charge)
         return self.verdict(REFUTED)
 
     def graded_witness(
@@ -1754,8 +1760,9 @@ class _WitnessQuery:
         TailResume
             A proof whose certificate counts within the budget on every
             branch; a refutation when the closure is complete and the
-            budget cut nothing new; otherwise an incomplete result naming
-            the budgets at which the search stopped.
+            budget cut nothing new, or when a finite model of the rules refutes
+            the goal; otherwise an incomplete result naming the limit that
+            stopped the closure or the budgets it was complete at.
 
         Raises
         ------
@@ -1822,17 +1829,81 @@ class _WitnessQuery:
                         ),
                     )
         except _Cutoff as error:
-            return self.verdict(INCOMPLETE, str(error))
-        if closure.new_cut() is not None:
-            stated = ", ".join(
-                f"{name} = {value}"
-                for name, value in zip(self.adapter.budget_names, budget, strict=True)
-            )
-            return self.verdict(
-                INCOMPLETE,
-                f"the search stopped at the budget {stated}: the bound on the uses "
-                "of a rule cut a derivation of an item the closure does not "
-                "otherwise reach, so a larger budget may decide the goal",
+            return self.undecided(goal, str(error), charge)
+        if closure.new_cut() is None:
+            return self.verdict(REFUTED)
+        stated = ", ".join(
+            f"{name} = {value}"
+            for name, value in zip(self.adapter.budget_names, budget, strict=True)
+        )
+        return self.undecided(
+            goal,
+            f"the search stopped at the budget {stated}: the bound on the uses "
+            "of a rule cut a derivation of an item the closure does not "
+            "otherwise reach, so a larger budget may decide the goal",
+            charge,
+        )
+
+    def undecided(
+        self, goal: Item, reason: str, charge: Callable[[], None]
+    ) -> TailResume:
+        """Answer a query whose search stopped short of deciding its goal.
+
+        A finite model of the rules that holds the inputs and not the goal
+        refutes the goal however the search was cut
+        (`quivers.qiec.finite_refutation`). The search for one spends at
+        most `REFUTATION_WORK` units, and no more than the query has left.
+
+        Parameters
+        ----------
+        goal : Item
+            The requested judgment.
+        reason : str
+            What stopped the search.
+        charge : Callable[[], None]
+            Spend one unit of work; raises `_Cutoff` at the work limit.
+
+        Returns
+        -------
+        TailResume
+            A refutation when a model refutes the goal, and otherwise an
+            incomplete result with the reason.
+
+        Raises
+        ------
+        InternalInvariantError
+            If the check rejects the model that the search returned.
+        """
+        inputs = (*self.lexical_inputs.values(), *self.fact_inputs.values())
+        left = REFUTATION_WORK
+
+        def spend() -> None:
+            """Spend one unit of the model search's work and of the query's.
+
+            Raises
+            ------
+            _Cutoff
+                If either has no unit left.
+            """
+            nonlocal left
+            if left == 0:
+                raise _Cutoff("work limit")
+            left -= 1
+            charge()
+
+        presentation = self.bridge.presentation
+        try:
+            refutation = find_refutation(presentation, inputs, goal, spend)
+            if refutation is None:
+                return self.verdict(INCOMPLETE, reason)
+            defect = refutation_defect(presentation, inputs, goal, refutation, spend)
+        except _Cutoff:
+            return self.verdict(INCOMPLETE, reason)
+        if defect is not None:
+            raise InternalInvariantError(
+                f"the search for a refutation of {self.bridge.term_of(goal)!r} in "
+                f"deduction {presentation.name!r} returned a certificate that "
+                f"its checker rejects: {defect}"
             )
         return self.verdict(REFUTED)
 
@@ -1864,10 +1935,11 @@ class _WitnessQuery:
         Returns
         -------
         TailResume
-            A proof, a refutation once the closure is exhausted without an
-            item the goal is an instance of, or an incomplete result when a
-            limit cuts the closure off or a rule left the instances of an
-            item underived (`SchematicSearch.generalize`).
+            A proof, or a refutation once the closure is exhausted without an
+            item the goal is an instance of. When a limit cuts the closure
+            off, or a rule left the instances of an item underived
+            (`SchematicSearch.generalize`), a refutation by a finite model or
+            an incomplete result (`undecided`).
 
         Raises
         ------
@@ -1891,9 +1963,9 @@ class _WitnessQuery:
                         )
                     return self.verdict(PROVED, self.materialize(goal, evidence))
         except _Cutoff as error:
-            return self.verdict(INCOMPLETE, str(error))
+            return self.undecided(goal, str(error), charge)
         if search.restricted is not None:
-            return self.verdict(INCOMPLETE, search.restricted)
+            return self.undecided(goal, search.restricted, charge)
         return self.verdict(REFUTED)
 
     def materialize(

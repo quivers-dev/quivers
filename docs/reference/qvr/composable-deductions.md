@@ -474,7 +474,8 @@ closure, certificate search and check, and the agenda engine agree. Certificate 
 none of its metavariables may stand for a named variable, that is, when
 each is scoped below it; otherwise it lowers their scopes to keep the
 instances that avoid the variable, and a closure that then finishes
-without the goal returns `Incomplete` rather than `Refuted`.
+without the goal does not refute it. The answer is then `Incomplete` unless a
+[finite model](#refutation-by-a-finite-model) refutes the goal.
 
 | Refused | Diagnostic |
 | --- | --- |
@@ -834,9 +835,10 @@ rule with the given premises as hypotheses and does not search for subproofs.
 All three computations return `D.WitnessResult`. Search returns
 `D.WitnessResult.Proved(certificate)` at the first discovery of the goal. It
 returns `D.WitnessResult.Refuted` once the closure under the rules and the
-declared `depth` is complete without the goal, and
-`D.WitnessResult.Incomplete(reason)` when the item or work limit of the query
-cuts the closure off. A malformed query gives
+declared `depth` is complete without the goal, or when a
+[finite model of the rules](#refutation-by-a-finite-model) refutes the goal. It
+returns `D.WitnessResult.Incomplete(reason)` when the item or work limit of the
+query cuts the closure off and no such model is found. A malformed query gives
 `D.WitnessResult.Invalid_query(reason)`. The checkers return
 `D.WitnessResult.Valid` or `D.WitnessResult.Invalid_certificate(path, reason)`
 and use `D.WitnessResult.Invalid_query` for malformed certificate-checking
@@ -918,7 +920,8 @@ as any other, binding a schematic variable by matching the rule's conclusion.
 `Refuted` is sound: every derivable ground item is an instance of an item the
 closure admits, so a closure that finishes without the goal shows the goal
 has no derivation. The closure up to renaming may be infinite, in which case
-the item or work limit ends the search with `Incomplete`, never `Refuted`.
+the item or work limit ends the search, and only a
+[finite model](#refutation-by-a-finite-model) can then refute the goal.
 
 A schematic variable has to range over terms whose identity search can decide
 without knowing them. Each of the following is refused, with the diagnostic
@@ -1000,15 +1003,46 @@ define copied(copies : Int) : C.WitnessResult !{} =
 other arguments for each budget the deduction's rules name, in the order of
 the budgets' names. A negative budget gives `Invalid_query`. Search returns
 `Proved(certificate)` when the goal has a derivation within the budget. It
-returns `Refuted` only when the closure within the budget is complete and the
-bound cut no derivation of an item the closure does not otherwise reach: a
-larger budget then derives no new item, so the goal has no derivation at any
-budget. Otherwise it returns `Incomplete(reason)`, and the reason states the
-budget at which the search stopped. Above, `copied(0)` is incomplete at
-`copies = 0` and `copied(1)` is proved. A goal with no derivation at any
-budget, such as `a ⊢ b` in a calculus whose contraction copies every
-demanded structure, is incomplete at every budget rather than refuted,
-since each budget cuts items that a larger one would reach.
+returns `Refuted` only when the goal has no derivation at any budget, which it establishes in
+one of two ways. First, the closure within the budget may be complete with no derivation of an
+item it does not otherwise reach cut by the bound, in which case a larger budget derives no new
+item. Second, a finite model of the rules may hold the facts and not the goal
+([below](#refutation-by-a-finite-model)). Otherwise the search returns `Incomplete(reason)`, and
+the reason states the budget or the limit at which it stopped. Above, `copied(0)` is incomplete
+at `copies = 0`, since the goal has a derivation with one copy, and `copied(1)` is proved. The
+goal `a ⊢ b` is refuted at every budget, even though each budget cuts items that a larger one
+would reach.
+
+#### Refutation by a finite model
+
+A search that stops before it decides its goal, at a budget or at the item limit, looks for a
+finite model of the rules. A model that refutes the goal does so whatever stopped the search. At the
+work limit no work is left for a model, and the answer is `Incomplete`.
+
+A finite model gives each term one of finitely many states, computed from the states of its
+subterms. The set of states that hold is the least one that contains the facts and is closed
+under every rule. Since a rule instance maps to an assignment of states to the rule's variables,
+the set contains the state of every derivable item, whatever the number of uses of a rule. A goal
+whose state it lacks is thus refuted.
+
+We read terms in two ways. In the first, the state of a term is its set of *leaves*: the strings
+and the constructors with no term below them. In the calculus above, `copy` doubles a structure
+without changing its leaves, so the copies add no state. The least set has no `done(G, X)` in
+which `a` is the only leaf of `G` and `b` the only leaf of `X`, so `a ⊢ b` fails. In the second,
+the state is the outermost constructor with the leaves of each argument. Structural laws hold in
+either model, since the states that a law equates are merged.
+
+The model ignores whatever could keep a rule from applying: a `when` condition, a scope, the depth
+bound and the budget itself. A computed value, a term matched through a view and a term built by
+substitution can have any state. Thus a model never refutes a derivable goal. It can fail to
+refute an underivable one, in which case the answer is `Incomplete`. No procedure decides every
+goal: rules of this kind can encode any
+[Horn clauses](https://en.wikipedia.org/wiki/Horn_clause) over terms, whose consequences are
+[undecidable](https://en.wikipedia.org/wiki/Undecidable_problem) in general. The search for a
+model spends at most 200,000 units of the work the query has left.
+
+[`refutation_defect`][quivers.qiec.finite_refutation.refutation_defect] checks a model against the
+rules, the laws and the facts before the query answers.
 
 `D.Certificate.check` recomputes each node's count from its children and
 returns `Invalid_certificate` at the first node, from the leaves up, whose

@@ -519,6 +519,15 @@ if TYPE_CHECKING:
         check_finite_effect_law,
         check_scalar_effect_law,
     )
+    from quivers.qiec.finite_refutation import (
+        FiniteModel,
+        FiniteRefutation,
+        JudgmentForm,
+        JudgmentState,
+        ModelDefect,
+        OperationTable,
+        refutation_defect,
+    )
     from quivers.qiec.finite_metropolis import (
         MetropolisAcceptanceAudit,
         audit_finite_metropolis_acceptance,
@@ -2875,6 +2884,15 @@ __all__ += [
     "tunnel_body",
     "tunneled_instance",
     "unspent_requests",
+]
+__all__ += [
+    "FiniteModel",
+    "FiniteRefutation",
+    "JudgmentForm",
+    "JudgmentState",
+    "ModelDefect",
+    "OperationTable",
+    "refutation_defect",
 ]
 __all__ += [
     "HOLE_SIGIL",

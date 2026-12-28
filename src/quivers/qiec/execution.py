@@ -132,6 +132,7 @@ from quivers.qiec.identifiers import (
     OperationId,
     SourceOrigin,
 )
+from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.kinds import (
     EffectBinder,
     IndexBinder,
@@ -2694,6 +2695,9 @@ def _run_selected(
             selected.name,
             selected.origin,
         )
+    except InternalInvariantError as error:
+        emit("run.failed", {"error": type(error).__name__})
+        raise
     except Exception as error:
         emit("run.failed", {"error": type(error).__name__})
         _fail(
