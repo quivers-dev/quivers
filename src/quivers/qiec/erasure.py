@@ -82,7 +82,13 @@ from quivers.qiec.axes import (
 )
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
-from quivers.qiec.identifiers import ConstructorId, FamilyId, SourceOrigin
+from quivers.qiec.identifiers import (
+    ComputationId,
+    ConstructorId,
+    FamilyId,
+    OperationId,
+    SourceOrigin,
+)
 from quivers.qiec.index_sort_types import index_sort_families
 from quivers.qiec.kinds import NAT, IndexBinder, Telescope, TypeBinder
 from quivers.qiec.primitives import primitive
@@ -525,8 +531,12 @@ def _instantiation(
 
 def _instances(
     module: QiecModule, declarations: Declarations
-) -> Iterator[tuple[tuple[TypeExpr, ...], StaticSubstitution]]:
+) -> Iterator[tuple[tuple[TypeExpr, ...], Telescope, tuple[StaticArgument, ...]]]:
     """Every declared signature a module instantiates, with its arguments.
+
+    A module states the same instance of a declaration at many places. The
+    types of a declaration are read once, and each of its distinct instances
+    is given once.
 
     Parameters
     ----------
@@ -537,9 +547,9 @@ def _instances(
 
     Yields
     ------
-    tuple[tuple[TypeExpr, ...], StaticSubstitution]
+    tuple[tuple[TypeExpr, ...], Telescope, tuple[StaticArgument, ...]]
         The types a computation's signature, a family's constructors or an
-        operation states, and the instantiation of their binders.
+        operation states, its binders, and one instance of them.
     """
     computations = {item.id: item for item in module.computations}
     operations = {
@@ -547,44 +557,49 @@ def _instances(
         for effect in module.effects
         for operation in effect.operations
     }
+    given: dict[
+        ComputationId | OperationId | FamilyId, dict[tuple[StaticArgument, ...], None]
+    ] = {}
     for node in _models((module.computations, module.handlers, module.constructors)):
         if isinstance(node, Call) and node.static_arguments:
-            callee = computations.get(node.callee)
-            if callee is not None:
-                yield (
-                    (
-                        *(parameter.type for parameter in callee.parameters),
-                        callee.type.result,
-                    ),
-                    _instantiation(callee.telescope, node.static_arguments),
-                )
+            if node.callee in computations:
+                given.setdefault(node.callee, {})[node.static_arguments] = None
         elif isinstance(node, Perform):
             request = node.request
-            known = operations.get(request.operation)
-            if known is not None:
-                effect, operation = known
-                yield (
-                    (
-                        *(argument.type for argument in operation.arguments),
-                        operation.result_type,
-                    ),
-                    _instantiation(
-                        (*effect.telescope, *operation.telescope),
-                        (*request.effect.arguments, *request.static_arguments),
-                    ),
-                )
+            if request.operation in operations:
+                given.setdefault(request.operation, {})[
+                    (*request.effect.arguments, *request.static_arguments)
+                ] = None
         elif isinstance(node, TypeApplication) and node.arguments:
             family = family_of(node, declarations)
             if family is not None:
-                yield (
-                    tuple(
-                        field.type
-                        for identity in family.constructors
-                        if identity in declarations.constructors
-                        for field in declarations.constructors[identity].fields
-                    ),
-                    _instantiation(family.parameters, node.arguments),
-                )
+                given.setdefault(family.id, {})[node.arguments] = None
+    for identity, instances in given.items():
+        if isinstance(identity, ComputationId):
+            callee = computations[identity]
+            types = (
+                *(parameter.type for parameter in callee.parameters),
+                callee.type.result,
+            )
+            telescope = callee.telescope
+        elif isinstance(identity, OperationId):
+            effect, operation = operations[identity]
+            types = (
+                *(argument.type for argument in operation.arguments),
+                operation.result_type,
+            )
+            telescope = (*effect.telescope, *operation.telescope)
+        else:
+            family = declarations.families[identity]
+            types = tuple(
+                field.type
+                for constructor in family.constructors
+                if constructor in declarations.constructors
+                for field in declarations.constructors[constructor].fields
+            )
+            telescope = family.parameters
+        for arguments in instances:
+            yield types, telescope, arguments
 
 
 def module_layout(module: QiecModule) -> FiniteLayout:
@@ -603,8 +618,14 @@ def module_layout(module: QiecModule) -> FiniteLayout:
     """
     declarations = ModuleFamilies(module)
     candidates: set[TypeExpr] = set()
-    for types, substitution in _instances(module, declarations):
-        for application in open_applications(types):
+    opened: dict[tuple[TypeExpr, ...], tuple[TypeApplication, ...]] = {}
+    for types, telescope, arguments in _instances(module, declarations):
+        if types not in opened:
+            opened[types] = tuple(dict.fromkeys(open_applications(types)))
+        if not opened[types]:
+            continue
+        substitution = _instantiation(telescope, arguments)
+        for application in opened[types]:
             candidates.add(substitute_type(application, substitution))
     layout = FiniteLayout(declarations)
     pinned = frozenset(

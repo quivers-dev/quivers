@@ -240,6 +240,7 @@ from quivers.dsl.compiler._call_lowering import (
     draws_a_law,
     draws_a_parameter_law,
     has_structural_lets,
+    FirstOrderForms,
     lower_calls,
 )
 from quivers.transpile._pure_calls import (
@@ -3328,6 +3329,7 @@ class _ProgramsMixin:
     _instantiated_program_contracts: dict[str, tuple[ProgramEntry, StaticSubstitution]]
     _call_refusals: dict[str, CompileError]
     _qiec_gaps: dict[str, ProgramGapError]
+    _forms: FirstOrderForms | None
     _lowered_site_plates: dict[str, dict[str, PlateShape]]
     _lowered_value_extents: dict[str, dict[str, tuple[int, ...]]]
     _parameter_space_stack: list[dict[str, AnySpace]]
@@ -4711,7 +4713,8 @@ class _ProgramsMixin:
             )
         ):
             return steps
-        if module is None or module.gap:
+        forms = self._forms
+        if module is None or forms is None or module.gap:
             return steps
         cards = {
             name: obj.cardinality
@@ -4719,7 +4722,11 @@ class _ProgramsMixin:
             if isinstance(obj, FinSet)
         }
         lowered, refusal, site_plates, extents = lower_calls(
-            program, steps, module, cards, _names_in(steps) | parameters
+            program,
+            steps,
+            forms,
+            cards,
+            _names_in(steps) | parameters,
         )
         if refusal is not None:
             self._call_refusals[program] = refusal
@@ -5631,8 +5638,8 @@ class _ProgramsMixin:
                 expr.line,
                 expr.col,
             )
-        cached = self._qiec_module
-        self._qiec_module = checked
+        cached = self._forms
+        self._forms = FirstOrderForms(checked)
         self._instantiated_program_contracts[unique_name] = (
             entry,
             StaticSubstitution(),
@@ -5644,7 +5651,7 @@ class _ProgramsMixin:
                 self._attach_program_contract(target, checked, entry)
         finally:
             self._instantiated_program_contracts.pop(unique_name, None)
-            self._qiec_module = cached
+            self._forms = cached
         return target
 
     def _compile_program_template_call(self, expr: ExprMorphismCall):
@@ -7901,7 +7908,7 @@ class _ProgramsMixin:
                 cell,
                 gaussian,
                 row,
-                module,
+                None if module is None else self._forms,
                 cards,
                 _names_in((*cell.prefix, cell.block)),
                 extents,

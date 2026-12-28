@@ -3601,7 +3601,38 @@ def _discharge_module(
     DischargedModule
         The actual projection with its completed rewrites and refusals.
     """
-    module = first_order_module(module, elements=elements)
+    return discharge_first_order(
+        first_order_module(module, elements=elements),
+        share_pure_transitions=share_pure_transitions,
+        evidence_passing=evidence_passing,
+    )
+
+
+def discharge_first_order(
+    module: QiecModule,
+    *,
+    share_pure_transitions: bool = True,
+    evidence_passing: bool = True,
+) -> DischargedModule:
+    """Discharge the handlers of a module already in its first-order form.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The result of `quivers.qiec.elimination.first_order_module`, whose
+        choice of how elements are held the discharge keeps.
+    share_pure_transitions : bool
+        Whether the projection can retain address-inert pure applications.
+    evidence_passing : bool
+        Whether tail-resumptive handlers are compiled by evidence passing
+        first.
+
+    Returns
+    -------
+    DischargedModule
+        The projection with its completed rewrites and refusals, as
+        `discharge_module` returns it.
+    """
     evidence = (
         pass_evidence(module) if evidence_passing else EvidencePassing(module=module)
     )

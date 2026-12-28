@@ -29,6 +29,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Protocol, TypeGuard
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 
 import didactic.api as dx
@@ -724,7 +725,11 @@ class _MetaPhase:
                 for item in items:
                     if not isinstance(item.statement, TestDecl):
                         spliced.setdefault(item.name, item.statement)
-            families = self._requested_families(tuple(spliced.values()))
+            families = (
+                self._requested_families(tuple(spliced.values()))
+                if spliced
+                else self._declared_families
+            )
             persistence = _LIBRARY_STORE.get()
             pending = deque(zip(self.requests, deriving_wrappers, strict=True))
             called: set[str] = set()
@@ -1200,6 +1205,19 @@ class _MetaPhase:
     # ------------------------------------------------------------------
     # descriptions
     # ------------------------------------------------------------------
+
+    @cached_property
+    def _declared_families(self) -> _Families:
+        """The families the module declares, without those a splice generates.
+
+        Returns
+        -------
+        _Families
+            What `_requested_families` returns for no spliced declaration,
+            which both the lookup of kept derivations and the derivations
+            themselves read.
+        """
+        return self._requested_families(())
 
     def _requested_families(self, spliced: tuple[Statement, ...]) -> _Families:
         """Declare the run-time declarations far enough to describe families.
@@ -2538,7 +2556,7 @@ class _MetaPhase:
         if not self.requests or self.assertions or self.obligations or self.splices:
             return None
         persistence = _LIBRARY_STORE.get()
-        families = self._requested_families(())
+        families = self._declared_families
         placed: dict[int, list[GeneratedDeclaration]] = {}
         pending = deque(self.requests)
         called: set[str] = set()

@@ -31,7 +31,7 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     QiecComputationDecl,
 )
-from quivers.dsl.compiler._call_lowering import lower_calls
+from quivers.dsl.compiler._call_lowering import FirstOrderForms, lower_calls
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -368,11 +368,11 @@ program law[n : Nat](xs : Real[Fin n]) : Row -> Measurement
 """
     module = parse(source)
     (program,) = [item for item in module.statements if isinstance(item, ProgramDecl)]
-    checked = lower_qvr_to_qiec(module)
+    forms = FirstOrderForms(lower_qvr_to_qiec(module))
     given = StaticSubstitution(indices=(("n", IndexLiteral(value=3, sort=NAT)),))
     for statics, lowers in ((StaticSubstitution(), False), (given, True)):
         steps, refusal, _, _ = lower_calls(
-            "law", program.draws, checked, {}, {"xs", "mean", "y"}, statics
+            "law", program.draws, forms, {}, {"xs", "mean", "y"}, statics
         )
         assert (refusal is None) is lowers
         assert any(isinstance(step, CallStep) for step in steps) is not lowers

@@ -2243,8 +2243,15 @@ def _validate_index_sorts(module: QiecModule) -> None:
         module.handlers,
         module.computations,
     ]
+    # A term shares its parts, and a part once checked checks everywhere, so
+    # each is read at its first place. The parts read are held, so that no
+    # other part takes the identity of one that is gone.
+    seen: dict[int, object] = {}
     while pending:
         node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen[id(node)] = node
         if isinstance(node, DeductionLinearGoal):
             # The nested presentation has its own checked lexical index
             # sorts. The operation exchanges only ordinary outer types.

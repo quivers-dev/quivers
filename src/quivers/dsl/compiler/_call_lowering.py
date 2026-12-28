@@ -91,7 +91,7 @@ from quivers.qiec.canonical import (
     tensor_shape,
     tensor_type,
 )
-from quivers.qiec.discharge import discharge_module
+from quivers.qiec.discharge import discharge_first_order
 from quivers.dsl.program_templates import draw_argument_expression
 from quivers.qiec.axes import product_components
 from quivers.qiec.declarations import ConstructorDecl
@@ -1350,6 +1350,52 @@ def holds_positions(module: QiecModule, program: str) -> bool:
     )
 
 
+class FirstOrderForms:
+    """The first-order forms of one checked module, each derived once.
+
+    Every program of a module is compiled from the same forms: the module
+    translated to first order, with elements of finite types held as
+    positions or as themselves, and the discharge of its handlers. A
+    compiler makes one of these per checked module and hands it to the
+    lowering of each program.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    """
+
+    def __init__(self, module: QiecModule) -> None:
+        self.module = module
+        self._forms: dict[bool, tuple[QiecModule, Callees]] = {}
+
+    def at(self, elements: bool) -> tuple[QiecModule, Callees]:
+        """The module's form at one choice of how elements are held.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        tuple[QiecModule, Callees]
+            The first-order module, and the computations its programs call,
+            their handlers discharged.
+
+        Raises
+        ------
+        EliminationError
+            If the module has no first-order form.
+        """
+        found = self._forms.get(elements)
+        if found is None:
+            form = first_order_module(self.module, elements=elements)
+            found = (form, Callees(discharge_first_order(form), form))
+            self._forms[elements] = found
+        return found
+
+
 def _block_computation(
     module: QiecModule, program: str, latent: str
 ) -> NamedComputation | None:
@@ -2216,8 +2262,8 @@ class CallLowering:
     ----------
     program : str
         The program's name.
-    module : QiecModule
-        The checked module.
+    forms : FirstOrderForms
+        The forms of the checked module.
     cards : dict[str, int]
         The cardinality of every finite object.
     occupied : set[str]
@@ -2233,13 +2279,14 @@ class CallLowering:
     def __init__(
         self,
         program: str,
-        module: QiecModule,
+        forms: FirstOrderForms,
         cards: dict[str, int],
         occupied: set[str],
         statics: StaticSubstitution = StaticSubstitution(),
         comprehensions: bool = False,
     ) -> None:
         self.program = program
+        module = forms.module
         self.typed_module = module
         self.statics = statics
         self.comprehensions = comprehensions
@@ -2247,7 +2294,7 @@ class CallLowering:
             _at_statics(_program_computation(module, program), statics)
         )
         self.positions = holds_positions(module, program)
-        module = first_order_module(module, elements=self.positions)
+        module, self.computations = forms.at(self.positions)
         self.module = module
         self.families = {
             **FAMILIES,
@@ -2258,9 +2305,6 @@ class CallLowering:
         )
         self.cards = cards
         self.occupied = occupied
-        self.computations = Callees(
-            discharge_module(module, elements=self.positions), module
-        )
         self.entries = {item.name: item for item in module.entries}
         self.owner = _at_statics(_program_computation(module, program), statics)
         self.elements = (
@@ -3619,7 +3663,7 @@ class CallLowering:
 def lower_calls(
     program: str,
     steps: tuple[ProgramStep, ...],
-    module: QiecModule,
+    forms: FirstOrderForms,
     cards: dict[str, int],
     occupied: set[str],
     statics: StaticSubstitution = StaticSubstitution(),
@@ -3638,8 +3682,8 @@ def lower_calls(
         The program's name.
     steps : tuple[ProgramStep, ...]
         Its body.
-    module : QiecModule
-        The checked module holding its callees.
+    forms : FirstOrderForms
+        The forms of the checked module holding its callees.
     cards : dict[str, int]
         The cardinality of every finite object.
     occupied : set[str]
@@ -3664,7 +3708,7 @@ def lower_calls(
     """
     try:
         lowering = CallLowering(
-            program, module, cards, occupied, statics, comprehensions
+            program, forms, cards, occupied, statics, comprehensions
         )
     except EliminationError as error:
         # An empty body has no step to locate the refusal at.

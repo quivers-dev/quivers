@@ -53,7 +53,7 @@ from quivers.dsl.deduction_composition import CompositionError, compose_deductio
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.theories import TheoryError, TheoryLayer
 from quivers.dsl.compiler._axis_layouts import LawArgument
-from quivers.dsl.compiler._call_lowering import holds_positions
+from quivers.dsl.compiler._call_lowering import FirstOrderForms, holds_positions
 from quivers.dsl.compiler._deduction_positions import position_slots
 from quivers.dsl.semirings import (
     SEMIRING_THEORY,
@@ -374,7 +374,7 @@ class Compiler(
             raise CompileError(
                 error.explanation, error.step.line, error.step.col
             ) from error
-        self._qiec_module: QiecModule | None = None
+        self._forms: FirstOrderForms | None = None
         # Each program gap a lowering stopped at, by the message the
         # checked module records, located at its step.
         self._qiec_gaps: dict[str, ProgramGapError] = {}
@@ -598,6 +598,28 @@ class Compiler(
     def transformations(self) -> dict:
         """User-declared transformation constructors / singletons."""
         return dict(self._transformations)
+
+    @property
+    def _qiec_module(self) -> QiecModule | None:
+        """The checked module the compiler reads, which its forms are of.
+
+        Returns
+        -------
+        QiecModule | None
+            The module, or ``None`` before the source is lowered.
+        """
+        return None if self._forms is None else self._forms.module
+
+    @_qiec_module.setter
+    def _qiec_module(self, module: QiecModule | None) -> None:
+        """Read another checked module, whose first-order forms are its own.
+
+        Parameters
+        ----------
+        module : QiecModule | None
+            The module, or ``None`` to lower the source again when it is read.
+        """
+        self._forms = None if module is None else FirstOrderForms(module)
 
     @property
     def qiec_module(self) -> QiecModule | None:
