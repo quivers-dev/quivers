@@ -8,6 +8,7 @@ test.
 
 from __future__ import annotations
 
+import hashlib
 import random
 
 import pytest
@@ -299,10 +300,32 @@ def test_order_is_transitive() -> None:
 
 
 def test_hash_is_stable_across_processes() -> None:
-    """Pin one digest so a change to the encoding is a visible break."""
+    """Hash the encoding written out by hand, so a change to it is visible.
+
+    The encoding is prefix order: a tag for the kind of node, the length and
+    text of its name, then the length and text of what it holds. A node of a
+    constructor holds its arity, a data leaf its type and value, and a
+    variable the sort and its index among the variables of that sort.
+    """
     term = Term(op="Lam", args=(Term(op="Base", args=("a",)), bound_var("Term", 0)))
-    assert content_hash(term) == (
-        "eeba3fb510835af6fda87aa19fec73782308150a65714e3b109585aa2a6035d9"
+    encoding = (
+        b"\x02"
+        b"\0\0\0\x03Lam"
+        b"\0\0\0\0\0\0\0\x012"
+        b"\x02"
+        b"\0\0\0\x04Base"
+        b"\0\0\0\0\0\0\0\x011"
+        b"\x03"
+        b"\0\0\0\x03str"
+        b"\0\0\0\0\0\0\0\x01a"
+        b"\x01"
+        b"\0\0\0\x04Term"
+        b"\0\0\0\0\0\0\0\x010"
+    )
+    assert content_hash(term) == hashlib.sha256(encoding).hexdigest()
+    other = Term(op="Lam", args=(Term(op="Base", args=("a",)), bound_var("Type", 0)))
+    assert content_hash(other) == (
+        hashlib.sha256(encoding.replace(b"Term", b"Type")).hexdigest()
     )
 
 
