@@ -54,6 +54,11 @@ zero times infinity, and infinity divided by infinity. It also refuses to conver
 to an integer. A comparison may take NaN as an operand, in which case only inequality
 holds. NaN cannot be stored as an exact value.
 
+Where an exact result leaves the machine as a float, an infinity becomes the float infinity of its
+sign. No literal denotes an infinity. An exact run meets one as the zero of a semiring or as an
+infinite float given to it. `std.math.inf()` is defined as $-\log 0$, and an exact run refuses the
+logarithm, so a test that calls it declares `[numbers=float64]`.
+
 ## The rational semiring
 
 [`RationalAlgebra`][quivers.core.rationals.RationalAlgebra] is the semiring

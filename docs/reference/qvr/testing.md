@@ -118,7 +118,9 @@ tests.
 A test runs in one *number domain*. By default, the machine computes with exact rationals
 and the two infinities. Thus a deduction over `std.semiring.Tropical` can use `exactly`.
 The minimum of positive infinity and a finite cost is that cost. An indeterminate
-operation, such as subtracting an infinity from itself, stops the test with an error. An operation the rationals are closed under (the field operations, comparisons, rounding,
+operation, such as subtracting an infinity from itself, stops the test with an error. A result that
+leaves the run as a float reports an infinity as the float infinity. `std.math.inf()` takes a
+logarithm, so a test that calls it needs `[numbers=float64]`. An operation the rationals are closed under (the field operations, comparisons, rounding,
 sums and products along axes, indexing) is computed exactly. Any other operation, such as `exp`,
 `log`, `sqrt`, or `sigmoid`, stops the run with an error that names it, because its result is in
 general irrational.

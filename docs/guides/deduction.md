@@ -237,16 +237,14 @@ calculus that means substitution there writes the variable through a rule variab
 binds, `M[T]`, which is computed and compared
 ([Terms with bound variables](../reference/qvr/composable-deductions.md#terms-with-bound-variables)).
 
-The bound variables of every sort of a syntax share one de Bruijn index space: an index counts the
-binders between the variable and its binder whatever their sorts, innermost first
-([Contexts and terms](../semantics/structural.md#12-contexts-and-terms)). In a syntax whose
-derivations bind hypotheses and whose formulas bind terms, the body `P` of
-`Implication(A, h. P)` sees the hypothesis `h` as `Derivation.var(0)` and a term variable bound
-just outside as `Term.var(1)`, not `Term.var(0)`; in `Unpack(E, x h. P)`, `x` is `Term.var(1)`
-and `h` is `Derivation.var(0)`. A rule written with named binders, `x h. P[x, h]`, never spells
-these indices. A rule that writes an index, such as `Logic.Term.var(N)` above, counts the
-variables of every sort in scope, so a world entered under a hypothesis binder counts that
-hypothesis too.
+Each sort of bound variables has its own de Bruijn indices, and a binder of another sort does not
+count ([Contexts and terms](../semantics/structural.md#12-contexts-and-terms)). Suppose that
+derivations bind hypotheses and formulas bind terms. In the body `P` of `Implication(A, h. P)`,
+the hypothesis `h` is `Derivation.var(0)`, and a term variable bound just outside is still
+`Term.var(0)`. In `Unpack(E, x h. P)`, likewise, `x` is `Term.var(0)` and `h` is
+`Derivation.var(0)`. A rule written with named binders, `x h. P[x, h]`, never spells these
+indices. A rule that writes an index, such as `Logic.Term.var(N)` above, counts the variables of
+that sort alone, so a world keeps its number under a hypothesis binder.
 
 ### Names below a deduction
 

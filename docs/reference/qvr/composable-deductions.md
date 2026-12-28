@@ -1798,6 +1798,10 @@ built by an atom whose slots `S` leaves open, as it does those of an atom its ru
 is the same at a parameter and at each deduction, and the fold agrees with `N.Item.fold` at a
 deduction `N` when the further cases of that fold return `other` of the item they were built from.
 
+The fold has the case `other` because a bound is open: it admits every deduction that extends `S`,
+with whatever constructors that deduction adds. No bound admits only the deductions that add none,
+so `other` cannot be left out, even where every deduction at hand would never reach it.
+
 `S` is written by its own name, without a path. If two signatures a deduction extends have one
 name, the fold of that name is refused. A refused case is reported with the constructor it is for.
 
