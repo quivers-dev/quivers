@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from quivers.cli import main
-from quivers.cli.migrations import CHAIN, IDENTITY_PAIRS
 from quivers.dsl.loading import check_flat_program, load, loads
 from quivers.dsl.meta.phase import expand_meta
 from quivers.dsl.modules import interpret
@@ -372,13 +371,9 @@ def _by_expanding_first(path: Path) -> None:
 
 
 def _by_migration(path: Path) -> None:
-    # An identity hop can copy the file without elaborating its declarations.
-    previous = next(
-        source
-        for source, target in reversed(list(zip(CHAIN, CHAIN[1:])))
-        if (source, target) not in IDENTITY_PAIRS
-    )
-    assert main(["migrate", "--from", previous, "--dry-run", str(path)]) == 0
+    # The hop from this grammar compares element types, so it checks every file.
+    # A hop that reads only syntax gives no computation an identity.
+    assert main(["migrate", "--from", "v0.97.0", "--dry-run", str(path)]) == 0
 
 
 def _by_a_second_process(path: Path) -> None:
