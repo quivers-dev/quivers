@@ -48,6 +48,7 @@ from quivers.effects.base import RunContext, _handler_stack, fixed_site_values
 from quivers.effects.host_layout import (
     ValueRanges,
     _host_declarations,
+    check_input,
     untensored_value,
 )
 from quivers.effects.interpreter import (
@@ -1315,6 +1316,7 @@ def sample_program(
     ForwardOutput
         The program's return value, with ``sample_shape`` in front.
     """
+    check_input(program, x)
     given = host_observations(observations)
     # A replay checks the declarations, names and every tensor's layout.
     # On a miss we still need to distinguish structured data from tensors.
@@ -1412,6 +1414,7 @@ def forward_runs(
     RefusedRunError
         If a check of its values refuses a run.
     """
+    check_input(program, x)
     result = _mapped_call(program, x, values, repeats)
     if isinstance(result, str):
         return result

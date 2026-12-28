@@ -36,6 +36,7 @@ from weakref import WeakKeyDictionary
 import torch
 from quivers.effects._input_components import split_components
 from quivers.effects.host_layout import (
+    check_input,
     input_refusal,
     nested_arrays,
     numbers_tensor,
@@ -48,6 +49,7 @@ from torch.distributions import Distribution, constraints
 
 from quivers._positions import depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
+from quivers.continuous._components import component_widths
 from quivers.continuous.declared_laws import declared_support
 from quivers.continuous.inline import (
     RESTRICTING_FAMILIES,
@@ -1529,6 +1531,24 @@ class CheckedProgram(MonadicProgram):
         )
         self.vectorization_obstacle = obstacle
 
+    @property
+    def input_names(self) -> tuple[str, ...] | None:
+        """The domain parameters of the checked computation, one per factor.
+
+        Returns
+        -------
+        tuple[str, ...] or None
+            The names; ``None`` for a computation that takes no input, or
+            takes a product whole under one name.
+        """
+        names = tuple(
+            parameter.name
+            for parameter in self._entry.parameters
+            if parameter.role == "domain"
+        )
+        whole = len(names) == 1 and len(component_widths(self.domain)) > 1
+        return None if whole or not names else names
+
     def rsample(  # type: ignore[override]
         self,
         x: torch.Tensor,
@@ -1561,6 +1581,7 @@ class CheckedProgram(MonadicProgram):
         TypeError
             If the program returns a value that is not a tensor.
         """
+        check_input(self, x)
         given = host_observations(observations)
         if not sample_shape:
             replayed = self._pure_forward(x, given)
@@ -1727,6 +1748,7 @@ class CheckedProgram(MonadicProgram):
         KeyError
             If a site a run reaches is given no value.
         """
+        check_input(self, x)
         stack = _handler_stack()
         if not stack:
             given = self._at_names(intermediates)

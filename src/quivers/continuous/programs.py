@@ -873,6 +873,17 @@ class MonadicProgram(ContinuousMorphism):
             raise KeyError(step_key(step))
         return module
 
+    @property
+    def input_names(self) -> tuple[str, ...] | None:
+        """The parameters the input is taken apart into, one per factor.
+
+        Returns
+        -------
+        tuple[str, ...] or None
+            The names; ``None`` when the program reads its input whole.
+        """
+        return self._params
+
     def _check_domain_input(self, x: torch.Tensor) -> None:
         """Check the input before the reference run maps over its rows."""
         if not isinstance(self.domain, FinSet):

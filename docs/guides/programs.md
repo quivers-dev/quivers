@@ -278,7 +278,8 @@ program = MonadicProgram(
 
 The input lays the components side by side on its last axis. A finite component is read
 back as a position even beside a real one, which gives the whole input a floating dtype.
-A position outside its set, or one that is not an integer, is refused.
+A position outside its set, or one that is not an integer, is refused before any run is
+made, with the run it was given to.
 
 At run time the program splits the input along its last axis and binds each part to
 its name. In QVR the names follow the program's name, `program f(a, b) : A * B -> Z`:

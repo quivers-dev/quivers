@@ -70,7 +70,9 @@ from quivers.effects.batching import batching_obstacles, draws_at_random
 from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.host_layout import (
     ValueRanges,
+    check_input,
     host_entry,
+    input_owner,
     input_refusal,
     nested_arrays,
     numbers_tensor,
@@ -1528,12 +1530,11 @@ class _HostSteps:
         program = self.program
         assert program._params is not None
         assert program._param_is_continuous is not None
-        contract = program.input_contract
         splits = split_components(
             self.x,
             program.domain,
             program._params,
-            "the program" if contract is None else f"program {contract.name!r}",
+            input_owner(program),
             partial(input_refusal, program),
         )
         del argument
@@ -2953,6 +2954,7 @@ def run_program(
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, sites)
     program._check_domain_input(x)
+    check_input(program, x)
     if runs <= 1:
         run_sites = {
             label: _run_slice(kernel, label, value, 1, 0)
@@ -3036,6 +3038,7 @@ def run_repeated(
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, sites)
     program._check_domain_input(x)
+    check_input(program, x)
     return _run_mapped(
         program, kernel, x, sites, supplied, data, per_run_data, repeats, by_run
     )
@@ -4017,6 +4020,7 @@ def log_joint(
         ):
             if label in values and name not in values:
                 values[name] = values[label]
+    check_input(program, x)
     mapped = _mapped_joint(program, x, values)
     if mapped is not None:
         return mapped

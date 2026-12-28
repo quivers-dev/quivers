@@ -75,6 +75,45 @@ def split_components(
     )
 
 
+def check_components(
+    x: torch.Tensor,
+    space: SetObject | ContinuousSpace,
+    names: Sequence[str],
+    program: str,
+    refusal: Callable[[str, HostValueError], Exception],
+) -> None:
+    """Refuse an input whose finite factors hold no positions.
+
+    A call checks its whole input with this before its runs are evaluated at
+    once, when a refusal can still name the run and the value.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        The input, as `split_components` takes it.
+    space : SetObject or ContinuousSpace
+        The program's domain.
+    names : Sequence[str]
+        The parameters, one per factor.
+    program : str
+        What a refusal calls the program.
+    refusal : Callable[[str, HostValueError], Exception]
+        The error to raise for a parameter's entry that is no position of its
+        finite factor.
+
+    Raises
+    ------
+    ValueError
+        If the input's width is not the product's, or the parameters are not
+        one per factor.
+    Exception
+        ``refusal``'s error, if a finite factor's coordinate is none of its
+        positions.
+    """
+    if not all(isinstance(factor, ContinuousSpace) for factor in components_of(space)):
+        split_components(x, space, names, program, refusal)
+
+
 def _positions(
     part: torch.Tensor,
     factor: SetObject,
@@ -143,12 +182,17 @@ def _first_failing(values: torch.Tensor, valid: torch.Tensor) -> str:
     Returns
     -------
     str
-        The value; ``an entry`` when many positions are evaluated at once,
-        whose values no host reading sees.
+        The value, and the run it is the input of when there are several;
+        ``an entry`` when many positions are evaluated at once, whose values
+        no host reading sees.
     """
     if depends_on_position(valid):
         return "an entry"
-    return str(values[~valid].reshape(-1)[0].item())
+    index = tuple((~valid).nonzero()[0].tolist())
+    value = str(values[index].item())
+    if index and values.shape[0] > 1:
+        return f"{value}, the input of run {index[0]},"
+    return value
 
 
-__all__ = ["split_components"]
+__all__ = ["check_components", "split_components"]

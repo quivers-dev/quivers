@@ -7,11 +7,18 @@ computed with torch from the model's definition.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 import torch
 from torch.distributions import Normal
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
+from quivers.effects.checked_program import CheckedProgram
+from quivers.effects.forward_plan import forward_runs
+from quivers.effects.interpreter import REFERENCE_EVALUATOR, run_repeated
+from quivers.inference.trace import Trace, trace
 from quivers.modeling import Model
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.program_runtime import run_program
@@ -256,11 +263,93 @@ def test_a_position_outside_its_factor_is_refused(source: str, position: float) 
     assert places == [("<source>", 7, 0)] * 2
 
 
-def test_a_position_outside_its_factor_is_refused_in_one_run_of_several() -> None:
-    program = (
-        Model(_HEAD + FINITE_FACTORS, entry="p")
-        .bind({"means": _MEANS, "y": _Y}, input=torch.tensor([[2, 0]]))
-        .program
-    )
-    with pytest.raises(Exception, match="is outside Fin 4"):
-        program.log_joint(torch.tensor([[2, 0], [-1, 0]]), {"means": _MEANS, "y": _Y})
+def _runs(position: float) -> torch.Tensor:
+    """Three runs over a product of finite factors, one of them given."""
+    return torch.tensor([[2, 0], [0, 1], [position, 0]])
+
+
+def _fresh(source: str) -> tuple[MonadicProgram, dict[str, torch.Tensor]]:
+    """A bound program over a product of finite factors, and its data."""
+    model = Model(_HEAD + source, entry="p")
+    data = {"means": _MEANS, "y": _Y}
+    return model.bind(data, input=torch.tensor([[2, 0]])).program, data
+
+
+# The recursive call makes the program run as its checked computation.
+CHECKED = """define shift(x : Real) : Real !{} =
+    if x <= 0.0 then
+        return 0.0
+    else
+        let rest <- shift(x - 1.0)
+        return x + rest
+
+program p(k, j) : Label * Pair -> Values
+    let s <- shift(2.0)
+    let m = means[k]
+    observe y <- Normal(loc=m + s * int(j), scale=1.0)
+    let r = 0.0
+    return r
+"""
+
+type _Route = Callable[
+    [MonadicProgram, torch.Tensor, dict[str, torch.Tensor]], torch.Tensor | Trace
+]
+_ROUTES: dict[str, _Route] = {
+    "log_joint": lambda program, x, data: program.log_joint(x, data),
+    "rsample": lambda program, x, data: torch.as_tensor(
+        program.rsample(x, observations=data)
+    ),
+    "samples": lambda program, x, data: torch.as_tensor(
+        program.rsample(x, torch.Size([2]), observations=data)
+    ),
+    "trace": lambda program, x, data: trace(program, x, data),
+    "machine joint": lambda program, x, data: REFERENCE_EVALUATOR.log_joint(
+        program, x, data
+    ),
+    "machine sample": lambda program, x, data: torch.as_tensor(
+        REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), data)
+    ),
+    "repeats": lambda program, x, data: torch.as_tensor(
+        run_repeated(program, x, 2, data)
+    ),
+}
+
+
+@pytest.mark.parametrize("calls", [0, 3])
+@pytest.mark.parametrize("position", [-1, 4, 1.5])
+@pytest.mark.parametrize("route", sorted(_ROUTES))
+@pytest.mark.parametrize("source", [FINITE_FACTORS, CHECKED])
+def test_a_refusal_among_several_runs_names_the_run(
+    source: str, route: str, position: float, calls: int
+) -> None:
+    """Also once calls of the same layout have recorded a graph."""
+    program, data = _fresh(source)
+    assert isinstance(program, CheckedProgram) == (source is CHECKED)
+    call = _ROUTES[route]
+    good, bad = _runs(1).to(_runs(position).dtype), _runs(position)
+    for _ in range(calls):
+        call(program, good, data)
+    reason = "is not an integer" if position == 1.5 else "is outside Fin 4"
+    with pytest.raises(ExecutionFailure) as refusal:
+        call(program, bad, data)
+    assert (
+        f"parameter 'k' of program 'p' does not inhabit Fin[4]: $k does not read "
+        f"as Fin 4: {position}, the input of run 2, {reason}"
+    ) in refusal.value.diagnostic.message
+
+
+def test_simulated_runs_name_the_run_too() -> None:
+    program, data = _fresh(FINITE_FACTORS)
+    for _ in range(3):
+        assert not isinstance(forward_runs(program, _runs(1), data, 2), str)
+    with pytest.raises(ExecutionFailure, match="4, the input of run 2, is outside"):
+        forward_runs(program, _runs(4), data, 2)
+
+
+@pytest.mark.parametrize("position", [-1, 4])
+def test_one_runs_recorded_score_refuses_too(position: int) -> None:
+    program, data = _fresh(FINITE_FACTORS)
+    for _ in range(3):
+        program.log_joint(torch.tensor([[2, 0]]), data)
+    with pytest.raises(ExecutionFailure, match=f"Fin 4: {position} is outside Fin 4"):
+        program.log_joint(torch.tensor([[position, 0]]), data)
