@@ -18,9 +18,9 @@ import torch
 import torch.distributions as D
 from torch.distributions import constraints
 
+import quivers.continuous.param_transforms as parameter_domains
 from quivers._domain_errors import ParameterDomainError
 from quivers._positions import RefusedRunError, map_runs
-import quivers.continuous.param_transforms as parameter_domains
 from quivers.continuous import inline
 from quivers.continuous.inline import _normal_builder, _validated_build
 from quivers.dsl import loads
@@ -154,3 +154,8 @@ def test_the_location_check_is_the_deferred_one(
         _shifted_joint(math.inf)
     assert len(checks) == 1
     assert torch.isnan(checks[0]).all()
+    # Without that check the location reaches the constructor of torch, whose
+    # refusal names no site, so the refusal above is the deferred check's.
+    monkeypatch.setattr(inline, "demand_parameter", lambda *given, **options: None)
+    with pytest.raises(ValueError, match="^Expected parameter loc of distribution"):
+        _shifted_joint(math.inf)
