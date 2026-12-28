@@ -809,8 +809,8 @@ standard normal law restricted to values above `50` has log mass near $-1255$, a
 exactly. Two limits remain. First, a log mass below the least float counts as mass zero, as for a
 standard normal law above `1e200`. Second, the reference machine integrates the density of a base
 law that has no tail formula, `StudentT` for instance, and may find no mass in an interval far in
-its tail that the compiled runtime scores. It refuses the law there too. A draw from `Restrict`
-that has to propose from the base law is refused when no proposal lands in the interval.
+its tail that the compiled runtime scores. It refuses the law there too. A draw from `Restrict` or
+`Truncated` that has to propose from the base law is refused when no proposal lands in the interval.
 
 A family whose value is a vector takes it in one named parameter.
 `Dirichlet(concentration=[1.0, 2.0, 3.0])` gives an explicit vector, and a single literal,

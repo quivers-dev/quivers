@@ -702,7 +702,7 @@ class CheckedProgram(MonadicProgram):
         support = self._law_support(base, site)
         if law.name == "Independent":
             return support
-        return restricted_support(law.name, support, _literals(law))
+        return restricted_support(support, _literals(law))
 
     @property
     def module(self) -> QiecModule:

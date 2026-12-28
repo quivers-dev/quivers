@@ -1132,6 +1132,29 @@ def _log_mass_of(distribution: object) -> float:
     return 0.0
 
 
+def _finite_log_mass(log_mass: float) -> float:
+    """Require a mass that a probability law can be divided by.
+
+    Parameters
+    ----------
+    log_mass : float
+        The log mass of the measure being normalized.
+
+    Returns
+    -------
+    float
+        The same log mass.
+
+    Raises
+    ------
+    DistributionError
+        If the mass is zero or infinite.
+    """
+    if not math.isfinite(log_mass):
+        raise DistributionError("Normalize requires a finite positive measure mass")
+    return log_mass
+
+
 # ---------------------------------------------------------------------------
 # scalar continuous families
 
@@ -4611,11 +4634,12 @@ def _truncated_sample(a: Mapping[str, object], rng: random.Random) -> object:
     Raises
     ------
     DistributionError
-        If the base places so little mass on the interval that no draw
-        lands in it within the attempt budget.
+        If the base places no mass on the interval, or so little that no
+        draw lands in it within the attempt budget.
     """
     base = _sampleable(a, "base", "Truncated")
     low, high = _truncated_bounds(a)
+    _finite_log_mass(_restrict_log_mass_of(base, low, high))
     for _ in range(100_000):
         draw = finite_value(base.sample(rng), "Truncated base")  # type: ignore[attr-defined]
         if low <= draw <= high:
@@ -4638,16 +4662,19 @@ def _truncated_density(a: Mapping[str, object], value: object) -> float:
     float
         The base's log density less the log mass of the interval,
         ``-inf`` outside it.
+
+    Raises
+    ------
+    DistributionError
+        If the base places no mass on the interval.
     """
     base = _sampleable(a, "base", "Truncated")
     low, high = _truncated_bounds(a)
+    log_mass = _finite_log_mass(_restrict_log_mass_of(base, low, high))
     point = finite_value(value, "Truncated")
     if not low <= point <= high:
         return -math.inf
-    log_mass = _restrict_log_mass_of(base, low, high)
-    return (
-        float(base.log_prob(point)) - log_mass if math.isfinite(log_mass) else -math.inf
-    )  # type: ignore[attr-defined]
+    return float(base.log_prob(point)) - log_mass  # type: ignore[attr-defined]
 
 
 def _zip_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -5132,10 +5159,7 @@ def _normalizable_base(a: Mapping[str, object]) -> tuple[object, float]:
         If the base mass is zero or nonfinite.
     """
     base = _sampleable(a, "base", "Normalize")
-    log_mass = _log_mass_of(base)
-    if not math.isfinite(log_mass):
-        raise DistributionError("Normalize requires a finite positive measure mass")
-    return base, log_mass
+    return base, _finite_log_mass(_log_mass_of(base))
 
 
 def _normalize_log_mass(a: Mapping[str, object]) -> float:

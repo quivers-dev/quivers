@@ -19,7 +19,7 @@ from quivers.modeling.model import Model
 from quivers.qiec import sample_program
 from quivers.qiec.execution import ExecutionFailure
 
-_RESTRICTIONS = ("Restrict",)
+_RESTRICTIONS = ("Restrict", "Truncated")
 _REFUSAL = "Normalize requires a finite positive measure mass"
 
 
@@ -72,6 +72,28 @@ def test_the_density_is_divided_by_the_interval_mass(
 
 
 @pytest.mark.parametrize("family", _RESTRICTIONS)
+def test_a_component_keeps_the_mass_its_operator_gives(family: str) -> None:
+    """A restriction weighs its component by the mass it kept, and a truncation by one."""
+    source = _source(
+        "Mixture(weights=[0.5, 0.5], components=["
+        f"{family}(base=Normal(loc=0.0, scale=1.0), low=a, high=b), "
+        "Normal(loc=1.0, scale=1.0)])"
+    )
+    with mp.workdps(60):
+        kept = mp.ncdf(2) - mp.ncdf(-1)
+        inside = mp.npdf(mp.mpf(0.25))
+        beside = mp.npdf(mp.mpf(0.25) - 1)
+        if family == "Truncated":
+            density = (inside / kept + beside) / 2
+        else:
+            density = (inside + beside) / (kept + 1)
+        expected = _normal(0.0) + float(mp.log(density))
+    data = {"y": 0.25, "a": -1.0, "b": 2.0}
+    assert _machine(source, data) == pytest.approx(expected, rel=1e-12)
+    assert _compiled(source, data) == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("family", _RESTRICTIONS)
 @pytest.mark.parametrize(
     ("base", "low", "high"),
     [
@@ -93,10 +115,10 @@ def test_an_interval_of_probability_zero_is_refused(
 
 @pytest.mark.parametrize(
     ("family", "message"),
-    [("Restrict", _REFUSAL)],
+    [("Restrict", _REFUSAL), ("Truncated", "Truncated low must be below high")],
 )
 def test_an_interval_of_one_point_is_refused(family: str, message: str) -> None:
-    """One point has mass only where the base law has an atom."""
+    """`Truncated` declares its bounds apart, and `Restrict` admits an atom."""
     source = _source(f"{family}(base=Normal(loc=0.0, scale=1.0), low=a, high=b)")
     data = {"y": 0.5, "a": 0.5, "b": 0.5}
     with pytest.raises(ExecutionFailure, match=message):

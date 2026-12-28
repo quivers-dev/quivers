@@ -2488,6 +2488,7 @@ _OPERATOR_PARAM_NAMES: dict[str, tuple[str, ...]] = {
     "PointMass": ("value",),
     "Restrict": ("base", "low", "high", "lower_closed", "upper_closed"),
     "Truncate": ("base", "low", "high", "lower_closed", "upper_closed"),
+    "Truncated": ("base", "low", "high"),
     "Pushforward": ("base", "bijector"),
     "Transformed": ("base", "transforms"),
     "Mixture": ("weights", "components"),
@@ -3262,6 +3263,7 @@ OPERATOR_FAMILIES: frozenset[str] = frozenset(
         "Mixture",
         "Restrict",
         "Truncate",  # alias of Restrict
+        "Truncated",  # Normalize of Restrict
         "Pushforward",
         "Transformed",
         "PointMass",
@@ -3276,7 +3278,8 @@ them rather than scalar or vector parameters.
 dispatches them apart from the parametric families, through the
 compositional measure algebra of
 [`quivers.continuous.measure`][quivers.continuous.measure]. `Truncate` is
-an alias of `Restrict`.
+an alias of `Restrict`, and `Truncated` is the probability measure
+proportional to it.
 """
 
 
@@ -3837,7 +3840,7 @@ def _build_operator_value(
         if len(evaluated) != 1:
             raise ValueError(f"PointMass: expected 1 arg, got {len(evaluated)}")
         return _MeasurePointMass(torch.as_tensor(evaluated[0]))
-    if family in ("Restrict", "Truncate"):
+    if family in ("Restrict", "Truncate", "Truncated"):
         if len(evaluated) < 2 or len(evaluated) > 5:
             raise ValueError(
                 f"{family}: expected base, bounds, and optional endpoint flags, got {len(evaluated)} args"
@@ -3854,13 +3857,14 @@ def _build_operator_value(
             upper_closed, bool | torch.Tensor
         ):
             raise TypeError(f"{family}: endpoint flags must be Boolean")
-        return _MeasureRestrict(
+        restricted = _MeasureRestrict(
             base,
             low=low_t,
             high=high_t,
             lower_closed=lower_closed,
             upper_closed=upper_closed,
         )
+        return _MeasureNormalize(restricted) if family == "Truncated" else restricted
     if family in ("Pushforward", "Transformed"):
         if len(evaluated) != 2:
             raise ValueError(
@@ -3936,12 +3940,11 @@ class _SupportOnlyDistribution(D.Distribution):
         return _SupportOnlyDistribution(self.support, batch_shape, self.event_shape)
 
 
-RESTRICTING_FAMILIES = frozenset({"Normalize", "Restrict", "Truncate"})
+RESTRICTING_FAMILIES = frozenset({"Normalize", "Restrict", "Truncate", "Truncated"})
 """The operators whose law keeps its base's values, or those between bounds."""
 
 
 def _restricted_prototype(
-    family: str,
     base: D.Distribution,
     static: Mapping[str, torch.Tensor | bool | None],
 ) -> D.Distribution:
@@ -3949,8 +3952,6 @@ def _restricted_prototype(
 
     Parameters
     ----------
-    family : str
-        One of `RESTRICTING_FAMILIES`.
     base : torch.distributions.Distribution
         The base law, or its support metadata.
     static : Mapping[str, torch.Tensor | bool | None]
@@ -3966,18 +3967,18 @@ def _restricted_prototype(
         return _SupportOnlyDistribution(
             base.support, base.batch_shape, base.event_shape
         )
-    return _raw_distribution_value(family, {"base": base, **static})
+    # The support is the interval's part of the base's under every operator,
+    # and metadata has no mass to divide by.
+    return _raw_distribution_value("Restrict", {"base": base, **static})
 
 
 def restricted_support(
-    family: str, base: _constraints.Constraint, literals: Mapping[str, float]
+    base: _constraints.Constraint, literals: Mapping[str, float]
 ) -> _constraints.Constraint:
     """The support of a law that keeps a part of its base's values.
 
     Parameters
     ----------
-    family : str
-        One of `RESTRICTING_FAMILIES`.
     base : torch.distributions.constraints.Constraint
         The base law's support.
     literals : Mapping[str, float]
@@ -3992,9 +3993,7 @@ def restricted_support(
         name: bool(value) if name.endswith("_closed") else torch.tensor(value)
         for name, value in literals.items()
     }
-    support = _restricted_prototype(
-        family, _SupportOnlyDistribution(base), static
-    ).support
+    support = _restricted_prototype(_SupportOnlyDistribution(base), static).support
     assert isinstance(support, _constraints.Constraint)
     return support
 
@@ -4498,7 +4497,7 @@ def _make_dynamic_operator_distribution(
                     if name != "base"
                     and not _dynamic_distribution_arguments((arg,), families=families)
                 }
-                prototype = _restricted_prototype(current, probes["base"], static)
+                prototype = _restricted_prototype(probes["base"], static)
             else:
                 prototype = _raw_distribution_value(current, probes, families=families)
         else:
@@ -4701,17 +4700,6 @@ def _raw_distribution_value(
                 for name, value in values.items()
             },
             event_shape=event_shape,
-        )
-    if family == "Truncated":
-        # The normalized source wrapper is the existing restriction algebra;
-        # keep raw Restrict itself unnormalized at query sites.
-        low, high = values["low"], values["high"]
-        return _MeasureNormalize(
-            _MeasureRestrict(
-                _distribution_argument(values["base"], family),
-                low=_restriction_bound(low, family),
-                high=_restriction_bound(high, family),
-            )
         )
     if family == "TruncatedNormal":
         # The registry describes the base Normal. Its constructor does
