@@ -139,8 +139,6 @@ if TYPE_CHECKING:
         OpenDecl,
     )
     from quivers.dsl.ast_nodes.module_language import (
-        CHECKING_STATEMENT_TYPES,
-        INTERPRETED_STATEMENT_TYPES,
         MODULE_LANGUAGE_STATEMENT_TYPES,
         AlphabetSpec,
         RelationSpec,
@@ -618,8 +616,6 @@ __all__ = [
     "LinkDecl",
     "ShareDecl",
     "MODULE_STATEMENT_TYPES",
-    "CHECKING_STATEMENT_TYPES",
-    "INTERPRETED_STATEMENT_TYPES",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
     "AlphabetSpec",
     "RelationSpec",

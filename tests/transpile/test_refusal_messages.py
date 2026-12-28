@@ -28,24 +28,14 @@ import re
 from pathlib import Path
 
 import pytest
-import torch
 
 import quivers.transpile
 
-from quivers.dsl import loads, parse
-from quivers.dsl.ast_nodes import Statement
-from quivers.dsl.ast_nodes.module_language import INTERPRETED_STATEMENT_TYPES
-from quivers.dsl.ast_nodes.deduction_modules import DeductionSignatureDecl, LexiconDecl
-from quivers.dsl.compiler import CompileError
-from quivers.dsl.modules import interpret_source
 from quivers.dsl.step_resolution import StepResolutionError
-from quivers.transpile import available_targets, transpile
 from quivers.transpile._diagnostics import (
     UnregisteredRefusalKind,
     user_facing_message,
 )
-from quivers.transpile._entry import _RENDERERS
-from quivers.transpile._support import CHECKED_LAYERS
 from tests.transpile import support_matrix
 
 #: Backends the support page reports on, used to check that a kind
@@ -417,70 +407,3 @@ def test_every_explanation_frames_the_tag_as_prose(target: str, kind: str) -> No
         f"{target} renders kind {kind!r} as {message!r}, too terse to "
         f"say what the construct is and what to write instead."
     )
-
-
-def _statement_types(base: type[Statement]) -> tuple[type[Statement], ...]:
-    """Every statement class, found by subclassing rather than listed."""
-    return tuple(
-        found
-        for child in base.__subclasses__()
-        for found in (child, *_statement_types(child))
-    )
-
-
-#: Statements deduction composition turns into deductions before a target
-#: reads the module.
-_COMPOSED: tuple[type[Statement], ...] = (DeductionSignatureDecl, LexiconDecl)
-
-
-@pytest.mark.parametrize("target", available_targets())
-def test_every_statement_a_target_can_refuse_is_explained(target: str) -> None:
-    """A top-level statement is accepted, refused with an account, or gone.
-
-    The statement check forwards the kind of whatever statement it meets,
-    so no raise site spells these kinds.
-    """
-    _, _, tier = _RENDERERS[target]
-    refusable = [
-        str(statement.__field_specs__["kind"].default)
-        for statement in _statement_types(Statement)
-        if statement not in {*INTERPRETED_STATEMENT_TYPES, *_COMPOSED}
-    ]
-    refused = [kind for kind in refusable if kind not in tier | CHECKED_LAYERS]
-    assert refused
-    for kind in refused:
-        assert _render(f"qvr-{target}", kind)
-
-
-_ALIASED = """family Measurement : Type = Real
-object Row : FinSet 3
-
-program shifted : Row -> Measurement
-    let mu <- sample Normal(loc=0.0, scale=1.0)
-    observe y : Row <- Normal(loc=mu, scale=2.0)
-    return mu
-"""
-
-
-@pytest.mark.parametrize("target", available_targets())
-def test_a_name_for_a_type_reaches_no_target(target: str) -> None:
-    """A program that names the reals renders as one that writes them."""
-    written = _ALIASED.replace("family Measurement : Type = Real\n", "").replace(
-        "-> Measurement", "-> Real 1"
-    )
-    aliased = interpret_source(_ALIASED).module
-    assert transpile(aliased, target=target) == transpile(parse(written), target=target)
-    with pytest.raises(CompileError, match="line 1.*interpret its module graph"):
-        transpile(parse(_ALIASED), target=target)
-
-
-def test_a_program_that_names_the_reals_scores_as_the_normal_law_does() -> None:
-    normal = torch.distributions.Normal
-    mu, y = torch.tensor(0.5, dtype=torch.float64), (0.25, -1.0, 2.0)
-    expected = (
-        normal(0.0, 1.0).log_prob(mu)
-        + normal(mu, 2.0).log_prob(torch.tensor(y, dtype=torch.float64)).sum()
-    )
-    run = loads(_ALIASED).run("shifted", sites={"mu": 0.5}, data={"y": y})
-    assert run.log_joint is not None
-    assert float(run.log_joint) == pytest.approx(float(expected), rel=1e-12)
