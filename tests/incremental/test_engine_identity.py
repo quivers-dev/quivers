@@ -15,6 +15,7 @@ from packaging.utils import canonicalize_name
 import pytest
 
 import quivers
+from quivers import _engine_files
 
 from quivers.core.relations.engine.interchange import SCHEMA_VERSION
 from quivers.incremental import engine
@@ -24,6 +25,12 @@ from quivers.incremental.engine import (
     engine_identity,
     source_fingerprint,
 )
+
+
+@pytest.fixture(autouse=True)
+def _own_engine_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the trees a test writes out of what this process watches."""
+    monkeypatch.setattr(_engine_files, "ENGINE_FILES", _engine_files.EngineFiles(0))
 
 
 def _write_tree(root: Path) -> Path:

@@ -23,6 +23,7 @@ Quick start::
 from importlib.metadata import version as _version
 from typing import TYPE_CHECKING
 
+from quivers import _started as _started
 from quivers._lazy import lazy_package
 
 #: Read from the installed distribution's metadata, which the build

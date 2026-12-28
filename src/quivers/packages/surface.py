@@ -26,7 +26,8 @@ The migrated copy is a function of the package's files, the surface they are
 written at, the compiler that migrates them, and the dependencies they are
 read with. The digest of these is its key in the user's cache
 (``$XDG_CACHE_HOME/quivers/surfaces``, or ``~/.cache/quivers/surfaces``), so
-every project that uses the package shares one copy.
+every project that uses the package shares one copy. A process whose code may
+differ from that compiler (`quivers._engine_files`) makes a copy of its own.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import uuid
 from collections.abc import Callable
 from contextvars import Context
 from pathlib import Path
@@ -45,6 +47,7 @@ from packaging.version import InvalidVersion
 from packaging.version import Version as ReleaseNumber
 
 from quivers._atomic import exclusive_file_lock
+from quivers._engine_files import store_usable
 from quivers._grammar_manifest import SCHEMA_COMMITS
 from quivers._lazy import lazy_module
 from quivers.dsl.compiler import CompileError
@@ -409,6 +412,10 @@ def _copy_key(package: Package, written: str, dependencies: tuple[Package, ...])
     )
 
 
+_OWN = uuid.uuid4().hex
+"""What marks a copy that only this process may read."""
+
+
 def _store() -> Path:
     """The directory of the user's migrated copies."""
     base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
@@ -478,6 +485,8 @@ def read_copy(
         store.mkdir(parents=True, exist_ok=True)
         with exclusive_file_lock(store / f"{key}.lock"):
             target = store / key
+            if target.is_dir() and not store_usable("read surface-copy"):
+                target = store / f"{key}-{_OWN}"
             if not target.is_dir():
                 # A new context: what the reader observes and records of its
                 # own check does not include the making of a copy.
@@ -490,6 +499,10 @@ def read_copy(
                     target,
                     pins,
                 )
+                if not target.name.endswith(_OWN) and not store_usable(
+                    "write surface-copy"
+                ):
+                    target = target.rename(store / f"{key}-{_OWN}")
         relative = Path(package.directory).relative_to(package.checkout)
         found = SurfaceCopy(
             directory=str(target / _TREE / relative),

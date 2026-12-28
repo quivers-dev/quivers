@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 
 from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers._engine_files import store_usable
 from quivers.incremental.engine import engine_identity
 from quivers.qiec.content_hash import (
     CoreJson,
@@ -168,12 +169,14 @@ class ResultCache:
         Returns
         -------
         bool
-            Whether a pass is recorded.
+            Whether a pass is recorded, and this process runs the engine it was
+            recorded for.
         """
-        return self._path(test, module, settings).is_file()
+        path = self._path(test, module, settings)
+        return path.is_file() and store_usable("read test-pass")
 
     def record(self, test: str, module: str, settings: str) -> None:
-        """Remember a pass.
+        """Remember a pass, unless this process's code may differ from its engine.
 
         Parameters
         ----------
@@ -184,6 +187,8 @@ class ResultCache:
         settings : str
             The test's settings, serialized.
         """
+        if not store_usable("write test-pass"):
+            return
         path = self._path(test, module, settings)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{test}\n{module}\n")

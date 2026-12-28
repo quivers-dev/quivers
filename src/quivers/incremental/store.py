@@ -10,6 +10,10 @@ The store has a byte limit. Writing past it evicts the least recently used
 entries until the store fits again, and `ArtifactStore.prune` and the
 ``qvr cache`` command evict on demand. Every payload is stored with its BLAKE3
 digest and checked on every read.
+
+An entry whose key depends on the engine is neither read nor written by a
+process whose code may differ from the files its engine identity was read from
+(`quivers._engine_files`): the process computes the artifact again.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from pathlib import Path
 import didactic.api as dx
 
 from quivers._atomic import atomic_output, exclusive_file_lock
+from quivers._engine_files import store_usable
 from quivers.qiec.content_hash import content_digest
 
 CACHE_FORMAT = "v1"
@@ -365,7 +370,7 @@ class ArtifactStore:
                 "`qvr cache clear`"
             ) from error
 
-    def get(self, namespace: str, key: str) -> bytes | None:
+    def get(self, namespace: str, key: str, *, immutable: bool = False) -> bytes | None:
         """Read an entry's payload and mark it used.
 
         Parameters
@@ -374,11 +379,16 @@ class ArtifactStore:
             The namespace.
         key : str
             The key.
+        immutable : bool
+            Whether the key is derived from the entry's own content, so that
+            no engine can have computed another value for it.
 
         Returns
         -------
         bytes or None
-            The payload, or None when the store has no such entry.
+            The payload, or None when the store has no such entry, or when
+            the entry depends on the engine and this process's code may
+            differ from the engine its key names.
 
         Raises
         ------
@@ -400,6 +410,8 @@ class ArtifactStore:
                     f"cache entry {namespace}/{key} does not match its recorded "
                     "digest; remove it with `qvr cache clear`"
                 )
+            if not immutable and not store_usable(f"read {namespace}"):
+                return None
             os.utime(payload_path)
             return payload
 
@@ -451,9 +463,18 @@ class ArtifactStore:
         return directory / f"{label}-{os.getpid()}-{time.monotonic_ns()}"
 
     def put(
-        self, namespace: str, key: str, payload: bytes, *, label: str = ""
+        self,
+        namespace: str,
+        key: str,
+        payload: bytes,
+        *,
+        label: str = "",
+        immutable: bool = False,
     ) -> StoreEntry:
         """Write an entry, then evict down to the byte limit.
+
+        Nothing is written for an entry that depends on the engine when this
+        process's code may differ from the engine its key names.
 
         Parameters
         ----------
@@ -465,11 +486,14 @@ class ArtifactStore:
             The artifact.
         label : str
             A description shown by ``qvr cache list``.
+        immutable : bool
+            Whether the key is derived from the entry's own content, so that
+            no engine can have computed another value for it.
 
         Returns
         -------
         StoreEntry
-            The written entry.
+            The entry.
 
         Raises
         ------
@@ -494,6 +518,8 @@ class ArtifactStore:
             accessed=now,
             label=label,
         )
+        if not immutable and not store_usable(f"write {namespace}"):
+            return entry
         self.root.mkdir(parents=True, exist_ok=True)
         ignore = self.root / ".gitignore"
         if not ignore.exists():

@@ -7,7 +7,9 @@ revision, the content of the installed quivers package, every installed
 distribution its metadata requires, directly or through another, the numerical
 backends the engine can load (torch, NumPy, and ArcWeight's version and
 build, or its absence), the Python version, and the platform, and every
-cache key that depends on the engine includes it.
+cache key that depends on the engine includes it. The files it is read from are
+recorded, so that a process whose code may differ from them uses no stored
+entry (`quivers._engine_files`).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from packaging.utils import canonicalize_name
 from quivers import __version__
 from quivers._grammar_manifest import GRAMMAR_ASSETS
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
+from quivers._engine_files import distrust_engine, watch_engine_file
 from quivers.qiec.content_hash import (
     CONTENT_HASH_FORMAT,
     CoreJson,
@@ -136,6 +139,7 @@ def _tree_digest(kind: str, root: Path) -> str:
     entries = []
     for path in _package_files(root):
         status = path.stat()
+        watch_engine_file(path, status)
         entries.append(
             [
                 path.relative_to(root).as_posix(),
@@ -213,6 +217,29 @@ def required_distributions() -> dict[str, metadata.Distribution | None]:
     return found
 
 
+def _record_file(distribution: metadata.Distribution) -> Path | None:
+    """The file an installer recorded a distribution's files in.
+
+    Parameters
+    ----------
+    distribution : Distribution
+        The distribution.
+
+    Returns
+    -------
+    Path or None
+        The file, or ``None`` when the distribution has none.
+    """
+    site = Path(str(distribution.locate_file("")))
+    name = canonicalize_name(distribution.name)
+    for info in site.glob(f"*-{distribution.version}.dist-info"):
+        written = info.name.removesuffix(f"-{distribution.version}.dist-info")
+        record = info / "RECORD"
+        if canonicalize_name(written) == name and record.is_file():
+            return record
+    return None
+
+
 def _distribution_identity(distribution: metadata.Distribution) -> str:
     """The version of an installed distribution and the digest of its content.
 
@@ -233,6 +260,9 @@ def _distribution_identity(distribution: metadata.Distribution) -> str:
         The version and the digest, joined by ``+``. For a distribution with no
         record of its files the second part is this process's own.
     """
+    record_file = _record_file(distribution)
+    if record_file is not None:
+        watch_engine_file(record_file, record_file.stat())
     record = distribution.read_text("RECORD")
     origin = json.loads(distribution.read_text("direct_url.json") or "{}")
     directory = origin.get("dir_info")
@@ -241,12 +271,16 @@ def _distribution_identity(distribution: metadata.Distribution) -> str:
         content = _tree_digest("engine-dependency", source)
     elif record is None:
         content = _UNRECORDED
+        distrust_engine(
+            f"{distribution.name} was installed without a record of its files"
+        )
     elif directory is not None:
         entries: list[CoreJson] = []
         for item in distribution.files or ():
             path = Path(str(distribution.locate_file(item)))
             if path.suffix != ".pyc" and path.is_file():
                 status = path.stat()
+                watch_engine_file(path, status)
                 entries.append(
                     [
                         item.as_posix(),

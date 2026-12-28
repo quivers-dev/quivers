@@ -188,6 +188,15 @@ generated as the JSON of their statements, so reading an entry decodes data and 
 store checks each entry's digest on every read, and an entry that does not decode is removed and
 lowered again. `--no-cache` keeps lowerings for the command only.
 
+A command reads its engine identity from the files of Quivers and of the packages it depends on,
+while the code it runs was imported from them earlier or later. If one of these files changes after
+the command starts, the command stops using the cache: it finds no entry that depends on the
+engine, writes none, and computes each result again. It does so without an error or a warning. The
+`quivers._engine_files` logger names the file at debug level. Records that are named by their own
+content, such as the record of an experiment's run, are kept as usual. The check compares the size
+and times of each file, so it misses an edit undone within the resolution of the file system's
+times.
+
 Suppose `shapes` imports `units` and calls `units.scale`. Editing the body of `scale` causes the
 compiler to lower the computations in `units` again. If the call in `shapes` depends only on the
 declaration of `scale`, the compiler can reuse its caller. Changing the type of `scale` invalidates

@@ -268,6 +268,29 @@ def test_a_copy_is_migrated_once_for_every_project(
     assert _copies(tmp_path) == [copy]
 
 
+def test_a_stale_process_shares_no_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process whose code may differ from the engine in the key makes a copy
+    under a name of its own, whether or not the shared copy exists."""
+    workspace = _git_app(tmp_path, _manifest("pairs", quivers=">=0.97"))
+    with monkeypatch.context() as patch:
+        patch.setattr(surface, "store_usable", lambda access: False)
+        workspace.lock()
+    (own,) = _copies(tmp_path)
+    assert own.name.endswith(surface._OWN)
+    surface._reads.clear()
+    workspace.lock()
+    (shared,) = set(_copies(tmp_path)) - {own}
+    assert own.name == f"{shared.name}-{surface._OWN}"
+
+    shutil.rmtree(own)
+    surface._reads.clear()
+    monkeypatch.setattr(surface, "store_usable", lambda access: False)
+    workspace.lock()
+    assert _copies(tmp_path) == [shared, own]
+
+
 def test_a_copy_is_keyed_by_what_it_is_made_from(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
