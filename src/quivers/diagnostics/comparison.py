@@ -13,7 +13,7 @@ import arviz as az
 import torch
 import xarray as xr
 
-from quivers.diagnostics.arviz_io import recorded_scores
+from quivers.diagnostics.arviz_io import _recorded_scores
 from quivers.diagnostics.posterior import PosteriorAnalysis, require_scores
 
 
@@ -178,7 +178,7 @@ def loo(
         finite.
     """
     name = _log_likelihood_variable(fit, var_name)
-    require_scores(recorded_scores(fit, name), criterion="PSIS-LOO")
+    require_scores(_recorded_scores(fit, name), criterion="PSIS-LOO")
     return az.loo(fit, pointwise=pointwise, var_name=name)
 
 

@@ -623,7 +623,7 @@ def to_datatree_any(
     )
 
 
-def recorded_scores(fit: xr.DataTree, name: str) -> torch.Tensor:
+def _recorded_scores(fit: xr.DataTree, name: str) -> torch.Tensor:
     """Read one variable of a fit's log-likelihood group.
 
     Parameters
@@ -653,7 +653,6 @@ def recorded_scores(fit: xr.DataTree, name: str) -> torch.Tensor:
 
 
 __all__ = [
-    "recorded_scores",
     "to_datatree",
     "to_datatree_any",
     "to_datatree_from_svi",
