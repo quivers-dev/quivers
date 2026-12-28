@@ -26,6 +26,7 @@ from quivers.dsl._string_graph_members import (
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes.module import Spellings
 from quivers.dsl.modules.elaborate import written_refusal
+from quivers.dsl.modules.parsed import interpret_parsed
 from quivers.qiec._relation_layout import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
 from quivers.dsl.ast_nodes.program_steps import CallStep, MarginalizeStep
@@ -412,7 +413,9 @@ def analyze_module(
     Parameters
     ----------
     module : Module
-        The parsed module, carrying both QIEC and ordinary declarations.
+        The parsed module, carrying both QIEC and ordinary declarations. One
+        that declares modules, functors, signatures or type names is
+        interpreted first (`quivers.dsl.modules.parsed.interpret_parsed`).
     module_name : str
         Name the QIEC lowerer derives stable identities from. Two modules
         of the same name produce the same identities, so this must match
@@ -436,8 +439,17 @@ def analyze_module(
         half does not raise: a tool needs whichever half succeeded even
         when the other failed. An exception that is no refusal
         (`refusal_code`) does.
+
+    Raises
+    ------
+    CompileError
+        If the module's own language does not interpret, so that there is no
+        program to analyze.
+    QiecDiagnosticError
+        As `quivers.dsl.modules.parsed.interpret_parsed` raises it.
     """
 
+    module = interpret_parsed(module)
     qiec_module: QiecModule | None = None
     qiec_diags: list[QiecToolingDiagnostic] = []
     assumed_laws: tuple[AssumedEffectLaw, ...] = ()

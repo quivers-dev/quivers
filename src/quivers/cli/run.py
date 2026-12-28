@@ -30,7 +30,7 @@ from quivers.cli._targets import (
     search_roots,
 )
 from quivers.dsl import ParseError, check_flat_program
-from quivers.dsl.loading import refuse_unfilled
+from quivers.dsl.modules.interpret import refuse_unfilled
 from quivers.dsl.modules import ModuleError, module_display
 from quivers.dsl.modules.sites import (
     SiteError,

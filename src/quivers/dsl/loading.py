@@ -45,12 +45,12 @@ from quivers.dsl.modules import (
     interpret,
     interpret_file,
     interpret_source,
-    module_error,
 )
 
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.emit import _emit_let_expr
+from quivers.dsl.modules.interpret import refuse_unfilled
 from quivers.dsl.modules.signature_laws import SignatureLawText, theory_equation
 from quivers.dsl.modules.elaborate import (
     LawObligation,
@@ -88,34 +88,6 @@ from quivers.family_catalog import FamilyCatalog
 from quivers.program import Program
 
 from quivers.stochastic.agenda import DeductionSystem
-
-
-def refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
-    """Refuse a flat program that needs a hole no link fills.
-
-    Such a program is checked through its checking program, but has no
-    run-time program to compile or run.
-
-    Parameters
-    ----------
-    flat : FlatProgram
-        The interpreted module graph.
-    file_path : str
-        The root module's file.
-
-    Raises
-    ------
-    ModuleError
-        With code ``hole-unfilled`` naming every unfilled hole.
-    """
-    if flat.unfilled:
-        raise module_error(
-            "hole-unfilled",
-            "the program needs holes no link fills: "
-            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
-            + "; fill each with `link <hole> = <module>`",
-            SourceLocation(file=file_path),
-        )
 
 
 def _compile_flat(

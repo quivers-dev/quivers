@@ -78,6 +78,7 @@ if TYPE_CHECKING:
         interpret,
         meta_only_modules,
         name_view,
+        refuse_unfilled,
         symbol_flat_name,
         CheckSite,
     )
@@ -130,6 +131,7 @@ if TYPE_CHECKING:
         StandardLibraryLoader,
         MODULE_SUFFIXES,
     )
+    from quivers.dsl.modules.parsed import interpret_parsed
     from quivers.dsl.modules.sources import (
         load_file_graph,
         interpret_file,
@@ -217,6 +219,8 @@ __all__ = [
     "meta_only_modules",
     "interpret_file",
     "interpret_module",
+    "interpret_parsed",
+    "refuse_unfilled",
     "interpret_source",
     "load_file_graph",
     "load_source_graph",

@@ -49,7 +49,8 @@ from quivers.dsl import (
     ParseError,
     check_flat_program,
 )
-from quivers.dsl.loading import located_error, refuse_unfilled
+from quivers.dsl.loading import located_error
+from quivers.dsl.modules.interpret import refuse_unfilled
 from quivers.dsl._effect_law_declarations import (
     AssumedEffectInterchange,
     AssumedEffectLaw,

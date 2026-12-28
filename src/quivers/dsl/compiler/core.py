@@ -28,8 +28,6 @@ from quivers.dsl.ast_nodes import (
     DefineDecl,
     EncoderDecl,
     ExportDecl,
-    ImportDecl,
-    OpenDecl,
     Expr,
     ExprIdent,
     LossDecl,
@@ -103,6 +101,7 @@ from quivers.dsl._effect_law_declarations import (
 from quivers.dsl._site_estimator_declarations import _authored_site_estimators
 from quivers.dsl.ast_nodes.linking import ShareDecl
 from quivers.dsl.modules.elaborate import name_writer
+from quivers.dsl.modules.parsed import interpret_parsed
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.qiec_lowering import (
     CheckedQvrQiec,
@@ -335,7 +334,11 @@ class Compiler(
     Parameters
     ----------
     module : Module
-        The parsed AST.
+        The parsed AST, or the module of a flat program. A parsed module that
+        declares modules, functors, signatures or type names is interpreted
+        first (`quivers.dsl.modules.parsed.interpret_parsed`); one that
+        imports another module is refused, since it does not say where that
+        module is found.
     lower_qiec : bool
         Whether to lower the checked QIEC projection. Tooling sets this to
         ``False`` only for its classic-compiler recovery pass after QIEC has
@@ -357,6 +360,7 @@ class Compiler(
         families: FamilyCatalog | None = None,
         members: Iterable[str] = (),
     ) -> None:
+        module = interpret_parsed(module)
         self._family_catalog = families
         self._source_family_catalog = families
         self._members = tuple(members)
@@ -393,15 +397,6 @@ class Compiler(
         self._structures = StructureLayer()
         self._theory_layer = TheoryLayer()
         self._semirings: dict[str, CheckedSemiring] = {}
-        for statement in module.statements:
-            if isinstance(statement, ImportDecl | OpenDecl):
-                raise CompileError(
-                    "this source imports other modules; interpret its module "
-                    "graph with quivers.dsl.modules (quivers.dsl.load and "
-                    "quivers.dsl.loads do) and compile the flat program",
-                    statement.line,
-                    statement.col,
-                )
         try:
             module = compose_deductions(module)
         except CompositionError as error:

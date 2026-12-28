@@ -448,12 +448,26 @@ class ReplSession:
         analysis: ToolingAnalysis | None = None,
     ) -> ReplResponse:
         if analysis is None:
-            analysis = analyze_module(
-                module,
-                module_name=root_module_name(module, source_path),
-                file_path=str(source_path) if source_path is not None else "<repl>",
-                members=self._members,
-            )
+            try:
+                analysis = analyze_module(
+                    module,
+                    module_name=root_module_name(module, source_path),
+                    file_path=str(source_path) if source_path is not None else "<repl>",
+                    members=self._members,
+                )
+            except (CompileError, QiecDiagnosticError) as error:
+                self._last_diags = (
+                    Diagnostic(
+                        message=str(error),
+                        severity="error",
+                        line=error.line,
+                        col=error.col
+                        if isinstance(error, CompileError)
+                        else error.column,
+                        code=error.code,
+                    ),
+                )
+                return _resp("", self._last_diags)
         diags: list[Diagnostic] = [
             _violation_to_diag(v) for v in check_constraints(analysis.non_qiec_module)
         ]

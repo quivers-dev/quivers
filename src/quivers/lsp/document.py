@@ -21,7 +21,6 @@ from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import Compiler, ParseError
 from quivers.dsl.ast_nodes import (
     DefineDecl,
-    ExportDecl,
     ImportDecl,
     Module,
     OptionName,
@@ -478,8 +477,8 @@ class DocumentState:
     def _flat_module(self, module: Module) -> Module | None:
         """The program the document's diagnostics are computed on.
 
-        A document with an import or an export is checked as the root of
-        a module graph. The workspace reads open buffers over the files
+        A document is checked as the root of a module graph, whether or not it
+        imports anything. The workspace reads open buffers over the files
         below its roots. A refusal of the module system becomes a
         diagnostic at its position in this document or at the first
         import for a refusal elsewhere.
@@ -496,10 +495,6 @@ class DocumentState:
             (the refusal is then recorded).
         """
         imports = [item for item in module.statements if isinstance(item, ImportDecl)]
-        if not imports and not any(
-            isinstance(item, ExportDecl) for item in module.statements
-        ):
-            return module
         file = file_of_uri(self.uri)
         if imports and file is None:
             self.diagnostics.append(
@@ -514,7 +509,8 @@ class DocumentState:
             return None
         try:
             if file is None:
-                flat = interpret_source(self.source, label=self.uri)
+                text = tangle(self.source) if self.is_literate else self.source
+                flat = interpret_source(text, label=self.uri)
             else:
                 self.workspace.open(file, self.source)
                 flat = interpret(self.workspace.graph_for(file))

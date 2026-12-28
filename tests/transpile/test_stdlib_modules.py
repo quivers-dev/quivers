@@ -99,6 +99,8 @@ def test_a_judgment_the_targets_did_not_admit_would_reach_the_renderer(
     ``std.syntax.types`` render: without it, the judgment reaches the
     renderer's statement check, which has no account of it."""
     module = interpret_source(f"import std.syntax.types as T\n\n{PROGRAM}").module
-    monkeypatch.setattr(support, "JUDGMENT_LAYER", frozenset())
+    monkeypatch.setattr(
+        support, "CHECKED_LAYERS", support.CHECKED_LAYERS - support.JUDGMENT_LAYER
+    )
     with pytest.raises(UnregisteredRefusalKind, match="judgment_decl"):
         transpile(module, target=target)

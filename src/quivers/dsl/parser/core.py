@@ -15,6 +15,7 @@ from quivers.dsl.ast_nodes import (
     Statement,
 )
 from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.dsl._source_text import SourceText, record_source
 from quivers.dsl.parser._registry import ParseError, _Tree, _registry
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.parser.axes import (
@@ -125,7 +126,9 @@ def parse(source: str | bytes, file_path: str = "<source>") -> Module:
     tree = parse_tree(source, file_path)
     names = file_names(tree, file_path)
     tree.set_view(local_name_view(names))
-    return walk_tree(tree, names, file_path)
+    module = walk_tree(tree, names, file_path)
+    record_source(module, SourceText(text=tree.source.decode("utf-8"), label=file_path))
+    return module
 
 
 def parse_tree(source: str | bytes, file_path: str = "<source>") -> _Tree:

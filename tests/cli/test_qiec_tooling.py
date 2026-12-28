@@ -740,3 +740,15 @@ def test_entry_points_report_the_installed_version(
         getattr(importlib.import_module(module_name), entry)()
     assert exit_info.value.code == 0
     assert capsys.readouterr().out.strip() == f"{program} {__version__}"
+
+
+def test_the_repl_reports_a_module_that_breaks_its_signature() -> None:
+    session = ReplSession()
+    assert session.dispatch("signature S\n    define f(n : Int) : Int !{}\n").ok
+    before = session.module
+    response = session.dispatch(
+        "module M : S\n    export define f(n : Bool) : Int !{} =\n        return 1\n"
+    )
+    assert not response.ok
+    assert [item.code for item in response.diagnostics] == ["signature-mismatch"]
+    assert session.module == before

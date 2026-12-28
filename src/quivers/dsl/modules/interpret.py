@@ -680,6 +680,34 @@ def _reached(graph: ModuleGraph, *, through_meta: bool) -> frozenset[ModuleIdent
     return frozenset(reached)
 
 
+def refuse_unfilled(flat: FlatProgram, file_path: str) -> None:
+    """Refuse a flat program that needs a hole no link fills.
+
+    Such a program is checked through its checking program, but has no
+    run-time program to compile or run.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    file_path : str
+        The root module's file.
+
+    Raises
+    ------
+    ModuleError
+        With code ``hole-unfilled`` naming every unfilled hole.
+    """
+    if flat.unfilled:
+        raise module_error(
+            "hole-unfilled",
+            "the program needs holes no link fills: "
+            + ", ".join(".".join(hole.path) for hole in flat.unfilled)
+            + "; fill each with `link <hole> = <module>`",
+            SourceLocation(file=file_path),
+        )
+
+
 def interpret(graph: ModuleGraph) -> FlatProgram:
     """Interpret a checked module graph as one flat program.
 
@@ -1070,6 +1098,7 @@ def _interpret_module_language(
 
 
 __all__ = [
+    "refuse_unfilled",
     "CheckSite",
     "FlatProgram",
     "SourceMap",
