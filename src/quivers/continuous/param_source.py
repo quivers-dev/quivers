@@ -67,6 +67,25 @@ from quivers.continuous.morphisms import AnySpace
 from quivers.continuous.spaces import ContinuousSpace
 
 
+def affine_layer_roles(depth: int) -> tuple[tuple[str, str], ...]:
+    """The roles of a network's weights and biases, layer by layer.
+
+    Parameters
+    ----------
+    depth : int
+        The number of hidden layers.
+
+    Returns
+    -------
+    tuple[tuple[str, str], ...]
+        One ``(weight, bias)`` pair per layer, hidden layers first:
+        ``layer<k>_weight`` and ``layer<k>_bias``, then ``weight`` and
+        ``bias``.
+    """
+    hidden = tuple((f"layer{k}_weight", f"layer{k}_bias") for k in range(depth))
+    return (*hidden, ("weight", "bias"))
+
+
 class ParamSource(nn.Module, ABC):
     """A learnable map from per-row input to a flat parameter vector.
 
@@ -83,6 +102,30 @@ class ParamSource(nn.Module, ABC):
     @abstractmethod
     def param_dim(self) -> int:  # pragma: no cover - abstract
         ...
+
+    def parameter_roles(self) -> dict[str, str]:
+        """What each learned tensor is in the map the source computes.
+
+        Returns
+        -------
+        dict[str, str]
+            Each parameter's path to its role, the suffix a checked program's
+            parameter for it ends in: ``weight`` and ``bias`` for the last
+            affine layer, and ``layer<k>_weight`` and ``layer<k>_bias`` for
+            the hidden layer ``k``, in the order the layers apply.
+        """
+        layers = [
+            (path, module)
+            for path, module in self.named_modules()
+            if isinstance(module, nn.Linear)
+        ]
+        named = affine_layer_roles(len(layers) - 1) if layers else ()
+        return {
+            f"{path}.{name}": role
+            for (path, layer), pair in zip(layers, named, strict=True)
+            for name, role in zip(("weight", "bias"), pair, strict=True)
+            if getattr(layer, name) is not None
+        }
 
 
 class LinearSource(ParamSource):
@@ -183,6 +226,16 @@ class LookupSource(ParamSource):
     @property
     def param_dim(self) -> int:
         return self._param_dim
+
+    def parameter_roles(self) -> dict[str, str]:
+        """What each learned tensor is in the map the source computes.
+
+        Returns
+        -------
+        dict[str, str]
+            The table, one row per element of the domain.
+        """
+        return {"table": "table"}
 
     def forward(self, x: Tensor) -> Tensor:
         """Read the table rows named by the input.
@@ -444,6 +497,27 @@ class SelfAttentionSource(ParamSource):
         """
         return self._causal
 
+    def parameter_roles(self) -> dict[str, str]:
+        """What each learned tensor is in the map the source computes.
+
+        Returns
+        -------
+        dict[str, str]
+            The weight and bias of the query, key and value projections, each
+            under its name, and of the output projection.
+        """
+        layers = {
+            "query": "query_",
+            "key": "key_",
+            "value": "value_",
+            "output": "",
+        }
+        return {
+            f"{layer}.{name}": prefix + name
+            for layer, prefix in layers.items()
+            for name in ("weight", "bias")
+        }
+
     def forward(self, x: Tensor) -> Tensor:
         """Attend over the position axis of a sequence.
 
@@ -541,6 +615,16 @@ class PositionSource(ParamSource):
             The count.
         """
         return self._max_length
+
+    def parameter_roles(self) -> dict[str, str]:
+        """What each learned tensor is in the map the source computes.
+
+        Returns
+        -------
+        dict[str, str]
+            The table, one row per position.
+        """
+        return {"table": "positions"}
 
     def forward(self, x: Tensor) -> Tensor:
         """Add each position's vector to the row at that position.
@@ -756,6 +840,35 @@ def make_param_source(
 
 #: Source kinds with hidden layers, so a width is something they read.
 _HIDDEN_LAYER_KINDS: frozenset[str] = frozenset({"mlp"})
+
+
+def learned_parameter_names(module: nn.Module, name: str) -> dict[str, str]:
+    """The checked program's parameter for each learned tensor of a morphism.
+
+    Parameters
+    ----------
+    module : nn.Module
+        The compiled morphism.
+    name : str
+        The morphism's name in the source.
+
+    Returns
+    -------
+    dict[str, str]
+        Each parameter's path in ``module`` to ``<name>_param_<role>``, the
+        role its source gives it (`ParamSource.parameter_roles`); a parameter
+        the morphism holds itself is ``<name>_<attribute>``.
+    """
+    named = {
+        path: f"{name}_{path}" for path, _ in module.named_parameters(recurse=False)
+    }
+    for child, source in module.named_children():
+        if isinstance(source, ParamSource):
+            named |= {
+                f"{child}.{path}": f"{name}_param_{role}"
+                for path, role in source.parameter_roles().items()
+            }
+    return named
 
 
 def _make_source(

@@ -51,6 +51,7 @@ from quivers._positions import depends_on_position, evaluating, map_positions
 from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
 from quivers.continuous._components import component_widths
 from quivers.continuous.declared_laws import declared_support
+from quivers.continuous.param_source import learned_parameter_names
 from quivers.continuous.inline import (
     RESTRICTING_FAMILIES,
     family_support,
@@ -404,9 +405,15 @@ class CheckedProgram(MonadicProgram):
         Whether the program drops the scores of its observations, which
         leaves its prior; otherwise each observation with a law is a site,
         conditioned when it is given and drawn when it is not.
+    morphisms : Mapping[str, torch.nn.Module] or None
+        The module's compiled morphisms, by name. A parameter of the checked
+        computation that is one's learned tensor is given that tensor.
 
     Attributes
     ----------
+    learned : torch.nn.ModuleDict
+        The morphisms that hold such a parameter, registered so an optimizer
+        sees them.
     weights : torch.nn.ParameterDict
         The learned weights the program's ``Param`` instance answers, by
         name, registered so an optimizer sees them. A name it does not
@@ -429,6 +436,7 @@ class CheckedProgram(MonadicProgram):
         refusal: Exception | None = None,
         *,
         prior: bool = False,
+        morphisms: Mapping[str, nn.Module] | None = None,
     ) -> None:
         super().__init__(domain, codomain, (), (name,))
         self._module = module
@@ -438,6 +446,26 @@ class CheckedProgram(MonadicProgram):
         self._refusal = refusal
         self.input_contract = self._entry
         self.weights = nn.ParameterDict()
+        # The compiled morphisms whose learned tensors are parameters of the
+        # checked computation, held as submodules so an optimizer sees them.
+        self.learned = nn.ModuleDict()
+        self._learned: dict[str, tuple[str, str]] = {}
+        declared = {parameter.name for parameter in self._entry.parameters}
+        for morphism, module_ in (morphisms or {}).items():
+            named = {
+                parameter: path
+                for path, parameter in learned_parameter_names(
+                    module_, morphism
+                ).items()
+                if parameter in declared
+            }
+            if not named:
+                continue
+            key = "_morphism_" + morphism.replace(".", "$")
+            self.learned[key] = module_
+            self._learned |= {
+                parameter: (key, path) for parameter, path in named.items()
+            }
         random = _instance(module, "Random")
         score = _instance(module, "Score")
         if random is None or score is None:
@@ -736,6 +764,8 @@ class CheckedProgram(MonadicProgram):
             prior=True,
         )
         prior.weights = self.weights
+        prior.learned = self.learned
+        prior._learned = self._learned
         return prior
 
     @property
@@ -1351,7 +1381,9 @@ class CheckedProgram(MonadicProgram):
             If the program returns a value that is not a tensor.
         """
         runs = int(x.shape[0]) if x.dim() >= 1 else 1
-        given = self.laid_out(given, runs if x.dim() >= 1 else None)
+        given = self.laid_out(
+            {**self._learned_values(), **given}, runs if x.dim() >= 1 else None
+        )
         rows = x if x.dim() >= 1 else x.reshape(1)
         if (
             apart is None
@@ -1417,6 +1449,21 @@ class CheckedProgram(MonadicProgram):
         ]
         self._report(passes=runs, obstacle=obstacle)
         return torch.stack(outputs)
+
+    def _learned_values(self) -> dict[str, GivenValue]:
+        """The learned tensors of the program's morphisms, as its data.
+
+        Returns
+        -------
+        dict[str, GivenValue]
+            Each parameter of the checked computation that is a learned tensor
+            of a compiled morphism, with that tensor, so a score's gradient
+            reaches it.
+        """
+        return {
+            name: self.learned.get_submodule(key).get_parameter(path)
+            for name, (key, path) in self._learned.items()
+        }
 
     def laid_out(
         self, given: Mapping[str, GivenValue], runs: int | None
@@ -1623,6 +1670,7 @@ class CheckedProgram(MonadicProgram):
             or (x.ndim != 0 and x.shape[0] != 1)
             or _handler_stack()
             or self.weights
+            or self._learned
             or self._foreign.options.get("handlers")
             or evaluating()
             or torch.compiler.is_compiling()
@@ -1755,6 +1803,7 @@ class CheckedProgram(MonadicProgram):
             if (
                 (x.ndim == 0 or x.shape[0] == 1)
                 and not self.weights
+                and not self._learned
                 and not self._foreign.options.get("handlers")
                 and not evaluating()
                 and not torch.is_inference_mode_enabled()

@@ -103,7 +103,9 @@ named-kernel draw: this example requires `base_param_weight` and
 `base_param_bias` alongside the domain input. These values must be the actual
 kernel weights when comparing the reference and native executions. In the native
 `Model` interface, those parameters remain owned by the registered kernel and
-are excluded from external-data requirements. An optional typed declaration of
+are excluded from external-data requirements. This includes a program that runs
+as its checked computation, such as one that calls a program drawing from the
+kernel: its parameters are the kernel's own tensors, and gradients reach them. An optional typed declaration of
 a parameter-map input checks its type while retaining that ownership; passing
 it as external data is an error. A lexical binding takes precedence over a
 module-level name, and cyclic aliases receive a source-located diagnostic.

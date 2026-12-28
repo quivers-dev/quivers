@@ -9056,6 +9056,11 @@ class _ProgramsMixin:
             module,
             decl.name,
             refusal=self._call_refusals.get(decl.name),
+            morphisms={
+                name: morphism
+                for name, morphism in self._morphisms.items()
+                if isinstance(morphism, torch.nn.Module)
+            },
         )
 
     def _open_grouped_block(
