@@ -1408,13 +1408,14 @@ class PyMCRenderer(RendererBase):
         if isinstance(arg, IRArgNumber):
             if isinstance(arg.value, int):
                 return number_literal(ctx.py, arg.value)
-            # PyTensor makes a Python float the narrowest float holding it
-            # exactly, so `0.5` would be single precision and a density's
-            # `log(sigma)` computed in single precision; the number is
-            # taken at PyMC's working precision instead.
+            # Under PyTensor's `custom` cast policy a Python float is the
+            # narrowest float holding it exactly, so `0.5` would be single
+            # precision and a density's `log(sigma)` computed in single
+            # precision; the number is taken at PyMC's working precision
+            # under every policy.
             return call(
                 ctx.py,
-                attribute(ctx.py, ("pymc", "floatX")),
+                attribute(ctx.py, ("pymc", "pytensorf", "floatX")),
                 positional=(float_literal(ctx.py, arg.value),),
             )
         if isinstance(arg, IRArgRef):

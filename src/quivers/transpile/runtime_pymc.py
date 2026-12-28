@@ -227,9 +227,7 @@ def LKJCholesky(name, n, eta, **kwargs):
         random=random,
         logp=logp,
         signature="(),(n)->(n,n)",
-        default_transform=pymc.distributions.transforms.CholeskyCorrTransform(
-            n=n, upper=False
-        ),
+        default_transform=pymc.distributions.transforms.CholeskyCorrTransform(n=n),
         **kwargs,
     )
 

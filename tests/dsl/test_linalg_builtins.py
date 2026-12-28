@@ -7,17 +7,21 @@ runtime as a closed form computed with Torch and SciPy. Values agree to
 is a sum of at most a few dozen double-precision terms.
 """
 
+import ast
 from collections.abc import Callable
 from pathlib import Path
+import math
 import subprocess
 from types import ModuleType
 
 import numpy as np
 import pymc
 import pyro
+import pytensor
 from pytensor.tensor import TensorVariable
 import pytest
 import scipy.linalg
+import scipy.stats
 import torch
 
 from quivers.continuous.programs import MonadicProgram
@@ -28,7 +32,12 @@ from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.kernel_application import eager_kernel
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelNative, KernelRefused, SingularSystem
-from quivers.transpile import UnsupportedConstruct, available_targets, transpile
+from quivers.transpile import (
+    UnsupportedConstruct,
+    available_targets,
+    runtime_pymc,
+    transpile,
+)
 from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
 from quivers.transpile.plan import _record_fields
 from quivers.qiec.terms import Local, TensorKernel, Var
@@ -477,7 +486,6 @@ def test_the_rendered_pymc_model_scores_as_the_reference_machine():
     [
         # Each result is reduced to a number, so the program is well typed
         # and the call reaches the renderer.
-        ("trace(stack_batch)", "sum(r)"),
         ("matrix_power(stack_batch, n=2)", "sum(sum(sum(r)))"),
         ("kron(stack_batch, left)", "sum(sum(sum(r)))"),
     ],
@@ -504,6 +512,41 @@ export model
         "no leading batch axes, and the call passes one of rank 3" in kind
         for kind in refusal.value.kinds
     ), refusal.value.kinds
+
+
+def test_pymc_sums_the_diagonal_of_every_matrix_of_a_batch():
+    # The first and second axes of the batch differ in length, so a trace along
+    # any other pair of axes gives other values.
+    batch = np.arange(18.0).reshape(2, 3, 3) ** 1.5 / 40
+    source = """
+object Resp : FinSet 3
+
+object Values : Real 1
+
+program model(batch : Real[Fin 2, Fin 3, Fin 3]) : Resp -> Values
+    let scale <- sample HalfNormal(scale=1.0)
+    let r = trace(scale * batch)
+    let mu = sum(r * r)
+    observe y : Resp <- Normal(loc=mu, scale=0.5)
+    return y
+
+export model
+"""
+    namespace: dict[str, Callable[..., pymc.Model] | ModuleType] = {
+        "pymc": pymc,
+        "np": np,
+    }
+    exec(_rendered(transpile(parse(source), target="pymc")), namespace)
+    build = namespace["build_model"]
+    assert callable(build)
+    model = build(y=_Y.numpy(), batch=batch)
+    joint = float(model.compile_logp(jacobian=False)({"scale_log__": np.log(_S)}))
+    traces = [sum(_S * batch[k, i, i] for i in range(3)) for k in range(2)]
+    mean = sum(value**2 for value in traces)
+    expected = scipy.stats.halfnorm.logpdf(_S) + sum(
+        scipy.stats.norm.logpdf(float(y), mean, 0.5) for y in _Y
+    )
+    assert joint == pytest.approx(expected, rel=1e-13, abs=0.0)
 
 
 #: A program binding every kernel Stan and Turing spell to a name of its own,
@@ -853,16 +896,69 @@ def test_the_comparison_rejects_a_helper_computing_another_norm():
 
 
 def test_the_comparison_rejects_a_single_precision_scale():
-    # The observation's scale as a single-precision constant, which PyTensor
-    # makes of a bare `0.5`: its logarithm is then single precision, and the
-    # joint moves by about 2e-9 per observation.
-    rendered_scale = "sigma=pymc.floatX(0.5)"
+    # The observation's scale as a single-precision constant: its logarithm is
+    # rounded to single precision, and each of the three observations carries
+    # that rounding error into the joint.
+    rendered_scale = "sigma=pymc.pytensorf.floatX(0.5)"
     source = _COMPOSED.replace("{body}", _COMPOSED_BODIES["plain"])
     assert rendered_scale in _rendered(transpile(parse(source), target="pymc"))
     joints = _pymc_joints(
-        source, edit=lambda text: text.replace(rendered_scale, "sigma=0.5")
+        source, edit=lambda text: text.replace(rendered_scale, "sigma=np.float32(0.5)")
     )
     assert not _agrees(joints), joints
+    rounding = float(np.float32(math.log(0.5))) - math.log(0.5)
+    assert joints[0] - joints[1] == pytest.approx(-3 * rounding, rel=1e-6)
+
+
+@pytest.mark.parametrize("policy", ["custom", "numpy+floatX"])
+def test_the_rendered_literals_are_double_under_every_cast_policy(policy):
+    # PyTensor's `custom` policy makes a Python float the narrowest float that
+    # holds it exactly, and `numpy+floatX` makes it the working precision. The
+    # rendered program is exact under both; its bare literal is not.
+    rendered_scale = "sigma=pymc.pytensorf.floatX(0.5)"
+    source = _COMPOSED.replace("{body}", _COMPOSED_BODIES["plain"])
+    with pytensor.config.change_flags(cast_policy=policy):
+        exact = _pymc_joints(source)
+        bare = _pymc_joints(
+            source, edit=lambda text: text.replace(rendered_scale, "sigma=0.5")
+        )
+    assert _agrees(exact), exact
+    assert _agrees(bare) == (policy == "numpy+floatX"), bare
+
+
+def _borrowed_names(source: str) -> list[str]:
+    """The dotted PyMC names a module reads that another module only forwards.
+
+    A name found by a module's ``__getattr__`` rather than in its namespace is
+    one the package has moved elsewhere and forwards for a time.
+    """
+    borrowed: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        path: list[str] = []
+        root: ast.expr | ast.AST = node
+        while isinstance(root, ast.Attribute):
+            path.insert(0, root.attr)
+            root = root.value
+        if not path or not isinstance(root, ast.Name) or root.id != "pymc":
+            continue
+        owner = pymc
+        for name in path:
+            if not isinstance(owner, ModuleType):
+                break
+            if name not in vars(owner):
+                borrowed.append(".".join(("pymc", *path)))
+                break
+            owner = vars(owner)[name]
+    return borrowed
+
+
+def test_the_rendered_pymc_programs_read_no_forwarded_name():
+    sources = [Path(runtime_pymc.__file__).read_text(encoding="utf-8")] + [
+        _rendered(transpile(parse(_COMPOSED.replace("{body}", body)), target="pymc"))
+        for body in _COMPOSED_BODIES.values()
+    ]
+    assert [_borrowed_names(source) for source in sources] == [[]] * len(sources)
+    assert _borrowed_names("pymc.floatX(0.5)") == ["pymc.floatX"]
 
 
 #: Every kernel called inside an expression, as a square table over one axis
@@ -971,19 +1067,20 @@ def test_a_kernel_call_inside_an_elementwise_expression_is_bound_first(target):
 
 @pytest.mark.parametrize("target", ["stan", "turing", "pymc"])
 def test_a_kernel_result_passed_to_an_unbatched_function_is_bound_first(target):
-    source = _TRANSPILED.replace("{expr}", "trace(transpose(left))").replace(
-        "{use}", "r * v"
-    )
+    source = _TRANSPILED.replace(
+        "{expr}", "matrix_power(transpose(left), n=2)"
+    ).replace("{use}", "matmul(r, v)")
     compact = _rendered(transpile(parse(source), target=target)).replace(" ", "")
     assert "r_transpose=" in compact
 
 
 def test_the_lifted_calls_score_on_pymc_as_the_reference_machine():
-    # The two programs whose calls Stan and Turing bind to names first,
-    # executed where the calls stay in place and where they are bound.
+    # Programs whose calls Stan and Turing bind to names first, executed where
+    # the calls stay in place and where they are bound.
     for body in (
         "let m = det(covariance) * v",
         "let m = trace(transpose(covariance)) * v",
+        "let m = matmul(matrix_power(transpose(covariance), n=2), v)",
     ):
         joints = _pymc_joints(_COMPOSED.replace("{body}", body))
         assert _agrees(joints), (body, joints)

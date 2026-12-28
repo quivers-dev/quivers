@@ -53,7 +53,7 @@ def test_poisson_rate_renamed_to_mu() -> None:
     )
     out = _emit(src)
     assert "pymc.Poisson(" in out
-    assert "mu=pymc.floatX(3.0)" in out
+    assert "mu=pymc.pytensorf.floatX(3.0)" in out
     assert "rate=" not in out
 
 
@@ -69,7 +69,7 @@ def test_chi2_df_renamed_to_nu() -> None:
     )
     out = _emit(src)
     assert "pymc.ChiSquared(" in out
-    assert "nu=pymc.floatX(3.0)" in out
+    assert "nu=pymc.pytensorf.floatX(3.0)" in out
     assert "df=" not in out
 
 
@@ -86,8 +86,8 @@ def test_kumaraswamy_concentrations_renamed_to_a_b() -> None:
     )
     out = _emit(src)
     assert "pymc.Kumaraswamy(" in out
-    assert "a=pymc.floatX(2.0)" in out
-    assert "b=pymc.floatX(3.0)" in out
+    assert "a=pymc.pytensorf.floatX(2.0)" in out
+    assert "b=pymc.pytensorf.floatX(3.0)" in out
     assert "concentration1" not in out
     assert "concentration0" not in out
 
@@ -119,7 +119,7 @@ def test_geometric_latent_shifted_off_by_one() -> None:
     assert 'pymc.Deterministic("t"' in out
     assert "-1" in out
     # The success probability is shared, not complemented.
-    assert "p=pymc.floatX(0.3)" in out
+    assert "p=pymc.pytensorf.floatX(0.3)" in out
 
 
 def test_geometric_observed_shifted_off_by_one() -> None:
@@ -170,7 +170,7 @@ def test_wishart_call_site_emits_nu_and_capital_v() -> None:
         "export g"
     )
     out = _emit(src)
-    assert "nu=pymc.floatX(5.0)" in out
+    assert "nu=pymc.pytensorf.floatX(5.0)" in out
     assert "V=np.array([[1,0],[0,1]])" in "".join(out.split())
     assert "scale_matrix" not in out
     assert "covariance_matrix" not in out
@@ -281,7 +281,7 @@ def test_lkj_cholesky_log_density_matches_torch(
 
     dim = 4
     free = dim * (dim - 1) // 2
-    transform = CholeskyCorrTransform(n=dim, upper=False)
+    transform = CholeskyCorrTransform(n=dim)
     z_sym = pt.vector("z")
     compiled = pytensor.function([z_sym], transform.backward(z_sym))
 

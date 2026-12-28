@@ -97,7 +97,7 @@ _COVARIANCE_TEXT: dict[str, tuple[str, ...]] = {
         f"/((ell)**2))+{_JITTER}*torch.eye(5)",
     ),
     "pymc": (
-        "((pymc.floatX(1.3))**2)*pymc.math.exp(-0.5*pymc.math.sum((pymc.math.reshape("
+        "((pymc.pytensorf.floatX(1.3))**2)*pymc.math.exp(-0.5*pymc.math.sum((pymc.math.reshape("
         "pymc.math.as_tensor(x),(5,1,2,))-pymc.math.reshape(pymc.math.as_tensor(x),"
         f"(1,5,2,)))**2,axis=-1)/((ell)**2))+{_JITTER}*pymc.math.eye(5)",
     ),
