@@ -13,13 +13,13 @@ from pathlib import Path
 import pytest
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._features import Feature, migrate_with, replace_span
 from quivers.cli.migrations._unit import MigrationUnit, single_file_context
 from quivers.dsl.program_elaboration import DRAW_OBSERVER, ReportedDraw
 from quivers.dsl import lower_qvr_to_qiec, parse
 from quivers.qiec.types import render_static
+from tests.cli._chain_support import at_head
 
 HEAD = (
     b"object Cat : FinSet 3\nobject Two : FinSet 2\n"
@@ -41,7 +41,7 @@ def _events(source: bytes) -> dict[tuple[str, str], tuple[str, ...]]:
     dict[tuple[str, str], tuple[str, ...]]
         The axes by program and site.
     """
-    checked = single_file_context(current.migrate(source)).unit.checked("<source>")
+    checked = single_file_context(at_head(source).encode()).unit.checked("<source>")
     assert checked.failure is None, checked.failure
     return {(draw.program, draw.site): draw.extents for draw in checked.draws}
 

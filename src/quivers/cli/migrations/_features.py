@@ -47,7 +47,6 @@ from quivers.cli.migrations._common import (
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.dsl.parser import ParseError
 from quivers.dsl.parser.core import file_names, parse_tree
-from quivers.dsl.program_elaboration import READING_098_CODOMAINS
 
 
 _IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -1821,24 +1820,21 @@ def migrate_unit_with(
                 )
     if unread:
         raise FileMigrationError.joined(unread)
-    rewritten_unit = unit.with_sources(staged)
+    rewritten_unit = unit.with_sources(staged).at(target_revision)
     finished = rewritten_unit
     notes: tuple[MigrationNote, ...] = ()
     readers = tuple(feature for feature in features if feature.unit_collectors)
-    # The 0.98 checks read finite codomains as plates. A stricter check
-    # here would stop before later draws and declarations are observed.
-    with READING_098_CODOMAINS.set(target_revision == "v0.98.0"):
-        if readers:
-            settled: list[MigrationNote] = []
-            with run_findings(settled):
-                finished, notes = _settle(readers, rewritten_unit, target_revision)
-            notes = (*notes, *settled)
-        problems = [
-            problem
-            for feature in features
-            for verifier in feature.verifiers
-            for problem in verifier(rewritten_unit, finished)
-        ]
+    if readers:
+        settled: list[MigrationNote] = []
+        with run_findings(settled):
+            finished, notes = _settle(readers, rewritten_unit, target_revision)
+        notes = (*notes, *settled)
+    problems = [
+        problem
+        for feature in features
+        for verifier in feature.verifiers
+        for problem in verifier(rewritten_unit, finished)
+    ]
     if problems:
         raise FileMigrationError(
             unit.files[0].path if unit.files else "<unit>",

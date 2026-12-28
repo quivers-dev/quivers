@@ -22,7 +22,11 @@ from quivers.dsl._effect_law_declarations import (
     AssumedEffectInterchange,
     AssumedEffectLaw,
 )
-from quivers.dsl.compiler._checked_lowerings import lowering_key
+from quivers.dsl.compiler._checked_lowerings import (
+    DirectLowerings,
+    lowering_key,
+    using_checked_lowerings,
+)
 from quivers.dsl.compiler._checked_verdicts import VERDICT_TAG, checked_verdicts
 from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
@@ -71,6 +75,7 @@ from quivers.dsl.theories.carriers import CarrierError
 from quivers.testing.laws import LawFailure, LawUntestable, law_at_instance
 
 
+from quivers.dsl.program_elaboration import CodomainRefusal, codomain_refusals_last
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 
@@ -1135,6 +1140,61 @@ def check_flat_program(
         assumed_effect_laws=verdict.assumed_effect_laws,
         assumed_effect_interchanges=verdict.assumed_effect_interchanges,
     )
+
+
+def check_past_codomains(
+    flat: FlatProgram,
+    refusals: list[CodomainRefusal],
+    *,
+    module_name: str,
+    file_path: str,
+) -> CheckedFlatProgram:
+    """Check a program as `check_flat_program` does, listing its codomain misfits.
+
+    The rest of the program is checked before the first program whose
+    returned values do not fit its codomain is refused, so the accepted
+    programs are those `check_flat_program` accepts. Neither the verdict nor
+    a lowering is kept, since one made past a refusal is not a checked one.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    refusals : list[CodomainRefusal]
+        An empty list, filled with those refusals in the order found.
+    module_name : str
+        The name its identities derive from.
+    file_path : str
+        The root module's file.
+
+    Returns
+    -------
+    CheckedFlatProgram
+        The checked cores, when the program is accepted.
+
+    Raises
+    ------
+    ModuleError, CompileError, QiecDiagnosticError
+        As `check_flat_program` raises them.
+    """
+
+    def locate(error: QiecDiagnosticError) -> QiecDiagnosticError:
+        located = located_error(error, flat)
+        assert isinstance(located, QiecDiagnosticError)
+        return located
+
+    with (
+        codomain_refusals_last(refusals, locate),
+        using_checked_lowerings(DirectLowerings()),
+    ):
+        return _checked(
+            flat,
+            module_name=module_name,
+            file_path=file_path,
+            data=None,
+            members=(),
+            compiled=False,
+        )
 
 
 def _checked(

@@ -24,7 +24,8 @@ from __future__ import annotations
 import didactic.api as dx
 
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from math import prod
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Literal, NoReturn, cast
 from quivers._independent import reserved_parameter_axes
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
+from quivers.dsl._row_elaboration import match_static
 from quivers.dsl._grouping_plates import (
     grouping_factors,
     identity_refusal,
@@ -697,10 +699,15 @@ class CodomainElement(dx.Model):
         ``"declared"`` for a declared type, or ``"product"`` for a product
         type, whose components follow as the next ``parts`` subtrees.
     written
-        The root spelling of a declared type or the literal size of a
-        finite position, when available.
+        A declared type as the root module writes it, when the root can
+        name it; for ``Fin K``, the size ``K`` when it is a numeral or a
+        static parameter of the program; else ``None``.
+    names
+        What a source may write for a declared type, each name as the flat
+        program has it: the type at its arguments, or every ``record``
+        that names a record type.
     data_sized
-        Whether an input tensor fixes the size of this position type.
+        Whether the node is ``Fin K`` for a ``K`` only the input data fix.
     parts
         The number of component subtrees following a product node; zero
         for every other node.
@@ -709,6 +716,7 @@ class CodomainElement(dx.Model):
     kind: str
     written: str | None = None
     parts: int = 0
+    names: tuple[str, ...] = ()
     data_sized: bool = False
 
 
@@ -759,14 +767,17 @@ class CodomainFactor(dx.Model):
     fits
         Whether the returned value is a table of the factor's values.
     counted
-        Whether the factor is a finite set the value is compared with by the
-        number of its elements alone.
+        Whether the value's elements are the positions of a finite set
+        whose size is known and is not the factor's.
     finite
-        Whether this factor uses the finite element comparison introduced
-        in 0.99. Declared types were already checked in 0.98.
+        Whether the factor is a finite set, whose values are its elements.
+    unpaired
+        Whether the program returns another number of values than its
+        codomain has factors, so that ``returned`` and its types are of all
+        the values together.
     open_extent
-        Whether a returned axis has a variable extent. A coordinate
-        codomain might constrain it when the program is migrated.
+        Whether the size of an axis of the returned value is fixed only by
+        the input data, so that a coordinate space there would size it.
     """
 
     program: str
@@ -787,6 +798,7 @@ class CodomainFactor(dx.Model):
     counted: bool = False
     finite: bool = False
     open_extent: bool = False
+    unpaired: bool = False
 
 
 CodomainObserver = Callable[[CodomainFactor], None]
@@ -803,10 +815,66 @@ before any refusal. A value whose type mentions a
 reported."""
 
 
-READING_098_CODOMAINS: ContextVar[bool] = ContextVar(
-    "READING_098_CODOMAINS", default=False
+class CodomainRefusal(ValueModel):
+    """A program refused because its returned values do not fit its codomain.
+
+    Parameters
+    ----------
+    factors
+        The factors that do not hold the values they receive: one, or all
+        the compared factors when their number is not the values'.
+    error
+        The diagnostic.
+    """
+
+    factors: tuple[CodomainFactor, ...]
+    error: QiecDiagnosticError = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+
+_CODOMAIN_REFUSALS: ContextVar[list[CodomainRefusal] | None] = ContextVar(
+    "_CODOMAIN_REFUSALS", default=None
 )
-"""Read the target of an earlier migration with the 0.98 codomain rule."""
+"""The refusals `codomain_refusals_last` holds until its block ends."""
+
+
+@contextmanager
+def codomain_refusals_last(
+    refusals: list[CodomainRefusal],
+    locate: Callable[[QiecDiagnosticError], QiecDiagnosticError],
+) -> Iterator[None]:
+    """Check on past a value that does not fit its codomain, then refuse.
+
+    The codomain of a program is compared once its body is elaborated, so
+    the rest of the module can be checked whatever the comparison finds.
+    Every such refusal in the block is kept, and the first is raised when
+    the block ends: a program that is refused outside the block is refused
+    in it. Another error in the block is raised where it occurs.
+
+    Parameters
+    ----------
+    refusals : list[CodomainRefusal]
+        An empty list, filled with the refusals in the order found.
+    locate : Callable[[QiecDiagnosticError], QiecDiagnosticError]
+        Gives the diagnostic as the checked files locate it.
+
+    Yields
+    ------
+    None
+        Control, while the refusals are kept.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        The first refusal, when the block ends with one.
+    """
+    token = _CODOMAIN_REFUSALS.set(refusals)
+    try:
+        yield
+    finally:
+        _CODOMAIN_REFUSALS.reset(token)
+        refusals[:] = [item.with_(error=locate(item.error)) for item in refusals]
+    if refusals:
+        raise refusals[0].error
 
 
 class CodomainDraw(ValueModel):
@@ -11496,15 +11564,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
           matrix reading, so ``Covariance``-shaped draws at ``Real 3``
           are three vectors of three;
         - a declared type of values holds exactly that type's values, so
-          the returned type must equal it.
+          the returned type must equal it;
+        - a finite set holds its elements: those of its alphabet when it
+          names one, the positions ``Fin K`` when it is given by its size.
 
-        - a finite set holds the elements of its own alphabet, or of
-          ``Fin K`` for an unnamed alphabet of size ``K``.
+        These are the types a value of the object has as a program's input
+        (`_object_element`), so what a program returns can be passed where
+        its codomain is a domain.
 
-        A returned value whose type
-        mentions a ``Type`` binder of the program is compared at each
-        instantiation instead (`_compare_instance_codomain`); the other
-        factors of its codomain are compared here.
+        A returned value whose type mentions a ``Type`` binder of the
+        program is compared at each instantiation instead
+        (`_compare_instance_codomain`); the other factors of its codomain
+        are compared here.
 
         Parameters
         ----------
@@ -11533,14 +11604,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._program_objects,
             scope,
             declaration,
+            state,
         ):
             info = _object_expr_info(paired.factor, self._program_objects)
             if info is None:
                 continue
-            if info.finite and info.declared_type is None:
-                self._refuse_other_cardinality(declaration, paired, info)
-            value = self._codomain_element(info, declaration)
+            value = self._object_element(info, declaration)
             if value is None:
+                continue
+            if self._other_cardinality(paired, info):
+                self._refuse_other_cardinality(declaration, paired, info, value)
                 continue
             if _mentions_type_binders(
                 paired.type_, declaration
@@ -11549,10 +11622,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 # where its binders are fixed (`_compare_instance_codomain`).
                 continue
             fits = self._returns_into(paired.type_, info, value, scope, state)
-            self._observe_codomain(declaration, paired, info, fits)
+            factor = self._observe_codomain(declaration, paired, info, fits)
             if not fits:
-                self._fail(
+                self._refuse_codomain(
                     declaration,
+                    declaration,
+                    (factor,),
                     phrase(
                         f"program {declaration.name!r} returns {paired.label} of type ",
                         mention_static(paired.type_),
@@ -11563,8 +11638,41 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         "; return such a value, or "
                         "declare the codomain as an object of the returned values",
                     ),
-                    code="qiec-program",
                 )
+
+    def _refuse_codomain(
+        self: _Elaborator,
+        program: ProgramDecl,
+        node: ProgramDecl | SampleStep | CallStep,
+        factors: tuple[CodomainFactor, ...],
+        message: Phrase,
+    ) -> None:
+        """Refuse a returned value that does not fit, here or at the end.
+
+        Parameters
+        ----------
+        program : ProgramDecl
+            The program being elaborated.
+        node : ProgramDecl | SampleStep | CallStep
+            Where the refusal is located.
+        factors : tuple[CodomainFactor, ...]
+            The factors that do not hold the values they receive.
+        message : Phrase
+            The diagnostic's message.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            At the node, outside `codomain_refusals_last`.
+        """
+        try:
+            self._fail(node, message, code="qiec-program")
+        except QiecDiagnosticError as error:
+            kept = _CODOMAIN_REFUSALS.get()
+            if kept is None:
+                raise
+            error.program = program.name
+            kept.append(CodomainRefusal(factors=factors, error=error))
 
     def _returned_factors(
         self: _Elaborator,
@@ -11574,6 +11682,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         objects: Mapping[str, ObjectInfo],
         scope: _Scope,
         node: ProgramDecl | SampleStep | CallStep,
+        state: _ProgramState,
     ) -> tuple[_ReturnedFactor, ...]:
         """Pair each factor of a codomain with the value it receives.
 
@@ -11597,11 +11706,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         node : ProgramDecl | SampleStep | CallStep
             Where a refusal is located: the program declaration itself
             when it is compared there, otherwise the draw of an instance.
+        state : _ProgramState
+            The state of the program being elaborated.
 
         Returns
         -------
         tuple[_ReturnedFactor, ...]
-            Each factor with the value it receives.
+            Each factor with the value it receives; none when the values
+            cannot be paired with the factors.
 
         Raises
         ------
@@ -11641,30 +11753,36 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             (position, factor, info, value)
             for position, factor in enumerate(factors)
             if (info := _object_expr_info(factor, objects)) is not None
-            and (value := self._codomain_element(info, node)) is not None
+            and (value := self._object_element(info, node)) is not None
         ]
         if not compared:
             return ()
-        if any(_mentions_type_binders(type_, program) for type_ in types):
-            if node is program:
-                # The count is compared where the binders are fixed.
-                return ()
+        if node is program and any(
+            _mentions_type_binders(type_, program) for type_ in types
+        ):
+            # The count is compared where the binders are fixed.
+            return ()
         returned = ", ".join(names)
         together = types[0] if len(types) == 1 else product_type(*types)
-        if node is program:
-            for position, factor, info, _value in compared:
-                self._observe_codomain(
-                    program,
-                    _ReturnedFactor(
-                        factor=factor, position=position, name=returned, type_=together
-                    ),
-                    info,
-                    False,
-                )
+        unfit = tuple(
+            self._observe_codomain(
+                program,
+                _ReturnedFactor(
+                    factor=factor, position=position, name=returned, type_=together
+                ),
+                info,
+                False,
+                unpaired=True,
+                observed=node is program,
+            )
+            for position, factor, info, _value in compared
+        )
         if len(factors) == 1:
             _position, factor, _info, value = compared[0]
-            self._fail(
+            self._refuse_codomain(
+                state.declaration,
                 node,
+                unfit,
                 phrase(
                     f"program {program.name!r} returns {len(names)} values "
                     f"({returned}) at its codomain ",
@@ -11673,10 +11791,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     "which holds one value; declare a product codomain with one "
                     "factor per returned value",
                 ),
-                code="qiec-program",
             )
-        self._fail(
+            return ()
+        self._refuse_codomain(
+            state.declaration,
             node,
+            unfit,
             phrase(
                 f"program {program.name!r} returns {len(names)} value(s) ({returned}) "
                 "of type(s) ",
@@ -11685,8 +11805,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"codomain of {len(factors)} factors; return one value per factor, "
                 "or one product with a component per factor",
             ),
-            code="qiec-program",
         )
+        return ()
 
     def _record_draw(
         self: _Elaborator,
@@ -11765,8 +11885,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         fits: bool,
         *,
         counted: bool = False,
-    ) -> None:
-        """Tell the codomain observer, if any, about one compared factor.
+        unpaired: bool = False,
+        observed: bool = True,
+    ) -> CodomainFactor:
+        """Record one compared factor, and tell the codomain observer, if any.
 
         Parameters
         ----------
@@ -11779,59 +11901,85 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         fits : bool
             Whether the value is a table of the factor's values.
         counted : bool
-            Whether the two are compared by their number of elements alone.
+            Whether the value's elements are the positions of a finite set
+            of another size.
+        unpaired : bool
+            Whether the value is all the returned values together.
+        observed : bool
+            Whether the program's own declaration is compared, which the
+            observer is told, and not an instance of it.
+
+        Returns
+        -------
+        CodomainFactor
+            The factor with the value it receives.
         """
-        observer = CODOMAIN_OBSERVER.get()
-        if observer is None:
-            return
         components = product_components(paired.type_) or (paired.type_,)
         elements = tuple(_element_type(item) for item in components)
         declared = [item for item in elements if not _is_builtin_type(item)]
         width = None if info.width is None else _fixed_extent(_extent(info.width))
-        observer(
-            CodomainFactor(
-                program=program.name,
-                program_line=program.line,
-                program_col=program.col,
-                position=paired.position,
-                factor_line=getattr(paired.factor, "line", 0),
-                factor_col=getattr(paired.factor, "col", 0),
-                object_name=(
-                    paired.factor.name if isinstance(paired.factor, TypeName) else None
-                ),
-                returned=paired.name,
-                returned_type=render_static(paired.type_),
-                returned_type_written=(
-                    self._written_type(declared[0]) if len(declared) == 1 else None
-                ),
-                element=tuple(
-                    item.constructor.name
-                    if isinstance(item, TypeApplication) and _is_builtin_type(item)
-                    else "declared"
-                    for item in elements
-                ),
-                element_tree=tuple(
-                    node
-                    for item in elements
-                    for node in self._codomain_element_nodes(item)
-                ),
-                coordinate=(
-                    None
-                    if info.coordinates is None
-                    else render_static(info.coordinates)
-                ),
-                number=width,
-                fits=fits,
-                counted=counted,
-                finite=info.finite and info.declared_type is None,
-                open_extent=any(
-                    isinstance(axis, IndexVariable)
-                    for item in components
-                    if (shape := tensor_shape(item)) is not None
-                    for axis in shape[1]
-                ),
-            )
+        record = CodomainFactor(
+            program=program.name,
+            program_line=program.line,
+            program_col=program.col,
+            position=paired.position,
+            factor_line=getattr(paired.factor, "line", 0),
+            factor_col=getattr(paired.factor, "col", 0),
+            object_name=(
+                paired.factor.name if isinstance(paired.factor, TypeName) else None
+            ),
+            returned=paired.name,
+            returned_type=render_static(paired.type_),
+            returned_type_written=(
+                self._written_type(declared[0]) if len(declared) == 1 else None
+            ),
+            element=tuple(
+                item.constructor.name
+                if isinstance(item, TypeApplication) and _is_builtin_type(item)
+                else "declared"
+                for item in elements
+            ),
+            element_tree=tuple(
+                node for item in elements for node in self._codomain_element_nodes(item)
+            ),
+            coordinate=(
+                None if info.coordinates is None else render_static(info.coordinates)
+            ),
+            number=width,
+            fits=fits,
+            counted=counted,
+            finite=info.finite and info.declared_type is None,
+            unpaired=unpaired,
+            open_extent=any(
+                self._data_sized(axis)
+                for item in components
+                if (shape := tensor_shape(item)) is not None
+                for axis in shape[1]
+            ),
         )
+        observer = CODOMAIN_OBSERVER.get()
+        if observed and observer is not None:
+            observer(record)
+        return record
+
+    def _data_sized(self: _Elaborator, extent: IndexTerm) -> bool:
+        """Whether only the program's input data fix an extent.
+
+        Parameters
+        ----------
+        extent : IndexTerm
+            The extent.
+
+        Returns
+        -------
+        bool
+            Whether its resolved form is one of the program's open extents.
+        """
+        state = self._program_state
+        if state is None:
+            return False
+        size = self._resolved_extent(extent, state)
+        return isinstance(size, IndexVariable) and size.name in state.open_extents
 
     def _codomain_element_nodes(
         self: _Elaborator, type_: TypeExpr
@@ -11862,16 +12010,58 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         if isinstance(type_, TypeApplication) and _is_builtin_type(type_):
             extent = fin_extent(type_)
-            if isinstance(extent, IndexLiteral):
-                return (CodomainElement(kind="Fin", written=str(extent.value)),)
-            if (
-                isinstance(extent, IndexVariable)
-                and self._program_state is not None
-                and extent.name in self._program_state.open_extents
-            ):
+            if extent is not None and self._data_sized(extent):
                 return (CodomainElement(kind="Fin", data_sized=True),)
-            return (CodomainElement(kind=type_.constructor.name),)
-        return (CodomainElement(kind="declared", written=self._written_type(type_)),)
+            size = (
+                str(extent.value)
+                if isinstance(extent, IndexLiteral)
+                else extent.name
+                if isinstance(extent, IndexVariable)
+                else None
+            )
+            return (CodomainElement(kind=type_.constructor.name, written=size),)
+        return (
+            CodomainElement(
+                kind="declared",
+                written=self._written_type(type_),
+                names=self._type_names(type_),
+            ),
+        )
+
+    def _type_names(self: _Elaborator, type_: TypeExpr) -> tuple[str, ...]:
+        """What a source may write for a declared type.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The type at its arguments, by the flat program's names; for a
+            record type, each ``record`` declaration that names it, at the
+            arguments that give the type; empty for a type with no name.
+        """
+        if isinstance(type_, TypeApplication):
+            return (render_static(type_),)
+        if not isinstance(type_, RecordType):
+            return ()
+        found: list[str] = []
+        for name in self._record_declarations:
+            declared = self._record_named(name)
+            if declared is None:
+                continue
+            telescope, record = declared
+            binders = tuple(binder.name for binder in telescope)
+            solved: dict[str, StaticArgument] = {}
+            if not match_static(record, type_, frozenset(binders), solved) or any(
+                binder not in solved for binder in binders
+            ):
+                continue
+            arguments = ", ".join(render_static(solved[binder]) for binder in binders)
+            found.append(f"{name}[{arguments}]" if arguments else name)
+        return tuple(found)
 
     def _written_type(self: _Elaborator, type_: TypeExpr) -> str | None:
         """A declared type as the root module writes it.
@@ -12013,27 +12203,37 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return fin_type(_extent(info.extent))
         return None
 
-    def _codomain_element(
-        self: _Elaborator,
-        info: ObjectInfo,
-        node: ProgramDecl | SampleStep | CallStep,
-    ) -> TypeExpr | None:
-        """Read a result at the same type as an input of this object."""
-        if READING_098_CODOMAINS.get():
-            return self._object_value(info, node)
-        return self._object_element(info, node)
+    def _other_cardinality(
+        self: _Elaborator, paired: _ReturnedFactor, info: ObjectInfo
+    ) -> bool:
+        """Whether positions ``Fin K`` are returned at a set of another size.
+
+        Parameters
+        ----------
+        paired : _ReturnedFactor
+            The returned value and its factor.
+        info : ObjectInfo
+            The factor's object.
+
+        Returns
+        -------
+        bool
+            Whether the factor is a finite set, both sizes are known, and
+            they differ.
+        """
+        if not info.finite or not isinstance(info.extent, int):
+            return False
+        extent = fin_extent(_element_type(paired.type_))
+        return isinstance(extent, IndexLiteral) and extent.value != info.extent
 
     def _refuse_other_cardinality(
         self: _Elaborator,
         declaration: ProgramDecl,
         paired: _ReturnedFactor,
         info: ObjectInfo,
+        held: TypeExpr,
     ) -> None:
         """Refuse elements of ``Fin K`` returned at a finite set of another size.
-
-        Keep the diagnostic and migration observation specific to this
-        mismatch. A change of alphabet at equal cardinality is a separate
-        type error.
 
         Parameters
         ----------
@@ -12043,34 +12243,31 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The returned value and its factor.
         info : ObjectInfo
             The factor's object.
+        held : TypeExpr
+            The type of the factor's elements.
 
         Raises
         ------
         QiecDiagnosticError
-            At the program, if the two sizes are known and differ.
+            At the program, naming both sizes.
         """
-        if not info.finite or not isinstance(info.extent, int):
-            return
         element = _element_type(paired.type_)
         extent = fin_extent(element)
-        if not isinstance(extent, IndexLiteral) or extent.value == info.extent:
-            return
-        self._observe_codomain(declaration, paired, info, False, counted=True)
-        size = extent.value
-        held = self._object_element(info, declaration)
-        assert held is not None
-        self._fail(
+        assert isinstance(extent, IndexLiteral)
+        factor = self._observe_codomain(declaration, paired, info, False, counted=True)
+        self._refuse_codomain(
             declaration,
+            declaration,
+            (factor,),
             phrase(
                 f"program {declaration.name!r} returns {paired.label} of type ",
                 mention_static(paired.type_),
-                f", whose elements are the {size} values of ",
+                f", whose elements are the {extent.value} values of ",
                 mention_static(element),
                 ", at its codomain ",
                 *_codomain_text(paired.factor, held),
                 f", a finite set of {info.extent} elements",
             ),
-            code="qiec-program",
         )
 
     def _returns_into(
@@ -12094,7 +12291,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         info : ObjectInfo
             The factor's shape.
         value : TypeExpr
-            The factor's value type, from `_object_value`.
+            The type of the factor's values, from `_object_element`.
         scope : _Scope
             The body's scope.
         state : _ProgramState
@@ -12235,16 +12432,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             objects,
             scope,
             node,
+            state,
         ):
             info = _object_expr_info(paired.factor, objects)
             if info is None:
                 continue
-            value = self._codomain_element(info, node)
+            value = self._object_element(info, node)
             if value is None:
                 continue
             if not self._returns_into(paired.type_, info, value, scope, state):
-                self._fail(
+                self._refuse_codomain(
+                    state.declaration,
                     node,
+                    (
+                        self._observe_codomain(
+                            template, paired, info, False, observed=False
+                        ),
+                    ),
                     phrase(
                         f"program {template.name!r}, instantiated here, returns "
                         f"{paired.label} of type ",
@@ -12257,7 +12461,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         "type whose values its codomain holds, or declare the "
                         "codomain as an object of the returned values",
                     ),
-                    code="qiec-program",
                 )
 
     def _declared_object_type(

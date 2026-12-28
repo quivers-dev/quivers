@@ -10,12 +10,22 @@ differs from it only in the compared property.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from quivers.dsl import loads, parse
 from quivers.dsl.compiler import Compiler
-from quivers.dsl.program_elaboration import CODOMAIN_OBSERVER, CodomainFactor
+from quivers.dsl.compiler._checked_lowerings import using_checked_lowerings
+from quivers.dsl.loading import check_past_codomains
+from quivers.dsl.modules import interpret_source
+from quivers.dsl.program_elaboration import (
+    CODOMAIN_OBSERVER,
+    CodomainFactor,
+    CodomainRefusal,
+)
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import CheckedQvrQiec
 from quivers.qiec.types import render_static
 
 _HEAD = "object Row : FinSet 4\nobject Class : FinSet 3\nobject Dim : FinSet 3\n"
@@ -650,3 +660,112 @@ program copy(x) : Left -> Left
     loads(source)
     message = _refusal(source.replace("-> Left", "-> Right"))
     assert "Left" in message and "Right" in message
+
+
+_FINITE_MISMATCHES = {
+    "a real": ("Row", _SCALAR, ""),
+    "a plate of reals": ("Row", _SCALAR.replace("let x <-", "let x : Row <-"), ""),
+    "a vector": ("Dim", _VECTOR, ""),
+    "simplex weights": (
+        "Class",
+        "    let x <- sample Dirichlet(concentration=1.0)\n    return x\n",
+        "",
+    ),
+    "a truth value": ("Row", "    return b\n", "(b : Bool)"),
+    "a number": ("Row", "    return k\n", "(k : Int)"),
+    "elements of another size": ("Row", _CLASS_CODES, ""),
+    "two values": ("Row", "    return (b, k)\n", "(b : Bool, k : Int)"),
+    "the second value": (
+        "Class * Class",
+        _CLASS_CODES[:-13] + "    return (z, b)\n",
+        "(b : Bool)",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _FINITE_MISMATCHES)
+def test_no_way_of_checking_accepts_a_value_its_finite_codomain_does_not_hold(
+    case: str,
+) -> None:
+    """Asking for every refusal postpones the refusal and never drops it."""
+    codomain, body, params = _FINITE_MISMATCHES[case]
+    source = _program("", codomain, body, params)
+    assert CODOMAIN_OBSERVER.get() is None
+    message = _refusal(source)
+    refusals: list[CodomainRefusal] = []
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _checked_past(source, refusals)
+    assert raised.value.message == message
+    assert [item.error.message for item in refusals] == [message]
+    assert _refusal(source) == message
+
+
+def _checked_past(source: str, refusals: list[CodomainRefusal]) -> None:
+    check_past_codomains(
+        interpret_source(source), refusals, module_name="source", file_path="<source>"
+    )
+
+
+def test_every_misfit_of_a_module_is_listed_and_the_first_is_raised() -> None:
+    source = (
+        _HEAD
+        + "program p : Row -> Row\n"
+        + _SCALAR
+        + "program q : Row -> Class\n"
+        + _CLASS_CODES
+        + "program r(b : Bool) : Row -> Class\n    return b\n"
+    )
+    refusals: list[CodomainRefusal] = []
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _checked_past(source, refusals)
+    assert [
+        [(factor.program, factor.finite, factor.fits) for factor in item.factors]
+        for item in refusals
+    ] == [[("p", True, False)], [("r", True, False)]]
+    assert raised.value is refusals[0].error
+
+
+class _Kept:
+    """A provider that keeps every lowering made for it, by key."""
+
+    def __init__(self) -> None:
+        self.lowerings: dict[str, CheckedQvrQiec] = {}
+
+    def lowered(self, key: str, lower: Callable[[], CheckedQvrQiec]) -> CheckedQvrQiec:
+        if key not in self.lowerings:
+            self.lowerings[key] = lower()
+        return self.lowerings[key]
+
+
+def test_a_lowering_made_past_a_refusal_is_not_kept() -> None:
+    """A command's cache cannot serve a program the compiler refuses."""
+    source = _program("", "Row", _SCALAR)
+    kept = _Kept()
+    with using_checked_lowerings(kept):
+        with pytest.raises(QiecDiagnosticError):
+            _checked_past(source, [])
+        assert kept.lowerings == {}
+        _refusal(source)
+        assert kept.lowerings == {}
+        loads(_program("", "Class", _CLASS_CODES))
+        assert kept.lowerings
+
+
+def test_a_later_error_is_raised_where_it_occurs() -> None:
+    source = (
+        _HEAD
+        + "program p : Row -> Row\n"
+        + _SCALAR
+        + "define f(x : Real) : Bool !{} =\n    return x\n"
+    )
+    refusals: list[CodomainRefusal] = []
+    with pytest.raises(QiecDiagnosticError) as raised:
+        _checked_past(source, refusals)
+    assert raised.value.code != "qiec-program"
+    assert len(refusals) <= 1
+
+
+def test_a_program_that_fits_passes_with_no_refusal() -> None:
+    refusals: list[CodomainRefusal] = []
+    _checked_past(_program("", "Class", _CLASS_CODES), refusals)
+    assert refusals == []

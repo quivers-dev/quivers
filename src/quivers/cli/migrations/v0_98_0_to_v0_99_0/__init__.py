@@ -16,7 +16,7 @@ SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
 
 
 def migrate(source: bytes) -> bytes:
-    """Check both parsers and retarget mismatched finite codomains.
+    """Migrate one file on its own.
 
     Parameters
     ----------
@@ -37,7 +37,18 @@ def migrate(source: bytes) -> bytes:
 
 
 def migrate_unit(unit: MigrationUnit) -> UnitMigration:
-    """Read finite objects and program signatures in the unit that defines them."""
+    """Migrate files together, each name read where the unit defines it.
+
+    Parameters
+    ----------
+    unit : MigrationUnit
+        QVR files at v0.98.0.
+
+    Returns
+    -------
+    UnitMigration
+        The migrated files.
+    """
     return migrate_unit_with(
         FEATURES,
         unit,

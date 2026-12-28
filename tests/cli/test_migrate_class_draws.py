@@ -14,11 +14,11 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._unit import FileMigrationError, MigrationUnit
 from quivers.dsl import load, loads
 from quivers.qiec.entries import HostValue
+from tests.cli._chain_support import at_head, unit_at_head
 
 type RecordedValue = float | bool | list[RecordedValue]
 """A value as the recording holds it, a tensor as nested lists."""
@@ -75,7 +75,7 @@ object Row : FinSet 3
 def _migrated(text: str) -> str:
     """A source after the hop, which the target compiler checks."""
     result = hop.migrate(text.encode()).decode()
-    loads(current.migrate(result.encode()).decode())
+    loads(at_head(result))
     return result
 
 
@@ -107,10 +107,9 @@ def test_a_program_keeps_its_released_value(case: ClassCase, tmp_path: Path) -> 
         )
     )
     released = hop.migrate_unit(unit)
-    migrated = current.migrate_unit(
+    for item in unit_at_head(
         unit.with_sources((item.path, item.source) for item in released.files)
-    )
-    for item in migrated.files:
+    ):
         Path(item.path).write_bytes(item.source)
     program = load(tmp_path / "main.qvr")
     assert list(program.entry(case["entry"]).sites) == case["sites"]
@@ -249,7 +248,7 @@ def test_the_rewrite_leaves_its_own_result_alone() -> None:
         for text in case["files"].values():
             released = hop.migrate(text.encode())
             assert hop.migrate(released) == released
-            once = MigrationUnit.of((("p.qvr", current.migrate(released)),))
+            once = MigrationUnit.of((("p.qvr", at_head(released).encode()),))
             assert once.checked("p.qvr").failure is None
 
 
@@ -274,7 +273,7 @@ def test_a_draw_read_at_any_position_keeps_its_released_value(
     assert POSITIONS["package"] == "quivers 0.97.0"
     migrated = hop.migrate(case["source"].encode()).decode()
     assert "x_position" in migrated or "x_count" in migrated
-    program = loads(current.migrate(migrated.encode()).decode())
+    program = loads(at_head(migrated))
     for recorded in case["runs"]:
         site = recorded["site"]
         sites = {"x": (site,) if "Poisson" in case["source"] else site}

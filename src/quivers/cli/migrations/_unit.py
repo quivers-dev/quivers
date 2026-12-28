@@ -37,6 +37,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.cli.migrations._readings import accepts_codomain, refusal_at
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
     TABULATION_OBSERVER,
@@ -50,7 +51,7 @@ from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
     using_checked_verdicts,
 )
-from quivers.dsl.loading import check_flat_program
+from quivers.dsl.loading import check_past_codomains
 from quivers.dsl.modules import (
     ChainLoader,
     MappingLoader,
@@ -69,6 +70,7 @@ from quivers.dsl.program_elaboration import (
     ElementParameter,
     CodomainElement,
     CodomainFactor,
+    CodomainRefusal,
     ReportedDraw,
 )
 from quivers.dsl.modules.interpret import FlatProgram, interpret, symbol_flat_name
@@ -467,12 +469,19 @@ class LocatedCodomain(dx.Model):
         The returned name the factor receives its value from; several, joined
         by ``", "``, when their count is not the factors'.
     counted : bool
-        Whether the factor is a finite set the value is compared with by the
-        number of its elements alone.
+        Whether the return's elements are the positions of a finite set
+        whose size is known and is not the factor's.
     finite : bool
-        Whether this is a finite factor first checked by the 0.99 hop.
+        Whether the factor is a finite set.
+    unpaired : bool
+        Whether the program returns another number of values than its
+        codomain has factors, and ``elements`` are those of all of them.
     open_extent : bool
-        Whether the return may have an axis whose size comes from input data.
+        Whether only input data fix the size of an axis of the return.
+    program : str
+        The program's name in the flat program.
+    returned_type : str
+        The type of the returned value.
     """
 
     program_line: int
@@ -486,7 +495,10 @@ class LocatedCodomain(dx.Model):
     returned: str = ""
     counted: bool = False
     finite: bool = False
+    unpaired: bool = False
     open_extent: bool = False
+    program: str = ""
+    returned_type: str = ""
 
 
 class LocatedElementParameter(ValueModel):
@@ -789,12 +801,17 @@ class MigrationUnit(ValueModel):
         The root of the package workspace whose build reads the unit's
         files, in place of the package each file lies in: a dependency's
         files are read in the build of the package that depends on it.
+    revision : str | None
+        The release whose language the unit's sources are in, when it is
+        not the compiler's own: a check takes a program the release
+        accepts as checked (`quivers.cli.migrations._readings`).
     """
 
     files: tuple[UnitFile, ...]
     roots: tuple[str, ...] = ()
     context: tuple[UnitFile, ...] = ()
     build: str | None = None
+    revision: str | None = None
     memo: dict[str, tuple[TensorSite, ...]] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -839,6 +856,7 @@ class MigrationUnit(ValueModel):
         roots: tuple[str, ...] = (),
         context: Iterable[tuple[str, bytes]] = (),
         build: str | None = None,
+        revision: str | None = None,
     ) -> MigrationUnit:
         """Build a unit from paths and sources.
 
@@ -854,6 +872,9 @@ class MigrationUnit(ValueModel):
         build : str | None
             The root of the workspace whose build reads its files, when not
             each file's own package.
+        revision : str | None
+            The release whose language its sources are in, when not the
+            compiler's own.
 
         Returns
         -------
@@ -867,6 +888,7 @@ class MigrationUnit(ValueModel):
                 UnitFile(path=path, source=source) for path, source in context
             ),
             build=build,
+            revision=revision,
             memo={},
             builds={},
             graphs={},
@@ -916,6 +938,28 @@ class MigrationUnit(ValueModel):
             roots=self.roots,
             context=((item.path, item.source) for item in self.context),
             build=self.build,
+            revision=self.revision,
+        )
+
+    def at(self, revision: str) -> MigrationUnit:
+        """The unit's sources read as sources of one release.
+
+        Parameters
+        ----------
+        revision : str
+            The release, as the migration chain names it.
+
+        Returns
+        -------
+        MigrationUnit
+            The unit, with nothing resolved yet.
+        """
+        return MigrationUnit.of(
+            ((item.path, item.source) for item in self.files),
+            roots=self.roots,
+            context=((item.path, item.source) for item in self.context),
+            build=self.build,
+            revision=revision,
         )
 
     def source(self, path: str) -> bytes:
@@ -1297,6 +1341,7 @@ class MigrationUnit(ValueModel):
         position_argument: tuple[int | None, TypeExpr] | None = None
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
+        refusals: list[CodomainRefusal] = []
         drawn: list[CodomainDraw] = []
         reported: list[ReportedDraw] = []
         entered: list[ElementParameter] = []
@@ -1319,12 +1364,17 @@ class MigrationUnit(ValueModel):
                 using_checked_verdicts(DirectVerdicts()),
                 keeping_prepared_sources(self.prepared),
             ):
-                check_flat_program(flat, module_name=flat.root_name, file_path=path)
+                check_past_codomains(
+                    flat, refusals, module_name=flat.root_name, file_path=path
+                )
         except COMPILER_REFUSALS as error:
-            failure = str(error)
-            code, failed_in, failed_at, failed_column = _diagnostic(error)
+            refused = refusal_at(self.revision, error, refusals)
+            if refused is not None:
+                failure = str(refused)
+                code, failed_in, failed_at, failed_column = _diagnostic(refused)
             if (
-                code in ("qiec-call", "qiec-type")
+                refused is error
+                and code in ("qiec-call", "qiec-type")
                 and failed_in
                 and _same_file(failed_in, path)
             ):
@@ -1361,6 +1411,8 @@ class MigrationUnit(ValueModel):
             FAMILY_ITEM_AXIS_OBSERVER.reset(item_token)
         codomains: list[LocatedCodomain] = []
         for factor in compared:
+            if accepts_codomain(self.revision, factor):
+                continue
             program_place = flat.source_map.locate(
                 factor.program_line, factor.program_col
             )
@@ -1385,7 +1437,10 @@ class MigrationUnit(ValueModel):
                     returned=factor.returned,
                     counted=factor.counted,
                     finite=factor.finite,
+                    unpaired=factor.unpaired,
                     open_extent=factor.open_extent,
+                    program=factor.program,
+                    returned_type=factor.returned_type,
                 )
             )
         codomain_draws: list[LocatedCodomainDraw] = []

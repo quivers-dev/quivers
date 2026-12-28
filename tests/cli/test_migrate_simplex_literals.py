@@ -8,7 +8,6 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
@@ -27,6 +26,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.simplex_literals import (
 from quivers.dsl import loads
 from quivers.qiec import sample_program
 from quivers.testing import run_module
+from tests.cli._chain_support import at_head
 
 LET = """define mass() : Real !{{}} =
     return exp(weight_value(log_prob(Categorical(probs=[{entries}]), 0)))
@@ -310,7 +310,7 @@ def test_traversed_weights_are_normalized_only_at_the_forwarding_call() -> None:
         "weighed(cells, bin)", "weighed(normalize(cells), bin)"
     )
     assert hop.migrate(migrated) == migrated
-    scored = loads(current.migrate(migrated).decode())
+    scored = loads(at_head(migrated))
     for index, expected in enumerate((0.25, 0.5)):
         assert float(scored.run("mass", index).value) == pytest.approx(expected)
 

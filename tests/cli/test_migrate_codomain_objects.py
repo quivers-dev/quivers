@@ -8,7 +8,6 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
@@ -31,6 +30,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.codomain_objects import (
     FEATURE,
     retargeted_codomains,
 )
+from tests.cli._chain_support import at_head
 
 REGRESSION = """object Obs : Real 3
 
@@ -232,7 +232,7 @@ def _migrated(source: str, path: Path) -> str:
         target_revision=hop.TARGET_REVISION,
     )
     migrated = result.files[0].source.decode("utf-8")
-    loads(current.migrate(migrated.encode()).decode())
+    loads(at_head(migrated))
     return migrated
 
 

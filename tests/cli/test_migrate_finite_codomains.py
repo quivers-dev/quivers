@@ -1,20 +1,29 @@
-"""A finite program codomain gives the returned elements their type in 0.99."""
+"""A program's finite codomain is rewritten to the space of what it returns.
 
+Each case migrates source the 0.98.0 reading accepts through the real parser
+and compiler, and requires the compiler to accept the exact result, or the
+migration to refuse the source at a place in it.
+"""
+
+from __future__ import annotations
+
+import argparse
 from pathlib import Path
 
 import pytest
 import torch
 
-from quivers.cli.migrations import UNIT_MIGRATORS
+from quivers.cli import migrate as migrate_cli
+from quivers.cli.migrations import compose_unit_migration
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as earlier
 from quivers.cli.migrations import v0_98_0_to_v0_99_0 as hop
 from quivers.cli.migrations._common import MigrationError
-from quivers.cli.migrations._unit import MigrationUnit
+from quivers.cli.migrations._unit import FileMigrationError, MigrationUnit
 from quivers.dsl import load, loads
-from quivers.dsl.program_elaboration import READING_098_CODOMAINS
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
-_ROW = b"""object Row : FinSet 4
+_ROW = "object Row : FinSet 4\n"
+_PLATE = f"""{_ROW}
 program m : Row -> Row
     observe y : Row <- Normal(loc=0.0, scale=1.0)
     return y
@@ -22,209 +31,425 @@ export m
 """
 
 
-def test_retarget_the_return_and_keep_the_observation_plate() -> None:
-    with pytest.raises(QiecDiagnosticError, match="Real.*Row"):
-        loads(_ROW.decode())
-    migrated = hop.migrate(_ROW)
-    assert migrated == _ROW.replace(
-        b"program", b"family Measurement : Type = Real\n\nprogram"
-    ).replace(b"-> Row", b"-> Measurement")
-    assert hop.migrate(migrated) == migrated
-    assert loads(migrated.decode()).qiec is not None
+def _reading(source: str, revision: str | None) -> str | None:
+    """Why a release refuses a source, or None when it accepts it."""
+    unit = MigrationUnit.of((("p.qvr", source.encode()),), revision=revision)
+    return unit.checked("p.qvr").failure
 
 
-def test_reuse_the_visible_object_without_touching_a_valid_finite_factor() -> None:
-    source = b"""object Row : FinSet 4
-object Loss : Real 1
+def _migrated(source: str) -> str:
+    """The migration of a source only the release accepts, checked and settled."""
+    assert _reading(source, "v0.98.0") is None
+    with pytest.raises(QiecDiagnosticError, match="at its codomain|at a codomain"):
+        loads(source)
+    result = hop.migrate(source.encode())
+    assert hop.migrate(result) == result
+    loads(result.decode())
+    return result.decode()
 
+
+def _refused(source: str, match: str) -> None:
+    """Require the migration to refuse a source the release accepts."""
+    assert _reading(source, "v0.98.0") is None
+    with pytest.raises(MigrationError, match=match):
+        hop.migrate(source.encode())
+
+
+def test_the_space_is_written_in_the_arrow_and_no_line_moves() -> None:
+    migrated = _migrated(_PLATE)
+    assert migrated == _PLATE.replace("-> Row", "-> Real 1")
+    run = loads(migrated).run("m", data={"y": (0.0, 1.0, 2.0, 3.0)}, seed=0)
+    assert isinstance(run.value, torch.Tensor)
+    assert run.value.tolist() == [0.0, 1.0, 2.0, 3.0]
+    normal = torch.distributions.Normal(
+        torch.tensor(0.0, dtype=torch.float64), torch.tensor(1.0, dtype=torch.float64)
+    )
+    expected = normal.log_prob(torch.arange(4, dtype=torch.float64)).sum()
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(float(expected), rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("bound", "space"),
+    [
+        ("1.0", "Real 1"),
+        ("true", "Bool"),
+        ("3", "Int"),
+        ('"a"', "String"),
+        ("weight(0.0)", "LogWeight"),
+        ("for i : Fin 2. for j : Fin 4. 1.0", "Real 1"),
+        ("for i : Fin 4. true", "Bool"),
+    ],
+)
+def test_each_builtin_value_type_has_its_space(bound: str, space: str) -> None:
+    source = f"{_ROW}program p : Row -> Row\n    let y = {bound}\n    return y\n"
+    assert _migrated(source) == source.replace("-> Row", f"-> {space}")
+
+
+def test_a_complex_table_keeps_its_plate() -> None:
+    source = f"{_ROW}program p(z : Complex[Fin 4]) : Row -> Row\n    return z\n"
+    assert _migrated(source) == source.replace("-> Row", "-> Complex 1")
+
+
+def test_a_finite_factor_that_holds_its_value_is_kept() -> None:
+    source = f"""{_ROW}
 program pair(x) : Row -> Row * Row
     let y <- sample Normal(loc=0.0, scale=1.0)
     return (x, y)
 """
-    migrated = hop.migrate(source)
-    assert migrated == source.replace(b"Row * Row", b"Row * Loss")
-    assert loads(migrated.decode()).qiec is not None
+    assert _migrated(source) == source.replace("Row * Row", "Row * Real 1")
 
 
-@pytest.mark.parametrize("codomain", ["Row", "Row * Row"])
-def test_every_component_keeps_its_element_type(codomain: str) -> None:
-    source = f"""object Row : FinSet 2
-program pair : Row -> {codomain}
+def test_a_set_written_in_the_arrow_is_rewritten_too() -> None:
+    source = f"{_ROW}program p : Row -> FinSet 4\n    let y = 1.0\n    return y\n"
+    assert _migrated(source) == source.replace("FinSet 4\n    let", "Real 1\n    let")
+
+
+@pytest.mark.parametrize("codomain", ["Row", "Row * Row", "(Row * Row) * Row"])
+def test_the_codomain_has_one_factor_per_returned_value(codomain: str) -> None:
+    source = f"""{_ROW}program p : Row -> {codomain}
     let x = true
     let y = 3
     return (x, y)
 """
-    migrated = hop.migrate(source.encode()).decode()
-    assert "object Flags : Bool" in migrated
-    assert "object Integers : Int" in migrated
-    assert "Row -> Flags * Integers" in migrated
-    assert loads(migrated).qiec is not None
+    assert _migrated(source) == source.replace(f"-> {codomain}\n", "-> Bool * Int\n")
 
 
-def test_a_released_cardinality_error_stays_an_error() -> None:
-    identity = b"""object Row : FinSet 2
-program echo(x) : Row -> Row
+def test_fewer_values_than_factors_leave_one_factor() -> None:
+    source = f"{_ROW}program p : Row -> Row * Row\n    let x = true\n    return x\n"
+    assert _migrated(source) == source.replace("Row * Row", "Bool")
+
+
+def test_elements_of_another_alphabet_are_returned_at_their_own() -> None:
+    source = """object Left : {a, b}
+object Right : {c, d}
+program copy(x) : Left -> Right
     return x
 """
-    assert hop.migrate(identity) == identity
-    assert loads(identity.decode()).qiec is not None
-    wrong = b"object Choice : FinSet 3\n" + identity.replace(b"-> Row", b"-> Choice")
-    assert hop.migrate(wrong) == wrong
-    with pytest.raises(QiecDiagnosticError, match="Fin 2.*Choice.*Fin 3"):
-        loads(wrong.decode())
+    assert _migrated(source) == source.replace("-> Right", "-> Left")
 
 
-def test_an_existing_name_of_the_wrong_type_cannot_be_used() -> None:
-    with pytest.raises(MigrationError, match="already names a declaration in scope"):
-        hop.migrate(b"object Measurement : FinSet 2\n" + _ROW)
-
-
-def test_a_finite_factor_resolves_against_its_sibling_module(tmp_path: Path) -> None:
-    sibling = b"export object Row : FinSet 4\n"
-    source = _ROW.replace(b"object Row : FinSet 4", b"import spaces").replace(
-        b"Row", b"spaces.Row"
-    )
-    files = [("spaces.qvr", sibling), ("main.qvr", source)]
-    migrated = UNIT_MIGRATORS["v0.98.0", "v0.99.0"](MigrationUnit.of(files))
-    assert migrated.files[0].source == sibling
-    assert b"spaces.Row -> Measurement" in migrated.files[1].source
-    for item in migrated.files:
-        (tmp_path / item.path).write_bytes(item.source)
-    assert load(tmp_path / "main.qvr").qiec is not None
-
-
-def test_an_earlier_finite_factor_cannot_hide_a_later_coordinate_rewrite() -> None:
-    source = (
-        b"object Score : Real 1\n"
-        + _ROW
-        + b"""
-program count : Row -> Score
-    let result = 3
-    return result
-"""
-    )
-    middle = earlier.migrate(source)
-    assert b"program m : Row -> Row" in middle
-    assert b"program count : Row -> Integers" in middle
-    assert not READING_098_CODOMAINS.get()
-    strict = hop.migrate(middle)
-    assert strict == middle.replace(
-        b"program m : Row -> Row", b"program m : Row -> Score"
-    )
-    assert loads(strict.decode()).qiec is not None
-
-
-@pytest.mark.parametrize("existing", [False, True])
-def test_the_number_of_classes_is_independent_of_a_static_plate_size(
-    existing: bool,
-) -> None:
-    source = (
-        (b"object Label : FinSet 3\n" if existing else b"")
-        + b"""program table[n : Nat](v : (Fin 3)[Fin n], p : Real[Fin 3]) : n -> n
+def test_classes_are_returned_at_a_set_of_their_number() -> None:
+    source = """program table[n : Nat](v : (Fin 3)[Fin n], w : (Fin n)[Fin 3], p : Real[Fin 3]) : n -> n * FinSet 3
     observe v : n <- Categorical(probs=p)
-    return v
+    return (v, w)
 """
-    )
-    migrated = hop.migrate(source)
-    target = b"Label" if existing else b"Positions3"
-    preamble = b"" if existing else b"object Positions3 : FinSet 3\n\n"
-    assert migrated == preamble + source.replace(b"n -> n", b"n -> " + target)
-    assert loads(migrated.decode()).qiec is not None
+    assert _migrated(source) == source.replace("n * FinSet 3", "FinSet 3 * n")
 
 
-def test_a_returned_dirichlet_draw_still_takes_its_width_from_the_finite_axis() -> None:
-    source = b"""object Cat : FinSet 3
-program p : Cat -> Cat
-    let x <- sample Dirichlet(concentration=1.0)
-    return x
-export p
-"""
-    migrated = hop.migrate(source)
-    assert b"Dirichlet(concentration=1.0) [over=Cat]" in migrated
-    assert b"program p : Cat -> Measurement" in migrated
-    assert hop.migrate(migrated) == migrated
-    run = loads(migrated.decode()).run("p", seed=0)
-    assert isinstance(run.value, torch.Tensor)
-    assert run.value.shape == (3,)
+def test_a_set_of_another_size_was_refused_and_is_left_alone() -> None:
+    source = f"object Choice : FinSet 3\n{_ROW}program echo(x) : Row -> Choice\n    return x\n"
+    assert _reading(source, "v0.98.0") is not None
+    assert hop.migrate(source.encode()) == source.encode()
+    with pytest.raises(QiecDiagnosticError, match="Fin 4.*Choice.*Fin 3"):
+        loads(source)
 
 
-def test_a_single_scalar_alias_keeps_variable_axes_open() -> None:
-    source = b"""object Obs : FinSet 3
-object Score : Real 1
-family Reading : Type = Real
-program prog : Obs -> Obs
+_OPEN = f"""{_ROW}program p : Row -> Row
     let probs <- sample Dirichlet(concentration=alpha)
     return probs
-export prog
-define fixed(alpha : Real[Fin 3]) : Real[Fin 3] !{random} =
-    let inner <- prog[3](alpha)
-    return inner
-"""
-    migrated = hop.migrate(source)
-    assert migrated == source.replace(b"Obs -> Obs", b"Obs -> Reading")
-    assert loads(migrated.decode()).qiec is not None
-
-
-@pytest.mark.parametrize(
-    ("returned", "expected"),
-    [("x", "Flags"), ("(x, y, z)", "Flags * Integers * Measurement")],
-)
-def test_an_arity_change_gives_all_the_returned_values_one_codomain(
-    returned: str, expected: str
-) -> None:
-    source = f"""object Row : FinSet 2
-object Cat : FinSet 4
-program p : Row -> Row * Cat
-    let x = true
-    let y = 3
-    let z = 1.0
-    return {returned}
-"""
-    migrated = hop.migrate(source.encode()).decode()
-    assert f"program p : Row -> {expected}\n" in migrated
-    assert loads(migrated).qiec is not None
-
-
-_DYNAMIC = b"""object Trial : FinSet 5
-program pick : Trial -> Trial
-    let bias <- sample Normal(loc=0.0, scale=1.0)
-    observe choice : Trial <- Categorical(logits=scores)
-    return choice
-export pick
 """
 
 
-def test_the_observed_classes_can_have_fewer_or_more_levels_than_rows() -> None:
-    migrated = hop.migrate(_DYNAMIC)
-    assert migrated == _DYNAMIC.replace(
-        b"program", b"object Integers : Int\n\nprogram"
-    ).replace(b"-> Trial", b"-> Integers").replace(
-        b"return choice", b"return int(choice)"
+def test_an_axis_only_the_data_size_is_left_open() -> None:
+    migrated = _migrated(_OPEN)
+    assert migrated == _OPEN.replace(
+        "program", "family Measurement : Type = Real\n\nprogram"
+    ).replace("-> Row", "-> Measurement")
+    for size in (2, 5):
+        run = loads(migrated).run("p", data={"alpha": (1.0,) * size}, seed=0)
+        assert isinstance(run.value, torch.Tensor)
+        assert run.value.shape == (size,)
+
+
+def test_a_visible_alias_of_the_numbers_is_reused() -> None:
+    source = "family Reading : Type = Real\n" + _OPEN
+    assert _migrated(source) == source.replace("-> Row", "-> Reading")
+
+
+def test_a_taken_name_is_refused_at_the_codomain() -> None:
+    _refused(
+        "object Measurement : FinSet 2\n" + _OPEN,
+        "line 3, column 20: .*`Measurement` already names a declaration",
     )
-    assert hop.migrate(migrated) == migrated
-    program = loads(migrated.decode())
+
+
+_DYNAMIC = f"""{_ROW}
+program pick : Row -> Row
+    let bias <- sample Normal(loc=0.0, scale=1.0)
+    observe choice : Row <- Categorical(logits=scores)
+    return choice
+"""
+
+
+def test_a_class_only_the_data_number_is_returned_as_its_position() -> None:
+    migrated = _migrated(_DYNAMIC)
+    assert migrated == _DYNAMIC.replace("-> Row", "-> Int").replace(
+        "return choice", "return int(choice)"
+    )
     for classes in (2, 6):
-        choice = (0, classes - 1, 0, 1, 0)
-        run = program.run(
+        choice = (0, classes - 1, 0, 1)
+        run = loads(migrated).run(
             "pick",
             sites={"bias": 0.0},
             data={"choice": choice, "scores": (0.0,) * classes},
         )
         assert isinstance(run.value, torch.Tensor)
-        assert torch.equal(run.value, torch.tensor(choice))
+        assert run.value.tolist() == list(choice)
 
 
-def test_an_integer_position_cannot_replace_a_class_expected_by_a_caller() -> None:
+@pytest.mark.parametrize("codomain", ["Row", "Row * Row"])
+def test_such_a_class_in_a_written_tuple_is_converted_there(codomain: str) -> None:
+    source = _DYNAMIC.replace("-> Row", f"-> {codomain}").replace(
+        "return choice", "return (bias, choice)"
+    )
+    assert _migrated(source) == source.replace(
+        f"-> {codomain}", "-> Real 1 * Int"
+    ).replace("(bias, choice)", "(bias, int(choice))")
+
+
+def test_such_a_class_under_a_label_is_refused_at_the_return() -> None:
+    source = _DYNAMIC.replace("-> Row", "-> Row * Row").replace(
+        "return choice", "return (a: bias, b: choice)"
+    )
+    _refused(source, "line 6, column 5: the number of classes")
+
+
+def test_a_caller_that_needs_the_class_is_refused() -> None:
     source = (
         _DYNAMIC
-        + b"""
-define caller(scores : Real[Fin 5, Fin 3], choice : (Fin 3)[Fin 5]) : (Fin 3)[Fin 5] !{random, score} =
+        + """
+define caller(scores : Real[Fin 4, Fin 3], choice : (Fin 3)[Fin 4]) : (Fin 3)[Fin 4] !{random, score} =
     let result <- pick[3](scores, choice)
     return result
 """
     )
-    with READING_098_CODOMAINS.set(True):
-        assert loads(source.decode()).qiec is not None
-    with pytest.raises(MigrationError, match="previously checked.*Int.*Fin 3"):
-        hop.migrate(source)
-    assert not READING_098_CODOMAINS.get()
+    _refused(source, r"<source>:8:0: .*Int\[Fin 4\], expected \(Fin 3\)")
+
+
+_CALLEE = f"""{_ROW}object Wide : FinSet 5
+program sub(a : Real) : Row -> Real 4
+    let pc <- sample Dirichlet(concentration=1.0)
+    return pc
+program p : Row -> Row
+    let q <- program sub(1.0)
+    return q
+"""
+
+
+def test_a_draw_keeps_the_length_it_took_from_the_codomain() -> None:
+    source = f"""{_ROW}program p : Row -> Row
+    let x <- sample Dirichlet(concentration=1.0)
+    return x
+"""
+    migrated = _migrated(source)
+    assert migrated == source.replace("1.0)", "1.0) [over=Row]").replace(
+        "-> Row", "-> Real 1"
+    )
+    value = loads(migrated).run("p", seed=0).value
+    assert isinstance(value, torch.Tensor)
+    assert value.shape == (4,)
+
+
+def test_a_draw_of_a_program_drawn_in_place_keeps_its_length() -> None:
+    assert _migrated(_CALLEE) == _CALLEE.replace(
+        "=1.0)", "=[1.0, 1.0, 1.0, 1.0])"
+    ).replace("-> Row", "-> Real 1")
+
+
+def test_a_draw_read_at_two_lengths_is_refused_at_its_step() -> None:
+    _refused(
+        _CALLEE.replace("-> Row", "-> Wide"),
+        "line 4, column 5: this draw takes its length",
+    )
+
+
+def test_a_table_of_tuples_is_returned_at_their_product() -> None:
+    source = f"""{_ROW}program p : Row -> Row
+    let k = for i : Fin 4. ((1.0, true), 3)
+    return k
+"""
+    assert _migrated(source) == source.replace(
+        "program",
+        "object ValuesAndFlags : Real 1 * Bool\n\n"
+        "object ValuesAndFlagsAndIntegers : ValuesAndFlags * Int\n\nprogram",
+    ).replace("-> Row", "-> ValuesAndFlagsAndIntegers")
+
+
+def test_a_tuple_beside_another_value_is_one_factor() -> None:
+    source = f"""{_ROW}object Scored : Real 1 * Int
+define pair(a : Real) : Real * Int !{{}} =
+    return (a, 3)
+program p : Row -> Row * Row
+    let k <- pair(1.0)
+    let b = true
+    return (k, b)
+"""
+    assert _migrated(source) == source.replace("Row * Row", "Scored * Bool")
+
+
+def test_a_record_is_returned_at_its_declaration() -> None:
+    source = f"""{_ROW}record Pair {{a : Real, b : Real}}
+record Box[n : Nat] {{w : Real[Fin n]}}
+define pair(a : Real) : Pair !{{}} =
+    return {{a = a, b = a}}
+program p(x : Real) : Row -> Row * Row
+    let k <- pair(x)
+    let v = [1.0, 2.0]
+    let b : Box[2] = {{w = v}}
+    return (k, b)
+"""
+    assert _migrated(source) == source.replace("Row * Row", "Pair * Box[2]")
+
+
+def test_a_program_over_a_type_is_refused_at_the_instance() -> None:
+    source = f"""{_ROW}program s[T : Type](x : T) : Row -> Row
+    return x
+program p : Row -> Real 1
+    let y <- program s[Real](1.0)
+    return y
+"""
+    _refused(source, "<source>:5:4: .*program 's', instantiated here")
+
+
+_MODULE = f"""{_ROW}
+module M
+    export object In : FinSet 3
+    export record P {{a : Real}}
+    define mk(a : Real) : P !{{}} =
+        return {{a = a}}
+    export program p(x : Real) : In -> In
+        let k <- mk(x)
+        return k
+"""
+
+_FUNCTOR = """signature S
+    object Row : FinSet 4
+    family T : Type
+    define f(x : Real) : T !{}
+    program step(x : Real) : Row -> Row returns Real
+
+module Impl : S
+    export object Row : FinSet 4
+    export family T : Type = Bool
+    export define f(x : Real) : T !{} =
+        return true
+    export program step(x : Real) : Row -> Row
+        return x
+
+module F(A : S)
+    export program run(x : Real) : A.Row -> A.Row
+        let y <- program A.step(x)
+        return y
+    export program flag(x : Real) : A.Row -> A.Row
+        let y <- A.f(x)
+        return y
+
+module App = F(Impl)
+export App
+"""
+
+
+def test_a_program_of_a_module_names_the_modules_type() -> None:
+    assert _migrated(_MODULE) == _MODULE.replace("In -> In", "In -> P")
+
+
+def test_a_signature_its_module_and_a_functor_agree() -> None:
+    """A functor's program names its parameter's type, not one argument's."""
+    assert _migrated(_FUNCTOR) == (
+        _FUNCTOR.replace(": Row -> Row", ": Row -> Real 1")
+        .replace("run(x : Real) : A.Row -> A.Row", "run(x : Real) : A.Row -> Real 1")
+        .replace("flag(x : Real) : A.Row -> A.Row", "flag(x : Real) : A.Row -> A.T")
+    )
+
+
+def test_an_alias_is_declared_where_every_module_can_name_it() -> None:
+    source = _FUNCTOR.replace(
+        "let y <- program A.step(x)", "let y <- sample Dirichlet(concentration=alpha)"
+    )
+    migrated = _migrated(source)
+    assert migrated.startswith("family Measurement : Type = Real\n\nsignature S\n")
+    assert "run(x : Real) : A.Row -> Measurement\n" in migrated
+
+
+def test_a_signature_in_another_file_must_agree() -> None:
+    signature, rest = _FUNCTOR.split("module Impl : S")
+    files = (
+        ("sigs.qvr", f"export {signature}".encode()),
+        ("main.qvr", f"import sigs\n\nmodule Impl : sigs.S{rest}".encode()),
+    )
+    text = files[1][1].replace(b"(A : S)", b"(A : sigs.S)")
+    unit = MigrationUnit.of((files[0], ("main.qvr", text)))
+    assert unit.at("v0.98.0").checked("main.qvr").failure is None
+    with pytest.raises(FileMigrationError, match="step") as refusal:
+        hop.migrate_unit(unit)
+    assert refusal.value.path == "main.qvr"
+
+
+def test_a_set_of_another_file_is_read_there(tmp_path: Path) -> None:
+    files = (
+        ("spaces.qvr", b"export object Row : FinSet 4\n"),
+        (
+            "main.qvr",
+            _PLATE.replace(_ROW, "import spaces\n")
+            .replace("Row", "spaces.Row")
+            .encode(),
+        ),
+    )
+    migrated = compose_unit_migration("v0.98.0", "HEAD")(MigrationUnit.of(files))
+    assert migrated.files[0].source == files[0][1]
+    assert migrated.files[1].source == files[1][1].replace(
+        b"-> spaces.Row", b"-> Real 1"
+    )
+    for item in migrated.files:
+        (tmp_path / item.path).write_bytes(item.source)
+    assert load(tmp_path / "main.qvr").qiec is not None
+
+
+def test_the_earlier_hop_reads_its_own_release() -> None:
+    """A finite codomain does not hide a later mismatch from the earlier hop."""
+    source = (
+        f"object Score : Real 1\n{_PLATE}"
+        "\nprogram count : Row -> Score\n    let result = 3\n    return result\n"
+    )
+    middle = earlier.migrate(source.encode()).decode()
+    assert "program m : Row -> Row" in middle
+    assert "program count : Row -> Integers" in middle
+    assert _reading(middle, "v0.98.0") is None
+    assert _reading(middle, None) is not None
+    loads(hop.migrate(middle.encode()).decode())
+
+
+def _command(path: Path) -> argparse.Namespace:
+    """The arguments of ``qvr migrate`` over one path, in place."""
+    return argparse.Namespace(
+        check=False,
+        roots=None,
+        from_ref="v0.98.0",
+        to_ref=["HEAD"],
+        output=None,
+        dry_run=False,
+        paths=[str(path)],
+    )
+
+
+@pytest.mark.parametrize("name", ["page.md", "model.qvr.md", "model.qvr"])
+def test_the_command_migrates_every_kind_of_file(tmp_path: Path, name: str) -> None:
+    fence = "# Page\n\n```qvr\n{}```\n\nText.\n" if name.endswith(".md") else "{}"
+    path = tmp_path / name
+    path.write_text(fence.format(_PLATE))
+    assert migrate_cli.main(_command(path)) == 0
+    assert path.read_text() == fence.format(_PLATE.replace("-> Row", "-> Real 1"))
+
+
+@pytest.mark.parametrize("name", ["page.md", "model.qvr.md", "model.qvr"])
+def test_the_command_leaves_a_refused_file_as_it_was(
+    tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fence = "# Page\n\n```qvr\n{}```\n" if name.endswith(".md") else "{}"
+    source = "object Measurement : FinSet 2\n" + _OPEN
+    path = tmp_path / name
+    path.write_text(fence.format(source))
+    assert migrate_cli.main(_command(path)) != 0
+    assert path.read_text() == fence.format(source)
+    assert "`Measurement` already names" in capsys.readouterr().err

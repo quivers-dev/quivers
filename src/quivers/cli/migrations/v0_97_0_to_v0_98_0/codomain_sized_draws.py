@@ -109,9 +109,7 @@ def site_bound(view: SchemaView) -> int:
     return sum(1 for step in _draws(view) if len(_numbers(view, step)) == 1)
 
 
-def stated_lengths(
-    view: SchemaView, context: FileContext, *, program_line: int | None = None
-) -> list[Edit]:
+def stated_lengths(view: SchemaView, context: FileContext) -> list[Edit]:
     """Write the length of each draw that takes it from the codomain.
 
     Parameters
@@ -121,8 +119,6 @@ def stated_lengths(
     context : FileContext
         The file's place in the unit, through which the target compiler
         checks it.
-    program_line : int or None
-        Limit the rewrite to the program whose codomain changes in this round.
 
     Returns
     -------
@@ -158,11 +154,6 @@ def stated_lengths(
                 "whose length is the codomain's here, and the source has no "
                 "drawing step given one number"
             )
-        if (
-            program_line is not None
-            and line_column(view.source, view.span(steps[step])[0])[0] != program_line
-        ):
-            continue
         if len(found) > 1:
             read = " and ".join(str(item) for item in sorted(found))
             raise MigrationError(

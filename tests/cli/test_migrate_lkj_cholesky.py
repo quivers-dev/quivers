@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._unit import MigrationUnit
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.lkj_cholesky import FEATURE
 from quivers.dsl import loads
+from tests.cli._chain_support import at_head
 
 
 def test_a_dynamic_concentration_still_draws_a_factor(tmp_path: Path) -> None:
@@ -22,7 +22,7 @@ def test_a_dynamic_concentration_still_draws_a_factor(tmp_path: Path) -> None:
     assert (note.line, note.column) == (4, 27)
     assert "Regenerate" in note.message
     assert hop.migrate(rewrite.expected) == rewrite.expected
-    checked = loads(current.migrate(rewrite.expected).decode()).qiec
+    checked = loads(at_head(rewrite.expected)).qiec
     assert checked is not None
     assert checked.entries[0].sites[-1].family == "LKJCholesky"
 

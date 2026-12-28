@@ -16,9 +16,9 @@ import pytest
 
 from quivers.cli.migrations import MigrationError
 from quivers.cli.migrations import v0_85_0_to_v0_86_0 as release
-from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._features import Cut, IdentityProbe, RewriteExample
 from quivers.dsl import loads
+from tests.cli._chain_support import at_head
 
 _ROOT = Path(__file__).resolve().parents[2]
 _FEATURE = next(
@@ -88,8 +88,8 @@ def test_each_rewritten_draw_keeps_the_released_event(example: RewriteExample) -
     example : RewriteExample
         The rewrite.
     """
-    migrated = loads(current.migrate(example.expected).decode()).qiec
-    unmigrated = loads(current.migrate(example.source).decode()).qiec
+    migrated = loads(at_head(example.expected)).qiec
+    unmigrated = loads(at_head(example.source)).qiec
     assert migrated is not None and unmigrated is not None
     for after, before in zip(
         migrated.entries[0].sites, unmigrated.entries[0].sites, strict=True
@@ -115,7 +115,7 @@ export program p : One -> One
     )
     migrated = release.migrate(source)
     assert migrated == source.replace(b"3.0])", b"3.0]) [over=K]")
-    checked = loads(current.migrate(migrated).decode()).qiec
+    checked = loads(at_head(migrated)).qiec
     assert checked is not None
     (site,) = checked.entries[0].sites
     assert site.batch == ()
@@ -133,7 +133,7 @@ export module M
 """
     migrated = release.migrate(source)
     assert migrated == source.replace(b"3.0])", b"3.0]) [over=K]")
-    checked = loads(current.migrate(migrated).decode()).qiec
+    checked = loads(at_head(migrated)).qiec
     assert checked is not None
     (site,) = (site for entry in checked.entries for site in entry.sites)
     assert site.batch == ()
@@ -167,7 +167,8 @@ def test_released_files_migrate_to_the_files_in_the_tree(path: str) -> None:
         The file.
     """
     assert (
-        current.migrate(release.migrate(_released(path))) == (_ROOT / path).read_bytes()
+        at_head(release.migrate(_released(path))).encode()
+        == (_ROOT / path).read_bytes()
     )
 
 
@@ -181,7 +182,7 @@ def test_released_files_keep_their_released_event(path: str) -> None:
         The file.
     """
     site_name, rank = _FIXTURES[path]
-    checked = loads(current.migrate(release.migrate(_released(path))).decode()).qiec
+    checked = loads(at_head(release.migrate(_released(path)))).qiec
     assert checked is not None
     (site,) = [site for site in checked.entries[0].sites if site.name == site_name]
     assert site.batch == ()

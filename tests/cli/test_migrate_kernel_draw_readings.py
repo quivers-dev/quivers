@@ -16,7 +16,6 @@ import pytest
 import torch
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations import v0_98_0_to_v0_99_0 as current
 from quivers.cli.migrations._common import (
     MigrationError,
     SchemaView,
@@ -43,6 +42,7 @@ from quivers.dsl.pure_builtins import _BINARY_PRIMITIVES, BUILTIN_REGISTRY
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import HeldValue
 from quivers.qiec.types import INT, NAT, IndexLiteral, fin_type
+from tests.cli._chain_support import at_head
 
 HEAD = """object In : Real 2
 object Out : FinSet 4
@@ -669,7 +669,7 @@ define mass(response : Int) : Real !{} =
 """
     migrated = hop.migrate(source)
     assert b"respond(law, from_int[Fin 2](response))" in migrated
-    program = loads(current.migrate(migrated).decode())
+    program = loads(at_head(migrated))
     for position, mass in enumerate((0.25, 0.75)):
         assert float(program.run("mass", position).value) == pytest.approx(mass)
 
@@ -695,7 +695,7 @@ export module Apply(R : Rule)
 """
     migrated = hop.migrate(source)
     assert b"respond(x, from_int[Fin 2](response))" in migrated
-    loads(current.migrate(migrated).decode())
+    loads(at_head(migrated))
 
 
 def test_a_scan_receives_a_sequence_of_finite_elements_from_integer_callers() -> None:
