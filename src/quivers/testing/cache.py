@@ -12,9 +12,11 @@ source positions excluded, under the same digest
 thus leaves the code's hash unchanged, and editing the code leaves every
 test's hash unchanged.
 
-`ResultCache` remembers each pass under the pair of hashes and the test's
-settings: a test whose content, code, and settings are unchanged since it
-last passed is not run again. A failure is never cached.
+`ResultCache` remembers each pass under the pair of hashes, the test's
+settings, and the engine that ran it
+([`engine_identity`][quivers.incremental.engine.engine_identity]): a test whose
+content, code, and settings are unchanged since it last passed under the same
+engine is not run again. A failure is never cached.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import os
 from pathlib import Path
 
 from quivers.dsl.ast_nodes.testing import TestDecl
+from quivers.incremental.engine import engine_identity
 from quivers.qiec.content_hash import (
     CoreJson,
     content_digest,
@@ -116,11 +119,15 @@ class ResultCache:
     root : Path | None
         The directory; ``$XDG_CACHE_HOME/quivers/tests`` (or
         ``~/.cache/quivers/tests``) when ``None``.
+    engine : str | None
+        The digest of the engine that runs the tests; `engine_identity` when
+        ``None``. A pass under another engine is not found.
     """
 
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(self, root: Path | None = None, engine: str | None = None) -> None:
         base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
         self.root = root if root is not None else base / "quivers" / "tests"
+        self.engine = engine_identity() if engine is None else engine
 
     def _path(self, test: str, module: str, settings: str) -> Path:
         """The file a pass is recorded in.
@@ -140,7 +147,9 @@ class ResultCache:
             The file.
         """
         key = content_digest(
-            "\0".join((CACHE_REVISION, test, module, settings)).encode("utf-8")
+            "\0".join((CACHE_REVISION, self.engine, test, module, settings)).encode(
+                "utf-8"
+            )
         )
         return self.root / key[:2] / f"{key}.pass"
 

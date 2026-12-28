@@ -162,9 +162,11 @@ identified by the digest of its declaration's structure with source positions re
 tests are not statements of the module, and the computations the runner adds to type a property's
 variables are left out of the code digest.
 
-A test's outcome is a function of its declaration, the code, and its options (the domain, seeds,
-and sizes are among them), since every run is deterministic given its seed. So a pass recorded
-under the triple (test digest, code digest, options) is the outcome of running the test again, and
+A test's outcome is a function of its declaration, the code, its options (the domain, seeds,
+and sizes are among them), and the engine that runs it, since every run is deterministic given its
+seed. So a pass recorded under the test digest, the code digest, the options and the
+[engine identity][quivers.incremental.engine.engine_identity] is the outcome of running the test
+again, and
 [`ResultCache`][quivers.testing.cache.ResultCache] reuses it. A failure is never reused.
 
 ## Mutation analysis

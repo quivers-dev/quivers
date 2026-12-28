@@ -329,7 +329,8 @@ evaluated reports `error`: a term names nothing, an argument has the wrong type,
 an inexact operation, or an option is ill-formed.
 
 The exit status is 0 when every module loads and every test passes, and 1 otherwise. A pass is
-cached under `$XDG_CACHE_HOME/quivers/tests` (or `~/.cache/quivers/tests`). A failure is never
+cached under `$XDG_CACHE_HOME/quivers/tests` (or `~/.cache/quivers/tests`), and is reused only by the
+same build of Quivers with the same dependencies. A failure is never
 cached, and `--no-cache` runs every test.
 
 ## Mutation testing
