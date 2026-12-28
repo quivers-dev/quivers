@@ -237,7 +237,11 @@ def check_module_language(
                     code="module-abstraction",
                     message="an abstract family of a functor parameter or a "
                     "sealed module is used as a concrete type: "
-                    f"[{reported.code}] {reported.message}",
+                    f"[{reported.code}] {reported.message}; code over a "
+                    "signature uses of an abstract family only what the "
+                    "signature declares: declare the operation it needs, or, "
+                    "for a vector, its axis as `family Axis : FinSet`, and write "
+                    "the vector's type `Real[Axis]`",
                     location=location,
                 )
             ) from error
