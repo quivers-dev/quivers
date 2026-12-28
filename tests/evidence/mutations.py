@@ -558,7 +558,7 @@ MUTATIONS: tuple[Mutation, ...] = (
         name="spent-budget-returns-zero",
         defect_class="budget",
         provenance="an exhausted step budget answers the zero instead of refusing",
-        target=f"{EXECUTION}:run_named",
+        target=f"{EXECUTION}:_run_selected",
         rewrites=(
             Rewrite(
                 old="        _fail(\n"
@@ -571,7 +571,7 @@ MUTATIONS: tuple[Mutation, ...] = (
                 new="        value = 0",
             ),
         ),
-        also_in=("quivers.qiec.program_runtime",),
+        also_in=("quivers.testing.terms",),
         rejected_by=("machine/budget/cycle", "machine/budget/chained"),
         min_effect=1.0,
     ),
