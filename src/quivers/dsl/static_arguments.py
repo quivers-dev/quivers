@@ -210,10 +210,10 @@ def _rename_type(
             static_arguments=tuple(
                 rename_static_argument(a, names) for a in type_expr.static_arguments
             ),
-            indices=tuple(_rename_index(i, names) for i in type_expr.indices),
+            indices=tuple(rename_index(i, names) for i in type_expr.indices),
         )
     if isinstance(type_expr, QiecFinType):
-        return type_expr.with_(extent=_rename_index(type_expr.extent, names))
+        return type_expr.with_(extent=rename_index(type_expr.extent, names))
     if isinstance(type_expr, QiecFunctionType):
         return type_expr.with_(
             parameter=_as_type(_rename_type(type_expr.parameter, names), type_expr),
@@ -254,19 +254,38 @@ def _as_type(argument: QiecStaticArgument, owner: QiecTypeExpr) -> QiecTypeExpr:
     return argument
 
 
-def _rename_index(
+def rename_index(
     index: QiecIndexExpr, names: Mapping[str, QiecStaticArgument]
 ) -> QiecIndexExpr:
+    """Substitute static arguments for the names inside an index term.
+
+    Parameters
+    ----------
+    index : QiecIndexExpr
+        The term.
+    names : Mapping[str, QiecStaticArgument]
+        The argument each substituted name stands for.
+
+    Returns
+    -------
+    QiecIndexExpr
+        The term, each name replaced by its argument's reading as a size.
+
+    Raises
+    ------
+    StaticIndexError
+        If a name stands for type syntax with no reading as a size.
+    """
     if isinstance(index, QiecIndexName):
         replacement = names.get(index.name)
         return index if replacement is None else static_as_index(replacement)
     if isinstance(index, QiecIndexApplication):
         return index.with_(
-            arguments=tuple(_rename_index(a, names) for a in index.arguments)
+            arguments=tuple(rename_index(a, names) for a in index.arguments)
         )
     if isinstance(index, QiecShapeIndex):
         return index.with_(
-            dimensions=tuple(_rename_index(d, names) for d in index.dimensions)
+            dimensions=tuple(rename_index(d, names) for d in index.dimensions)
         )
     return index
 

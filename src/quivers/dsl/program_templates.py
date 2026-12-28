@@ -39,6 +39,9 @@ from quivers.dsl.ast_nodes import (
     CallStep,
     QiecAnnotatedValue,
     QiecBinder,
+    QiecCaseBranch,
+    QiecCaseMotive,
+    QiecConstructorPattern,
     QiecConstructorValue,
     QiecIndexApplication,
     QiecIndexExpr,
@@ -86,6 +89,8 @@ from quivers.dsl.ast_nodes import (
     OptionName,
     OptionList,
     OptionNumber,
+    OptionString,
+    OptionValue,
     ProgramDecl,
     ProgramStep,
     ReturnStep,
@@ -99,6 +104,7 @@ from quivers.dsl.ast_nodes.program_steps import ApplyBinding
 from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.static_arguments import (
     StaticIndexError,
+    rename_index,
     rename_static_argument,
     rename_template_statics,
     static_as_index,
@@ -625,11 +631,220 @@ def reads_name(template: ProgramDecl, name: str) -> bool:
     marked = plain.with_(values={name: LetExprVar(name=_READ_MARKER)})
     if name in template.return_vars and name not in _bound_names(template.draws):
         return True
-    return any(
+    if any(
         _rename_step(step, marked, {}) != _rename_step(step, plain, {})
         for step in template.draws
         if not isinstance(step, ReturnStep)
+    ):
+        return True
+    terminal = template.return_computation
+    return terminal is not None and _names_value(terminal, name)
+
+
+def _names_value(node: dx.Model, name: str) -> bool:
+    """Whether a terminal computation writes a value name.
+
+    A pattern that binds the same name shadows it, so a name written is
+    read, or shadowed at every occurrence.
+
+    Parameters
+    ----------
+    node : dx.Model
+        The computation, or a node of it.
+    name : str
+        The name.
+
+    Returns
+    -------
+    bool
+        ``True`` when a value of the computation is the name or a field of it.
+    """
+    if isinstance(node, LetExprVar):
+        return node.name.partition(".")[0] == name
+    children: list[dx.Model] = []
+    for field in type(node).__field_specs__:
+        value = getattr(node, field)
+        children.extend(
+            item
+            for item in (value if isinstance(value, tuple) else (value,))
+            if isinstance(item, dx.Model)
+        )
+    return any(_names_value(child, name) for child in children)
+
+
+def specialize_program(
+    program: ProgramDecl, sizes: Mapping[str, int], objects: Mapping[str, str]
+) -> ProgramDecl:
+    """A program at given values of some of its static size parameters.
+
+    The substitution is the one a draw of the program applies
+    (`_rename_step`), so a size reaches every position a draw's static
+    argument reaches: the types and axes a step writes, the values it
+    reads, and the statics it passes on. The parameters given leave the
+    program's telescope and its names stay as written.
+
+    Parameters
+    ----------
+    program : ProgramDecl
+        The program.
+    sizes : Mapping[str, int]
+        The size of each ``Nat`` binder or ``FinSet`` parameter solved.
+    objects : Mapping[str, str]
+        The declared object that stands for a solved parameter where the
+        program ranges over it. Every ``FinSet`` parameter has one; a
+        ``Nat`` that no axis ranges over needs none and may be zero.
+
+    Returns
+    -------
+    ProgramDecl
+        The program over its remaining parameters.
+
+    Raises
+    ------
+    TemplateError
+        If a size stands where only a name fits.
+    StaticIndexError
+        If a size stands where a type is expected.
+    """
+    written = {
+        binder.name: QiecIndexLiteral(value=sizes[binder.name])
+        for binder in program.binders
+        if isinstance(binder, QiecIndexBinder) and binder.name in sizes
+    }
+    bindings = TemplateBindings(
+        objects=dict(objects),
+        values={
+            name: static_size_expression(argument) for name, argument in written.items()
+        },
+        morphisms={},
+        statics=dict(written),
     )
+    statics = written_statics(bindings)
+    targets = _object_names(bindings)
+    steps = tuple(_rename_step(step, bindings, {}) for step in program.draws)
+    terminal = program.return_computation
+    if terminal is not None:
+        steps = (
+            *steps,
+            *(
+                LetStep(name=name, value=value)
+                for name, value in bindings.values.items()
+                if _names_value(terminal, name)
+            ),
+        )
+        terminal = _terminal_at_statics(terminal, statics)
+    parameters = tuple(
+        parameter.with_(
+            domain=_rename_object(parameter.domain, targets),
+            codomain=_rename_object(parameter.codomain, targets),
+        )
+        if isinstance(parameter, MorphismParam)
+        else parameter
+        for parameter in program.type_params or ()
+        if parameter.name not in sizes
+    )
+    return program.with_(
+        binders=tuple(
+            binder for binder in program.binders if binder.name not in written
+        ),
+        type_params=parameters or None,
+        value_parameters=tuple(
+            parameter.with_(
+                type_expr=rename_static_argument(parameter.type_expr, statics)
+            )
+            for parameter in program.value_parameters
+        ),
+        domain=_rename_object(program.domain, targets),
+        codomain=_rename_object(program.codomain, targets),
+        draws=steps,
+        return_value=None
+        if program.return_value is None
+        else _rename_expr(
+            _rename_expr_statics(program.return_value, statics),
+            targets,
+            bindings.values,
+            {},
+        ),
+        return_computation=terminal,
+    )
+
+
+def _terminal_at_statics[N: dx.Model](
+    node: N, statics: Mapping[str, QiecStaticArgument]
+) -> N:
+    """A terminal computation with the static names its types write replaced.
+
+    Parameters
+    ----------
+    node : N
+        The computation, or a node of it.
+    statics : Mapping[str, QiecStaticArgument]
+        The argument each static parameter takes.
+
+    Returns
+    -------
+    N
+        The node over the arguments. A static a pattern or a motive binds
+        shadows a parameter of the same name in what it scopes over.
+
+    Raises
+    ------
+    StaticIndexError
+        If a size stands where a type is expected.
+    """
+    if isinstance(node, QiecTypeExpr):
+        return rename_static_argument(node, statics)
+    if isinstance(node, QiecIndexExpr):
+        return rename_index(node, statics)
+    if isinstance(node, LetExprNode):
+        return _rename_expr_statics(node, statics)
+    hidden: frozenset[str] = frozenset()
+    if isinstance(node, QiecCaseMotive):
+        hidden = frozenset(binder.name for binder in node.indices)
+    elif isinstance(node, QiecCaseBranch):
+        hidden = _pattern_statics(node.pattern)
+    inner = {name: value for name, value in statics.items() if name not in hidden}
+    changed = {}
+    for field in type(node).__field_specs__:
+        value = getattr(node, field)
+        if isinstance(node, QiecConstructorPattern) and field == "static_binders":
+            continue
+        if isinstance(value, tuple):
+            changed[field] = tuple(
+                _terminal_at_statics(item, inner)
+                if isinstance(item, dx.Model)
+                else item
+                for item in value
+            )
+        elif isinstance(value, dx.Model):
+            changed[field] = _terminal_at_statics(value, inner)
+    return node.with_(**changed)
+
+
+def _pattern_statics(pattern: dx.Model) -> frozenset[str]:
+    """The static names a pattern's constructors bind.
+
+    Parameters
+    ----------
+    pattern : dx.Model
+        The pattern, or a node of it.
+
+    Returns
+    -------
+    frozenset[str]
+        The names, nested patterns included.
+    """
+    found = (
+        {binder.name for binder in pattern.static_binders}
+        if isinstance(pattern, QiecConstructorPattern)
+        else set()
+    )
+    for field in type(pattern).__field_specs__:
+        value = getattr(pattern, field)
+        for item in value if isinstance(value, tuple) else (value,):
+            if isinstance(item, dx.Model):
+                found |= _pattern_statics(item)
+    return frozenset(found)
 
 
 def instantiate_program(
@@ -968,6 +1183,27 @@ def written_statics(bindings: TemplateBindings) -> dict[str, QiecStaticArgument]
     } | dict(bindings.statics)
 
 
+def _object_names(bindings: TemplateBindings) -> dict[str, str]:
+    """What each static parameter is written as in an object expression.
+
+    Parameters
+    ----------
+    bindings : TemplateBindings
+        What the draw's arguments substitute for the program's parameters.
+
+    Returns
+    -------
+    dict[str, str]
+        The declared object a parameter takes. A size that no object stands
+        for is its number, which a constructor's dimension reads.
+    """
+    return {
+        name: actual.name if isinstance(actual, QiecTypeName) else str(actual.value)
+        for name, actual in bindings.statics.items()
+        if isinstance(actual, QiecTypeName | QiecIndexLiteral)
+    } | dict(bindings.objects)
+
+
 def _rename_step(
     step: ProgramStep,
     bindings: TemplateBindings,
@@ -996,14 +1232,7 @@ def _rename_step(
         If a scalar parameter is drawn through where only a number or
         a name fits.
     """
-    objects = {
-        **{
-            name: actual.name
-            for name, actual in bindings.statics.items()
-            if isinstance(actual, QiecTypeName)
-        },
-        **bindings.objects,
-    }
+    objects = _object_names(bindings)
     values, morphisms = bindings.values, bindings.morphisms
     statics = written_statics(bindings)
     if isinstance(step, (SampleStep, ObserveStep)):
@@ -1158,17 +1387,7 @@ def _rename_step_options(
     for entry in options:
         option = entry.value
         if entry.key in {"over", "iid_over"}:
-            if isinstance(option, OptionName):
-                option = option.with_(value=objects.get(option.value, option.value))
-            elif isinstance(option, OptionList):
-                option = option.with_(
-                    items=tuple(
-                        item.with_(value=objects.get(item.value, item.value))
-                        if isinstance(item, OptionName)
-                        else item
-                        for item in option.items
-                    )
-                )
+            option = _rename_axis_option(option, objects)
             entry = entry.with_(value=option)
         from quivers._observation import EVENT_OPTIONS
 
@@ -1192,6 +1411,30 @@ def _rename_step_options(
             entry = entry.with_(value=option)
         result.append(entry)
     return tuple(result)
+
+
+def _rename_axis_option(option: OptionValue, objects: Mapping[str, str]) -> OptionValue:
+    """An axis option with the objects it names replaced.
+
+    Parameters
+    ----------
+    option : OptionValue
+        The option's value: an axis, or a list of them.
+    objects : Mapping[str, str]
+        The object each object parameter takes.
+
+    Returns
+    -------
+    OptionValue
+        The option over the objects taken.
+    """
+    if isinstance(option, OptionName | OptionString):
+        return option.with_(value=objects.get(option.value, option.value))
+    if isinstance(option, OptionList):
+        return option.with_(
+            items=tuple(_rename_axis_option(item, objects) for item in option.items)
+        )
+    return option
 
 
 def _rename_value_name(
