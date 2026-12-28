@@ -7164,7 +7164,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         writes a ``FinSet`` parameter as a size too, ``Fin K``, so the
         parameter's object is one there when it has an extent, and a finite
         type, which has none, is written as its number of values, or named
-        afresh when the number is known only where a module is given.
+        afresh when the number is known only where a module is given. A
+        nested draw passes a size on under the name introduced for it. The
+        nested body's types write the size that name was introduced for,
+        whether the parameter it fills is a ``Nat`` or a ``FinSet``.
 
         Parameters
         ----------
@@ -7196,6 +7199,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             argument = objects[parameter.name]
             info = self._program_objects.get(argument)
             if info is not None and info.extent is not None:
+                if argument in self._introduced_sizes:
+                    statics[parameter.name] = self._introduced_sizes[argument]
                 continue
             size = self._axis(argument, node).size
             if isinstance(size, IndexLiteral) and isinstance(size.value, int):
@@ -7216,11 +7221,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 and argument.name in self._program_objects
             ):
                 objects[parameter.name] = argument.name
+                statics[parameter.name] = self._introduced_sizes.get(
+                    argument.name, argument
+                )
                 continue
             size = self._static_extent(argument)
             spelled = size if isinstance(size, int) else render_static(size)
             name = f"__qvr_static${template.name}${prefix}${parameter.name}${spelled}"
             self._program_objects[name] = ObjectInfo(extent=size, finite=True)
+            self._introduced_sizes[name] = argument
             objects[parameter.name] = name
             introduced.append(name)
         return bindings.with_(objects=objects, statics=statics), tuple(introduced)
@@ -7639,6 +7648,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         finally:
             for name in introduced:
                 self._program_objects.pop(name, None)
+                self._introduced_sizes.pop(name, None)
 
     def _input_barrier(
         self: _Elaborator,

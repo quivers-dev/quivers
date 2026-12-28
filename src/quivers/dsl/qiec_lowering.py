@@ -3344,6 +3344,8 @@ class _Elaborator(
         self._authored_names = _authored_strings(source.syntax)
         self._program_state: _ProgramState | None = None
         self._program_objects: dict[str, ObjectInfo] = {}
+        # The size argument that each object name introduced for a size stands for.
+        self._introduced_sizes: dict[str, surface.QiecStaticArgument] = {}
         self._type_objects: dict[str, ObjectInfo] = {}
         self._declared_object_table: dict[str, ObjectInfo] | None = None
         self._program_morphisms: dict[str, surface.MorphismDecl] = {}

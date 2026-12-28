@@ -478,3 +478,91 @@ export main
     torch.testing.assert_close(
         Model(source).bind({"features": value}).trace({"y": value}).output, value
     )
+
+
+def _agrees(source: str, features: tuple[float, ...], expected: list[float]) -> None:
+    """Check a program's value on the machine and the compiled runtime."""
+    run = run_program(
+        _module(source),
+        "main",
+        data={"features": features},
+        sites={"y$z": features},
+    )
+    assert host_value(run.value) == pytest.approx(tuple(expected))
+    value = torch.tensor(features)
+    traced = Model(source).bind({"features": value}).trace({"y$z": value})
+    assert isinstance(traced.output, torch.Tensor)
+    torch.testing.assert_close(traced.output.reshape(-1), torch.tensor(expected))
+
+
+@pytest.mark.parametrize("inner", ["FinSet", "Nat"])
+@pytest.mark.parametrize("middle", ["FinSet", "Nat"])
+@pytest.mark.parametrize("size", ["3", "1 + 2"])
+def test_a_forwarded_size_is_an_object_to_a_draw_and_a_number_to_a_type(
+    inner: str, middle: str, size: str
+) -> None:
+    # The innermost body reads its parameter as a plate, as the extent of a
+    # type and as the axis of a comprehension.
+    _agrees(
+        HEAD
+        + f"""define double[n : Nat](x : Real[Fin n]) : Real[Fin n] !{{}} =
+    return for i : Fin n. 2.0 * x[i]
+program sub[A : {inner}](x : Real[Fin A]) : Row -> Out
+    let z : A <- sample Normal(loc=x, scale=1.0)
+    let twice <- double[A](z)
+    let shifted = for i : Fin A. twice[i] + 1.0
+    return shifted
+program middle[B : {middle}](x : Real[Fin B]) : Row -> Out
+    let z <- program sub[B](x)
+    return z
+program outer[n : Nat](x : Real[Fin n]) : Row -> Out
+    let z <- program middle[n](x)
+    return z
+program main(features : Real[Fin Row]) : Row -> Out
+    let y <- program outer[{size}](features)
+    return y
+export main
+""",
+        (1.0, 2.0, 3.0),
+        [3.0, 5.0, 7.0],
+    )
+
+
+def test_a_finite_type_stays_named_through_a_nested_draw() -> None:
+    source = """object Pair : FinSet 2
+object Out : Real 1
+program sub[A : FinSet](k : Real) : Pair -> Out
+    let z : A <- sample Normal(loc=k, scale=1.0)
+    let shifted = z + 1.0
+    return shifted
+program middle[B : FinSet](k : Real) : Pair -> Out
+    let z <- program sub[B](k)
+    return z
+program main(k : Real) : Pair -> Out
+    let y <- program middle[Bool](k)
+    return y
+export main
+"""
+    run = run_program(
+        _module(source), "main", data={"k": 0.5}, sites={"y$z": (1.0, 2.0)}
+    )
+    assert host_value(run.value) == pytest.approx((2.0, 3.0))
+    assert run.log_joint == pytest.approx(
+        -0.5 * (0.5**2 + 1.5**2) - math.log(2 * math.pi)
+    )
+
+
+def test_a_literal_size_is_not_an_object() -> None:
+    source = (
+        HEAD
+        + """program sub[A : FinSet](x : Real[Fin A]) : Row -> Out
+    let z : A <- sample Normal(loc=x, scale=1.0)
+    return z
+program main(features : Real[Fin Row]) : Row -> Out
+    let y <- program sub[3](features)
+    return y
+export main
+"""
+    )
+    with pytest.raises(QiecDiagnosticError, match="takes an object, named, not `3`"):
+        _module(source)

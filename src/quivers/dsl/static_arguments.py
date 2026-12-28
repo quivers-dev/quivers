@@ -149,8 +149,8 @@ def rename_template_statics(
     A static the template's body writes, such as the ``q`` of a nested
     draw ``program inner[q]()``, may name any of the template's static
     parameters. An object parameter and a morphism parameter stand for the
-    declared name each takes, and every other static binder, a size or a
-    type, for its argument. A runtime value has no static form, so a value
+    declared name each takes, as does a size that an axis ranges over, and
+    every other static binder, a size or a type, for its argument. A runtime value has no static form, so a value
     parameter never enters a static.
 
     Parameters
@@ -183,10 +183,10 @@ def rename_template_statics(
         name: QiecTypeName(name=target, line=line, col=col)
         for name, target in {**objects, **morphisms}.items()
     }
-    # A size serving as a plate has a private object name as well.
-    # Nested static arguments need the original size, as do the types
-    # written in let expressions (see program_templates.written_statics).
-    names.update(statics)
+    # A binder with both an object and an argument is passed on by its object.
+    # A name fits an object binder and, read by its extent, a size binder.
+    for name, argument in statics.items():
+        names.setdefault(name, argument)
     return tuple(rename_static_argument(argument, names) for argument in arguments)
 
 
