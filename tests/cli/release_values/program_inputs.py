@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from itertools import count, islice, product
-from math import prod
+from math import prod, sqrt
 from typing import Literal
 
 import didactic.api as dx
@@ -24,6 +24,7 @@ import didactic.api as dx
 from quivers.qiec.axes import named_dimensions
 from quivers.qiec.axis_data import ModuleDeclarations, axis_coordinates
 from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.families import FAMILIES
 from quivers.qiec.kinds import TypeBinder
 from quivers.qiec.programs import ProgramEntry, ProgramParameter
 from quivers.qiec.types import (
@@ -46,7 +47,14 @@ type InputData = (
 """One parameter's value: numbers, truth values and strings, nested by its type."""
 
 type RealFilling = Literal[
-    "interval", "simplex", "definite", "factor", "signed", "boundaries"
+    "interval",
+    "simplex",
+    "definite",
+    "factor",
+    "signed",
+    "boundaries",
+    "one_hot",
+    "correlation",
 ]
 """How the numbers of a real or complex tensor are filled: ``interval`` gives
 numbers strictly between zero and one, ``signed`` numbers of both signs,
@@ -54,7 +62,10 @@ numbers strictly between zero and one, ``signed`` numbers of both signs,
 definite matrices over the last two axes and ``factor`` their lower triangular
 factors. The last two give ``interval`` numbers where the axes are not square,
 and the last three where there is no axis. A vector of ``boundaries``
-starts at zero and increases by one per coordinate."""
+starts at zero and increases by one per coordinate. The vectors along the last
+axis of a ``one_hot`` tensor hold a single one, and the matrices over the last
+two axes of a ``correlation`` tensor are Cholesky factors of correlation
+matrices."""
 
 type IntegerFilling = Literal["counts", "positions", "zeros", "steps"]
 """How the integers of a program's inputs are filled: ``counts`` gives small
@@ -64,6 +75,14 @@ so on."""
 
 REALS: tuple[RealFilling, ...] = ("interval", "simplex", "definite", "factor", "signed")
 """The fillings of a tensor of numbers, in the order they are tried."""
+
+
+SUPPORTED: dict[str, RealFilling] = {
+    "one_hot": "one_hot",
+    "simplex": "simplex",
+    "corr_cholesky": "correlation",
+}
+"""The filling whose tensors are in a support that no plain style fills."""
 
 
 class InputError(ValueError):
@@ -318,13 +337,25 @@ def program_inputs(
     # The previous release used Int for the positions observed under
     # Categorical. Its checker accepted counts outside the class axis.
     # Generate positions for those observations under both releases.
-    children = (child for child in entries if child.name.startswith(entry.name + "."))
+    children = [child for child in entries if child.name.startswith(entry.name + ".")]
     positions = {
         site.name
         for program in (entry, *children)
         for site in program.sites
         if site.kind == "observe" and site.family == "Categorical"
     }
+    # An observation is filled in the support of its law where one filling
+    # is in it: a one-hot vector, a point of the simplex, or the factor of
+    # a correlation matrix.
+    observed = {
+        site.name: SUPPORTED[FAMILIES[site.family].support]
+        for program in (entry, *children)
+        for site in program.sites
+        if site.kind == "observe"
+        and site.family in FAMILIES
+        and FAMILIES[site.family].support in SUPPORTED
+    }
+    style = style.with_(fillings={**observed, **style.fillings})
     # The old scan sequence and generated step both expose finite
     # symbols as Int, including when a nested cell observes the symbol.
     if any(".scan_step" in item.name for item in entries):
@@ -469,9 +500,15 @@ def _tensor_input(
     """
     square = len(shape) > 1 and shape[-1] == shape[-2]
     entries: list[InputData] | None = None
+    if _name(element) == "Int" and style.reals == "one_hot" and shape:
+        entries = [int(entry) for entry in _one_hot(shape)]
     if _name(element) in ("Real", "Complex"):
         if style.reals == "simplex":
             entries = _simplex(shape)
+        elif style.reals == "one_hot" and shape:
+            entries = [*_one_hot(shape)]
+        elif style.reals == "correlation" and square:
+            entries = _correlation(shape)
         elif style.reals in ("definite", "factor") and square:
             entries = _definite(shape, factor=style.reals == "factor")
     if entries is None:
@@ -626,6 +663,51 @@ def _simplex(shape: tuple[int, ...]) -> list[InputData]:
         ((at + row) % width + 1) / total
         for row in range(prod(shape[:-1]))
         for at in range(width)
+    ]
+
+
+def _one_hot(shape: tuple[int, ...]) -> list[float]:
+    """Vectors along the last axis with a single one, row by row.
+
+    Parameters
+    ----------
+    shape : tuple[int, ...]
+        The tensor's shape.
+
+    Returns
+    -------
+    list[InputData]
+        The entries, in row-major order.
+    """
+    width = shape[-1]
+    return [
+        float(at == (row + 1) % width)
+        for row in range(prod(shape[:-1]))
+        for at in range(width)
+    ]
+
+
+def _correlation(shape: tuple[int, ...]) -> list[InputData]:
+    """Cholesky factors of correlation matrices over the last two axes.
+
+    Parameters
+    ----------
+    shape : tuple[int, ...]
+        The tensor's shape, square in its last two axes.
+
+    Returns
+    -------
+    list[InputData]
+        The entries, in row-major order: each row has unit length and equal
+        entries before its diagonal.
+    """
+    width = shape[-1]
+    below = 0.5 / width
+    return [
+        below if column < row else sqrt(1.0 - row * below**2) if row == column else 0.0
+        for _ in range(prod(shape[:-2]))
+        for row in range(width)
+        for column in range(width)
     ]
 
 

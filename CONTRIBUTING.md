@@ -180,6 +180,19 @@ python tools/verification.py record reports-of-a-run
 `python tools/verification.py prune` drops the durations of tests that were
 renamed or removed, which the check asks for.
 
+The jobs `Record the previous release` and `Compare release values` run the
+programs of the previous release there and at the commit, on the same inputs and
+draws, and compare each value and log density
+(`tests/cli/release_values/compare_releases.py`). They read the programs of this
+repository, those its tests hold as text, and those of the published packages
+the gallery pins. Package workspaces are not among them. A program that the
+comparison does not reach fails unless
+`tests/cli/release_values/changes/<release>.toml` lists it with a reason, and a
+listed program that it does reach fails too. A job that fails prints the entries
+it lacks with the reason left empty. A value changed on purpose needs an entry
+that quotes the CHANGELOG. When a job nears its time limit, raise
+`RELEASE_PARTS` in `.github/workflows/ci.yml`.
+
 A job that the infrastructure failed is re-run once its attempt completes, up
 to the third attempt, by `.github/workflows/retry-infrastructure-failures.yml`
 for a push or a pull request of this repository. `tools/ci_retry.py` counts

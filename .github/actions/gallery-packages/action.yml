@@ -1,0 +1,29 @@
+name: Restore the gallery packages
+description: >-
+  Unpack the copies of the gallery's published packages that the "Read gallery
+  packages" jobs of this run migrated. Migrating them takes longer than a job
+  has, so the step fails unless the copies of every group are there.
+
+inputs:
+  groups:
+    description: The groups of examples as JSON, one artifact to a group.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: gallery-packages-*
+        path: ${{ runner.temp }}/gallery-packages
+        merge-multiple: true
+    - name: Unpack every group
+      shell: bash
+      env:
+        GROUPS_WANTED: ${{ inputs.groups }}
+      run: |
+        mkdir -p ~/.cache/quivers
+        wanted=$(jq length <<< "$GROUPS_WANTED")
+        for ((group = 0; group < wanted; group++)); do
+          tar -xzf "$RUNNER_TEMP/gallery-packages/$group.tar.gz" -C ~/.cache/quivers
+        done

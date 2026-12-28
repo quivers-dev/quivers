@@ -24,7 +24,8 @@ from quivers._values import HeldValue
 from quivers.qiec.families import FAMILIES, DistributionFamily
 
 type Laws = Mapping[str, Mapping[str, str]]
-"""The constraint on each parameter, by family and parameter."""
+"""The constraint on each parameter, by family and parameter, with that on a
+value of the family."""
 
 
 def _is_symmetric(value: torch.Tensor) -> torch.Tensor:
@@ -52,14 +53,19 @@ def _is_category_logits(value: torch.Tensor) -> torch.Tensor:
     return (finite | torch.isneginf(value)).all(-1) & finite.any(-1)
 
 
+SUPPORT = "support"
+"""What a value of a family is held to, among the names of its parameters."""
+
 PREDICATES: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
     "boolean": constraints.boolean.check,
+    "corr_cholesky": constraints.corr_cholesky.check,
     "category_logits": _is_category_logits,
     "complex_lower_cholesky": _is_factor,
     "complex_symmetric": _is_symmetric,
     "hermitian_positive_definite": _is_hermitian,
     "integer": lambda value: value == value.round(),
     "lower_cholesky": constraints.lower_cholesky.check,
+    "one_hot": constraints.one_hot.check,
     "nonnegative": constraints.nonnegative.check,
     "nonnegative_integer": constraints.nonnegative_integer.check,
     "positive": constraints.positive.check,
@@ -84,7 +90,9 @@ RANKS = {
     "complex_lower_cholesky": 2,
     "complex_symmetric": 2,
     "hermitian_positive_definite": 2,
+    "corr_cholesky": 2,
     "lower_cholesky": 2,
+    "one_hot": 1,
     "positive_definite": 2,
     "simplex": 1,
 }
@@ -124,12 +132,12 @@ def satisfies(constraint: str, value: torch.Tensor) -> bool:
     return bool(PREDICATES[constraint](value.detach()).all())
 
 
-def _numbers(value: HeldValue) -> torch.Tensor | None:
+def numbers[T](value: T) -> torch.Tensor | None:
     """An argument as a tensor of numbers.
 
     Parameters
     ----------
-    value : HeldValue
+    value : T
         The argument.
 
     Returns
@@ -140,10 +148,14 @@ def _numbers(value: HeldValue) -> torch.Tensor | None:
     """
     if isinstance(value, torch.Tensor):
         return value
-    if isinstance(value, bool | int | float | complex):
+    if isinstance(value, float | complex):
+        # At the precision it was given, whatever the process's default is.
+        real = isinstance(value, float)
+        return torch.tensor(value, dtype=torch.float64 if real else torch.complex128)
+    if isinstance(value, bool | int):
         return torch.tensor(value)
     if isinstance(value, tuple) and value:
-        items = [item for item in map(_numbers, value) if item is not None]
+        items = [item for item in map(numbers, value) if item is not None]
         if len(items) == len(value) and len({item.shape for item in items}) == 1:
             return torch.stack(items)
     return None
@@ -176,7 +188,7 @@ def outside_domain(
         If a constraint is unknown.
     """
     for parameter, constraint in laws.get(family, {}).items():
-        value = _numbers(arguments.get(parameter))
+        value = numbers(arguments.get(parameter))
         if value is not None and not satisfies(constraint, value):
             return parameter, constraint
     return None
@@ -185,7 +197,7 @@ def outside_domain(
 def family_laws(
     families: Mapping[str, DistributionFamily],
 ) -> dict[str, dict[str, str]]:
-    """The constraints that families state.
+    """The constraints that families state, and where their values are.
 
     Parameters
     ----------
@@ -195,10 +207,14 @@ def family_laws(
     Returns
     -------
     dict[str, dict[str, str]]
-        The constraint on each parameter, by family and parameter.
+        The constraint on each parameter, by family and parameter, and that
+        on a value of the family under `SUPPORT`.
     """
     return {
-        name: {item.name: item.constraint for item in family.parameters}
+        name: {
+            **{item.name: item.constraint for item in family.parameters},
+            SUPPORT: family.support,
+        }
         for name, family in families.items()
     }
 

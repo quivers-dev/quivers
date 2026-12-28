@@ -11,9 +11,17 @@ A program has a density on the reference machine and one in the runtime that
 inference uses, a tensor program where the compiler makes one. The second is
 compared between the releases as the first is, and at each release with the
 first. The two are one density by definition, so a program whose runtimes
-disagree at the working release fails, and no entry accepts it. Where they
-disagree at the previous release the report says so. A program without the
-second density is counted in the class of the reason.
+disagree at the working release fails, and no entry accepts it. They agree
+within `TOLERANCE`, or, where the reference machine's own arithmetic does not
+determine the density to that many digits, within the distance that other
+roundings move it (`rounding_spread`), which is measured without the second
+runtime. Both densities are computed on inputs and draws that the files record,
+and the roundings are seeded, so a machine gives one distance and one spread.
+A program that agrees in the second way alone is listed in the
+release's file with both, and with the processor they were measured on, and
+fails when either is no longer the one
+measured. The previous release runs with the packages of the working release's
+environment, at the same versions, so that Quivers alone differs. Where they disagree at the previous release the report says so.
 
     PYTHONPATH=. python -m tests.cli.release_values.compare_releases \
         --previous OTHER_ENVIRONMENT/bin/python --from v0.97.0 DIRECTORY
@@ -26,7 +34,11 @@ with the programs that its tests hold as text,
 against a directory rewritten by other means. One process migrates every file.
 The programs are read in batches, each in a process of its own that `--through`
 can start under another command. `--work` keeps what was found, so a run that
-is stopped goes on from its last file when it is started again.
+is stopped goes on from its last file when it is started again. `--record`
+only runs the previous release and keeps its records in a directory, and
+`--recorded` compares with records kept there. They have a key of everything
+they depend on, so records made for other inputs, other constraints or another
+version of this package are made again, and never compared with.
 
 Use `--outcome FILE` only for trusted QVR files, up to four relative paths
 present in both trees of this shard. Each release has 75 seconds to run their
@@ -34,18 +46,26 @@ tests, properties, examples and closed pure scalar definitions. The two sets
 of outcomes must agree. They count separately from the program comparisons.
 
 The exit status is one when a program differs, when its time or its process
-ends before its runs do, or when a control goes unseen. A program with no
-comparison is counted in the class of its cause, and never as one that agrees.
-Two classes pass: the previous release refuses the text, and a row of the
-migration refuses it. Any other program with no comparison fails unless the
-release's file in `CHANGES` lists it. With `--require-pins`, a part must
-compare at least as many programs as the release's file records for it.
+ends before its runs do, or when a control goes unseen. Everything the
+comparison does not reach fails unless the release's file in `CHANGES` lists
+it under its cause: a text that a release or the migration refuses, a program
+that no synthesized input runs, a program with no density of a tensor program,
+and a computation the compiler makes whose checked form changed. A listed
+program that the comparison does reach fails as well, so the lists hold of the
+commit they are read at. Two classes need no entry, since something else covers
+them: a piece of a text that a test puts together, and a program the compiler
+makes that a program of the source calls, where that one has both densities.
+With `--require-pins`, exactly the number of programs that the release's file
+records for each file must be compared, and every file of the part must have a
+finding. The numbers are those of files, so they hold however many parts there
+are.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 import re
@@ -60,14 +80,20 @@ import tomllib
 import warnings
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import chain
 from pathlib import Path
+from typing import Literal
 
 import didactic.api as dx
+import torch
 
-from tests.cli.release_values import alias_scores, outcomes
-from tests.cli.release_values.compiled_densities import REFUSED
+from tests.cli.release_values import outcomes
+from tests.cli.release_values.compiled_densities import (
+    COMPILED,
+    GENERATED,
+    OUTSIDE_LAW,
+)
 from tests.cli.release_values.fixtures import assemble_fragments, migration_units
-from tests.cli.release_values.gp_scores import verified_gp
 from tests.cli.release_values.migrate_programs import (
     MigratedUnit,
     MigrationJob,
@@ -75,11 +101,14 @@ from tests.cli.release_values.migrate_programs import (
 )
 from tests.cli.release_values.read_programs import Job
 from tests.cli.release_values.records import (
+    TOLERANCE,
     FileRecord,
     ProgramRecord,
     RunRecord,
+    decode,
     difference,
 )
+from tests.cli.release_values.rounding import machine_name, within_rounding
 
 REPOSITORY = Path(__file__).parents[3]
 """The repository this package is in."""
@@ -97,7 +126,16 @@ REFUSED_BY_ROW = "a migration row refuses the text"
 REFUSED_UNNAMED = "the migration refuses the text, and no row says why"
 NOT_RUN = "no synthesized input runs it"
 NO_COUNTERPART = "it has no migrated counterpart"
+PIECE_REFUSED = "the previous release refuses a piece of a text"
 """The classes of a program with no comparison."""
+
+PIECE = "_piece_"
+"""What the name of a file has where a test holds its text as a piece of a
+longer one, which need not be a program."""
+
+MEMBER = "member"
+"""The outcome of a computation the compiler makes whose checked form is
+another at the working release."""
 
 COMPARED = ("agrees", "changed", "differs")
 """The outcomes of a program with a comparison."""
@@ -109,10 +147,6 @@ working release refuses or answers otherwise."""
 DISAGREES = "the runtimes disagree at the working release"
 DISAGREED = "the runtimes disagreed at the previous release"
 """The classes of a program with two different log joint densities."""
-
-TOLERANCE = 1e-12
-"""The relative distance allowed between two reals, at two releases or in the
-two runtimes of one."""
 
 CHANGELOG = REPOSITORY / "CHANGELOG.md"
 """The file whose sentences an entry of `CHANGES` can name."""
@@ -232,7 +266,8 @@ class Finding(dx.Model):
         What the working release says of an input outside the domain of a law
         that the previous release accepted, by the constraint.
     listed
-        Whether a reviewer accepted that there is no comparison.
+        Whether a reviewer accepted that there is no comparison, or that a
+        generated member changed.
     disagrees
         How the runtime inference uses disagrees with the reference machine at
         the working release, or empty.
@@ -242,7 +277,21 @@ class Finding(dx.Model):
         The runtime inference uses for the program at the working release, or
         empty where it gives no density.
     uncompiled
-        Why it gives none, or empty.
+        Why a run of the program has no density of a tensor program, or
+        empty where each has one, or where a program that calls it has.
+    density_listed
+        Whether a reviewer accepted that there is none.
+    apart
+        The greatest distance of the two densities in the runs whose densities
+        agree by the measure of rounding alone; zero where there is no such
+        run.
+    spread
+        The greatest distance that rounding moves the reference machine's
+        density in those runs.
+    rounding_listed
+        Whether the program is listed with these two distances.
+    within
+        The programs of the source that call it, for one the compiler makes.
     """
 
     path: str
@@ -257,6 +306,11 @@ class Finding(dx.Model):
     disagreed: str = ""
     runtime: str = ""
     uncompiled: str = ""
+    density_listed: bool = False
+    apart: float = 0.0
+    spread: float = 0.0
+    rounding_listed: bool = False
+    within: tuple[str, ...] = ()
 
 
 def source_files(root: Path) -> tuple[str, ...]:
@@ -353,6 +407,162 @@ def extract_revision(revision: str, target: Path, repository: Path) -> None:
 _PROGRAM = re.compile(r"^\s*(?:export\s+)?program\s+\w", re.MULTILINE)
 
 
+class _Texts(ast.NodeVisitor):
+    """The texts a test file holds, whole or in pieces.
+
+    A literal is a piece where the file makes a longer text of it: a part of
+    an f-string, an operand of an operator that does not fold, or an argument
+    or the receiver of a string's method.
+
+    Parameters
+    ----------
+    names : Mapping[str, str]
+        The texts that the file binds to a name once, at its top level.
+    """
+
+    def __init__(self, names: Mapping[str, str]) -> None:
+        self._names = names
+        self.texts: dict[str, tuple[int, bool]] = {}
+
+    def add(self, text: str, line: int, *, piece: bool) -> None:
+        """Keep a text at the first place the file holds it whole.
+
+        Parameters
+        ----------
+        text : str
+            The text.
+        line : int
+            Its line.
+        piece : bool
+            Whether it is a piece.
+        """
+        if text not in self.texts or (self.texts[text][1] and not piece):
+            self.texts[text] = (line, piece)
+
+    def held(self, node: ast.expr) -> str | None:
+        """The text an expression is, where the file alone fixes it.
+
+        Parameters
+        ----------
+        node : ast.expr
+            The expression.
+
+        Returns
+        -------
+        str or None
+            The text of a literal, a name, or a sum of them.
+        """
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return self._names.get(node.id)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = self.held(node.left), self.held(node.right)
+            if left is not None and right is not None:
+                return left + right
+        return None
+
+    def pieces(self, nodes: Iterable[ast.AST]) -> None:
+        """Keep the literals among some nodes as pieces and visit the rest.
+
+        Parameters
+        ----------
+        nodes : Iterable[ast.AST]
+            The nodes.
+        """
+        for node in nodes:
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                self.add(node.value, node.lineno, piece=True)
+            else:
+                self.visit(node)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        """Keep a literal.
+
+        Parameters
+        ----------
+        node : ast.Constant
+            The literal.
+        """
+        if isinstance(node.value, str):
+            self.add(node.value, node.lineno, piece=False)
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        """Keep the literal parts of an f-string.
+
+        Parameters
+        ----------
+        node : ast.JoinedStr
+            The f-string.
+        """
+        self.pieces(node.values)
+
+    def visit_BinOp(self, node: ast.BinOp) -> None:
+        """Keep a sum of texts, or the operands as pieces.
+
+        Parameters
+        ----------
+        node : ast.BinOp
+            The operation.
+        """
+        whole = self.held(node)
+        if whole is not None:
+            self.add(whole, node.lineno, piece=False)
+        self.pieces((node.left, node.right))
+
+    def visit_Call(self, node: ast.Call) -> None:
+        """Keep the texts of a method of a text as pieces.
+
+        Parameters
+        ----------
+        node : ast.Call
+            The call.
+        """
+        named = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+        if named in ("replace", "format", "join", "removeprefix", "removesuffix"):
+            assert isinstance(node.func, ast.Attribute)
+            self.pieces((node.func.value, *node.args))
+        else:
+            self.generic_visit(node)
+
+
+def held_texts(source: str) -> dict[str, tuple[int, bool]]:
+    """The texts that a test file holds.
+
+    Parameters
+    ----------
+    source : str
+        The file's source.
+
+    Returns
+    -------
+    dict[str, tuple[int, bool]]
+        The line of each text, and whether it is a piece of a longer one.
+    """
+    with warnings.catch_warnings(action="ignore", category=SyntaxWarning):
+        tree = ast.parse(source)
+    names: dict[str, str] = {}
+    bound = Counter(
+        target.id
+        for node in ast.walk(tree)
+        for target in (node.targets if isinstance(node, ast.Assign) else ())
+        if isinstance(target, ast.Name)
+    )
+    texts = _Texts(names)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            (target,) = node.targets
+            text = texts.held(node.value)
+            if (
+                isinstance(target, ast.Name)
+                and bound[target.id] == 1
+                and text is not None
+            ):
+                names[target.id] = text
+    texts.visit(tree)
+    return texts.texts
+
+
 def extract_test_programs(revision: str, target: Path, repository: Path) -> None:
     """Write the programs a repository's tests hold as text, each as a file.
 
@@ -362,7 +572,8 @@ def extract_test_programs(revision: str, target: Path, repository: Path) -> None
         The revision the tests are read at.
     target : Path
         The directory they are written to, each under the path of its test
-        file with the line it is at.
+        file with the line it is at. The name of a piece of a longer text has
+        `PIECE` in the place of the line's mark.
     repository : Path
         The root of the repository's working tree.
 
@@ -374,19 +585,18 @@ def extract_test_programs(revision: str, target: Path, repository: Path) -> None
     with tempfile.TemporaryDirectory(prefix="release-values-") as name:
         extract_paths(revision, ["tests"], Path(name), repository)
         for path in sorted(Path(name).rglob("*.py")):
-            texts: dict[str, int] = {}
-            with warnings.catch_warnings(action="ignore", category=SyntaxWarning):
-                tree = ast.parse(path.read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    text = textwrap.dedent(node.value)
-                    if _PROGRAM.search(text):
-                        texts.setdefault(text, node.lineno)
-            for place, (text, line) in enumerate(texts.items()):
+            written: dict[str, tuple[int, bool]] = {}
+            for text, (line, piece) in held_texts(path.read_text()).items():
+                text = textwrap.dedent(text).lstrip("\n")
+                if _PROGRAM.search(text) and (text not in written or not piece):
+                    written[text] = (line, piece)
+            for place, (text, (line, piece)) in enumerate(written.items()):
                 stem = path.relative_to(name).with_suffix("")
-                file = target / f"{stem}_line_{line}_{place}.qvr"
+                file = (
+                    target / f"{stem}{PIECE if piece else '_line_'}{line}_{place}.qvr"
+                )
                 file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(text.lstrip("\n"))
+                file.write_text(text)
 
 
 def extract_paths(
@@ -823,7 +1033,8 @@ def compare_file(
 
     if before.reason:
         what = "the previous release refuses the file"
-        yield of_file("not compared", before, what, REFUSED_BEFORE)
+        cause = PIECE_REFUSED if PIECE in Path(before.path).name else REFUSED_BEFORE
+        yield of_file("not compared", before, what, cause)
         return
     if after is None:
         what = "the file has no migrated counterpart"
@@ -844,20 +1055,6 @@ def compare_file(
     for program in before.programs:
         other = repeated.get(program.name)
         outcome, detail = compare_program(program, other)
-        if (
-            before.path == alias_scores.FIXTURE
-            and program.name == "model"
-            and outcome == "differs"
-            and other is not None
-            and not other.reason
-            and program.runs
-            and len(program.runs) == len(other.runs)
-            and all(
-                alias_scores.verified_alias(old, new, TOLERANCE)
-                for old, new in zip(program.runs, other.runs, strict=True)
-            )
-        ):
-            detail = "corrected latent alias width and density: " + detail
         runs = other.runs if other is not None else ()
         yield Finding(
             path=before.path,
@@ -869,8 +1066,70 @@ def compare_file(
             disagrees=runtimes_disagree(runs),
             disagreed=runtimes_disagree(program.runs),
             runtime=next((run.runtime for run in runs if run.runtime), ""),
-            uncompiled=next((run.uncompiled for run in runs if run.uncompiled), ""),
+            uncompiled=density_gap(runs),
+            apart=max((apart for apart, _ in rounded_runs(runs)), default=0.0),
+            spread=max((spread for _, spread in rounded_runs(runs)), default=0.0),
+            within=other.within if other is not None else (),
         )
+    old, new = before.generated, after.generated
+    for name in sorted(old.keys() | new.keys()):
+        change = (
+            "is gone"
+            if name not in new
+            else "is new"
+            if name not in old
+            else "is another"
+        )
+        if old.get(name) != new.get(name):
+            detail = f"its checked form {change} at the working release"
+            yield Finding(path=before.path, program=name, outcome=MEMBER, detail=detail)
+
+
+def density_gap(runs: Sequence[RunRecord]) -> str:
+    """Why the density of a tensor program is not there for every run.
+
+    Parameters
+    ----------
+    runs : Sequence[RunRecord]
+        The runs of one program at the working release.
+
+    Returns
+    -------
+    str
+        The first reason, or empty. A run outside the domain of a law has no
+        density to ask for, where another run is inside.
+    """
+    inside = [run for run in runs if run.uncompiled != OUTSIDE_LAW]
+    return next((run.uncompiled for run in inside or runs if run.uncompiled), "")
+
+
+def within_callers(findings: Sequence[Finding]) -> list[Finding]:
+    """Settle the programs the compiler makes by the programs that call them.
+
+    Parameters
+    ----------
+    findings : Sequence[Finding]
+        The findings.
+
+    Returns
+    -------
+    list[Finding]
+        The findings. A program with no source of its own lacks no density
+        where a program that calls it agrees and has one: its value is a part
+        of the caller's.
+    """
+    scored = {
+        (item.path, item.program)
+        for item in findings
+        if item.outcome == "agrees" and item.runtime == COMPILED and not item.uncompiled
+    }
+    return [
+        item.with_(uncompiled="")
+        if item.uncompiled == GENERATED
+        and any((item.path, name) in scored for name in item.within)
+        else item
+        for item in findings
+    ]
 
 
 def compare_program(
@@ -903,15 +1162,12 @@ def compare_program(
         return "differs", after.reason
     # A documented fix to a compiled density on one seed cannot account
     # for a change of the reference machine, or a lost density on another.
-    correction = ""
+    correction, refused = "", ""
     invalid = 0
     for one, other in zip(before.runs, after.runs, strict=True):
-        if (
-            one.constraint == "unit_interval"
-            and one.outside == "Bernoulli probs"
-            and "Bernoulli probs must be a number from zero to one" in other.failure
-        ):
+        if one.outside and other.failure:
             invalid += 1
+            refused = refused or f"{one.outside}: {other.failure}"
             continue
         found = run_difference(one, other)
         if not found:
@@ -930,13 +1186,10 @@ def compare_program(
         return "differs", f"corrected compiled log joint density: {correction}"
     if invalid:
         if invalid != sum(bool(run.outside) for run in before.runs):
-            return "differs", "some invalid draws were accepted"
+            return "differs", f"some inputs outside a law were accepted: {refused}"
         if invalid == len(before.runs):
-            return "differs", "there are no valid controls"
-        return (
-            "differs",
-            f"rejected {invalid} Bernoulli draws outside the unit interval",
-        )
+            return "differs", f"there are no valid controls: {refused}"
+        return "differs", f"rejected {invalid} inputs outside a law: {refused}"
     return "agrees", f"{len(before.runs)} runs"
 
 
@@ -961,11 +1214,40 @@ def run_difference(before: RunRecord, after: RunRecord) -> str:
     return (
         after.failure
         or difference(before.value, after.value, tolerance=TOLERANCE)
-        or difference(before.log_joint, after.log_joint, tolerance=TOLERANCE).replace(
+        or density_difference(before, after, "log_joint").replace(
             "the value", "the log joint density"
         )
         or compiled_difference(before, after)
     )
+
+
+def density_difference(
+    before: RunRecord, after: RunRecord, field: Literal["log_joint", "compiled"]
+) -> str:
+    """How one runtime's density differs at two releases.
+
+    Parameters
+    ----------
+    before : RunRecord
+        The run at the previous release.
+    after : RunRecord
+        The same run at the working release.
+    field : Literal["log_joint", "compiled"]
+        The density of the reference machine, or of the other runtime.
+
+    Returns
+    -------
+    str
+        The difference, or empty. Densities that rounding moves agree by the
+        measure that holds of two runtimes, since the two releases may run on
+        two processors.
+    """
+    one, other = getattr(before, field), getattr(after, field)
+    found = difference(one, other, tolerance=TOLERANCE)
+    spread = max(before.rounding, after.rounding)
+    if found and spread and within_rounding(density(other), density(one), spread):
+        return ""
+    return found
 
 
 def compiled_difference(before: RunRecord, after: RunRecord) -> str:
@@ -982,13 +1264,14 @@ def compiled_difference(before: RunRecord, after: RunRecord) -> str:
     -------
     str
         The difference, or empty. A run without the density at the previous
-        release has none.
+        release has none. A tensor program at the previous release that the
+        working one runs by its checked computation is a difference.
     """
     if not before.runtime:
         return ""
-    if not after.runtime:
+    if not after.runtime or (before.runtime == COMPILED != after.runtime):
         return f"it has no {before.runtime} log joint density: {after.uncompiled}"
-    found = difference(before.compiled, after.compiled, tolerance=TOLERANCE)
+    found = density_difference(before, after, "compiled")
     return found.replace("the value", f"the {after.runtime} log joint density")
 
 
@@ -1004,21 +1287,60 @@ def runtimes_disagree(runs: Iterable[RunRecord]) -> str:
     -------
     str
         The first disagreement of the two log joint densities, or empty. A
-        run without either density has none.
+        run without either density has none, and neither has one whose two
+        densities are no further apart than rounding moves the reference
+        machine's.
     """
     for run in runs:
         if run.failure or not run.runtime:
             continue
         found = difference(run.compiled, run.log_joint, tolerance=TOLERANCE)
-        if found and verified_gp(run):
-            print(
-                f"Independent GP check passed at 65 digits ({run.style}, seed {run.seed}): {found}"
-            )
-            continue
-        if found:
+        if found and not within_rounding(
+            density(run.compiled), density(run.log_joint), run.rounding
+        ):
             found = found.replace("the value", f"the {run.runtime} log joint density")
             return f"{found} on the machine (inputs {run.style}; seed {run.seed})"
     return ""
+
+
+def rounded_runs(runs: Iterable[RunRecord]) -> list[tuple[float, float]]:
+    """The runs whose densities agree by the measure of rounding alone.
+
+    Parameters
+    ----------
+    runs : Iterable[RunRecord]
+        The runs of one program at one release.
+
+    Returns
+    -------
+    list[tuple[float, float]]
+        How far the two densities of each such run are apart, and how far
+        rounding moves the reference machine's.
+    """
+    return [
+        (abs(density(run.compiled) - density(run.log_joint)), run.rounding)
+        for run in runs
+        if not run.failure
+        and run.runtime
+        and difference(run.compiled, run.log_joint, tolerance=TOLERANCE)
+        and within_rounding(density(run.compiled), density(run.log_joint), run.rounding)
+    ]
+
+
+def density(text: str) -> float:
+    """A recorded log joint density.
+
+    Parameters
+    ----------
+    text : str
+        Its JSON text.
+
+    Returns
+    -------
+    float
+        The density.
+    """
+    return float(torch.as_tensor(decode(text), dtype=torch.float64))
 
 
 def accepted_outside(before: ProgramRecord, after: ProgramRecord) -> dict[str, str]:
@@ -1042,6 +1364,72 @@ def accepted_outside(before: ProgramRecord, after: ProgramRecord) -> dict[str, s
         for one, other in zip(before.aside, after.aside)
         if (found := run_difference(one, other))
     }
+
+
+class LawsUnstated(Exception):
+    """A working release that does not state the constraints of its families."""
+
+
+def stated_laws(
+    working: Release, work: Path, batches: Batches
+) -> dict[str, dict[str, str]]:
+    """The constraints of the working release's families.
+
+    Parameters
+    ----------
+    working : Release
+        The working release.
+    work : Path
+        A directory that keeps them.
+    batches : Batches
+        The command the process that asks for them is started under.
+
+    Returns
+    -------
+    dict[str, dict[str, str]]
+        The constraint on each parameter, by family and parameter.
+
+    Raises
+    ------
+    LawsUnstated
+        If the process that asks for them fails.
+    """
+    stated = work / "laws.json"
+    if not stated.exists():
+        done = run_module("law_domains", stated, working, batches)
+        if done.returncode:
+            raise LawsUnstated(f"the working release states no laws, {ending(done)}")
+    return json.loads(stated.read_text())
+
+
+def record_key(python: str, revision: str, part: str, laws: str) -> str:
+    """What the previous release's records of a part depend on.
+
+    Parameters
+    ----------
+    python : str
+        The interpreter of the previous release's environment.
+    revision : str
+        The previous release.
+    part : str
+        The part.
+    laws : str
+        The constraints that its inputs are held to, as JSON text.
+
+    Returns
+    -------
+    str
+        A digest of these, of this package's modules, and of the packages
+        installed in the environment. Records with the same key are the ones
+        that another run would make.
+    """
+    listed = "from importlib.metadata import distributions as d; print(sorted({(i.name, i.version) for i in d()}))"
+    installed = subprocess.run(
+        [python, "-c", listed], capture_output=True, text=True, check=True
+    ).stdout
+    modules = [path.read_text() for path in sorted(Path(__file__).parent.glob("*.py"))]
+    parts = (revision, part, laws, installed, *modules)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
 def compare(
@@ -1084,21 +1472,17 @@ def compare(
     batches = batches or Batches()
     if paths is None:
         paths = source_files(before_root)
-    files = [FileRecord(path=path) for path in paths]
-    stated = work / "laws.json"
-    if not stated.exists():
-        done = run_module("law_domains", stated, working, batches)
-        if done.returncode:
-            reason = f"the working release states no laws, {ending(done)}"
-            return [
-                Finding(path=path, program="", outcome="unfinished", detail=reason)
-                for path in paths
-            ]
-    laws: dict[str, dict[str, str]] = json.loads(stated.read_text())
+    try:
+        laws = stated_laws(working, work, batches)
+    except LawsUnstated as error:
+        return [
+            Finding(path=path, program="", outcome="unfinished", detail=str(error))
+            for path in paths
+        ]
     before = read_programs(
         previous,
         before_root,
-        files,
+        [FileRecord(path=path) for path in paths],
         repeat=False,
         log=work / "before.jsonl",
         batches=batches,
@@ -1107,11 +1491,7 @@ def compare(
     repeats = [
         FileRecord(
             path=record.path,
-            programs=tuple(
-                alias_scores.replay_inputs(record.path, item)
-                for item in record.programs
-                if item.runs
-            ),
+            programs=tuple(item for item in record.programs if item.runs),
         )
         for record in before.values()
         if not record.reason and (after_root / record.path).is_file()
@@ -1125,31 +1505,14 @@ def compare(
         batches=batches,
         laws=laws,
     )
-    # These hashes include dependencies. They compare checked structure,
-    # independently of which computations admit a run on generated data.
-    with (work / "members.txt").open("w") as members:
-        for path, record in sorted(before.items()):
-            counterpart = after.get(path)
-            if record.reason or counterpart is None or counterpart.reason:
-                print(f"unavailable: {path}", file=members)
-                continue
-            old, new = record.generated, counterpart.generated
-            for name in sorted(old.keys() | new.keys()):
-                if name not in new:
-                    result = "removed"
-                elif name not in old:
-                    result = "added"
-                elif old[name] == new[name]:
-                    result = "unchanged"
-                else:
-                    result = "changed"
-                print(f"{result}: {path} {name}", file=members)
     reasons = refused or {}
-    return [
-        finding
-        for path, record in sorted(before.items())
-        for finding in compare_file(record, after.get(path), reasons.get(path))
-    ]
+    return within_callers(
+        [
+            finding
+            for path, record in sorted(before.items())
+            for finding in compare_file(record, after.get(path), reasons.get(path))
+        ]
+    )
 
 
 def report(findings: Sequence[Finding]) -> str:
@@ -1165,7 +1528,7 @@ def report(findings: Sequence[Finding]) -> str:
     str
         One line for each program that does not agree, each input outside a
         law's domain, each program whose runtimes disagree, and each program
-        its runtime refuses to score, then the number of each outcome and of
+        with no density of a tensor program, then the number of each outcome and of
         each class.
     """
     lines = [
@@ -1187,7 +1550,13 @@ def report(findings: Sequence[Finding]) -> str:
     lines += [
         f"no density: {item.path} {item.program}: {item.uncompiled}"
         for item in findings
-        if item.uncompiled.startswith(REFUSED)
+        if item.uncompiled
+    ]
+    lines += [
+        f"agrees by rounding alone: {item.path} {item.program}: {item.apart:.1e} "
+        f"apart where rounding moves the machine's density by {item.spread:.1e}"
+        for item in findings
+        if item.apart
     ]
     outcomes = Counter(finding.outcome for finding in findings)
     classes = Counter(
@@ -1197,12 +1566,19 @@ def report(findings: Sequence[Finding]) -> str:
     )
     classes[OUTSIDE] += sum(bool(finding.outside) for finding in findings)
     classes[DISAGREES] += sum(bool(finding.disagrees) for finding in findings)
+    classes["densities agree by the measure of rounding alone"] += sum(
+        bool(finding.apart) for finding in findings
+    )
     classes[DISAGREED] += sum(bool(finding.disagreed) for finding in findings)
     for item in findings:
-        if item.runtime:
-            classes[f"scored by the {item.runtime} runtime"] += 1
-        elif item.uncompiled:
-            classes[f"no density, since {item.uncompiled.split(':')[0]}"] += 1
+        if item.uncompiled:
+            said = item.uncompiled.split(":")[0]
+            listed = ", as listed" if item.density_listed else ""
+            classes[f"no density of a tensor program, since {said}{listed}"] += 1
+        elif item.runtime:
+            classes["scored by its tensor program"] += 1
+        elif item.within:
+            classes["scored in the tensor program of a caller"] += 1
     counts = [", ".join(f"{k}: {v}" for k, v in sorted(outcomes.items()))]
     counts += [f"  {k}: {v}" for k, v in sorted(classes.items()) if v]
     return "\n".join([*lines, *counts])
@@ -1267,25 +1643,69 @@ class Domain(dx.Model):
     row: str
 
 
-class Uncompared(dx.Model):
-    """A program that the comparison does not reach.
+class Listed(dx.Model):
+    """Programs that the comparison does not reach for one cause.
 
     Parameters
     ----------
-    file
-        The program's file.
-    program
-        The program's name, or empty for a whole file.
     cause
-        A part of the reason the comparison reports.
+        A part of the reason that the comparison reports for each.
     reason
-        Why no input can be synthesized for it, and what covers it.
+        Why that cause is right, and what covers the programs.
+    programs
+        The programs, each as its file and its name with a space between them,
+        or the file alone where the finding is of the whole file.
     """
 
-    file: str
-    program: str
     cause: str
     reason: str
+    programs: tuple[str, ...]
+
+
+class Rounded(dx.Model):
+    """A program whose two densities agree by the measure of rounding alone.
+
+    Parameters
+    ----------
+    program
+        The program, as its file and its name with a space between them.
+    apart
+        The greatest distance measured between its two densities.
+    spread
+        The greatest distance measured that rounding moves the reference
+        machine's density.
+    machine
+        The processor and the linear algebra library they were measured with
+        (`machine_name`).
+    reason
+        Why the density is ill conditioned at these inputs.
+    """
+
+    program: str
+    apart: float
+    spread: float
+    machine: str
+    reason: str
+
+    def covers(self, item: Finding) -> bool:
+        """Whether a finding's distances are the ones recorded.
+
+        Parameters
+        ----------
+        item : Finding
+            The finding.
+
+        Returns
+        -------
+        bool
+            Whether neither is more than twice the recorded one. The last
+            places of a density vary with the processor, and a runtime that
+            loses a digit moves its distance tenfold.
+        """
+        return (
+            0.0 < item.apart <= 2 * self.apart
+            and self.spread / 2 <= item.spread <= 2 * self.spread
+        )
 
 
 class Accepted(dx.Model):
@@ -1294,20 +1714,30 @@ class Accepted(dx.Model):
     Parameters
     ----------
     compared
-        The least number of programs compared in each part, by the part, such
-        as ``2/8``.
+        The number of programs compared in each file. A file that is not
+        named has none.
     change
         The values changed on purpose.
     domain
         The constraints that the previous release did not hold arguments to.
     uncompared
         The programs with no comparison.
+    uncompiled
+        The programs with no density of a tensor program.
+    member
+        The computations the compiler makes whose checked form changed.
+    rounded
+        The programs whose two densities agree by the measure of rounding
+        alone, with the distances measured.
     """
 
     compared: dict[str, int] = dx.field(default_factory=dict)
     change: tuple[Change, ...] = ()
     domain: tuple[Domain, ...] = ()
-    uncompared: tuple[Uncompared, ...] = ()
+    uncompared: tuple[Listed, ...] = ()
+    uncompiled: tuple[Listed, ...] = ()
+    member: tuple[Listed, ...] = ()
+    rounded: tuple[Rounded, ...] = ()
 
 
 def later_notes(revision: str, changelog: str) -> str:
@@ -1385,18 +1815,57 @@ def accepted(
                     f"{file.name}: the CHANGELOG has no such sentence after "
                     f"{revision}: {change}"
                 )
-    for entry in (*given.change, *given.domain, *given.uncompared):
+    listings = (given.uncompared, given.uncompiled, given.member)
+    for entry in (*given.change, *given.domain, *given.rounded, *chain(*listings)):
         optional = {"program"}
         if isinstance(entry, Change):
             optional |= {"row", "changelog"}
         fields = entry.model_dump().items()
         if any(name not in optional and not str(text).strip() for name, text in fields):
             raise ValueError(f"{file.name}: an entry has an empty field: {entry}")
-    named = [(item.file, item.program) for item in (*given.change, *given.uncompared)]
-    twice = [name for name, times in Counter(named).items() if times > 1]
-    if twice:
-        raise ValueError(f"{file.name}: {twice[0]} is there twice")
+    changed = [f"{item.file} {item.program}".strip() for item in given.change]
+    for named in (
+        [*changed, *(name for entry in given.uncompared for name in entry.programs)],
+        [name for entry in given.uncompiled for name in entry.programs],
+        [name for entry in given.member for name in entry.programs],
+        [entry.program for entry in given.rounded],
+    ):
+        twice = [name for name, times in Counter(named).items() if times > 1]
+        if twice:
+            raise ValueError(f"{file.name}: {twice[0]} is there twice")
     return given
+
+
+def finding_key(item: Finding) -> str:
+    """What a finding is listed under.
+
+    Parameters
+    ----------
+    item : Finding
+        The finding.
+
+    Returns
+    -------
+    str
+        Its file and program, with a space between them.
+    """
+    return f"{item.path} {item.program}".strip()
+
+
+def listed_reasons(entries: Iterable[Listed]) -> dict[str, Listed]:
+    """Entries by the programs they list.
+
+    Parameters
+    ----------
+    entries : Iterable[Listed]
+        The entries.
+
+    Returns
+    -------
+    dict[str, Listed]
+        The entry of each program.
+    """
+    return {name: entry for entry in entries for name in entry.programs}
 
 
 def with_accepted(findings: Sequence[Finding], given: Accepted) -> list[Finding]:
@@ -1413,18 +1882,26 @@ def with_accepted(findings: Sequence[Finding], given: Accepted) -> list[Finding]
     -------
     list[Finding]
         The findings, with ``changed`` for each recorded difference, the row
-        for each input outside a law's domain, and the programs whose lack of
-        a comparison is listed marked so. A program with an entry that does
-        not hold of it differs, and so does one with an input outside a
-        domain that has no entry.
+        for each input outside a law's domain, and what the lists name marked
+        so. A program with an entry that does not hold of it differs, and so
+        does one with an input outside a domain that has no entry.
     """
-    changes = {(item.file, item.program): item for item in given.change}
-    listed = {(item.file, item.program): item for item in given.uncompared}
+    changes = {f"{item.file} {item.program}".strip(): item for item in given.change}
+    missing = listed_reasons(given.uncompared)
+    densities = listed_reasons(given.uncompiled)
+    members = listed_reasons(given.member)
+    rounded = {entry.program: entry for entry in given.rounded}
     domains = {item.constraint: item for item in given.domain}
     marked: list[Finding] = []
     for item in findings:
-        change = changes.pop((item.path, item.program), None)
-        missing = listed.pop((item.path, item.program), None)
+        key = finding_key(item)
+        if item.outcome == MEMBER:
+            entry = members.pop(key, None)
+            held = entry is not None and entry.cause in item.detail
+            marked.append(item.with_(listed=held))
+            continue
+        change, gap = changes.pop(key, None), missing.pop(key, None)
+        density_gap, measured = densities.pop(key, None), rounded.pop(key, None)
         unnamed = sorted(item.outside.keys() - domains.keys())
         item = item.with_(
             outside={
@@ -1436,110 +1913,182 @@ def with_accepted(findings: Sequence[Finding], given: Accepted) -> list[Finding]
         )
         if item.outcome == "unfinished":
             marked.append(item)
-        elif unnamed:
+            continue
+        if unnamed:
             detail = f"no entry names a row for the constraint {unnamed[0]!r}"
             detail = f"{detail}: {item.outside[unnamed[0]]}; {item.detail}"
-            marked.append(item.with_(outcome="differs", detail=detail))
+            item = item.with_(outcome="differs", detail=detail)
         elif change is not None:
             if item.outcome == "differs" and change.difference in item.detail:
                 detail = f"{item.detail}; {change.reason} ({change.told()})"
-                marked.append(item.with_(outcome="changed", detail=detail))
+                item = item.with_(outcome="changed", detail=detail)
             else:
                 detail = (
                     f"the recorded change {change.difference!r} is not seen: "
                     f"{item.outcome}, {item.detail}"
                 )
-                marked.append(item.with_(outcome="differs", detail=detail))
-        elif missing is not None:
-            if item.outcome == "not compared" and missing.cause in item.detail:
-                detail = f"{item.detail}; {missing.reason}"
-                marked.append(item.with_(listed=True, detail=detail))
+                item = item.with_(outcome="differs", detail=detail)
+        elif gap is not None:
+            if item.outcome == "not compared" and gap.cause in item.detail:
+                item = item.with_(listed=True, detail=f"{item.detail}; {gap.reason}")
             else:
                 detail = (
-                    f"it is listed as not compared for {missing.cause!r}: "
+                    f"it is listed as not compared for {gap.cause!r}: "
                     f"{item.outcome}, {item.detail}"
                 )
-                marked.append(item.with_(outcome="differs", detail=detail))
-        else:
-            marked.append(item)
+                item = item.with_(outcome="differs", detail=detail)
+        if density_gap is not None:
+            if item.uncompiled and density_gap.cause in item.uncompiled:
+                item = item.with_(density_listed=True)
+            else:
+                detail = (
+                    f"it is listed as having no density of a tensor program for "
+                    f"{density_gap.cause!r}: {item.uncompiled or 'it has one'}"
+                )
+                item = item.with_(outcome="differs", detail=detail)
+        if measured is not None:
+            if measured.covers(item):
+                item = item.with_(rounding_listed=True)
+            else:
+                detail = (
+                    f"its densities are listed as {measured.apart:.1e} apart where "
+                    f"rounding moves one by {measured.spread:.1e}, and are "
+                    f"{item.apart:.1e} apart where it moves it by {item.spread:.1e}; "
+                    f"measured with {measured.machine}, and now {machine_name()}"
+                )
+                item = item.with_(outcome="differs", detail=detail)
+        marked.append(item)
     paths = {item.path for item in findings}
     marked += [
         Finding(
             path=file,
             program=program,
             outcome="differs",
-            detail="an entry is recorded for it, and the file has no such program",
+            detail="an entry is recorded for it, and no finding is of it",
         )
-        for file, program in (*changes, *listed)
+        for key in (*changes, *missing, *densities, *members, *rounded)
+        for file, _, program in (key.partition(" "),)
         if file in paths
     ]
     return marked
 
 
-def too_few(findings: Iterable[Finding], given: Accepted, part: str) -> str:
-    """Whether fewer programs of a part were compared than were before.
-
-    Every part has a pinned number, so the number of programs compared in all
-    of them together cannot fall unless a pin is edited.
+def compared_in(findings: Iterable[Finding]) -> Counter[str]:
+    """The number of programs compared in each file.
 
     Parameters
     ----------
     findings : Iterable[Finding]
-        The findings of the part.
+        The findings.
+
+    Returns
+    -------
+    Counter[str]
+        The number for each file that has one.
+    """
+    return Counter(item.path for item in findings if item.outcome in COMPARED)
+
+
+def miscounted(
+    findings: Iterable[Finding], given: Accepted, files: Iterable[str]
+) -> list[str]:
+    """The files that another number of programs was compared in than is pinned.
+
+    Parameters
+    ----------
+    findings : Iterable[Finding]
+        The findings.
     given : Accepted
         The entries, with the pinned numbers.
-    part : str
-        The part, such as ``2/8``.
+    files : Iterable[str]
+        The files that the comparison was asked for.
+
+    Returns
+    -------
+    list[str]
+        What is wrong, a line for each file. A file without a finding is one.
+    """
+    findings = tuple(findings)
+    counts, found = compared_in(findings), {item.path for item in findings}
+    return [
+        f"{file}: {counts[file]} programs are compared, and "
+        f"{given.compared.get(file, 0)} are pinned"
+        if file in found
+        else f"{file}: nothing is found of it"
+        for file in files
+        if file not in found or counts[file] != given.compared.get(file, 0)
+    ]
+
+
+def stable_part(detail: str) -> str:
+    """The longest part of a reason that names nothing of one program.
+
+    Parameters
+    ----------
+    detail : str
+        The reason.
 
     Returns
     -------
     str
-        What is wrong, or empty.
+        The longest text between its numbers, paths and quoted names.
     """
-    compared = sum(item.outcome in COMPARED for item in findings)
-    if part not in given.compared:
-        return f"part {part} compares {compared} programs, and no number is pinned"
-    if compared < given.compared[part]:
-        pinned = given.compared[part]
-        return f"part {part} compares {compared} programs, and {pinned} are pinned"
-    return ""
+    varying = r"'[^']*'|\"[^\"]*\"|`[^`]*`|\S*/\S*|\d[\d.,x ]*|\[[^\]]*\]"
+    return max((part.strip() for part in re.split(varying, detail)), key=len)
 
 
-def entries_to_write(findings: Sequence[Finding], given: Accepted, part: str) -> str:
-    """The entries that a part lacks, as they are written in the release's file.
+def entries_to_write(findings: Sequence[Finding], given: Accepted) -> str:
+    """The entries that a comparison lacks, as they are written in the release's file.
 
     Parameters
     ----------
     findings : Sequence[Finding]
-        The findings of the part.
+        The findings.
     given : Accepted
         The entries there are.
-    part : str
-        The part, such as ``2/8``.
 
     Returns
     -------
     str
-        The part's number for the table of pins, where it has none, and an
-        entry for each program whose lack of a comparison is not listed. The
-        reason is left empty, which no release's file may hold, so that a
-        reviewer writes it. Empty where nothing is lacking.
+        The number for each file that has none or another, and an entry for each cause of what the comparison does not reach and
+        no entry lists. The reason is left empty, which no release's file may
+        hold, so that a reviewer writes it. Empty where nothing is lacking.
     """
-    lines: list[str] = []
-    if part not in given.compared:
-        compared = sum(item.outcome in COMPARED for item in findings)
-        lines += [f"compared.{json.dumps(part)} = {compared}", ""]
+    lines = [
+        f"compared.{json.dumps(file)} = {count}"
+        for file, count in sorted(compared_in(findings).items())
+        if given.compared.get(file) != count
+    ]
+    if lines:
+        lines.append("")
+    lacking: dict[tuple[str, str], list[str]] = {}
     for item in failed(findings):
+        said: dict[str, str] = {}
         if item.outcome == "not compared":
+            said["uncompared"] = item.detail
+        if item.outcome == MEMBER:
+            said["member"] = item.detail
+        if lacks_density(item):
+            said["uncompiled"] = item.uncompiled
+        for table, detail in said.items():
+            lacking.setdefault((table, stable_part(detail)), []).append(
+                finding_key(item)
+            )
+        if item.apart and not item.rounding_listed:
             fields = {
-                "file": item.path,
-                "program": item.program,
-                "cause": item.detail,
+                "program": finding_key(item),
+                "apart": float(f"{item.apart:.1e}"),
+                "spread": float(f"{item.spread:.1e}"),
+                "machine": machine_name(),
                 "reason": "",
             }
-            lines.append("[[uncompared]]")
-            lines += [f"{name} = {json.dumps(text)}" for name, text in fields.items()]
+            lines.append("[[rounded]]")
+            lines += [f"{name} = {json.dumps(held)}" for name, held in fields.items()]
             lines.append("")
+    for (table, cause), programs in lacking.items():
+        lines += [f"[[{table}]]", f"cause = {json.dumps(cause)}", 'reason = ""']
+        lines += ["programs = [", *(f"    {json.dumps(name)}," for name in programs)]
+        lines += ["]", ""]
     return "\n".join(lines)
 
 
@@ -1812,6 +2361,26 @@ def unseen_controls(
     ]
 
 
+def lacks_density(item: Finding) -> bool:
+    """Whether a compared program has no density of a tensor program unlisted.
+
+    Parameters
+    ----------
+    item : Finding
+        The finding.
+
+    Returns
+    -------
+    bool
+        Whether the reason has no entry.
+    """
+    return (
+        item.outcome in ("agrees", "changed")
+        and bool(item.uncompiled)
+        and not item.density_listed
+    )
+
+
 def failed(findings: Iterable[Finding]) -> list[Finding]:
     """The findings a comparison does not pass with.
 
@@ -1824,9 +2393,8 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
     -------
     list[Finding]
         Those of programs that differ or whose runtimes disagree at the
-        working release, of what was not finished, and of the
-        programs the previous release accepts without a listed reason
-        for the lack of comparison. A migration row can refuse a source
+        working release, of what was not finished, and of what the comparison
+        does not reach and no entry lists. A migration row can refuse a source
         by mistake, so naming the row alone does not excuse the refusal.
     """
     return [
@@ -1834,12 +2402,124 @@ def failed(findings: Iterable[Finding]) -> list[Finding]:
         for item in findings
         if item.outcome in ("differs", "unfinished")
         or item.disagrees
+        or lacks_density(item)
+        or (item.apart > 0.0 and not item.rounding_listed)
         or (
-            item.outcome == "not compared"
-            and item.cause != REFUSED_BEFORE
+            item.outcome in ("not compared", MEMBER)
+            and item.cause != PIECE_REFUSED
             and not item.listed
         )
     ]
+
+
+def write_sources(given: argparse.Namespace, target: Path) -> None:
+    """Write the programs that a command line asks for.
+
+    Parameters
+    ----------
+    given : argparse.Namespace
+        The command line, with a revision or a directory.
+    target : Path
+        The directory they are written to, which must not exist.
+    """
+    if given.ref is not None:
+        extract_revision(given.ref, target, REPOSITORY)
+        extract_test_programs(given.ref, target / "embedded", REPOSITORY)
+    else:
+        copy_sources(given.directory, target)
+
+
+def part_key(
+    given: argparse.Namespace, working: Release, work: Path, batches: Batches
+) -> str:
+    """The key of the records that a command line asks for (`record_key`).
+
+    Parameters
+    ----------
+    given : argparse.Namespace
+        The command line.
+    working : Release
+        The working release.
+    work : Path
+        A directory that keeps its constraints.
+    batches : Batches
+        The command the process that asks for them is started under.
+
+    Returns
+    -------
+    str
+        The key.
+
+    Raises
+    ------
+    LawsUnstated
+        If the working release does not state its constraints.
+    """
+    laws = json.dumps(stated_laws(working, work, batches), sort_keys=True)
+    return record_key(given.previous, given.revision, given.shard, laws)
+
+
+def record_part(
+    given: argparse.Namespace,
+    before: Path,
+    previous: Release,
+    working: Release,
+    work: Path,
+    batches: Batches,
+) -> int:
+    """Run a part at the previous release and keep its records with their key.
+
+    Parameters
+    ----------
+    given : argparse.Namespace
+        The command line, with the directory the records are kept in.
+    before : Path
+        The directory that the part's programs are written to.
+    previous : Release
+        The previous release.
+    working : Release
+        The working release, whose constraints the inputs are held to.
+    work : Path
+        A directory that keeps the constraints.
+    batches : Batches
+        How the files are divided.
+
+    Returns
+    -------
+    int
+        One if a file was not finished, and zero where the records are kept
+        or were there already.
+    """
+    directory = given.record.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    held, log = directory / "key.txt", directory / "before.jsonl"
+    key = part_key(given, working, work, batches)
+    if held.is_file() and held.read_text() == key:
+        print(f"the records with the key {key} are there")
+        return 0
+    held.unlink(missing_ok=True)
+    log.unlink(missing_ok=True)
+    write_sources(given, before)
+    records = read_programs(
+        previous,
+        before,
+        [
+            FileRecord(path=file)
+            for unit in shard(import_units(before), given.shard)
+            for file in unit
+        ],
+        repeat=False,
+        log=log,
+        batches=batches,
+        laws=stated_laws(working, work, batches),
+    )
+    stopped = [record for record in records.values() if record.unfinished]
+    for record in stopped:
+        print(f"unfinished: {record.path}: {record.reason}")
+    if stopped:
+        return 1
+    held.write_text(key)
+    return 0
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -1868,6 +2548,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--outcome", action="append", default=[], metavar="FILE")
     parser.add_argument("--require-pins", action="store_true")
     parser.add_argument("--fetch", action="store_true")
+    parser.add_argument("--record", type=Path, metavar="DIRECTORY")
+    parser.add_argument("--recorded", type=Path, metavar="DIRECTORY")
     parser.add_argument("--work", type=Path, metavar="DIRECTORY")
     parser.add_argument("--batch", type=int, default=20, metavar="FILES")
     parser.add_argument("--through", default="", metavar="COMMAND")
@@ -1898,16 +2580,19 @@ def main(arguments: Sequence[str] | None = None) -> int:
         previous = previous_release(given.previous, exported)
         working = working_release(exported)
         print(f"the working release is commit {commit}", flush=True)
+        if given.record is not None:
+            return record_part(given, before, previous, working, work, batches)
+        if given.recorded is not None:
+            key = part_key(given, working, work, batches)
+            held = given.recorded / "key.txt"
+            if not held.is_file() or held.read_text() != key:
+                parser.error(f"{given.recorded} has no records with the key {key}")
+            shutil.copyfile(given.recorded / "before.jsonl", work / "before.jsonl")
         unseen = unseen_controls(given.revision, previous, working)
         if unseen:
             print("the comparison does not flag its controls:\n" + report(unseen))
-            return 1
         if not kept.exists():
-            if given.ref is not None:
-                extract_revision(given.ref, before, REPOSITORY)
-                extract_test_programs(given.ref, before / "embedded", REPOSITORY)
-            else:
-                copy_sources(given.directory, before)
+            write_sources(given, before)
             if given.fetch:
                 try:
                     fetch_packages(before, previous)
@@ -1940,16 +2625,21 @@ def main(arguments: Sequence[str] | None = None) -> int:
             )
         reviewed = accepted(given.revision)
         findings = with_accepted(findings, reviewed)
+        (work / "findings.jsonl").write_text(
+            "".join(f"{item.model_dump_json()}\n" for item in findings)
+        )
+        miscount = False
         print(report(findings))
         print(reading_times(work))
         if given.require_pins:
-            missing = entries_to_write(findings, reviewed, given.shard)
+            missing = entries_to_write(findings, reviewed)
             if missing:
                 print(missing)
-            shortage = too_few(findings, reviewed, given.shard)
-            if shortage:
-                print(shortage)
-                return 1
+            asked_for = chain(*shard(import_units(before), given.shard))
+            wrong = miscounted(findings, reviewed, asked_for)
+            if wrong:
+                print("\n".join(wrong))
+            miscount = bool(wrong)
         if given.outcome:
             issues = compare_outcomes(
                 tuple(given.outcome),
@@ -1963,7 +2653,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             if issues:
                 print("outcome checks failed:\n" + "\n".join(issues))
                 return 1
-    return int(bool(failed(findings)))
+    return int(bool(failed(findings) or unseen or miscount))
 
 
 if __name__ == "__main__":
