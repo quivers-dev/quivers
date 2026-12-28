@@ -712,7 +712,24 @@ class ObjectInfo(QiecModel):
         return self.width if self.coordinates == REAL else None
 
 
-class CodomainElement(dx.Model):
+class DeclaredTypeName(QiecModel):
+    """A declared type by name, at arguments.
+
+    Parameters
+    ----------
+    name
+        The declaration's name in the flat program.
+    arguments
+        The static arguments that give the type, in order.
+    """
+
+    name: str
+    arguments: tuple[StaticArgument, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class CodomainElement(QiecModel):
     """One node of a returned component's element type, in pre-order.
 
     Parameters
@@ -726,9 +743,8 @@ class CodomainElement(dx.Model):
         name it; for ``Fin K``, the size ``K`` when it is a numeral or a
         static parameter of the program; else ``None``.
     names
-        What a source may write for a declared type, each name as the flat
-        program has it: the type at its arguments, or every ``record``
-        that names a record type.
+        What a source may write for a declared type: the type itself at its
+        arguments, or every ``record`` that names a record type.
     data_sized
         Whether the node is ``Fin K`` for a ``K`` only the input data fix.
     parts
@@ -739,11 +755,13 @@ class CodomainElement(dx.Model):
     kind: str
     written: str | None = None
     parts: int = 0
-    names: tuple[str, ...] = ()
+    names: tuple[DeclaredTypeName, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     data_sized: bool = False
 
 
-class CodomainFactor(dx.Model):
+class CodomainFactor(QiecModel):
     """One codomain factor a program declaration compares, as observed.
 
     Parameters
@@ -798,9 +816,6 @@ class CodomainFactor(dx.Model):
         Whether the program returns another number of values than its
         codomain has factors, so that ``returned`` and its types are of all
         the values together.
-    open_extent
-        Whether the size of an axis of the returned value is fixed only by
-        the input data, so that a coordinate space there would size it.
     """
 
     program: str
@@ -814,13 +829,14 @@ class CodomainFactor(dx.Model):
     returned_type: str
     returned_type_written: str | None
     element: tuple[str, ...]
-    element_tree: tuple[CodomainElement, ...]
+    element_tree: tuple[CodomainElement, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
     coordinate: str | None
     number: int | None
     fits: bool
     counted: bool = False
     finite: bool = False
-    open_extent: bool = False
     unpaired: bool = False
 
 
@@ -850,7 +866,7 @@ class CodomainRefusal(ValueModel):
         The diagnostic.
     """
 
-    factors: tuple[CodomainFactor, ...]
+    factors: tuple[CodomainFactor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     error: QiecDiagnosticError = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
@@ -1002,6 +1018,8 @@ class ReportedDraw(ValueModel):
     codomain_length
         The length the program's codomain gave the draw's event, where the
         step states none, else ``None``.
+    length_fixed
+        Whether the program returns the draw at a row of that length.
     """
 
     program: str
@@ -1014,6 +1032,7 @@ class ReportedDraw(ValueModel):
     extents: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     event_rank: int
     codomain_length: int | None
+    length_fixed: bool = True
 
 
 DrawObserver = Callable[[ReportedDraw], None]
@@ -11840,9 +11859,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         - a coordinate space (``Real N``, ``Complex N``) holds vectors of
           ``N`` numbers of its coordinate type: a returned value has that
           number type, and when ``N`` exceeds one its trailing axis has
-          ``N`` entries. At width one the trailing axis may be written or
-          left out (``Real`` and ``Real[Fin 1]`` are both one value of
-          ``Real 1``). A returned vector, or a square matrix, whose axes
+          ``N`` entries. At width one a table of any shape is a table of
+          single numbers (``Real`` and ``Real[Fin 1]`` are both one value of
+          ``Real 1``), so its axes keep the sizes the data give them.
+          Otherwise a returned vector, or a square matrix, whose axes
           only data would size has those axes sized by ``N``: the square
           matrix reading, so ``Covariance``-shaped draws at ``Real 3``
           are three vectors of three;
@@ -12157,6 +12177,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     extents=extents,
                     event_rank=draw.event_rank,
                     codomain_length=state.codomain_lengths.get((draw.line, draw.col)),
+                    length_fixed=(draw.line, draw.col) not in state.unfixed_lengths,
                 )
             )
 
@@ -12233,12 +12254,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             counted=counted,
             finite=info.finite and info.declared_type is None,
             unpaired=unpaired,
-            open_extent=any(
-                self._data_sized(axis)
-                for item in components
-                if (shape := tensor_shape(item)) is not None
-                for axis in shape[1]
-            ),
         )
         observer = CODOMAIN_OBSERVER.get()
         if observed and observer is not None:
@@ -12311,7 +12326,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             ),
         )
 
-    def _type_names(self: _Elaborator, type_: TypeExpr) -> tuple[str, ...]:
+    def _type_names(self: _Elaborator, type_: TypeExpr) -> tuple[DeclaredTypeName, ...]:
         """What a source may write for a declared type.
 
         Parameters
@@ -12321,16 +12336,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        tuple[str, ...]
-            The type at its arguments, by the flat program's names; for a
-            record type, each ``record`` declaration that names it, at the
-            arguments that give the type; empty for a type with no name.
+        tuple[DeclaredTypeName, ...]
+            The type at its arguments; for a record type, each ``record``
+            declaration that names it, at the arguments that give the type;
+            empty for a type with no name.
         """
         if isinstance(type_, TypeApplication):
-            return (render_static(type_),)
+            return (
+                DeclaredTypeName(
+                    name=type_.constructor.name, arguments=type_.arguments
+                ),
+            )
         if not isinstance(type_, RecordType):
             return ()
-        found: list[str] = []
+        found: list[DeclaredTypeName] = []
         for name in self._record_declarations:
             declared = self._record_named(name)
             if declared is None:
@@ -12342,8 +12361,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 binder not in solved for binder in binders
             ):
                 continue
-            arguments = ", ".join(render_static(solved[binder]) for binder in binders)
-            found.append(f"{name}[{arguments}]" if arguments else name)
+            found.append(
+                DeclaredTypeName(
+                    name=name, arguments=tuple(solved[binder] for binder in binders)
+                )
+            )
         return tuple(found)
 
     def _written_type(self: _Elaborator, type_: TypeExpr) -> str | None:
@@ -12563,9 +12585,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     ) -> bool:
         """Whether a returned type is a table of a codomain factor's values.
 
-        Sizing the data-sized axes of a returned coordinate vector is part
-        of the judgement, so a returned value that fits leaves them unified
-        with the factor's width.
+        Sizing the data-sized axes of a vector returned at more than one
+        coordinate is part of the judgement, so a returned value that fits
+        leaves them unified with the factor's width.
 
         Parameters
         ----------
@@ -12592,6 +12614,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if element != info.coordinates:
             return False
         width = _extent(info.width)
+        if width == IndexLiteral(value=1, sort=NAT):
+            return True
         own = [self._resolved_extent(item, state) for item in axes]
         if len(own) == 1 or (len(own) == 2 and own[0] == own[1]):
             # A vector, or a square matrix over the width: every axis only
@@ -12607,8 +12631,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state,
             )
             own = [self._resolved_extent(item, state) for item in axes]
-        if width == IndexLiteral(value=1, sort=NAT):
-            return True
         trailing = own[-1] if own else None
         if isinstance(trailing, IndexVariable) and trailing.name in state.open_extents:
             self._unify_extents([(trailing, width)], scope, state)
@@ -16435,8 +16457,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         is written with its entries spread as positional literals:
         ``Dirichlet(concentration=[1.0, 2.0, 3.0])`` is the three-simplex with that
         concentration. A single literal, ``Dirichlet(1.0)``, is the
-        symmetric concentration on the simplex the step's plate or the
-        program's declared codomain fixes the dimension of.
+        symmetric concentration on a simplex whose dimension the step's
+        axis fixes, or the codomain the draw is returned at
+        (`_returned_length`).
 
         Parameters
         ----------
@@ -16450,8 +16473,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The distribution's plate, whose event axis fixes the vector's
             length when the step annotates one.
         state : _ProgramState
-            The program's accumulating state, whose declaration's
-            codomain fixes the length otherwise.
+            The program's accumulating state.
 
         Returns
         -------
@@ -16463,9 +16485,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Raises
         ------
         QiecDiagnosticError
-            If a single literal's vector has no dimension to take: the
-            step annotates no axis and the program's codomain has no
-            static extent.
+            If nothing fixes the length of a single literal's vector:
+            the step names no axis, and the program does not return the
+            draw at a row of fixed length.
         """
         if len(record.parameters) != 1 or record.parameters[0].rank != 1:
             return raw
@@ -16506,8 +16528,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             dimension = length.value
         else:
-            info = self._object_info(state.declaration.codomain, step)
-            dimension = None if info.extent is None else _fixed_extent(info.extent)
+            dimension = self._returned_length(step, state)
+            if dimension is None:
+                self._refuse_codomain(
+                    state.declaration,
+                    step,
+                    (),
+                    phrase(
+                        f"nothing fixes how many entries {record.name!r} draws: its "
+                        f"{record.parameters[0].name!r} is one number, the step names "
+                        "no axis, and the program does not return the draw at a "
+                        "codomain of fixed length; name the axis, as `[over=K]`, or "
+                        "write one number per entry"
+                    ),
+                )
+                state.unfixed_lengths.add((step.line, step.col))
+                info = self._object_info(state.declaration.codomain, step)
+                dimension = None if info.extent is None else _fixed_extent(info.extent)
             if dimension is None:
                 self._fail(
                     step,
@@ -16517,6 +16554,48 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             state.codomain_lengths[step.line, step.col] = dimension
         return [_Spread(value=items[0].value, dimension=dimension)]
+
+    def _returned_length(
+        self: _Elaborator,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        state: _ProgramState,
+    ) -> int | None:
+        """The length of the row a program returns a step's draw at.
+
+        A coordinate space such as ``Real 3`` holds rows of three numbers,
+        so a draw the program returns there has three entries. ``Real 1``
+        holds a table of any length, and a finite set holds no row.
+
+        Parameters
+        ----------
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        int | None
+            The length, or ``None`` when the program does not return the
+            draw itself, or returns it at a space that fixes no length.
+        """
+        names = state.declaration.return_vars
+        factors = _factors(state.declaration.codomain)
+        if (
+            isinstance(step, MarginalizeStep)
+            or len(step.vars) != 1
+            or len(factors) != len(names)
+        ):
+            return None
+        for name, factor in zip(names, factors, strict=True):
+            if name == step.vars[0]:
+                info = self._object_info(factor, step)
+                if info.coordinates is not None and info.width == 1:
+                    return None
+                value = self._object_value(info, step)
+                shape = None if value is None else tensor_shape(value)
+                return _fixed_extent(shape[1][-1]) if shape and shape[1] else None
+        return None
 
     def _unit_trailing_axis(
         self: _Elaborator,
@@ -20143,6 +20222,9 @@ class _ProgramState(QiecModel):
     codomain_lengths
         The length the program's codomain gave the event of each step, by
         the step's line and column, that states none.
+    unfixed_lengths
+        The steps among them whose draw the program does not return at a
+        row of that length.
     extents
         The index binders of the computation's telescope: the object
         parameters of a template, then the open extents of its inputs.
@@ -20254,6 +20336,9 @@ class _ProgramState(QiecModel):
     )
     codomain_lengths: dict[tuple[int, int], int] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    unfixed_lengths: set[tuple[int, int]] = dx.field(
+        default_factory=set, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     random: NamedEffectInstance = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     score: NamedEffectInstance = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)

@@ -67,8 +67,10 @@ def refusal_at(
     error : Exception
         The compiler's refusal.
     codomains : Sequence[CodomainRefusal]
-        The refusals of a returned value the check met, in order; the check
-        went on past each of them.
+        The refusals of a returned value the check met, and of a draw whose
+        length only the codomain gives, in order; the check went on past
+        each of them. A refusal of a draw has no factors: every release
+        that is listed read the length from the codomain.
 
     Returns
     -------
@@ -78,6 +80,8 @@ def refusal_at(
         accepted the program.
     """
     for refusal in codomains:
-        if not all(accepts_codomain(revision, item) for item in refusal.factors):
+        if revision not in _ACCEPTED_CODOMAINS or not all(
+            accepts_codomain(revision, item) for item in refusal.factors
+        ):
             return refusal.error
     return None if any(item.error is error for item in codomains) else error

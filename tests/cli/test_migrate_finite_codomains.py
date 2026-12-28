@@ -153,24 +153,23 @@ _OPEN = f"""{_ROW}program p : Row -> Row
 
 def test_an_axis_only_the_data_size_is_left_open() -> None:
     migrated = _migrated(_OPEN)
-    assert migrated == _OPEN.replace(
-        "program", "family Measurement : Type = Real\n\nprogram"
-    ).replace("-> Row", "-> Measurement")
+    assert migrated == _OPEN.replace("-> Row", "-> Real 1")
     for size in (2, 5):
         run = loads(migrated).run("p", data={"alpha": (1.0,) * size}, seed=0)
         assert isinstance(run.value, torch.Tensor)
         assert run.value.shape == (size,)
 
 
-def test_a_visible_alias_of_the_numbers_is_reused() -> None:
-    source = "family Reading : Type = Real\n" + _OPEN
-    assert _migrated(source) == source.replace("-> Row", "-> Reading")
+_TUPLES = f"""{_ROW}program p : Row -> Row
+    let k = for i : Fin 4. (1.0, true)
+    return k
+"""
 
 
 def test_a_taken_name_is_refused_at_the_codomain() -> None:
     _refused(
-        "object Measurement : FinSet 2\n" + _OPEN,
-        "line 3, column 20: .*`Measurement` already names a declaration",
+        "object ValuesAndFlags : FinSet 2\n" + _TUPLES,
+        "line 3, column 20: .*`ValuesAndFlags` already names a declaration",
     )
 
 
@@ -249,6 +248,38 @@ def test_a_draw_keeps_the_length_it_took_from_the_codomain() -> None:
     value = loads(migrated).run("p", seed=0).value
     assert isinstance(value, torch.Tensor)
     assert value.shape == (4,)
+
+
+def test_a_draw_the_program_does_not_return_keeps_its_length() -> None:
+    source = f"""{_ROW}program p : Row -> Row
+    let x <- sample Dirichlet(concentration=1.0)
+    return sum(x)
+"""
+    assert _migrated(source) == source.replace("1.0)", "1.0) [over=Row]").replace(
+        "-> Row", "-> Real 1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("codomain", "written"),
+    [("Score", "1.0) [over=Score]"), ("Real 1", "[1.0])")],
+)
+def test_a_draw_at_a_space_of_single_numbers_keeps_its_one_entry(
+    codomain: str, written: str
+) -> None:
+    source = f"""object Score : Real 1
+{_ROW}program p : Row -> {codomain}
+    let x <- sample Dirichlet(concentration=1.0)
+    return x
+"""
+    assert _reading(source, "v0.98.0") is None
+    with pytest.raises(QiecDiagnosticError, match="nothing fixes how many entries"):
+        loads(source)
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated == source.replace("1.0)", written)
+    value = loads(migrated).run("p", seed=0).value
+    assert isinstance(value, torch.Tensor)
+    assert value.shape == (1,)
 
 
 def test_a_draw_of_a_program_drawn_in_place_keeps_its_length() -> None:
@@ -363,13 +394,13 @@ def test_a_signature_its_module_and_a_functor_agree() -> None:
     )
 
 
-def test_an_alias_is_declared_where_every_module_can_name_it() -> None:
+def test_an_object_is_declared_where_every_module_can_name_it() -> None:
     source = _FUNCTOR.replace(
-        "let y <- program A.step(x)", "let y <- sample Dirichlet(concentration=alpha)"
+        "let y <- program A.step(x)", "let y = for i : Fin 4. (x, true)"
     )
     migrated = _migrated(source)
-    assert migrated.startswith("family Measurement : Type = Real\n\nsignature S\n")
-    assert "run(x : Real) : A.Row -> Measurement\n" in migrated
+    assert migrated.startswith("object ValuesAndFlags : Real 1 * Bool\n\nsignature S\n")
+    assert "run(x : Real) : A.Row -> ValuesAndFlags\n" in migrated
 
 
 def test_a_signature_in_another_file_must_agree() -> None:
@@ -447,9 +478,9 @@ def test_the_command_leaves_a_refused_file_as_it_was(
     tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fence = "# Page\n\n```qvr\n{}```\n" if name.endswith(".md") else "{}"
-    source = "object Measurement : FinSet 2\n" + _OPEN
+    source = "object ValuesAndFlags : FinSet 2\n" + _TUPLES
     path = tmp_path / name
     path.write_text(fence.format(source))
     assert migrate_cli.main(_command(path)) != 0
     assert path.read_text() == fence.format(source)
-    assert "`Measurement` already names" in capsys.readouterr().err
+    assert "`ValuesAndFlags` already names" in capsys.readouterr().err

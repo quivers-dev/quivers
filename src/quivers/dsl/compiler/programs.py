@@ -118,6 +118,7 @@ from quivers.continuous.spaces import (
     LowerTriangular,
     PositiveReals,
     ProductSpace,
+    OpenSimplex,
     Simplex,
     UnitInterval,
 )
@@ -3309,6 +3310,23 @@ def _compile_parse_call(
     return _parse
 
 
+def _value_space(space: AnySpace) -> AnySpace | None:
+    """The space a later step reads a drawn value at.
+
+    Parameters
+    ----------
+    space : AnySpace
+        The codomain of the draw.
+
+    Returns
+    -------
+    AnySpace | None
+        The space, or ``None`` for one whose width only the data fix, so
+        that a reader takes the width from the value.
+    """
+    return None if isinstance(space, OpenSimplex) else space
+
+
 class _ProgramsMixin:
     """Mixin: program / contraction / define compilation methods.
 
@@ -6445,7 +6463,7 @@ class _ProgramsMixin:
                             step.col,
                         )
                     morph = _plated(family, batch)
-                    bound_vars[step.name] = morph.codomain
+                    bound_vars[step.name] = _value_space(morph.codomain)
                     steps.append(
                         Draw(names=(step.name,), morphism=morph, args=step_args)
                     )
@@ -6489,7 +6507,7 @@ class _ProgramsMixin:
                         steps=steps,
                     )
                     morph = _plated(family, batch)
-                    bound_vars[step.name] = morph.codomain
+                    bound_vars[step.name] = _value_space(morph.codomain)
                     steps.append(
                         Draw(names=(step.name,), morphism=morph, args=step_args)
                     )
@@ -6552,7 +6570,7 @@ class _ProgramsMixin:
                     steps=steps,
                 )
                 morph = _plated(family, batch)
-                bound_vars[step.name] = morph.codomain
+                bound_vars[step.name] = _value_space(morph.codomain)
                 steps.append(Draw(names=(step.name,), morphism=morph, args=step_args))
                 continue
             if isinstance(step, GroupedLatentInitStep):
@@ -6624,7 +6642,7 @@ class _ProgramsMixin:
                 # Register the response variable so the runtime can
                 # supply data via the observations dict.
                 if step.response_var not in bound_vars:
-                    bound_vars[step.response_var] = family.codomain
+                    bound_vars[step.response_var] = _value_space(family.codomain)
                 resp_var = step.response_var
                 ll_slot = step.ll_slot or step.latent_name
                 num_rows = int(idx_space.size)
@@ -6871,7 +6889,7 @@ class _ProgramsMixin:
                 # runtime's observations[response_var] = data flow
                 # automatically clamps the placeholder.
                 if step.response_var not in bound_vars:
-                    bound_vars[step.response_var] = family.codomain
+                    bound_vars[step.response_var] = _value_space(family.codomain)
                 steps.append(
                     Observe(
                         names=(step.response_var,),
@@ -7243,7 +7261,7 @@ class _ProgramsMixin:
                     draw, bound_vars, codomain, steps=steps
                 )
             if len(draw.vars) == 1:
-                bound_vars[draw.vars[0]] = morph.codomain
+                bound_vars[draw.vars[0]] = _value_space(morph.codomain)
             elif isinstance(morph, MonadicProgram) and (not morph._return_is_single):
                 if len(draw.vars) != len(morph._return_vars):
                     raise CompileError(
@@ -11992,9 +12010,7 @@ class _ProgramsMixin:
             when present. A scalar-per-draw family paired with an
             event axis of cardinality ``K`` draws a ``K``-vector of
             independent variates per plate row, so its per-row codomain
-            becomes ``K``-dimensional rather than scalar. Families
-            whose event dimension already flows from
-            ``program_codomain`` (Dirichlet's simplex) ignore this.
+            becomes ``K``-dimensional rather than scalar.
         line : int
             Source line of the draw step, for diagnostics.
         col : int
@@ -12023,8 +12039,6 @@ class _ProgramsMixin:
                 self._axis_event_shape(event_axis)
                 if event_axis is not None
                 else checked_event
-                if checked_event is not None
-                else self._axis_event_shape(program_codomain)
             )
             square_support = family == "InverseWishart" or (
                 matrix_spec is not None
@@ -12056,7 +12070,7 @@ class _ProgramsMixin:
             # A matrix-valued family takes its ``K x K`` shape from the
             # width in scope: the ``[over=...]`` axis when one is
             # written, else the extents the checked program gives the
-            # draw, otherwise the object the draw is annotated with.
+            # draw.
             # None is optional, since the underlying distribution needs
             # ``K`` at construction and a scalar codomain would build it
             # at ``K = 1``.
@@ -12077,7 +12091,7 @@ class _ProgramsMixin:
         if family == "InverseWishart":
             # An inverse Wishart draws a K x K positive-definite matrix:
             # K is the ``[over=...]`` axis's size, else the extent the
-            # checked program gives the draw, else the codomain's width.
+            # checked program gives the draw.
             matrix_dim = matrix_shape[-1] if matrix_shape else None
             if matrix_dim is None or matrix_dim < 2:
                 raise CompileError(
@@ -12158,6 +12172,21 @@ class _ProgramsMixin:
             if width is None:
                 # A checked program that fails to lower says why first.
                 _ = self.qiec_module
+                unsized = [
+                    argument.text
+                    for source in record.event_sources
+                    if isinstance(argument := argument_by_name.get(source), DrawArgName)
+                ]
+                if unsized:
+                    raise CompileError(
+                        f"{family} draw of {var_names[0]!r} fixes no event size the "
+                        "compiled runtime can build it at: the size of "
+                        f"{' and '.join(map(repr, unsized))} is left to the data; "
+                        "declare its type among the program's parameters, as "
+                        f"`{unsized[0]} : Real[Fin 3]`",
+                        line,
+                        col,
+                    )
                 raise CompileError(
                     f"{family} draw of {var_names[0]!r} fixes no event size the "
                     f"compiled runtime can build it at: name its axis with "
@@ -12172,13 +12201,11 @@ class _ProgramsMixin:
         if (
             record is not None
             and record.event_rank == 1
-            and not record.event_sources
             and record.support == "simplex"
         ):
-            # A simplex family whose parameters fix no width draws a point
-            # of the simplex over its event axis: the ``[over=...]`` axis
-            # when one is written, else the extent the checked program
-            # gives the draw.
+            # A simplex family draws a point of the simplex over its event
+            # axis: the ``[over=...]`` axis when one is written, else the
+            # extent the checked program gives the parameter or the draw.
             width = (
                 event_size
                 if event_size is not None
@@ -12186,11 +12213,19 @@ class _ProgramsMixin:
                 if checked_event is not None
                 else None
             )
+            if width is None and any(
+                isinstance(argument_by_name.get(source), DrawArgName)
+                for source in record.event_sources
+            ):
+                # The parameter's length is the data's, and the draw's with it.
+                return OpenSimplex(name=f"_{var_names[0]}")
             if width is None:
                 raise CompileError(
                     f"{family} draw of {var_names[0]!r} fixes no simplex "
-                    f"dimension: name its axis with ``[over=K]`` or annotate "
-                    f"it (``{var_names[0]} : K <- {family}(...)``)",
+                    f"dimension: name its axis with ``[over=K]``, annotate "
+                    f"it (``{var_names[0]} : K <- {family}(...)``), or give its "
+                    f"{' or '.join(map(repr, record.event_sources or record.parameter_names))}"
+                    " a fixed size",
                     line,
                     col,
                 )
@@ -12247,60 +12282,6 @@ class _ProgramsMixin:
             "Gamma",
         ):
             return PositiveReals(name=f"_{var_names[0]}", dim=1)
-        elif family == "Dirichlet":
-            # Inline Dirichlet's simplex dimension:
-            #
-            # * the ``[over=K]`` axis, when one is written;
-            # * else the extent the checked program gives the
-            #   concentration or the draw, so a concentration of fixed
-            #   width fixes the simplex;
-            # * ``Dirichlet([a_1, …, a_K])`` (parser flattens the
-            #   bracketed numeric sequence into K positional literal
-            #   floats) → K-simplex.
-            # * ``Dirichlet(alpha)`` with a single scalar literal →
-            #   simplex dimension comes from the program's declared
-            #   codomain (``dim`` for a ContinuousSpace,
-            #   ``cardinality`` for a SetObject) of at least one; a
-            #   draw that fixes none is refused.
-            sim_dim: int | None = (
-                event_size
-                if event_size is not None
-                else checked_event[-1]
-                if checked_event is not None
-                else None
-            )
-            n_literals = sum(
-                1
-                for a in args
-                if isinstance(a, (int, float)) or isinstance(a, DrawArgScalar)
-            )
-            if sim_dim is None and n_literals >= 2:
-                sim_dim = n_literals
-            if sim_dim is None:
-                for a in args:
-                    if isinstance(a, DrawArgList) and a.items:
-                        sim_dim = len(a.items)
-                        break
-                    if isinstance(a, (list, tuple)) and len(a) > 0:
-                        sim_dim = len(a)
-                        break
-            if sim_dim is None and isinstance(program_codomain, ContinuousSpace):
-                sim_dim = getattr(program_codomain, "dim", None)
-            if sim_dim is None and isinstance(program_codomain, SetObject):
-                # A discrete codomain of cardinality `k` indexes a
-                # k-simplex of class probabilities.
-                sim_dim = getattr(program_codomain, "cardinality", None)
-            if sim_dim is None or sim_dim < 1:
-                raise CompileError(
-                    f"Dirichlet draw of {var_names[0]!r} fixes no simplex "
-                    f"dimension: give the concentration as a list, annotate "
-                    f"the draw with the simplex's object "
-                    f"(``{var_names[0]} : K <- Dirichlet(...)``), or name it "
-                    f"with ``[over=K]``",
-                    line,
-                    col,
-                )
-            return Simplex(name=f"_{var_names[0]}", dim=sim_dim)
         elif family == "OneHotCategorical" or (
             family == "Multinomial" and event_size is not None
         ):

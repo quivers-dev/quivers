@@ -96,10 +96,11 @@ def test_an_annotated_one_hot_categorical_is_one_vector_over_the_classes() -> No
     assert float(w.sum()) == 1.0
 
 
-def test_explicit_one_coordinate_codomain_fixes_the_singleton_simplex() -> None:
-    # The declared Real 1 codomain fixes extent 1 on both checked and native
-    # paths; it is not an unsized vector or an invented minimum dimension.
-    program = _program("let w <- sample Dirichlet(concentration=2.0)")
+def test_a_space_of_single_numbers_leaves_the_simplex_unsized() -> None:
+    # Real 1 holds a table of any length, so the length is written at the draw.
+    with pytest.raises(QiecDiagnosticError, match="nothing fixes how many entries"):
+        _program("let w <- sample Dirichlet(concentration=2.0)")
+    program = _program("let w <- sample Dirichlet(concentration=[2.0])")
     point = torch.ones(1)
     torch.testing.assert_close(
         program.morphism.log_joint(torch.zeros(1, 1), {"w": point}).sum(),

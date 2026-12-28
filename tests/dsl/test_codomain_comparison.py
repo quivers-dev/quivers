@@ -287,13 +287,14 @@ def test_no_plate_ranges_over_a_value_set() -> None:
     )
 
 
-@pytest.mark.parametrize("width", [1, 3])
+@pytest.mark.parametrize("width", [2, 3])
 def test_data_sized_axes_take_the_codomain_width(width: int) -> None:
     """A returned vector whose extents only data would size takes the width.
 
     The location vector and the square scale factor of a multivariate
-    normal returned at `Real N` are sized `N`, at width one as at three,
-    so the program's inputs are typed by its codomain.
+    normal returned at `Real N` are sized `N`, so the program's inputs are
+    typed by its codomain. `Real 1` holds tables of single numbers, and
+    leaves the axes to the data (`test_open_widths`).
     """
     source = (
         "object Row : FinSet 4\n"
@@ -668,7 +669,7 @@ _FINITE_MISMATCHES = {
     "a vector": ("Dim", _VECTOR, ""),
     "simplex weights": (
         "Class",
-        "    let x <- sample Dirichlet(concentration=1.0)\n    return x\n",
+        "    let x <- sample Dirichlet(concentration=[1.0, 1.0, 1.0])\n    return x\n",
         "",
     ),
     "a truth value": ("Row", "    return b\n", "(b : Bool)"),

@@ -498,7 +498,7 @@ class LocatedTabulation(ValueModel):
     dimensions: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-class LocatedCodomain(dx.Model):
+class LocatedCodomain(ValueModel):
     """A program codomain factor the compiler compared with the program's return.
 
     Parameters
@@ -535,8 +535,6 @@ class LocatedCodomain(dx.Model):
     unpaired : bool
         Whether the program returns another number of values than its
         codomain has factors, and ``elements`` are those of all of them.
-    open_extent : bool
-        Whether only input data fix the size of an axis of the return.
     program : str
         The program's name in the flat program.
     returned_type : str
@@ -548,14 +546,15 @@ class LocatedCodomain(dx.Model):
     factor_line: int
     factor_column: int
     object_name: str | None
-    elements: tuple[CodomainElement, ...]
+    elements: tuple[CodomainElement, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
     coordinate: bool
     fits: bool
     returned: str = ""
     counted: bool = False
     finite: bool = False
     unpaired: bool = False
-    open_extent: bool = False
     program: str = ""
     returned_type: str = ""
 
@@ -648,6 +647,8 @@ class LocatedDraw(dx.Model):
     codomain_length : int or None
         The length the program's codomain gave the draw's event, where the
         step states none, else None.
+    length_fixed : bool
+        Whether that codomain is one the program returns the draw at.
     line : int
         The step's 1-based line in the checked file, or 0 for a step of
         another file, as a program drawn in place has.
@@ -665,6 +666,7 @@ class LocatedDraw(dx.Model):
     codomain_length: int | None
     line: int
     column: int
+    length_fixed: bool = True
 
     @property
     def law(self) -> tuple[str, str, str, tuple[str, ...], int]:
@@ -817,7 +819,9 @@ class CheckedFile(ValueModel):
     tabulations: tuple[LocatedTabulation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
-    codomains: tuple[LocatedCodomain, ...] = ()
+    codomains: tuple[LocatedCodomain, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     codomain_draws: tuple[LocatedCodomainDraw, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -1525,7 +1529,6 @@ class MigrationUnit(ValueModel):
                     counted=factor.counted,
                     finite=factor.finite,
                     unpaired=factor.unpaired,
-                    open_extent=factor.open_extent,
                     program=factor.program,
                     returned_type=factor.returned_type,
                 )
@@ -1911,6 +1914,7 @@ def _located_draws(
                 extents=tuple(render_static(extent) for extent in draw.extents),
                 event_rank=draw.event_rank,
                 codomain_length=draw.codomain_length,
+                length_fixed=draw.length_fixed,
                 line=place.line if place is not None and here else 0,
                 column=draw.step_col,
             )

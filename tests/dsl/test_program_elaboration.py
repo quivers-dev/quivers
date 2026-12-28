@@ -1283,7 +1283,7 @@ def test_a_draw_reading_the_latent_inside_a_block_is_refused() -> None:
 @pytest.mark.parametrize(
     ("draw", "shape"),
     [
-        ("let pc <- sample Dirichlet(concentration=1.0)", (3,)),
+        ("let pc <- sample Dirichlet(concentration=1.0) [over=Cat]", (3,)),
         ("let pc : Cat <- sample Dirichlet(concentration=1.0)", (3,)),
         ("let pc : Item <- sample Dirichlet(concentration=[1.0, 2.0])", (5, 2)),
         ("let pc : Item <- sample Dirichlet(concentration=1.0) [over=Cat]", (5, 3)),
@@ -1300,6 +1300,48 @@ def test_a_vector_family_gathers_its_spread_literals(
     module = _module(source)
     sampled = _sampled_types(module, "prog")["pc"]
     assert sampled == "Real[" + ", ".join(f"Fin {item}" for item in shape) + "]"
+
+
+@pytest.mark.parametrize(
+    ("codomain", "returned"),
+    [
+        ("Real 1", "pc"),
+        ("Real 1", "sum(pc)"),
+        ("Real 3", "2.0 * pc"),
+        ("Real 1 * Real 3", "(pc, [1.0, 2.0, 3.0])"),
+    ],
+)
+def test_a_vector_draw_of_one_number_needs_its_length(
+    codomain: str, returned: str
+) -> None:
+    source = (
+        f"object Cat : FinSet 3\nprogram prog : Cat -> {codomain}\n"
+        "    let pc <- sample Dirichlet(concentration=1.0)\n"
+        f"    return {returned}\nexport prog\n"
+    )
+    with pytest.raises(QiecDiagnosticError, match="nothing fixes how many entries") as (
+        refusal
+    ):
+        _module(source)
+    assert "[over=K]" in refusal.value.message
+    written = source.replace("1.0)", "1.0) [over=Cat]")
+    assert _sampled_types(_module(written), "prog")["pc"] == "Real[Fin 3]"
+
+
+@pytest.mark.parametrize(
+    ("codomain", "returned"),
+    [("Real 3", "pc"), ("Real 1 * Real 3", "(rate, pc)")],
+)
+def test_a_vector_draw_takes_the_length_of_the_row_it_is_returned_at(
+    codomain: str, returned: str
+) -> None:
+    module = _module(
+        f"object Cat : FinSet 2\nprogram prog : Cat -> {codomain}\n"
+        "    let rate <- sample Gamma(concentration=2.0, rate=1.0)\n"
+        "    let pc <- sample Dirichlet(concentration=1.0)\n"
+        f"    return {returned}\nexport prog\n"
+    )
+    assert _sampled_types(module, "prog")["pc"] == "Real[Fin 3]"
 
 
 def test_an_integer_atom_beside_an_integer_family_shares_its_element() -> None:

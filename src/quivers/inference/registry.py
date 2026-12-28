@@ -54,10 +54,14 @@ from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous._matrix import PositiveDefiniteTransform
 from quivers.effects.subsample import refuse_subsampling
 from quivers.continuous.plate import PlateDraw
-from quivers.continuous.morphisms import ContinuousMorphism, MarginalizedFactor
+from quivers.continuous.morphisms import (
+    AnySpace,
+    ContinuousMorphism,
+    MarginalizedFactor,
+)
 from quivers.continuous.program_steps import Call, Draw, Let, Observe, Scan, Score
 from quivers.continuous.programs import MonadicProgram
-from quivers.continuous.spaces import ContinuousSpace
+from quivers.continuous.spaces import ContinuousSpace, OpenSimplex
 from quivers.effects.trace_types import Trace
 
 
@@ -596,8 +600,24 @@ def _constrained_shape(
     return (*plate_shape, *event)
 
 
+def _drawing_space(morphism: ContinuousMorphism) -> AnySpace:
+    """The space of one row of a site's law.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism
+        The law, optionally plated.
+
+    Returns
+    -------
+    AnySpace
+        The codomain of the law a plate repeats, or of the law itself.
+    """
+    return (morphism.family if isinstance(morphism, PlateDraw) else morphism).codomain
+
+
 def _site_geometry(
-    morphism: ContinuousMorphism, names: int
+    morphism: ContinuousMorphism, names: int, drawn: torch.Tensor | None
 ) -> tuple[_constraints.Constraint, int, int, tuple[int, ...], tuple[int, ...]]:
     """Read declared event geometry independently of continuous support transforms.
 
@@ -607,6 +627,9 @@ def _site_geometry(
         Native drawing law, optionally plated.
     names : int
         Number of evenly destructured variable bindings.
+    drawn : torch.Tensor or None
+        A value the site took, which sizes an event axis only the data fix;
+        ``None`` for a law read without a run.
 
     Returns
     -------
@@ -615,8 +638,11 @@ def _site_geometry(
     """
     plated = isinstance(morphism, PlateDraw)
     law = morphism.family if plated else morphism
-    codomain = law.codomain
+    codomain = _drawing_space(morphism)
     event = codomain.event_shape if isinstance(codomain, ContinuousSpace) else ()
+    if isinstance(codomain, OpenSimplex):
+        assert drawn is not None
+        event = (drawn.shape[-1],)
     # Destructuring partitions the final output axis, as trace extraction does.
     if names > 1 and event:
         if event[-1] % names:
@@ -697,7 +723,9 @@ def _trace_latent_values(
         if selected is not None and not selected.intersection(names):
             continue
         support, dimension, size, plate, event = _site_geometry(
-            record.morphism, len(names)
+            record.morphism,
+            len(names),
+            record.value if isinstance(record.value, torch.Tensor) else None,
         )
         shape = _constrained_shape(
             support, dimension, plate or ((size,) if size else ()), event
@@ -720,6 +748,7 @@ def _latent_site(
     spec_index: int,
     flat_offset: int,
     occurrence_shape: tuple[int, ...] = (),
+    drawn: torch.Tensor | None = None,
 ) -> LatentSite:
     """Describe one latent site from the morphism it draws from.
 
@@ -739,6 +768,8 @@ def _latent_site(
         The site's first index in the flat unconstrained vector.
     occurrence_shape : tuple[int, ...]
         Extents of the site's enclosing loops or traversals, outermost first.
+    drawn : torch.Tensor or None
+        A value the site took in a run, or ``None`` without one.
 
     Returns
     -------
@@ -759,7 +790,7 @@ def _latent_site(
         )
     is_plate = isinstance(morphism, PlateDraw)
     support, constrained_dim, plate_index_size, plate_shape, event_shape = (
-        _site_geometry(morphism, names)
+        _site_geometry(morphism, names, drawn)
     )
     if support.is_discrete:
         raise ValueError(
@@ -815,7 +846,7 @@ def _drawing_programs(program: MonadicProgram) -> bool:
 
 
 def _input_dependent_sites(program: MonadicProgram) -> bool:
-    """Whether a program reaches sites that its steps alone do not list.
+    """Whether a program's steps leave its sites, or a site's width, to a run.
 
     Parameters
     ----------
@@ -825,8 +856,8 @@ def _input_dependent_sites(program: MonadicProgram) -> bool:
     Returns
     -------
     bool
-        ``True`` when its steps do not list its sites, or it calls or
-        scans a program that draws.
+        ``True`` when its steps do not list its sites, it calls or scans a
+        program that draws, or only the data fix how many entries a draw has.
     """
     if not program.steps_list_sites:
         return True
@@ -835,6 +866,12 @@ def _input_dependent_sites(program: MonadicProgram) -> bool:
             inner = spec.program if isinstance(spec, Call) else spec.step
             if isinstance(inner, MonadicProgram) and _drawing_programs(inner):
                 return True
+        if (
+            isinstance(spec, Draw)
+            and isinstance(law := program.step_module(spec), ContinuousMorphism)
+            and isinstance(_drawing_space(law), OpenSimplex)
+        ):
+            return True
     return False
 
 
@@ -962,8 +999,9 @@ class LatentRegistry:
         if _input_dependent_sites(model):
             raise ValueError(
                 "LatentRegistry.from_model: the program's steps do not list its "
-                "sites (it runs a checked computation, or scans or calls a "
-                "program that draws), so how many latent sites it has depends "
+                "sites or their widths (it runs a checked computation, scans or "
+                "calls a program that draws, or draws as many entries as its "
+                "data give), so its latent coordinates depend "
                 "on its input; build the registry from a run with "
                 "LatentRegistry.from_trace(model, trace(model, x, observations))"
             )
@@ -1080,6 +1118,7 @@ class LatentRegistry:
                     spec_index,
                     flat_cursor,
                     record.occurrence_shape,
+                    record.value if isinstance(record.value, torch.Tensor) else None,
                 )
                 sites[site.name] = site
                 flat_cursor += site.flat_length

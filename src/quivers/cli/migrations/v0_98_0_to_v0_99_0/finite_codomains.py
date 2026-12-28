@@ -13,21 +13,20 @@ and the type itself for values of a declared type. The plates of a returned
 table lead, so they are not written. A codomain with another number of
 factors than the program returns values is written as one factor per value.
 
-Two spaces need a declaration, inserted before the first program that can
-name it. A coordinate space gives a vector whose length only the input data
-fix its own width, so numbers with such an axis are returned at
-``family Measurement : Type = Real``, whose values are single numbers. A
-table of tuples is returned at an object of the product of its components'
-spaces.
+A table of tuples is returned at an object of the product of its components'
+spaces, which is declared before the first program that can name it.
 
 A class whose number is fixed only by the input data is an element of no
 set the source can write. The program returns its position,
 ``return int(choice)``, at ``Int``; a caller that needs the class is refused
 with the compiler's message.
 
-A draw may take the length of its value from the codomain, as
-``Dirichlet(concentration=1.0)`` does at ``Cat``; a program that changes its
-codomain states that length at the draw, ``[over=Cat]``.
+At v0.98.0 a draw given one number took the length of its value from the
+codomain, as ``Dirichlet(concentration=1.0)`` did at ``Cat``, whether or not
+the program returned it. A codomain says how long a draw is only when the
+draw is returned at a row of fixed length, ``Real 3`` say. Any other such
+draw, and one in a program that changes its codomain, states its length,
+``[over=Cat]``.
 
 Whether a value fits its codomain is the compiler's comparison, so the hop
 reads it from a check of the unit. Once every codomain is rewritten, each
@@ -56,7 +55,6 @@ from quivers.cli.migrations._unit import (
 )
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.codomain_objects import (
     _declared_names,
-    _members,
     _programs,
     _scopes,
     _shared_headers,
@@ -69,18 +67,16 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.codomain_sized_draws import (
     _stated,
 )
 from quivers.dsl.program_elaboration import CodomainElement
+from quivers.qiec.types import render_static
 
 __all__: list[str] = []
 
 _RELEASE = "v0.98.0"
 """The release whose programs the hop reads."""
 
-_COORDINATES: Mapping[str, tuple[str, str]] = {
-    "Real": ("Values", "Measurement"),
-    "Complex": ("ComplexValues", "ComplexMeasurement"),
-}
+_COORDINATES: Mapping[str, str] = {"Real": "Values", "Complex": "ComplexValues"}
 """The number types with a coordinate space, each with the name an object of
-it and an alias of it take in an inserted declaration."""
+it takes in an inserted declaration."""
 
 _VALUE_NAMES: Mapping[str, str] = {
     "Bool": "Flags",
@@ -163,14 +159,15 @@ def site_bound(view: SchemaView) -> int:
     Returns
     -------
     int
-        The factors of the program codomains; each is rewritten at most
-        once, and no rewritten one is rewritten again.
+        The factors of the program codomains and the draws given one
+        number; each is rewritten at most once, and no rewritten one is
+        rewritten again.
     """
     return sum(
         len(_factors(view, codomain))
         for program in _programs(view)
         if (codomain := view.field(program, "codomain")) is not None
-    )
+    ) + sum(1 for step in _draws(view) if len(_numbers(view, step)) == 1)
 
 
 def _after(elements: Sequence[CodomainElement], index: int) -> int:
@@ -239,48 +236,9 @@ class _Spaces:
             for body, member in reversed(reached)
             for name, space in reversed(_spaces_before(view, body, member))
         }
-        self.aliases = {
-            space: name
-            for body, member in reversed(reached)
-            for name, space in reversed(self._aliases_before(body, member))
-        }
         self.names = {
             name for body, _ in self.scopes for name in _declared_names(view, body)
         }
-
-    def _aliases_before(self, body: str | None, member: str) -> list[tuple[str, str]]:
-        """The names a body gives builtin types before one of its members.
-
-        Parameters
-        ----------
-        body : str | None
-            A module or signature, or None for the file.
-        member : str
-            The member.
-
-        Returns
-        -------
-        list[tuple[str, str]]
-            Each ``family`` that is another name of a type, with the type
-            as written.
-        """
-        view = self.view
-        found: list[tuple[str, str]] = []
-        for item in _members(view, body):
-            if view.span(item)[0] >= view.span(member)[0]:
-                break
-            declaration = _unexported(view, item)
-            definition = view.field(declaration, "definition")
-            name = view.field(declaration, "name")
-            if (
-                view.kind(declaration) == "family_spec"
-                and name is not None
-                and definition is not None
-                and not view.fields(declaration, "parameters")
-                and not view.fields(declaration, "indices")
-            ):
-                found.append((view.text(name), view.text(definition)))
-        return found
 
     def _place(self, factor: LocatedCodomain) -> str:
         """The program's place, as a refusal names it.
@@ -366,14 +324,16 @@ class _Spaces:
         """
         node = factor.elements[index]
         if node.kind in _COORDINATES:
-            return f"{node.kind} 1", _COORDINATES[node.kind][0], True
+            return f"{node.kind} 1", _COORDINATES[node.kind], True
         if node.kind in _VALUE_NAMES:
             return node.kind, _VALUE_NAMES[node.kind], True
         if node.kind == "Fin" and node.written is not None:
             if node.written.isdigit():
                 return f"FinSet {node.written}", f"Positions{node.written}", True
             return node.written, node.written, False
-        for flat in node.names:
+        for named in node.names:
+            arguments = ", ".join(render_static(item) for item in named.arguments)
+            flat = f"{named.name}[{arguments}]" if arguments else named.name
             written = self.context.unit.spelled(
                 self.context.path, factor.program_line, flat
             )
@@ -493,14 +453,6 @@ class _Spaces:
                 continue
             if node.data_sized:
                 found.append("Int")
-            elif node.kind in _COORDINATES and factor.open_extent:
-                alias = self.aliases.get(node.kind)
-                if alias is None:
-                    name = _COORDINATES[node.kind][1]
-                    alias = self._declare(
-                        factor, name, f"family {name} : Type = {node.kind}", self.outer
-                    )
-                found.append(alias)
             else:
                 found.append(self.leaf(factor, index)[0])
             index += 1
@@ -572,17 +524,50 @@ def _positions(
     return list(edits.values())
 
 
+def _unfixed_lengths(view: SchemaView, draws: Sequence[LocatedDraw]) -> dict[int, Edit]:
+    """State the length of each draw the program does not return at a row.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    draws : Sequence[LocatedDraw]
+        Every draw of the file's programs.
+
+    Returns
+    -------
+    dict[int, Edit]
+        The rewrite of each such draw the file writes, by the byte at which
+        its step starts.
+
+    Raises
+    ------
+    MigrationError
+        If one step is drawn at several lengths.
+    """
+    holders = {
+        line_column(view.source, view.span(step)[0]): program
+        for step, program in _draws(view).items()
+    }
+    found: dict[int, Edit] = {}
+    for draw in draws:
+        held = holders.get((draw.line, draw.column + 1)) if draw.line else None
+        if held is not None and not draw.length_fixed:
+            found.update(_lengths(view, held, draw.program, draws))
+    return found
+
+
 def _lengths(
     view: SchemaView, program: str, name: str, draws: Sequence[LocatedDraw]
 ) -> dict[int, Edit]:
-    """State the length of each draw that takes it from a rewritten codomain.
+    """State the length of each draw that takes it from the codomain.
 
     Parameters
     ----------
     view : SchemaView
         The parse of the file.
     program : str
-        The program whose codomain is rewritten.
+        The program whose draws are read.
     name : str
         Its name in the flat program.
     draws : Sequence[LocatedDraw]
@@ -655,7 +640,8 @@ def finite_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     -------
     list[Edit]
         The rewritten codomains, with the declarations, positions and
-        lengths they need.
+        lengths they need, and the length of each draw that takes it from a
+        codomain the program does not return it at.
 
     Raises
     ------
@@ -669,14 +655,17 @@ def finite_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
         for factor in checked.codomains
         if factor.finite and not factor.fits and not factor.counted
     ]
+    unfixed = _unfixed_lengths(view, checked.draws)
     if not pending:
-        return []
+        return list(unfixed.values())
     headers = {
         line_column(view.source, view.span(program)[0])[0]: program
         for program in _programs(view)
     }
     declared: dict[str, tuple[int, str]] = {}
-    edits: dict[tuple[int, int], Edit] = {}
+    edits: dict[tuple[int, int], Edit] = {
+        (edit.start, edit.end): edit for edit in unfixed.values()
+    }
     for line in sorted({factor.program_line for factor in pending}):
         program = headers[line]
         # A functor's program is compared at its parameters' signatures, and

@@ -492,9 +492,6 @@ STORED = {
     "testing/terms.py:family_type",
     # a refusal its caller catches and drops, to test the law instead
     "dsl/loading.py:_law_carriers",
-    # a name in the record of a compared codomain, which a migration alone reads,
-    # and writes as the scope it edits spells it
-    "dsl/program_elaboration.py:_type_names",
     # a type with no names in it: a semiring's carrier, an index sort
     "dsl/modules/elaborate.py:_bound_weights",
     "dsl/modules/elaborate.py:_realize",

@@ -90,7 +90,12 @@ from quivers.continuous.measure import (
     Restrict as _MeasureRestrict,
 )
 from quivers.continuous.supports import stated_support
-from quivers.continuous.spaces import ContinuousSpace, Euclidean, ProductSpace
+from quivers.continuous.spaces import (
+    ContinuousSpace,
+    Euclidean,
+    OpenSimplex,
+    ProductSpace,
+)
 from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
 from quivers.continuous.family_spec import (
     FAMILY_REGISTRY,
@@ -5166,8 +5171,8 @@ def make_inline_distribution(
     # `builders` entry carries a dim-agnostic builder; here we
     # replace it with a closure that captures the codomain dim so the
     # resulting torch distribution has the right event_shape at
-    # construction.
-    if family in _DIM_DEPENDENT_FAMILIES:
+    # construction. A width only the data give is the parameter's own.
+    if family in _DIM_DEPENDENT_FAMILIES and not isinstance(codomain, OpenSimplex):
         dist_builder = _dim_dependent_builder(family, codomain)
     morph = MixedInlineDistribution(
         domain,
