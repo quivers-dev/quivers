@@ -55,13 +55,14 @@ from torch.distributions import constraints as _constraints
 from quivers._lazy import lazy_module
 from quivers._positions import demand, largest
 from quivers.continuous._closed_probability import _check_trial_count_source
+from quivers.continuous._components import component_continuity, component_widths
 from quivers.continuous.morphisms import (
     AnySpace,
     ContinuousMorphism,
     SampledComposition,
     _event_dim,
 )
-from quivers.continuous.spaces import ContinuousSpace, ProductSpace
+from quivers.continuous.spaces import ProductSpace
 from quivers.continuous.program_steps import (
     Call,
     Draw,
@@ -82,7 +83,7 @@ from quivers.continuous.plate import PlateDraw, VectorisedObserve
 from quivers.continuous.deterministic import SequenceFunction
 from quivers.continuous.scan import ScanMorphism
 from quivers.core.morphisms import Morphism, as_torch_module
-from quivers.core.objects import FinSet, ProductSet
+from quivers.core.objects import FinSet
 from quivers.qiec.types import IndexTerm, TypeExpr
 from quivers.qiec.programs import ProgramEntry
 
@@ -636,14 +637,11 @@ class MonadicProgram(ContinuousMorphism):
         self._plate_widths: dict[
             str, tuple[nn.Module, int, tuple[int | None, ...]]
         ] = {}
-        # compute input component dimensions for param splitting
-        if params is not None and len(params) > 1:
-            self._param_dims = self._compute_component_dims(domain)
-            self._param_is_continuous = self._compute_component_continuous(domain)
-
-        else:
-            self._param_dims = None
-            self._param_is_continuous = None
+        # The input's factors, one per named parameter.
+        self._param_dims = None if params is None else component_widths(domain)
+        self._param_is_continuous = (
+            None if params is None else component_continuity(domain)
+        )
 
         # Each draw's morphism registers as a named submodule so its
         # parameters are visible to optimizers.
@@ -874,58 +872,6 @@ class MonadicProgram(ContinuousMorphism):
         if module is None:
             raise KeyError(step_key(step))
         return module
-
-    @staticmethod
-    def _compute_component_dims(space: AnySpace) -> list[int]:
-        """Compute per-component feature dimensions for a product space.
-
-        Parameters
-        ----------
-        space : AnySpace
-            A product space (ProductSet or similar).
-
-        Returns
-        -------
-        list[int]
-            Feature dimensions for each component.
-        """
-        if isinstance(space, (ProductSet, ProductSpace)):
-            dims = []
-
-            for c in space.components:
-                if isinstance(c, ContinuousSpace):
-                    dims.append(c.dim)
-
-                else:
-                    # discrete FinSet component: 1 dimension (index)
-                    dims.append(1)
-
-            return dims
-
-        # non-product: single component
-        if isinstance(space, ContinuousSpace):
-            return [int(space.dim)]
-
-        return [1]
-
-    @staticmethod
-    def _compute_component_continuous(space: AnySpace) -> list[bool]:
-        """Determine which components of a product space are continuous.
-
-        Parameters
-        ----------
-        space : AnySpace
-            A product space.
-
-        Returns
-        -------
-        list[bool]
-            True for continuous components, False for discrete.
-        """
-        if isinstance(space, (ProductSet, ProductSpace)):
-            return [isinstance(c, ContinuousSpace) for c in space.components]
-
-        return [isinstance(space, ContinuousSpace)]
 
     def _check_domain_input(self, x: torch.Tensor) -> None:
         """Check the input before the reference run maps over its rows."""
@@ -1314,7 +1260,7 @@ class MonadicProgram(ContinuousMorphism):
                 morph = self._modules[step_key(spec)]
                 assert morph is not None
                 morph_cm = cast(ContinuousMorphism, morph)
-                dims = self._compute_component_dims(morph_cm.codomain)
+                dims = component_widths(morph_cm.codomain)
                 splits = torch.split(result, dims, dim=-1)
 
                 for var_name, chunk in zip(spec.names, splits):

@@ -60,6 +60,7 @@ from quivers.qiec.numbers import (
     number_kind,
 )
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
+from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     BOOL,
     IndexLiteral,
@@ -72,6 +73,7 @@ from quivers.qiec.types import (
     UNIT,
     is_type,
     fin_extent,
+    fin_type,
     render_static,
     sum_summands,
 )
@@ -517,7 +519,6 @@ def _hold_to_extent(type_: TypeExpr, value: object, path: str) -> None:
     if not isinstance(extent, IndexLiteral) or not isinstance(extent.value, int):
         return
     size = extent.value
-    expected = render_static(element)
 
     def hold(item: object, where: str) -> None:
         """Refuse an entry, or an entry of an array, outside the extent.
@@ -552,14 +553,35 @@ def _hold_to_extent(type_: TypeExpr, value: object, path: str) -> None:
                 and not 0 <= int(item) < size
             )
         if outside:
-            raise HostValueError(
-                where,
-                expected,
-                f"{_json(item)} is outside {expected}, whose {size} elements are "
-                f"the positions 0 to {size - 1}",
-            )
+            raise outside_extent(where, _json(item), size)
 
     hold(value, path)
+
+
+def outside_extent(path: str, given: str, size: int) -> HostValueError:
+    """The refusal of a number that is no position of ``Fin n``.
+
+    Parameters
+    ----------
+    path : str
+        The path of the number.
+    given : str
+        The number, as the refusal shows it.
+    size : int
+        The number of elements.
+
+    Returns
+    -------
+    HostValueError
+        The refusal, for the caller to raise.
+    """
+    expected = render_static(fin_type(IndexLiteral(value=size, sort=NAT)))
+    return HostValueError(
+        path,
+        expected,
+        f"{given} is outside {expected}, whose {size} elements are "
+        f"the positions 0 to {size - 1}",
+    )
 
 
 def _family_shape(

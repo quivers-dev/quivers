@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 import weakref
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import TypeIs, cast
 
 import torch
@@ -54,6 +55,7 @@ from quivers.continuous.program_steps import (
 from quivers.continuous.programs import _lookup_arg
 
 from quivers.continuous.programs import GivenValue, MonadicProgram
+from quivers.effects._input_components import split_components
 from quivers.effects.base import (
     Contribution,
     EffectHandler,
@@ -69,6 +71,7 @@ from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.host_layout import (
     ValueRanges,
     host_entry,
+    input_refusal,
     nested_arrays,
     numbers_tensor,
     rendered_shape,
@@ -1524,17 +1527,24 @@ class _HostSteps:
         """
         program = self.program
         assert program._params is not None
-        assert program._param_dims is not None
         assert program._param_is_continuous is not None
-        splits = torch.split(self.x, program._param_dims, dim=-1)
-        parts: list[torch.Tensor] = []
-        for chunk, continuous in zip(splits, program._param_is_continuous, strict=True):
-            if not continuous and chunk.shape[-1] == 1:
-                parts.append(chunk.squeeze(-1))
-            else:
-                parts.append(chunk)
+        contract = program.input_contract
+        splits = split_components(
+            self.x,
+            program.domain,
+            program._params,
+            "the program" if contract is None else f"program {contract.name!r}",
+            partial(input_refusal, program),
+        )
         del argument
-        return tuple(parts)
+        return tuple(
+            part.squeeze(-1)
+            if not continuous and part.dim() > 1 and part.shape[-1] == 1
+            else part
+            for part, continuous in zip(
+                splits, program._param_is_continuous, strict=True
+            )
+        )
 
     def _input(
         self, spec: Draw | Observe, env: dict[str, torch.Tensor]

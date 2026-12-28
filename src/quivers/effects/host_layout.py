@@ -21,8 +21,10 @@ from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.execution import (
     ExecutionFailure,
     host_argument,
+    host_value_failure,
     refuse_host_argument,
 )
+from quivers.qiec.host_values import HostValueError
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import KernelRegistry, NamedComputation
 from quivers.qiec.numbers import NumberDomain, number_kind
@@ -71,6 +73,36 @@ def host_entry(
             "computation to read its data at"
         )
     return entry, registry
+
+
+def input_refusal(
+    program: MonadicProgram, name: str, error: HostValueError
+) -> Exception:
+    """The error of an input entry that is no element of its parameter's set.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    name : str
+        The parameter.
+    error : HostValueError
+        What did not read.
+
+    Returns
+    -------
+    Exception
+        The located failure the program's checked computation raises for the
+        same argument; ``error`` itself for a program built without one.
+    """
+    if program.host_entry is None:
+        return error
+    declared = next(
+        parameter.type
+        for parameter in program.host_entry.parameters
+        if parameter.name == name
+    )
+    return host_value_failure(program.host_entry, name, declared, error, "program")
 
 
 def structured_layout(

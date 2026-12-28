@@ -256,8 +256,8 @@ and extent parameters use a preceding bracketed telescope; see the
 
 ## Named parameters
 
-When the domain is a product, `params` names its components so that steps can read
-them by name:
+`params` names the components of the domain, one name for each factor of a product or
+one name for a domain that is not a product, so that steps can read them by name:
 
 <!-- python: skip -->
 ```python
@@ -275,6 +275,10 @@ program = MonadicProgram(
     params=("a", "b"),
 )
 ```
+
+The input lays the components side by side on its last axis. A finite component is read
+back as a position even beside a real one, which gives the whole input a floating dtype.
+A position outside its set, or one that is not an integer, is refused.
 
 At run time the program splits the input along its last axis and binds each part to
 its name. In QVR the names follow the program's name, `program f(a, b) : A * B -> Z`:

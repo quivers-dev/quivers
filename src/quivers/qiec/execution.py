@@ -4071,13 +4071,47 @@ def _refuse_host_value(
     ExecutionFailure
         With code ``qiec-run-argument`` at the entry's origin.
     """
-    _fail(
-        "qiec-run-argument",
-        f"{_host_parameter(computation, name, entry)} does not inhabit "
-        f"{_render_type(type_)}: {error.path} does not read as {error.expected}: "
-        f"{error.detail}",
-        computation.name,
-        computation.origin,
+    raise host_value_failure(computation, name, type_, error, entry)
+
+
+def host_value_failure(
+    computation: NamedComputation,
+    name: str,
+    type_: TypeExpr,
+    error: HostValueError,
+    entry: HostEntry,
+) -> ExecutionFailure:
+    """The located failure of a host value that does not read at its type.
+
+    Parameters
+    ----------
+    computation : NamedComputation
+        The entry's computation.
+    name : str
+        The parameter's name.
+    type_ : TypeExpr
+        The type it was read at.
+    error : HostValueError
+        What did not read, and where in the value.
+    entry : HostEntry
+        What the entry is, as the refusal names it.
+
+    Returns
+    -------
+    ExecutionFailure
+        The failure, with code ``qiec-run-argument`` at the entry's origin.
+    """
+    return ExecutionFailure(
+        ExecutionDiagnostic(
+            code="qiec-run-argument",
+            message=(
+                f"{_host_parameter(computation, name, entry)} does not inhabit "
+                f"{_render_type(type_)}: {error.path} does not read as "
+                f"{error.expected}: {error.detail}"
+            ),
+            computation=computation.name,
+            origin=computation.origin,
+        )
     )
 
 
