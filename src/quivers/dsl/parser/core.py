@@ -98,6 +98,22 @@ _BINDER_FIELDS: dict[str, tuple[str, str]] = {
     "typed_program_param": ("name", "program parameter"),
 }
 
+#: Each binder position whose name is read where ``not``, ``factor``,
+#: ``case`` and ``for`` may still be names, so that only a word that is
+#: itself a value could never be read there.
+_VALUE_BINDER_FIELDS: dict[str, tuple[str, str]] = {
+    "qiec_value_parameter": ("name", "parameter"),
+    "qiec_local_binding": ("name", "local binding"),
+    "let_axis_binder": ("name", "tabulation index"),
+    "let_case_branch": ("binder", "case function variable"),
+    "qiec_as_pattern": ("name", "pattern variable"),
+    "test_binder": ("name", "test variable"),
+    "test_let": ("name", "test binding"),
+}
+
+_LITERAL_WORDS = frozenset({"unit", "true", "false"})
+"""The reserved words that are values on their own."""
+
 _PROGRAM_LINE = re.compile(rb"^[ \t]*program\b", re.MULTILINE)
 _RETURN_WORD = re.compile(rb"\breturn\b")
 
@@ -511,7 +527,9 @@ def _reject_reserved_binders(tree: _Tree, file_path: str) -> None:
     """
     found: list[tuple[int, str, str]] = []
     for vid in tree.vertices:
-        binder = _BINDER_FIELDS.get(tree.kind(vid))
+        kind = tree.kind(vid)
+        words = _LITERAL_WORDS if kind in _VALUE_BINDER_FIELDS else RESERVED_LET_WORDS
+        binder = _VALUE_BINDER_FIELDS.get(kind, _BINDER_FIELDS.get(kind))
         if binder is None:
             continue
         field_name, role = binder
@@ -525,7 +543,7 @@ def _reject_reserved_binders(tree: _Tree, file_path: str) -> None:
                 if tree.kind(name_vid) != "identifier":
                     continue
                 word = tree.text(name_vid)
-                if word in RESERVED_LET_WORDS:
+                if word in words:
                     start = int(tree.consts(name_vid).get("start-byte", "0"))
                     found.append((start, word, role))
     # A lambda parameter spelled as a reserved word does not parse as a
