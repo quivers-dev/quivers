@@ -1640,6 +1640,33 @@ class MixedInlineDistribution(ContinuousMorphism):
         -------
         torch.Tensor
             As `log_prob` returns it.
+
+        Raises
+        ------
+        ParameterDomainError
+            If the law refuses its parameters, or a restricted measure has no
+            mass, with the site.
+        """
+        try:
+            return self._score_at(params, y)
+        except ParameterDomainError as error:
+            error.site = self.site
+            raise
+
+    def _score_at(self, params: list[torch.Tensor], y: torch.Tensor) -> torch.Tensor:
+        """Log-probability at resolved parameters, the site left to the caller.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter.
+        y : torch.Tensor
+            Observed values.
+
+        Returns
+        -------
+        torch.Tensor
+            As `log_prob` returns it.
         """
         dist = _validated_build(self._build_scored, params, defer=True)
         # A discrete value is scored at its support's dtype: floating

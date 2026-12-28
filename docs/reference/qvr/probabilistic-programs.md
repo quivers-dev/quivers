@@ -799,6 +799,19 @@ $\sum_k w_k |\mu_k|$, which is $\log \sum_k w_k$ for `MixtureNormal`. A family w
 `observe` step: a draw picks component $k$ with probability proportional to $w_k |\mu_k|$, and an
 observation scores the normalized density.
 
+A law restricted to an interval of mass zero has no normalized density. When the bounds or the base
+law's parameters leave no mass, for instance under
+`Restrict(base=Uniform(low=0.0, high=1.0), low=a, high=b)` at `a = 2` and `b = 3`, `sample` and
+`observe` steps refuse the law with
+`Normalize requires a finite positive measure mass`, and a sampler that proposes such a position
+rejects it. The mass is held as a logarithm, so an interval far in a tail keeps its density: the
+standard normal law restricted to values above `50` has log mass near $-1255$, and is scored
+exactly. Two limits remain. First, a log mass below the least float counts as mass zero, as for a
+standard normal law above `1e200`. Second, the reference machine integrates the density of a base
+law that has no tail formula, `StudentT` for instance, and may find no mass in an interval far in
+its tail that the compiled runtime scores. It refuses the law there too. A draw from `Restrict`
+that has to propose from the base law is refused when no proposal lands in the interval.
+
 A family whose value is a vector takes it in one named parameter.
 `Dirichlet(concentration=[1.0, 2.0, 3.0])` gives an explicit vector, and a single literal,
 `Dirichlet(concentration=1.0)`, is a symmetric concentration over a fixed output extent.
