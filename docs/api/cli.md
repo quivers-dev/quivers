@@ -348,7 +348,8 @@ Execution failures use stable codes including `qiec-run-computation`,
 `qiec-run-config`, `qiec-run-arity`, `qiec-run-static`, `qiec-run-provider`,
 `qiec-run-validator`, `qiec-run-argument`, `qiec-run-evaluation`,
 `qiec-run-unhandled` (a request on an instance no handler of the run serves),
-`qiec-run-fuel`, and `qiec-run-result`.
+`qiec-run-fuel`, `qiec-run-result`, and `qiec-program-abort` (a run whose program
+[aborts](../reference/qvr/probabilistic-programs.md#step-reference), which has density zero).
 
 ## `qvr test PATHS...`
 

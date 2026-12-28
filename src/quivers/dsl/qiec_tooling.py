@@ -207,6 +207,7 @@ QIEC_DIAGNOSTIC_CODES = frozenset(
         "qiec-reverse-sink-limit",
         "qiec-row-open",
         "qiec-row-overlap",
+        "qiec-program-abort",
         "qiec-run-argument",
         "qiec-parameter",
         "qiec-run-arity",
