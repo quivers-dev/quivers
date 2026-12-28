@@ -97,7 +97,7 @@ def test_same_value_distinguishes_actual_ranked_and_ordinary_artifacts(monkeypat
     # The receipt covers the whole Pyro artifact, including mask routing
     # and the Python bridge's finite-position and complex primitive helpers.
     assert encoding_digest(receipt) == (
-        "adf8b33e537b45129db8f3fc9ad8041cb7c3ed9d7033e0957d60759bb6606044"
+        "bc8230c0bcba8698c16c10fbb646821038ea1ebba8723ad23a1417d75a5c1838"
     )
 
 
