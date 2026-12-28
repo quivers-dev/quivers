@@ -499,10 +499,11 @@ def test_one_factor_is_tried_alongside_two_covariances() -> None:
 object K : FinSet 3
 object R : FinSet 2
 object C : FinSet 3
-program p : One -> One
+object Value : Real 1
+program p : One -> Value
     let S : K <- sample InverseWishart(df=6.0, scale_tril=L)
     let M <- sample MatrixNormal(loc=M0, row_covariance=U, col_covariance=V) [over=[R, C]]
-    return S
+    return S[0, 0]
 export p
 """).qiec
     assert module is not None
@@ -1390,11 +1391,12 @@ def test_index_maps_into_one_slice_can_use_the_zero_filling() -> None:
     entry = _entry("""object Item : FinSet 1
 object Resp : FinSet 4
 object Class : FinSet 2
-program p : Resp -> Resp
+object Value : Real 1
+program p : Resp -> Value
     let probs : Class <- sample HalfNormal(scale=1.0)
     marginalize cls : Class <- Categorical(probs=probs) [over=Item]
         observe r : Resp <- Normal(loc=0.0, scale=1.0) [via=idx]
-    return probs
+    return sum(probs)
 """)
     assert program_inputs(entry, STYLES[0].with_(integers="zeros"))["idx"] == [0] * 4
 
