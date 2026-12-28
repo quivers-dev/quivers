@@ -32,7 +32,7 @@ import torch
 import xarray as xr
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
-from quivers.diagnostics.posterior import waic
+from quivers.diagnostics.posterior import require_scores, waic
 from quivers.diagnostics.posterior_tables import SummaryTable
 
 type Criterion = Literal["loo", "waic", "kfold", "loo_subsample"]
@@ -437,6 +437,11 @@ def waic_estimate(
         ``elpd_waic_i = lpd_i - p_waic_i`` with ``p_waic_i`` the sample
         variance (divisor S - 1) of the pointwise log-likelihood
         [@vehtari2017loo].
+
+    Raises
+    ------
+    ValueError
+        If a score is not finite, or fewer than two draws are pooled.
     """
     result = waic(log_likelihood)
     pointwise = result.elpd_i.reshape(-1).to(torch.float64)
@@ -497,34 +502,6 @@ def good_k(num_samples: int) -> float:
 
 #: Fewest pooled draws for which PSIS has a tail of five importance ratios.
 PSIS_MIN_DRAWS = 25
-
-
-def require_scores(log_likelihood: torch.Tensor, *, criterion: str) -> None:
-    """Refuse an importance-sampling criterion over missing pointwise scores.
-
-    Parameters
-    ----------
-    log_likelihood : torch.Tensor
-        Scores ``(chain, draw, unit)``.
-    criterion : str
-        Criterion named in the error.
-
-    Raises
-    ------
-    ValueError
-        If a score is missing (``nan``), as the scores of a missing ``mi()``
-        response are.
-    """
-    missing = log_likelihood.isnan().any(dim=0).any(dim=0)
-    if bool(missing.any()):
-        raise ValueError(
-            f"{criterion} requires finite log likelihoods at every posterior "
-            f"draw; {int(missing.sum())} of {missing.numel()} units have "
-            "missing scores (rows with a missing mi() response). brms "
-            "reports NA for them too: score the responses without missing "
-            "values through resp, or the complete rows through "
-            "log_likelihood(new_data=...)"
-        )
 
 
 def require_psis_draws(count: int) -> None:
@@ -1198,7 +1175,6 @@ __all__ = [
     "pointwise_lpd",
     "psis_weights",
     "require_psis_draws",
-    "require_scores",
     "response_hash",
     "stacking_weights",
     "subsample_estimate",

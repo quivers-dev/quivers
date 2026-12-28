@@ -623,7 +623,37 @@ def to_datatree_any(
     )
 
 
+def recorded_scores(fit: xr.DataTree, name: str) -> torch.Tensor:
+    """Read one variable of a fit's log-likelihood group.
+
+    Parameters
+    ----------
+    fit : xr.DataTree
+        Fit with a ``log_likelihood`` group.
+    name : str
+        Variable of the group.
+
+    Returns
+    -------
+    torch.Tensor
+        A copy of the scores, shape ``(chain, draw, *unit)`` whatever the
+        order of the recorded dimensions.
+
+    Raises
+    ------
+    ValueError
+        If the group or the variable is missing.
+    """
+    if "log_likelihood" not in fit.children:
+        raise ValueError("the fit has no log_likelihood group")
+    dataset = fit["log_likelihood"].dataset
+    if name not in dataset.data_vars:
+        raise ValueError(f"the log_likelihood group has no variable {name!r}")
+    return torch.tensor(dataset[name].transpose("chain", "draw", ...).values)
+
+
 __all__ = [
+    "recorded_scores",
     "to_datatree",
     "to_datatree_any",
     "to_datatree_from_svi",

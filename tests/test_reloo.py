@@ -98,6 +98,27 @@ def test_undefined_constant_likelihood_tail_fits_are_refitted(threshold):
     assert (criterion.pareto_k == 0).all()
 
 
+def test_a_unit_impossible_at_a_draw_takes_its_exact_term_from_a_refit():
+    data, original, refit, calls = _conjugate()
+    scores = original.log_likelihood["y"].clone()
+    scores[0, 0, 1] = -math.inf
+    analysis = original.with_(log_likelihood={"y": scores})
+    result = analysis.reloo(refit, k_threshold=0.9)
+    assert [split.test for split in calls] == [(1,)]
+    held_out = float(data[1])
+    mean = float(data.sum() - data[1]) / 4
+    exact = norm.logpdf(held_out, loc=mean, scale=math.sqrt(1.25))
+    assert float(result.elpd_i[1]) == pytest.approx(exact, abs=2e-4)
+    untouched = original.loo()
+    np.testing.assert_array_equal(
+        result.elpd_i.values[[0, 2, 3]], untouched.elpd_i.values[[0, 2, 3]]
+    )
+    lpd = torch.logsumexp(scores[0], 0) - math.log(scores.shape[1])
+    assert float(result.p) == pytest.approx(
+        float(lpd.sum()) - float(result.elpd), rel=1e-12
+    )
+
+
 @pytest.mark.parametrize(
     "kind", ["missing", "wrong_rows", "integer", "nan", "complex", "empty"]
 )

@@ -45,7 +45,13 @@ from quivers.formulas import (
     model_weights,
 )
 from quivers.formulas._multivariate import bf, set_rescor
-from quivers.formulas._postprocess_loo import kfold_plan, unconstrained_draws
+from quivers.formulas import _postprocess_loo
+from quivers.formulas._postprocess_loo import (
+    CriterionScores,
+    criterion_scores,
+    kfold_plan,
+    unconstrained_draws,
+)
 from quivers.inference.mcmc.kernel import PotentialFn
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.modeling.artifact import load_fit, save_fit
@@ -706,6 +712,45 @@ def test_exact_refit_replaces_the_problematic_unit(conjugate: BayesianFit) -> No
     )
     se = density.std() / density.mean() / math.sqrt(400)
     assert abs(float(estimate.pointwise_elpd[11]) - exact[11]) < 5 * se
+
+
+def test_a_unit_impossible_at_a_draw_is_refitted_or_refused(
+    conjugate: BayesianFit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = criterion_scores
+
+    def with_an_impossible_draw(*args, **kwargs) -> CriterionScores:
+        """Give unit 4 zero likelihood at one draw."""
+        scores = recorded(*args, **kwargs)
+        values = scores.log_likelihood.clone()
+        values[0, 3, 4] = -math.inf
+        return scores.with_(
+            analysis=scores.analysis.with_(log_likelihood={scores.name: values})
+        )
+
+    monkeypatch.setattr(_postprocess_loo, "criterion_scores", with_an_impossible_draw)
+    with pytest.raises(ValueError, match=r"1 of 12 units have others: 4 \(-inf\)$"):
+        conjugate.loo()
+    estimate = conjugate.loo(
+        reloo=True,
+        k_threshold=0.9,
+        method_factory=lambda settings, seed: {
+            **{key: value for key, value in settings.items() if key != "num_steps"},
+            "method": "nuts",
+            "num_samples": 400,
+            "num_warmup": 300,
+            "num_chains": 2,
+            "seed": seed,
+        },
+    )
+    assert 4 in estimate.refitted
+    mean, var = posterior(np.delete(Y, 4))
+    rng = np.random.default_rng(0)
+    density = stats.norm.pdf(
+        Y[4], mean + math.sqrt(var) * rng.standard_normal(100_000), 1.0
+    )
+    se = density.std() / density.mean() / math.sqrt(400)
+    assert abs(float(estimate.pointwise_elpd[4]) - exact_loo()[4]) < 5 * se
 
 
 def test_kfold_matches_exact_fold_predictions(conjugate: BayesianFit) -> None:

@@ -41,12 +41,12 @@ from quivers.diagnostics.elpd import (
     pointwise_lpd,
     psis_weights,
     require_psis_draws,
-    require_scores,
     response_hash,
     subsample_estimate,
     waic_estimate,
 )
-from quivers.diagnostics.posterior import PosteriorAnalysis
+from quivers.diagnostics._reloo import refit_first_pass
+from quivers.diagnostics.posterior import PosteriorAnalysis, require_scores
 from quivers.formulas._group_prediction import NewLevelPolicy
 from quivers.inference.mcmc.kernel import PotentialFn
 from quivers.inference.prior import PriorDraws
@@ -202,7 +202,8 @@ def _arviz_loo(scores: CriterionScores, r_eff: float) -> ELPDData:
     Raises
     ------
     ValueError
-        If fewer than 25 draws are pooled, or a pointwise score is missing.
+        If fewer than 25 draws are pooled, or a pointwise score is not
+        finite.
     """
     pooled = scores.log_likelihood
     require_psis_draws(pooled.shape[0] * pooled.shape[1])
@@ -566,13 +567,18 @@ def loo_estimate(
         fit, joint=joint, resp=resp, num_samples=num_samples, seed=seed
     )
     r_eff = relative_efficiency(scores.analysis)
-    result = _arviz_loo(scores, r_eff)
+    impossible: tuple[int, ...] = ()
+    first_pass = scores
+    if reloo_factory is not None:
+        analysis, impossible = refit_first_pass(scores.analysis, scores.name)
+        first_pass = scores.with_(analysis=analysis)
+    result = _arviz_loo(first_pass, r_eff)
     matched: tuple[int, ...] = ()
     if moment_match_options is not None:
         options = dict(moment_match_options)
         result, matched = moment_match(
             fit,
-            scores,
+            first_pass,
             result,
             joint=joint,
             resp=resp,
@@ -586,7 +592,8 @@ def loo_estimate(
         )
     refitted: tuple[int, ...] = ()
     if reloo_factory is not None:
-        pareto = np.asarray(result.pareto_k.values, dtype=np.float64).reshape(-1)
+        pareto = np.array(result.pareto_k.values, dtype=np.float64).reshape(-1)
+        pareto[list(impossible)] = math.inf
         refitted = tuple(int(i) for i in np.nonzero(~(pareto <= k_threshold))[0])
         if refitted:
             callback = (

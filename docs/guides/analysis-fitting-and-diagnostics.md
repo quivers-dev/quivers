@@ -262,7 +262,11 @@ places, and `"none"` preserves full numeric precision. The
 [`loo` wrapper](../api/diagnostics/comparison.md#quivers.diagnostics.comparison.loo)
 delegates PSIS to [`arviz.loo`](https://python.arviz.org/en/stable/api/generated/arviz.loo.html);
 with `pointwise=True`, its `elpd_i` and `pareto_k` arrays contain
-one value per observation without filtering nonfinite Pareto estimates.
+one value per observation without filtering nonfinite Pareto estimates. Every
+criterion refuses a log likelihood of `nan`, `inf` or `-inf` at a posterior
+draw and names the observations. An observation with zero likelihood at a draw
+has an infinite importance ratio, so it has no importance weights; its exact
+term comes from a [refit without it](model-refits.md) through `reloo`.
 [`posterior_predictive_check`](../api/diagnostics/predictive_checks.md#quivers.diagnostics.predictive_checks.posterior_predictive_check)
 computes the posterior predictive p-value for a chosen
 [test statistic](../api/diagnostics/predictive_checks.md),
