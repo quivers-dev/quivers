@@ -542,6 +542,10 @@ export model
     model = build(y=_Y.numpy(), batch=batch)
     joint = float(model.compile_logp(jacobian=False)({"scale_log__": np.log(_S)}))
     traces = [sum(_S * batch[k, i, i] for i in range(3)) for k in range(2)]
+    torch.testing.assert_close(
+        torch.einsum("kii->k", torch.from_numpy(_S * batch)),
+        torch.tensor(traces, dtype=torch.float64),
+    )
     mean = sum(value**2 for value in traces)
     expected = scipy.stats.halfnorm.logpdf(_S) + sum(
         scipy.stats.norm.logpdf(float(y), mean, 0.5) for y in _Y
