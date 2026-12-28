@@ -1,12 +1,14 @@
 """Prepared tensor entries used by the language model packages."""
 
 import math
+import re
 
 import pytest
 import torch
 
 from quivers.dsl import loads
 from quivers.inference import trace
+from quivers.qiec import _tensor_compile
 from quivers.qiec._tensor_compile import TensorCompileError
 from quivers.qiec.evaluator import RuntimeRecord
 
@@ -192,15 +194,143 @@ define use(p : Params, x : Row) : Row !{} =
 
 
 SCORES = """
-define pairs(q : Real[Fin I, Fin D], k : Real[Fin J, Fin D]) : Real[Fin I, Fin J] !{} =
-    return for i : Fin I. for j : Fin J. 0.5 * RED(for d : Fin D. q[i, d] * k[j, d])
+define pairs(q : Real[Fin I, Fin D], k : Real[Fin J, Fin D]) : Real[Fin I, Fin J OUT] !{} =
+    return for i : Fin I. for j : Fin J. APPLY<for d : Fin D. q[i, d] * k[j, d]>
 
-define heads(q : Real[Fin H, Fin I, Fin D], k : Real[Fin H, Fin J, Fin D], c : Real[Fin D]) : Real[Fin H, Fin I, Fin J] !{} =
-    return for h : Fin H. for i : Fin I. for j : Fin J. 0.5 * RED(for d : Fin D. (q[h, i, d] - k[h, j, d]) * c[d])
+define scaled(a : Real[Fin I], k : Real[Fin J, Fin D]) : Real[Fin I, Fin J OUT] !{} =
+    return for i : Fin I. for j : Fin J. APPLY<for d : Fin D. a[i] * k[j, d]>
 
-define grid(q : Real[Fin I, Fin D], k : Real[Fin H, Fin J, Fin D]) : Real[Fin I, Fin H, Fin J] !{} =
-    return for i : Fin I. for h : Fin H. for j : Fin J. 0.5 * RED(for d : Fin D. q[i, d] * k[h, j, d])
+define chosen(q : Real[Fin I, Fin D], k : Real[Fin J, Fin D]) : Real[Fin I, Fin J OUT] !{} =
+    return for i : Fin I. for j : Fin J. APPLY<for d : Fin D. select(q[i, d] > k[j, d], q[i, d], k[j, d])>
 
+define heads(q : Real[Fin H, Fin I, Fin D], k : Real[Fin H, Fin J, Fin D], c : Real[Fin D]) : Real[Fin H, Fin I, Fin J OUT] !{} =
+    return for h : Fin H. for i : Fin I. for j : Fin J. APPLY<for d : Fin D. (q[h, i, d] - k[h, j, d]) * c[d]>
+
+define grid(q : Real[Fin I, Fin D], k : Real[Fin H, Fin J, Fin D]) : Real[Fin I, Fin H, Fin J OUT] !{} =
+    return for i : Fin I. for h : Fin H. for j : Fin J. APPLY<for d : Fin D. q[i, d] * k[h, j, d]>
+"""
+
+
+def root_mean_square(row):
+    """Divide a row by its regularized root mean square."""
+    return row / torch.sqrt((row * row).mean() + 0.5)
+
+
+# Every operation on a row that survives an outer mapped axis: its source on
+# a row ROW, whether it returns a scalar, and its value on one row.
+ROW_OPERATIONS = {
+    "sum": ("sum(ROW)", True, torch.sum),
+    "mean": ("mean(ROW)", True, torch.mean),
+    "prod": ("prod(ROW)", True, torch.prod),
+    "amax": ("amax(ROW)", True, torch.amax),
+    "amin": ("amin(ROW)", True, torch.amin),
+    "sum_axis": ("sum(ROW, axis=0)", True, torch.sum),
+    "softmax_axis": (
+        "softmax(ROW, axis=0)",
+        False,
+        lambda row: torch.softmax(row, -1),
+    ),
+    "normalize": (
+        "(ROW) / sqrt(mean((ROW) * (ROW)) + 0.5)",
+        False,
+        root_mean_square,
+    ),
+}
+
+# Distinct extents make a misplaced axis a shape error. Equal extents, and
+# extents of one, make it a wrong value or a wrong result shape.
+EXTENTS = [(2, 3, 5, 7), (7, 5, 3, 2), (3, 3, 3, 3), (1, 1, 1, 3)]
+
+
+def at_extents(source, extents):
+    """Write four concrete extents into a source."""
+    for name, n in zip("HIJD", extents, strict=True):
+        for form in (f"Fin {name}", f"FinSet {name}", f": Real {name}\n"):
+            source = source.replace(form, form.replace(f" {name}", f" {n}"))
+    return source
+
+
+def stacked(rows, value):
+    """Apply a function to each leading slice and stack the results."""
+    return torch.stack([value(row) for row in rows])
+
+
+@pytest.mark.parametrize("extents", EXTENTS)
+@pytest.mark.parametrize("op", ROW_OPERATIONS)
+def test_mapped_operands_keep_their_axes_in_every_row_operation(op, extents):
+    written, scalar, apply = ROW_OPERATIONS[op]
+    source = re.sub(
+        "APPLY<(.*)>", lambda body: written.replace("ROW", body[1]), SCORES
+    ).replace(" OUT", "" if scalar else ", Fin D")
+    p = loads(at_extents(source, extents))
+    h, i, j, d = extents
+    rng = torch.Generator().manual_seed(23)
+
+    def draw(*shape):
+        return torch.randn(*shape, dtype=torch.float64, generator=rng).requires_grad_()
+
+    q, k, a, c = draw(h, i, d), draw(h, j, d), draw(i), draw(d)
+    cases = {
+        "pairs": (
+            (q[0], k[0]),
+            lambda q, k: stacked(q, lambda x: stacked(k, lambda y: apply(x * y))),
+        ),
+        "scaled": (
+            (a, k[0]),
+            lambda a, k: stacked(a, lambda x: stacked(k, lambda y: apply(x * y))),
+        ),
+        "chosen": (
+            (q[0], k[0]),
+            lambda q, k: stacked(
+                q, lambda x: stacked(k, lambda y: apply(torch.where(x > y, x, y)))
+            ),
+        ),
+        "heads": (
+            (q, k, c),
+            lambda q, k, c: torch.stack(
+                [
+                    stacked(xs, lambda x: stacked(ys, lambda y: apply((x - y) * c)))
+                    for xs, ys in zip(q, k, strict=True)
+                ]
+            ),
+        ),
+        "grid": (
+            (q[0], k),
+            lambda q, k: stacked(
+                q,
+                lambda x: stacked(k, lambda ys: stacked(ys, lambda y: apply(x * y))),
+            ),
+        ),
+    }
+    for name, (args, direct) in cases.items():
+        want = direct(*args)
+        cotangent = torch.randn(want.shape, dtype=want.dtype, generator=rng)
+        slopes = torch.autograd.grad(want, args, cotangent, retain_graph=True)
+        # A run with fuel takes every step of the machine. A run without it
+        # may replace pure steps by one tensor region.
+        for value in (
+            p.run(name, *args).value,
+            p.run(name, *args, fuel=1_000_000).value,
+            p.compile_tensor(name)(*args),
+        ):
+            assert isinstance(value, torch.Tensor)
+            torch.testing.assert_close(value, want)
+            got = torch.autograd.grad(value, args, cotangent, retain_graph=True)
+            for have, slope in zip(got, slopes, strict=True):
+                torch.testing.assert_close(have, slope)
+
+
+def test_an_operand_that_does_not_end_the_slice_shape_is_refused():
+    expr = _tensor_compile._Expr
+    axis = expr("axis", (), number=2)
+    q = expr("gather", (3,), (expr("parameter", (2, 3)), axis))
+    k = expr("parameter", (3, 5))
+    product = expr("mul_real", (3, 5), (q, k))
+    with pytest.raises(TensorCompileError, match=r"\(3,\).*\(3, 5\)"):
+        _tensor_compile._lift(axis, product)
+
+
+SCORED = """
 object Query : FinSet I
 object Key : FinSet J
 object Width : FinSet D
@@ -217,90 +347,11 @@ program scored : Unit -> Row
 export scored
 """
 
-# Equal extents make a misplaced broadcast axis type-check in Torch, so the
-# first two rows separate a wrong value from a shape error.
-EXTENTS = [(3, 3, 3, 3), (1, 1, 1, 3), (2, 2, 3, 4), (2, 3, 5, 3)]
-
-
-def scores_module(op, extents):
-    """Load SCORES at a reduction and four concrete extents."""
-    source = SCORES.replace("RED", op)
-    for name, n in zip("HIJD", extents, strict=True):
-        source = source.replace(f"Fin {name}", f"Fin {n}")
-        source = source.replace(f"FinSet {name}", f"FinSet {n}")
-        source = source.replace(f": Real {name}\n", f": Real {n}\n")
-    return loads(source)
-
 
 @pytest.mark.parametrize("extents", EXTENTS)
-@pytest.mark.parametrize("op", ["sum", "mean", "prod"])
-def test_row_operands_align_at_their_own_axes_under_each_mapped_axis(op, extents):
-    p = scores_module(op, extents)
-    h, i, j, d = extents
-    rng = torch.Generator().manual_seed(23)
-
-    def draw(*shape):
-        return torch.randn(*shape, dtype=torch.float64, generator=rng).requires_grad_()
-
-    q, k, c = draw(h, i, d), draw(h, j, d), draw(d)
-    expected = {
-        "pairs": torch.stack(
-            [
-                torch.stack([0.5 * getattr(a * b, op)() for b in k[0].unbind()])
-                for a in q[0].unbind()
-            ]
-        ),
-        "heads": torch.stack(
-            [
-                torch.stack(
-                    [
-                        torch.stack(
-                            [0.5 * getattr((a - b) * c, op)() for b in y.unbind()]
-                        )
-                        for a in x.unbind()
-                    ]
-                )
-                for x, y in zip(q.unbind(), k.unbind(), strict=True)
-            ]
-        ),
-        "grid": torch.stack(
-            [
-                torch.stack(
-                    [
-                        torch.stack([0.5 * getattr(a * b, op)() for b in y.unbind()])
-                        for y in k.unbind()
-                    ]
-                )
-                for a in q[0].unbind()
-            ]
-        ),
-    }
-    for name, args in (
-        ("pairs", (q[0], k[0])),
-        ("heads", (q, k, c)),
-        ("grid", (q[0], k)),
-    ):
-        want = expected[name]
-        cotangent = torch.randn(want.shape, dtype=want.dtype, generator=rng)
-        slopes = torch.autograd.grad(want, (q, k), cotangent, retain_graph=True)
-        # A run with fuel takes every step of the machine. A run without it
-        # may replace pure steps by one tensor region.
-        for value in (
-            p.run(name, *args).value,
-            p.run(name, *args, fuel=1_000_000).value,
-            p.compile_tensor(name)(*args),
-        ):
-            assert isinstance(value, torch.Tensor)
-            torch.testing.assert_close(value, want)
-            got = torch.autograd.grad(value, (q, k), cotangent, retain_graph=True)
-            for a, b in zip(got, slopes, strict=True):
-                torch.testing.assert_close(a, b)
-
-
-@pytest.mark.parametrize("extents", EXTENTS)
-@pytest.mark.parametrize("op", ["sum", "mean", "prod"])
+@pytest.mark.parametrize("op", ["sum", "mean", "prod", "amax", "amin"])
 def test_machine_and_compiled_program_score_the_written_density(op, extents):
-    p = scores_module(op, extents)
+    p = loads(at_extents(SCORED.replace("RED", op), extents))
     _, i, j, d = extents
     rng = torch.Generator().manual_seed(29)
     q = torch.randn(i, d, dtype=torch.float64, generator=rng)

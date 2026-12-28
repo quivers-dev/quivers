@@ -91,19 +91,20 @@ def test_masked_heads_keep_separate_products(rows, columns, dtype):
         torch.set_num_threads(original)
 
 
-def test_mapped_block_keeps_batch_distinct_from_banks():
+@pytest.mark.parametrize("extents", [(5, 7, 4, 2, 3, 9), (3, 3, 3, 3, 3, 3)])
+def test_mapped_block_keeps_batch_distinct_from_banks(extents):
     program = loads(
         SOURCE
         + """
-define many[m : Nat](x : Real[Fin m,Fin 5,Fin 7], q : Real[Fin 4,Fin 7,Fin 3], key : Real[Fin 2,Fin 7,Fin 3], val : Real[Fin 2,Fin 7,Fin 3], out : Real[Fin 4,Fin 3,Fin 7], ix : Int[Fin 4], mask : Bool[Fin 5,Fin 5], a : Real[Fin 7], b : Real[Fin 7], up : Real[Fin 7,Fin 9], down : Real[Fin 9,Fin 7]) : Real[Fin m,Fin 5,Fin 7] !{} =
+define many[m : Nat, n : Nat, d : Nat, h : Nat, g : Nat, k : Nat, f : Nat](x : Real[Fin m,Fin n,Fin d], q : Real[Fin h,Fin d,Fin k], key : Real[Fin g,Fin d,Fin k], val : Real[Fin g,Fin d,Fin k], out : Real[Fin h,Fin k,Fin d], ix : Int[Fin h], mask : Bool[Fin n,Fin n], a : Real[Fin d], b : Real[Fin d], up : Real[Fin d,Fin f], down : Real[Fin f,Fin d]) : Real[Fin m,Fin n,Fin d] !{} =
     let ids = for i : Fin m. int(i)
     traverse(ids, i -> transform(x[i],q,key,val,out,ix,mask,a,b,up,down))
 """
     )
-    _, t = case(5, 7, 4, 2, 3, 9)
+    spec, t = case(*extents)
     t["x"] = torch.stack([t["x"], t["x"].flip(0), -t["x"]])
     t["mask"][1] = False
-    f = program.compile_tensor("many", static_arguments=("m=3",))
+    f = program.compile_tensor("many", static_arguments=("m=3", *spec))
 
     def direct(x, *rest):
         return torch.stack(

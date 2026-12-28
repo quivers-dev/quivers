@@ -238,36 +238,53 @@ def _column(x: _Expr) -> _Expr:
     return _Expr("column", (*x.shape, 1), (x,))
 
 
-def _align(x: _Expr, rank: int) -> _Expr:
-    """Insert singleton axes between a mapped axis and the operand's own axes.
+def _align(own: Shape, mapped: _Expr, slice_shape: Shape) -> _Expr:
+    """Align an operand mapped over a new axis with a pointwise result.
 
-    Operands of a pointwise operation align at their last axes. A mapped
-    operand of lower rank than its slice must therefore leave the axes it
-    lacks between the new leading axis and the axes it already has.
+    The checker gives each operand of a pointwise primitive either no axes
+    or exactly the axes of the result. Mapping prepends one axis to the
+    result and to each operand that varies along it. The axes an operand
+    lacks are thus the leading ones of the slice, over which it was held
+    constant, unless it is a scalar, which lacks all of them. In both
+    cases the new axis comes first and the operand's own axes come last.
 
     Parameters
     ----------
-    x
-        Operand whose first axis is the mapped one.
-    rank
-        Number of axes in the mapped result.
+    own
+        Operand shape before mapping.
+    mapped
+        The operand with the new axis in front.
+    slice_shape
+        Result shape before mapping.
 
     Returns
     -------
     _Expr
-        A view of the operand with exactly ``rank`` axes.
+        A view of the mapped operand with one more axis than the slice.
+
+    Raises
+    ------
+    TensorCompileError
+        The operand's own axes are not the last axes of the slice, up to
+        singletons.
     """
-    if len(x.shape) == 1:
-        # The operand holds one scalar per slice, so the inserted axes trail.
+    gap = len(slice_shape) - len(own)
+    if gap < 0 or any(
+        n not in (1, m) for n, m in zip(own, slice_shape[gap:], strict=True)
+    ):
+        raise TensorCompileError(
+            f"an operand of shape {own} is not aligned with a slice of "
+            f"shape {slice_shape}"
+        )
+    if gap == 0:
+        return mapped
+    if not own:
         # Normalizations are recognized by this spelling of the view.
-        while len(x.shape) < rank:
-            x = _column(x)
-        return x
-    if len(x.shape) == rank:
-        return x
-    lead, *own = x.shape
-    ones = (1,) * (rank - len(x.shape))
-    return _Expr("align", (lead, *ones, *own), (x,))
+        for _ in slice_shape:
+            mapped = _column(mapped)
+        return mapped
+    lead = mapped.shape[0]
+    return _Expr("align", (lead, *(1,) * gap, *own), (mapped,))
 
 
 def _is_column(x: _Expr, y: _Expr) -> bool:
@@ -598,7 +615,7 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
             args = []
             for x in body.args:
                 if x.uses(axis):
-                    args.append(_align(lift(x), len(shape)))
+                    args.append(_align(x.shape, lift(x), body.shape))
                 else:
                     args.append(x)
             return _point(body.op, shape, tuple(args))
