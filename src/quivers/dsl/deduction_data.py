@@ -1618,7 +1618,9 @@ class _Typing:
         node : _Node
             Where.
         at : ObjectExpr or None
-            The term to blame, when it has a location of its own.
+            The term to blame, when it has a location of its own. A term
+            written off the rule's line, as the clause of a former is, is
+            blamed where it is written, and the message names the rule.
 
         Raises
         ------
@@ -1626,8 +1628,15 @@ class _Typing:
             Always.
         """
         place = node if at is None or not at.line else at
+        reader = (
+            f" (read in rule {node.name!r} on line {node.line})"
+            if isinstance(node, SequentRule) and place.line != node.line
+            else ""
+        )
         raise DataTypeError(
-            f"deduction {self.deduction.name!r}: {message}", place.line, place.col
+            f"deduction {self.deduction.name!r}: {message}{reader}",
+            place.line,
+            place.col,
         )
 
     def module(self, node: _Node) -> str | None:
