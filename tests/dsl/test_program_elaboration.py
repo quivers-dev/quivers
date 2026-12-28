@@ -1611,9 +1611,32 @@ def test_an_embedding_fan_and_bundle_elaborate_as_sites() -> None:
         "h": output.unsqueeze(0),
     }
     assert monadic.site_names() == sites.keys()
+    location, log_scale = (
+        parameters[root + name][2] for name in ("centers", "log_sigma")
+    )
+    factors = [td.Normal(location, log_scale.exp()).log_prob(embedded)]
+    for index, head in enumerate((first, second)):
+        net = f"_step_h_chain_2_par_{index}_{index + 3}.param_source.net."
+        weights = {
+            name: parameters[net + name]
+            for name in ("0.weight", "0.bias", "2.weight", "2.bias")
+        }
+        hidden = torch.tanh(weights["0.weight"] @ embedded + weights["0.bias"])
+        location, log_scale = (weights["2.weight"] @ hidden + weights["2.bias"]).chunk(
+            2
+        )
+        factors.append(td.Normal(location, log_scale.exp()).log_prob(head))
+    linear = "_step_h.param_source.linear."
+    location, log_scale = (
+        parameters[linear + "weight"] @ torch.cat([first, second])
+        + parameters[linear + "bias"]
+    ).chunk(2)
+    factors.append(td.Normal(location, log_scale.exp()).log_prob(output))
+    assert [factor.numel() for factor in factors] == [3, 2, 2, 3]
+    expected = float(torch.cat(factors).sum())
     classic = monadic.log_joint(torch.tensor([[2]]), sites)
-    torch.testing.assert_close(classic, monadic.log_joint(torch.tensor([[2]]), sites))
-    assert run.log_joint == pytest.approx(float(classic.sum()), rel=1e-5)
+    assert float(classic.detach().sum()) == pytest.approx(expected, rel=1e-5)
+    assert run.log_joint == pytest.approx(expected, rel=1e-5)
     assert host_value(run.value) == _nested(output)
 
 
