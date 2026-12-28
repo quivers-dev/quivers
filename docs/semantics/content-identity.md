@@ -259,8 +259,8 @@ except hidden entries, where filesystems keep their own metadata (the AppleDoubl
 non-Apple volume), and bytecode caches. Each is read by content, so a file touched without change
 keeps every stored fit and a one-byte edit misses them. The distributions
 ([`dependency_identities`][quivers.incremental.engine.dependency_identities]) are found from the
-metadata each one declares. Those of Quivers' optional extras are included, except its development
-and documentation tools. The build of one is the digest of the record its installer wrote, or of
+metadata each one declares. Those of every optional extra of Quivers are included, and one that is not
+installed is recorded as absent. The build of one is the digest of the record its installer wrote, or of
 its files when it was installed from a directory. The backends are torch, NumPy, and
 ArcWeight, named by its version and the content of its installed files, or as absent, read
 through the same function the relation engine chooses its backend with. Renaming a computation, a family, a handler, a local, a domain

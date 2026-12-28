@@ -416,7 +416,7 @@ def test_what_a_dependency_requires_is_a_dependency(environment: Path) -> None:
     _install(environment, "unasked")
     _install(environment, "linter")
     found = _dependencies()
-    assert set(found) == {"direct-one", "deep", "quick", "optional"}
+    assert set(found) == {"direct-one", "deep", "quick", "optional", "linter"}
     assert found["optional"] == "absent"
     assert found["deep"].startswith("2.0+")
 

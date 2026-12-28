@@ -48,11 +48,6 @@ _SOURCE_ROOT = Path(__file__).resolve().parents[1]
 _DISTRIBUTION = "quivers"
 """The distribution whose requirements the engine runs on."""
 
-_TOOL_EXTRAS = frozenset({"dev", "docs"})
-"""The extras that hold tools for working on Quivers: its test, lint and
-documentation programs. No module of Quivers imports a package that only they
-name, so a new version of one leaves every stored fit and record in place."""
-
 _UNRECORDED = uuid.uuid4().hex
 """What stands for the content of a distribution installed without a record of
 its files. It is this process's own, so no other process has the identity."""
@@ -173,12 +168,12 @@ def required_distributions() -> dict[str, metadata.Distribution | None]:
     """The distributions Quivers runs on, found from what each one declares.
 
     A distribution is required by the metadata of the installed Quivers, or by
-    that of a distribution so required. The packages of Quivers' own extras are
-    included, except the tools for working on Quivers (`_TOOL_EXTRAS`): which
-    of them a run imports depends on the run, and one that is not installed
-    changes what a run can do. Of another
-    distribution's extras, those that a requirement asks for are included. A
-    requirement whose marker excludes this environment is not.
+    that of a distribution so required. The packages of every extra of Quivers
+    are included: a run may load one without importing it by name, as xarray
+    loads the engine it is told to use, and one that is not installed changes
+    what a run can do. Of another distribution's extras, those that a
+    requirement asks for are included. A requirement whose marker excludes this
+    environment is not.
 
     Returns
     -------
@@ -189,9 +184,7 @@ def required_distributions() -> dict[str, metadata.Distribution | None]:
     root = metadata.distribution(_DISTRIBUTION)
     extras = root.metadata.get_all("Provides-Extra") or []
     found: dict[str, metadata.Distribution | None] = {}
-    pending = [
-        (_DISTRIBUTION, extra) for extra in ("", *extras) if extra not in _TOOL_EXTRAS
-    ]
+    pending = [(_DISTRIBUTION, extra) for extra in ("", *extras)]
     reached = set(pending)
     while pending:
         name, extra = pending.pop()
