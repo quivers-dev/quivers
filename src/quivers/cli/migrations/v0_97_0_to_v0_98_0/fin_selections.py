@@ -19,25 +19,29 @@ the released rule is applied to the dimensions the compiler observed: an
 ``Int`` index, as a binder was, takes the first unselected positional
 axis, and an index of a named axis's type keeps its axis. A binder index
 of a selection no program elaborated, or one the target rule matches to
-no axis, is rewritten. A selection that reads other axes at an index
-that is not a binder is refused.
+no axis, is rewritten.
+
+An index beside a rewritten one reads the axis it had once that one is a
+position: in ``m[j, 1]`` over ``Real[Fin 3, Fin 2]`` with ``j : Fin 2``, the
+``1`` reads a column as soon as ``int(j)`` reads a row. The finished file is
+then held to the released axes, and an index on another axis is an internal
+error. No source is known to reach it: a drawn class first, second, alone and
+beside an integer, and an ``argmax`` first, each beside a binder, all come out
+on the released axes or are refused by another row. That is a search, not a
+proof that none exists.
 """
 
 from __future__ import annotations
 
 
-from quivers.cli.migrations._common import (
-    MigrationError,
-    SchemaView,
-)
+from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import (
     Edit,
     Feature,
     IdentityProbe,
     insert_at,
-    line_column,
 )
-from quivers.cli.migrations._unit import FileContext
+from quivers.cli.migrations._unit import FileContext, MigrationUnit
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import (
     released_selection,
     selections,
@@ -45,6 +49,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import (
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.fin_binder_positions import (
     binder_indices,
 )
+from quivers.dsl._axis_elaboration import SelectionObservation
 
 __all__: list[str] = []
 
@@ -86,8 +91,7 @@ def released_axes(view: SchemaView, context: FileContext) -> list[Edit]:
     Raises
     ------
     MigrationError
-        If the file does not resolve, or a selection reads other axes than
-        v0.97.0 did at an index that is not a ``Fin`` binder.
+        If the file does not resolve.
     """
     binders = binder_indices(view)
     if not binders:
@@ -110,21 +114,6 @@ def released_axes(view: SchemaView, context: FileContext) -> list[Edit]:
                 for reading in readings
             ):
                 wrapped.add(position)
-        for reading in readings:
-            released = released_selection(reading)
-            for position, index in enumerate(reading.indices):
-                if index.position != released[position] and position not in wrapped:
-                    if (
-                        position < len(written)
-                        and written[position] in binders[selection]
-                    ):
-                        continue
-                    line, column = line_column(view.source, start)
-                    raise MigrationError(
-                        f"line {line}, column {column}: this selection reads other "
-                        "axes than v0.97.0 did at an index that is not a Fin binder; "
-                        "select each axis by an index of its type instead"
-                    )
         for position in sorted(wrapped):
             index_start, index_end = view.span(written[position])
             edits.append(insert_at(index_start, "int("))
@@ -132,11 +121,52 @@ def released_axes(view: SchemaView, context: FileContext) -> list[Edit]:
     return edits
 
 
+def _reads_released_axes(before: MigrationUnit, after: MigrationUnit) -> list[str]:
+    """Hold every selection of the finished unit to the axes v0.97.0 gives it.
+
+    Parameters
+    ----------
+    before : MigrationUnit
+        The unit as given.
+    after : MigrationUnit
+        The finished unit.
+
+    Returns
+    -------
+    list[str]
+        Nothing.
+
+    Raises
+    ------
+    RuntimeError
+        If an index reads another axis. No source is known to reach this.
+    """
+    for given, item in zip(before.files, after.files, strict=True):
+        released = SchemaView(
+            parse_validated_source("HEAD", given.source), given.source
+        )
+        if not binder_indices(released):
+            continue
+        for located in after.checked(item.path).observations:
+            selection = located.observation
+            if not isinstance(selection, SelectionObservation):
+                continue
+            read = tuple(index.position for index in selection.indices)
+            if read != released_selection(selection):
+                raise RuntimeError(
+                    f"{item.path}: line {located.line}: a finished selection reads "
+                    f"the axes {read}, and the released rule gives "
+                    f"{released_selection(selection)}"
+                )
+    return []
+
+
 FEATURE = Feature(
     name="fin_selections",
     emits=("int",),
     unit_collectors=(released_axes,),
     site_bound=site_bound,
+    verifiers=(_reads_released_axes,),
     semantic=(
         "a Fin binder is an element at the target, and the rewrite converts it "
         "to its Int position where the selection would otherwise read another "
