@@ -110,6 +110,26 @@ class SchemaError(ValueError):
         self.col = col
 
 
+class IndexValueNameError(SchemaError):
+    """A constraint whose name is an index value and a variable of the schema.
+
+    Parameters
+    ----------
+    message : str
+        What is wrong.
+    line : int
+        Where.
+    col : int
+        Where.
+    name : str
+        The name.
+    """
+
+    def __init__(self, message: str, line: int, col: int, name: str) -> None:
+        super().__init__(message, line, col)
+        self.name = name
+
+
 def render_value(value: SchemaValue) -> str:
     """The spelling of a parameter value in names and patterns.
 

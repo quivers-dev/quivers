@@ -48,6 +48,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.emit import _emit_let_expr, _emit_object_expr
 from quivers.dsl.deduction_schemata import (
+    IndexValueNameError,
     SchemaError,
     SchemaValue,
     condition_names,
@@ -181,7 +182,8 @@ def restricted(
     ------
     SchemaError
         If the condition is ill-formed (`evaluate_condition`), names
-        something not in scope, compares terms by anything but ``==``, or
+        something not in scope, names an index value that is also a
+        variable of the schema, compares terms by anything but ``==``, or
         negates such a comparison.
     """
     schema, line, col = where
@@ -205,6 +207,17 @@ def restricted(
         if node.op == "||":
             return (*left, *right)
         return tuple((*one, *other) for one, other in product(left, right))
+    for name in sorted(condition_names(node) & values):
+        if name in scope.variables:
+            raise IndexValueNameError(
+                f"rules {schema}: {name!r} is an index value and a variable of the "
+                f"schema's patterns, so `{_emit_let_expr(node)}` does not say which "
+                "it means; rename the variable, or declare the name as an atom of "
+                "the deduction that writes the schema",
+                line,
+                col,
+                name,
+            )
     if isinstance(node, LetExprBinOp) and node.op == "==":
         names = condition_names(node)
         for closed in scope.fixed:

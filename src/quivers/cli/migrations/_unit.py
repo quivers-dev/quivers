@@ -51,6 +51,7 @@ from quivers.dsl.compiler._checked_verdicts import (
     DirectVerdicts,
     using_checked_verdicts,
 )
+from quivers.dsl.deduction_schemata import IndexValueNameError
 from quivers.dsl.loading import check_past_codomains
 from quivers.dsl.modules import (
     ChainLoader,
@@ -141,6 +142,27 @@ def _position_argument(error: BaseException) -> tuple[int | None, TypeExpr] | No
                 return current.argument[1], current.expected
             return None
         current = current.__cause__ or current.__context__
+    return None
+
+
+def _shared_index_value(error: BaseException) -> str | None:
+    """The index value a refusal finds also named as a schema's variable.
+
+    Parameters
+    ----------
+    error : BaseException
+        The compiler's refusal.
+
+    Returns
+    -------
+    str or None
+        The name, or None when the refusal is another.
+    """
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, IndexValueNameError):
+            return current.name
+        current = current.__cause__
     return None
 
 
@@ -739,6 +761,9 @@ class CheckedFile(ValueModel):
         The zero-based argument and required type of a call rejected
         for passing an integer. A missing position indicates a vector of
         integers rejected during static inference, before kernel checking.
+    shared_index_value : str or None
+        The index value a constraint names that is also a variable of the
+        schema, when that is why the program does not check.
     fault : str or None
         The refusal of a file the compiler failed on with an error that is
         no refusal of a program (`compiler_fault`); such a check is never
@@ -768,6 +793,7 @@ class CheckedFile(ValueModel):
     position_argument: tuple[int | None, TypeExpr] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    shared_index_value: str | None = None
     fault: str | None = None
 
 
@@ -1354,6 +1380,7 @@ class MigrationUnit(ValueModel):
         failed_at = 0
         failed_column = 0
         position_argument: tuple[int | None, TypeExpr] | None = None
+        shared_index_value: str | None = None
         tabulated: list[tuple[int, int, int, tuple[IndexTerm, ...]]] = []
         compared: list[CodomainFactor] = []
         refusals: list[CodomainRefusal] = []
@@ -1387,6 +1414,7 @@ class MigrationUnit(ValueModel):
             if refused is not None:
                 failure = str(refused)
                 code, failed_in, failed_at, failed_column = _diagnostic(refused, flat)
+                shared_index_value = _shared_index_value(refused)
             if (
                 refused is error
                 and code in ("qiec-call", "qiec-type")
@@ -1518,6 +1546,7 @@ class MigrationUnit(ValueModel):
             failure_line=failed_at,
             failure_column=failed_column,
             position_argument=position_argument,
+            shared_index_value=shared_index_value,
         )
 
     def referent(self, path: str, offset: int) -> Referent | None:

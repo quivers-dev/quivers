@@ -1574,6 +1574,7 @@ followed by its term with the symbols joined by underscores.
 | --- | --- |
 | a name that is no parameter, variable or symbol in scope | `'NQ' is no parameter or variable of the schema 'apply', and no symbol in scope` |
 | a name that is both a variable of the schema and a symbol | `'Y' is a variable of the schema and a symbol in scope at the constraint, so the constraint does not say which it means; rename one of them` |
+| an index value that a pattern of the schema binds as a variable, as `Fwd` in `e(X, Fwd)` when the deduction declares no symbol `Fwd` | ``'Fwd' is an index value and a variable of the schema's patterns, so `e == Fwd` does not say which it means; rename the variable, or declare the name as an atom of the deduction that writes the schema`` |
 | a negated equation | `` `Y != NP` excludes a term, which no pattern states; write it in the schema's `when` condition, which is decided on each match `` |
 | two alternatives with a common instance, neither containing the other | ``the constraints admit `Y == NP` and `X == S`, which have a common instance, and a derivation by it would count twice; make the alternatives exclude each other`` |
 | a variable with a bounded sort, the variable that bounds it, one instantiated at terms, or any variable of a schema whose `guard` or `weight` option names a computation | `` `T == c` restricts 'T', whose sort bounds the variables of what it matches `` |
