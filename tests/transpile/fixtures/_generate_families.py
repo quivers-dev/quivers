@@ -177,14 +177,14 @@ export model
 """,
     "Multinomial": """object Row : FinSet 3
 object Category : FinSet 3
-program model : Row -> Row
+program model : Row -> Int
     observe y : Row <- Multinomial(total_count=5, probs=[0.2, 0.3, 0.5]) [over=Category]
     return y
 export model
 """,
     "DirichletMultinomial": """object Row : FinSet 3
 object Category : FinSet 3
-program model : Row -> Row
+program model : Row -> Int
     observe y : Row <- DirichletMultinomial(total_count=5, concentration=[1.0, 2.0, 3.0]) [over=Category]
     return y
 export model
