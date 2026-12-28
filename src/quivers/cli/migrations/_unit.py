@@ -144,7 +144,9 @@ def _position_argument(error: BaseException) -> tuple[int | None, TypeExpr] | No
     return None
 
 
-def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]:
+def _diagnostic(
+    error: BaseException, flat: FlatProgram | None = None
+) -> tuple[str | None, str | None, int, int]:
     """The code and place of the first coded diagnostic along an error's causes.
 
     Parameters
@@ -152,14 +154,18 @@ def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]
     error : BaseException
         The error a check raised; an entry point may wrap the compiler's
         diagnostic in an error of its own.
+    flat : FlatProgram | None
+        The flat program the check read, whose lines a `CompileError` gives;
+        None when the error came before there was one.
 
     Returns
     -------
     tuple[str | None, str | None, int, int]
         The code, file, 1-based line and 0-based column of the first
-        `ModuleError` or `QiecDiagnosticError` in the chain of ``error`` and
-        its causes; ``(None, None, 0, 0)`` when there is none, and a file of
-        None with line 0 when the diagnostic is not located.
+        `ModuleError`, `QiecDiagnosticError`, or `CompileError` with a code
+        of its own, in the chain of ``error`` and its causes;
+        ``(None, None, 0, 0)`` when there is none, and a file of None with
+        line 0 when the diagnostic is not located.
     """
     current: BaseException | None = error
     while current is not None:
@@ -168,6 +174,15 @@ def _diagnostic(error: BaseException) -> tuple[str | None, str | None, int, int]
         if isinstance(current, ModuleError):
             location = current.diagnostic.location
             return str(current.code), location.file, location.line, location.column
+        if isinstance(current, CompileError) and current.code != "compile":
+            place = (
+                None
+                if flat is None
+                else flat.source_map.locate(current.line, current.col)
+            )
+            if place is None:
+                return current.code, None, 0, 0
+            return current.code, place.file, place.line, place.column
         current = current.__cause__
     return None, None, 0, 0
 
@@ -1371,7 +1386,7 @@ class MigrationUnit(ValueModel):
             refused = refusal_at(self.revision, error, refusals)
             if refused is not None:
                 failure = str(refused)
-                code, failed_in, failed_at, failed_column = _diagnostic(refused)
+                code, failed_in, failed_at, failed_column = _diagnostic(refused, flat)
             if (
                 refused is error
                 and code in ("qiec-call", "qiec-type")

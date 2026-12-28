@@ -401,7 +401,9 @@ class Compiler(
         try:
             module = compose_deductions(module)
         except CompositionError as error:
-            raise CompileError(str(error), error.line, error.col) from error
+            raise CompileError(
+                str(error), error.line, error.col, code="qiec-deduction"
+            ) from error
         try:
             lexical = expand_lexical(
                 module,

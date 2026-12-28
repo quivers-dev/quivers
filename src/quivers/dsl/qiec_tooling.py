@@ -477,7 +477,10 @@ def analyze_module(
             composed = compose_deductions(module)
         except CompositionError as composition:
             raise CompileError(
-                str(composition), composition.line, composition.col
+                str(composition),
+                composition.line,
+                composition.col,
+                code="qiec-deduction",
             ) from composition
         compiler = Compiler(non_qiec_projection(composed), lower_qiec=False)
     compile_error: CompileError | None = None
