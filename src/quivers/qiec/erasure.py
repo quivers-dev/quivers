@@ -56,6 +56,7 @@ from quivers.qiec.abstract_families import enumerable
 from quivers.qiec.axes import (
     Declarations,
     constructor_field_types,
+    enumerated_types,
     family_of,
     product_components,
 )
@@ -219,7 +220,7 @@ class FiniteLayout:
         self.declarations = declarations
         self.pinned = pinned
         self._alternatives: dict[TypeExpr, tuple[ElementAlternative, ...] | None] = {}
-        self._visiting: set[TypeApplication] = set()
+        self._held = enumerated_types(declarations)
 
     def alternatives(self, type_: TypeExpr) -> tuple[ElementAlternative, ...] | None:
         """The alternatives of a named type held as its ordinal.
@@ -244,19 +245,7 @@ class FiniteLayout:
             return None
         if type_ in self._alternatives:
             return self._alternatives[type_]
-        # Recursive fields can grow their arguments, as in Nest[A * A]
-        # inside Nest[A]. A nested use such as Box[Box[Bool]] still
-        # terminates because the inner application is a proper subterm.
-        for outer in self._visiting:
-            if outer.constructor == type_.constructor and not any(
-                node == type_ for node in _models(outer.arguments)
-            ):
-                return None
-        self._visiting.add(type_)
-        try:
-            found = self._read(type_)
-        finally:
-            self._visiting.discard(type_)
+        found = self._read(type_)
         self._alternatives[type_] = found
         return found
 
@@ -284,6 +273,8 @@ class FiniteLayout:
         else:
             family = family_of(type_, self.declarations)
             if family is None or family.indices or not enumerable(family):
+                return None
+            if self._held.is_recursive(type_):
                 return None
             for identity in family.constructors:
                 constructor = self.declarations.constructors[identity]

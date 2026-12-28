@@ -57,6 +57,7 @@ from quivers.dsl._symbol_families import (
 )
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl.let_expr_traversal import free_let_names, substitute_let_expr
+from quivers.qiec._held_types import HeldTypes, OpenedFamily
 from quivers.qiec._models import QiecModel
 from quivers.qiec.abstract_families import enumerable
 from quivers.qiec.index_sort_types import finite_index_sort
@@ -1854,7 +1855,7 @@ class _AxisElaboration:
         if axis is None:
             axis = self._lower_type(authored, scope, static_bindings)
         try:
-            self._declare_enumerated_families(axis, frozenset())
+            self._declare_enumerated_families(axis)
             extent = axis_extent(axis, self._declaration_tables())
         except FiniteAxisError as error:
             self._fail(
@@ -1966,21 +1967,17 @@ class _AxisElaboration:
         )
         return _DeclarationTables(families=families, constructors=constructors)
 
-    def _declare_enumerated_families(
-        self: _Elaborator, axis: AxisType, visiting: frozenset[str]
-    ) -> None:
+    def _declare_enumerated_families(self: _Elaborator, axis: AxisType) -> None:
         """Lower the constructors of every family enumerating an axis reads.
 
         A family's constructors are lowered in source order unless an axis
         ranges over the family first; this lowers them, and those of the
-        families their fields name, before the axis is enumerated.
+        families the axis's elements hold, before the axis is enumerated.
 
         Parameters
         ----------
         axis : AxisType
             The type an axis ranges over.
-        visiting : frozenset[str]
-            The families whose fields are being walked around this one.
 
         Raises
         ------
@@ -1991,47 +1988,61 @@ class _AxisElaboration:
         QiecDiagnosticError
             If a constructor's declaration is refused.
         """
-        components = product_components(axis)
-        if components is not None:
-            for component in components:
-                self._declare_enumerated_families(component, visiting)
-            return
-        if isinstance(axis, (RecordType, VariantType)):
-            for field in axis.row.fields:
-                self._declare_enumerated_families(field.type, visiting)
-            return
-        if not isinstance(axis, TypeApplication):
-            return
-        family = family_of(axis, self._declaration_tables())
-        if family is None or family.name in visiting:
-            return
-        if family.name in self._declaring_families:
-            raise FiniteAxisError(
-                phrase(
-                    mention_axis(axis),
-                    " cannot index a tensor axis: a field of its "
-                    "constructors indexes a tensor by it, so its values are not "
-                    "finitely many",
+
+        def lowered(type_: TypeApplication) -> OpenedFamily | None:
+            """The family a type applies, with its constructors lowered.
+
+            Parameters
+            ----------
+            type_ : TypeApplication
+                An application whose values the axis's elements hold.
+
+            Returns
+            -------
+            OpenedFamily or None
+                The family, or ``None`` for a builtin type.
+
+            Raises
+            ------
+            FiniteAxisError
+                If the family's constructors are being lowered.
+            """
+            family = family_of(type_, self._declaration_tables())
+            if family is None:
+                return None
+            if family.name in self._declaring_families:
+                raise FiniteAxisError(
+                    phrase(
+                        mention_axis(type_),
+                        " cannot index a tensor axis: a field of its "
+                        "constructors indexes a tensor by it, so its values are not "
+                        "finitely many",
+                    )
                 )
+            source = next(
+                (
+                    item
+                    for item in cast(
+                        tuple[surface.QiecFamilyDecl, ...],
+                        self._items(surface.QiecFamilyDecl),
+                    )
+                    if item.name == family.name
+                ),
+                None,
             )
-        source = next(
-            (
-                item
-                for item in cast(
-                    tuple[surface.QiecFamilyDecl, ...],
-                    self._items(surface.QiecFamilyDecl),
-                )
-                if item.name == family.name
-            ),
-            None,
-        )
-        if source is not None:
-            self._declare_family_constructors(source)
-        constructors = self._declaration_tables().constructors
-        for identity in family.constructors:
-            constructor = constructors[identity]
-            for field in constructor_field_types(family, constructor, axis):
-                self._declare_enumerated_families(field, visiting | {family.name})
+            if source is not None:
+                self._declare_family_constructors(source)
+            constructors = self._declaration_tables().constructors
+            return OpenedFamily(
+                family=family,
+                constructors=tuple(
+                    constructors[identity] for identity in family.constructors
+                ),
+            )
+
+        # Reading the types to the end lowers every family they apply.
+        for _ in HeldTypes(lowered).types_in(axis):
+            pass
 
     def _collection_item(
         self: _Elaborator,

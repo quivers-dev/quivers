@@ -61,6 +61,7 @@ from typing import Protocol, cast
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
+from quivers.qiec._held_types import HeldTypes, OpenedFamily
 from quivers.qiec._models import QiecModel
 from quivers.qiec.abstract_families import (
     enumerable,
@@ -289,6 +290,94 @@ def family_of(type_: TypeApplication, registry: Declarations) -> FamilyDecl | No
     return None
 
 
+def enumerated_types(registry: Declarations) -> HeldTypes:
+    """What values of finite types hold, for a reader that enumerates them.
+
+    Parameters
+    ----------
+    registry : Declarations
+        The declarations in scope.
+
+    Returns
+    -------
+    HeldTypes
+        The reading. No reader of finite types opens the fields of a family
+        whose constructors a client does not enumerate, of one with indices,
+        or of one with a constructor that binds static variables, so each
+        holds nothing here.
+    """
+
+    def opened(type_: TypeApplication) -> OpenedFamily | None:
+        """The family a type applies, with the constructors enumerated.
+
+        Parameters
+        ----------
+        type_ : TypeApplication
+            The application.
+
+        Returns
+        -------
+        OpenedFamily or None
+            The family, or ``None`` for a builtin type.
+        """
+        family = family_of(type_, registry)
+        if family is None:
+            return None
+        constructors = tuple(
+            registry.constructors[item] for item in family.constructors
+        )
+        if (
+            not enumerable(family)
+            or family.indices
+            or any(item.telescope for item in constructors)
+        ):
+            constructors = ()
+        return OpenedFamily(family=family, constructors=constructors)
+
+    return HeldTypes(opened)
+
+
+def _entering(
+    family: FamilyDecl,
+    axis: TypeApplication,
+    registry: Declarations,
+    visiting: frozenset[TypeId],
+) -> frozenset[TypeId]:
+    """The families being enumerated once a family's fields are opened.
+
+    Opening the fields of a family that does not hold itself ends, however
+    often the family is applied to itself, so only a recursive family is
+    refused when it is met inside its own fields.
+
+    Parameters
+    ----------
+    family : FamilyDecl
+        The family to open.
+    axis : TypeApplication
+        The application of it that is enumerated.
+    registry : Declarations
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing this one.
+
+    Returns
+    -------
+    frozenset[TypeId]
+        The families, with this one.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the family encloses itself and is recursive. Such a family may
+        have finitely many values, when every field of its own type stands
+        beside a value of an empty type; its size is not computed.
+    """
+    identity = family.type_constructor.id
+    if identity in visiting and enumerated_types(registry).is_recursive(axis):
+        raise _not_finite(axis, "the family is recursive, and its size is not computed")
+    return visiting | {identity}
+
+
 def constructor_field_types(
     family: FamilyDecl,
     constructor: ConstructorDecl,
@@ -488,9 +577,7 @@ def _size(
     if isinstance(axis, TypeApplication):
         family = family_of(axis, registry)
         if family is not None and enumerable(family) and not family.indices:
-            if family.type_constructor.id in visiting:
-                raise _not_finite(axis, "a recursive family has infinitely many values")
-            inner = visiting | {family.type_constructor.id}
+            inner = _entering(family, axis, registry, visiting)
             alternatives: list[IndexTerm] = []
             for identity in family.constructors:
                 constructor = registry.constructors[identity]
@@ -526,8 +613,8 @@ def _trees(
     registry : KernelRegistry
         The declarations in scope.
     visiting : frozenset[TypeId]
-        The families being enumerated around this one, to refuse
-        recursion.
+        The families being enumerated around this one. A recursive family
+        among them is refused.
 
     Yields
     ------
@@ -609,9 +696,7 @@ def _trees(
             raise _not_finite(
                 axis, "an indexed family's constructors depend on its indices"
             )
-        if family.type_constructor.id in visiting:
-            raise _not_finite(axis, "a recursive family has infinitely many values")
-        inner = visiting | {family.type_constructor.id}
+        inner = _entering(family, axis, registry, visiting)
         for identity in family.constructors:
             constructor = registry.constructors[identity]
             if constructor.telescope:
@@ -764,9 +849,7 @@ def _cardinality(
     if isinstance(axis, TypeApplication):
         family = family_of(axis, registry)
         if family is not None and enumerable(family) and not family.indices:
-            if family.type_constructor.id in visiting:
-                raise _not_finite(axis, "a recursive family has infinitely many values")
-            inner = visiting | {family.type_constructor.id}
+            inner = _entering(family, axis, registry, visiting)
             total = 0
             for identity in family.constructors:
                 constructor = registry.constructors[identity]
@@ -1288,9 +1371,7 @@ def _reach_alphabets(
     if isinstance(axis, TypeApplication):
         family = family_of(axis, registry)
         if family is not None and enumerable(family) and not family.indices:
-            if family.type_constructor.id in visiting:
-                raise _not_finite(axis, "a recursive family has infinitely many values")
-            inner = visiting | {family.type_constructor.id}
+            inner = _entering(family, axis, registry, visiting)
             for identity in family.constructors:
                 constructor = registry.constructors[identity]
                 if constructor.telescope:
@@ -1480,34 +1561,27 @@ def registration_order(
     for constructor in constructors:
         grouped.setdefault(constructor.family, []).append(constructor)
 
-    def reach(type_: AxisType, seen: dict[FamilyId, None]) -> None:
-        """Record families reached by the finite type, in discovery order.
+    def opened(type_: TypeApplication) -> OpenedFamily | None:
+        """The family a type applies, with its constructors given here.
 
         Parameters
         ----------
-        type_ : AxisType
-            The type being enumerated.
-        seen : dict[FamilyId, None]
-            Receives each family once, including those in its fields.
+        type_ : TypeApplication
+            The application.
+
+        Returns
+        -------
+        OpenedFamily or None
+            The family, or ``None`` for a type none of the families declares.
         """
-        components = product_components(type_)
-        if components is not None:
-            for component in components:
-                reach(component, seen)
-            return
-        if isinstance(type_, (RecordType, VariantType)):
-            for field in type_.row.fields:
-                reach(field.type, seen)
-            return
-        if not isinstance(type_, TypeApplication):
-            return
         family = by_type.get(type_.constructor.id)
-        if family is None or family.id in seen:
-            return
-        seen[family.id] = None
-        for constructor in grouped.get(family.id, ()):
-            for field in constructor_field_types(family, constructor, type_):
-                reach(field, seen)
+        if family is None:
+            return None
+        return OpenedFamily(
+            family=family, constructors=tuple(grouped.get(family.id, ()))
+        )
+
+    held = HeldTypes(opened)
 
     def dependencies(family: FamilyId) -> tuple[FamilyId, ...]:
         """Find the families a constructor's tensor axes enumerate.
@@ -1528,7 +1602,12 @@ def registration_order(
                 for shape in named_extents(field.type):
                     for dimension in shape.dimensions:
                         if isinstance(dimension, AxisExtent):
-                            reach(dimension.axis, seen)
+                            seen.update(
+                                (by_type[type_.constructor.id].id, None)
+                                for type_ in held.types_in(dimension.axis)
+                                if isinstance(type_, TypeApplication)
+                                and type_.constructor.id in by_type
+                            )
         return tuple(seen)
 
     ordered: list[ConstructorDecl] = []
