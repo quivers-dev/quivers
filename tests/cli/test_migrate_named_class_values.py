@@ -68,11 +68,11 @@ def test_a_latents_released_position_is_bound_in_its_block(
     tmp_path: Path, source: str, before: str, after: str
 ) -> None:
     migrated = _migrated(tmp_path, source)
-    head = "Categorical(probs=q)\n"
     assert migrated == source.replace(before, after).replace(
-        head, head + "        let z_position = int(z)\n"
+        "Categorical(probs=q)\n",
+        "Categorical(probs=normalize(q))\n        let z_position = int(z)\n",
     )
-    data: dict[str, float | tuple[float, ...]] = {"q": (0.3, 0.7), "y": 0.4}
+    data: dict[str, float | tuple[float, ...]] = {"q": (0.6, 1.4), "y": 0.4}
     if source != LATENT:
         data["t"] = (0.0, 2.0)
     run = loads(at_head(migrated)).run("fit", data=data, seed=0)
@@ -138,7 +138,7 @@ def test_a_rebound_name_is_read_in_its_own_scope(tmp_path: Path) -> None:
     assert migrated == PARAMETER + (
         "    let x_position = int(x)\n"
         "    let m = real(x_position)\n"
-        "    marginalize x : Side <- Categorical(probs=q)\n"
+        "    marginalize x : Side <- Categorical(probs=normalize(q))\n"
         "        let x_position_2 = int(x)\n"
         "        let c = real(x_position_2) + m\n"
         "        observe y <- Normal(loc=c, scale=1.0)\n"
@@ -152,5 +152,5 @@ def test_a_latent_over_positions_also_gets_its_integer_position(tmp_path: Path) 
     assert migrated == source.replace(
         "        let m = real(z)",
         "        let z_position = int(z)\n        let m = real(z_position)",
-    )
+    ).replace("probs=q", "probs=normalize(q)")
     loads(at_head(migrated))

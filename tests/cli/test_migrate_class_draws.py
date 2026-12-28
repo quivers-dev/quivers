@@ -233,6 +233,8 @@ program runs(k : Int, p : Real[Fin 3]) : Class -> Out
 """
     )
     assert _migrated(text) == text.replace("step(s : Int", "step(s : Fin 3").replace(
+        "probs=p", "probs=normalize(p)"
+    ).replace(
         "    let a <- program step(k, p)\n",
         "    let k_element = from_int[Fin 3](k)\n"
         "    let a <- program step(k_element, p)\n",
