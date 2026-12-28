@@ -170,6 +170,22 @@ def test_constant_likelihood_with_varying_retained_parameters_uses_exact_weights
     assert result.p == pytest.approx(0, abs=1e-14)
 
 
+def test_a_constant_likelihood_beside_a_varying_one_keeps_exact_weights():
+    pytest.importorskip("arviz")
+    draws = torch.linspace(-1.0, 1.0, 400, dtype=torch.float64).reshape(4, 100)
+    scores = torch.stack((torch.full_like(draws, -1.5), -(draws**2)), dim=-1)
+    result = PosteriorAnalysis(
+        samples={"theta": draws}, log_likelihood={"y": scores}
+    ).loo()
+    assert float(result.elpd_i.values[0]) == pytest.approx(-1.5, abs=1e-12)
+    assert result.pareto_k.isnull().values.tolist() == [True, False]
+    # The varying ratios exp(theta^2) are bounded, so the leave-one-out term is
+    # the log harmonic mean -log(integral over [0, 1] of exp(t^2)).
+    assert float(result.elpd_i.values[1]) == pytest.approx(
+        -math.log(1.46265174590718), abs=0.01
+    )
+
+
 def test_varying_likelihood_keeps_arviz_psis_errors_visible(monkeypatch):
     az = pytest.importorskip("arviz")
     analysis = PosteriorAnalysis(

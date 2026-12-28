@@ -464,7 +464,9 @@ class PSISWeights(ValueModel):
         Float64 normalized smoothed log weights ``(chain, draw, unit)``;
         each unit's weights sum to one.
     pareto_k : torch.Tensor
-        Pareto shape diagnostic per unit [@vehtari2024psis].
+        Pareto shape diagnostic per unit [@vehtari2024psis]; ``nan`` for a
+        unit whose largest ratios are all equal, which has no tail to fit and
+        keeps its raw ratios as weights.
     r_eff : float
         Relative efficiency used for the tail length.
     good_k : float
@@ -1006,8 +1008,11 @@ def compare_estimates(estimates: Mapping[str, ELPDEstimate]) -> SummaryTable:
         Rows ordered from best to worst; columns ``elpd_diff``, ``se_diff``,
         ``elpd_<c>``, ``se_elpd_<c>``, ``p_<c>``, ``se_p_<c>``, ``<c>ic``,
         ``se_<c>ic``. Differences are ``elpd_model - elpd_best`` (zero or
-        negative) with paired standard errors ``sqrt(n var(diff_i))`` as loo,
-        and ArviZ's difference estimator when an estimate is subsampled.
+        negative) with paired standard errors ``sqrt(n var(diff_i))`` as loo.
+        When an estimate is subsampled and one model's scored units contain
+        the other's, both come from the difference estimator over the shared
+        units; other subsampled pairs are compared as independent estimates,
+        with standard error ``sqrt(se_a^2 + se_b^2)``.
 
     Raises
     ------
@@ -1032,6 +1037,9 @@ def compare_estimates(estimates: Mapping[str, ELPDEstimate]) -> SummaryTable:
     table = (
         az.compare(
             {name: estimate.to_arviz() for name, estimate in estimates.items()},
+            # The one weighting read off the totals alone; the others need the
+            # pointwise terms of the units outside the subsample.
+            method="pseudo-BMA",
             round_to="none",
         )
         if subsampled
@@ -1095,7 +1103,8 @@ def stacking_weights(
         PSIS-LOO estimates of the candidate models on the same responses.
     method : {"stacking", "pseudobma"}
         Stacking of predictive distributions [@yao2018stacking] or pseudo-BMA
-        weights.
+        weights. Subsampled estimates admit only pseudo-BMA without the
+        bootstrap, whose weights are a function of the total ELPDs.
     bayesian_bootstrap : bool
         Regularize pseudo-BMA weights with the Bayesian bootstrap (loo's
         ``BB = TRUE``, its default).
@@ -1110,12 +1119,23 @@ def stacking_weights(
     Raises
     ------
     ValueError
-        If the estimates are not comparable PSIS-LOO estimates.
+        If the estimates are not comparable PSIS-LOO estimates, or one is
+        subsampled and the weights need the terms of every unit.
     """
     if any(e.criterion not in {"loo", "loo_subsample"} for e in estimates.values()):
         raise ValueError("stacking and pseudo-BMA weights require PSIS-LOO estimates")
     if len({e.response_hash for e in estimates.values()}) != 1:
         raise ValueError("models must score the same response values")
+    partial = sorted(
+        name for name, e in estimates.items() if e.criterion == "loo_subsample"
+    )
+    if partial and (method == "stacking" or bayesian_bootstrap):
+        raise ValueError(
+            "stacking and bootstrapped pseudo-BMA weights need the pointwise "
+            f"ELPD of every unit, and {partial} score a subsample of them: use "
+            "method='pseudobma' with bayesian_bootstrap=False, or loo over all "
+            "units"
+        )
     arviz_method = (
         "stacking"
         if method == "stacking"

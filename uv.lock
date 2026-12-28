@@ -65,21 +65,21 @@ wheels = [
 
 [[package]]
 name = "arviz"
-version = "1.3.0"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "arviz-base" },
     { name = "arviz-plots" },
     { name = "arviz-stats", extra = ["xarray"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e6/f2/d295913894dfc5021dc8d1c5a865c4ff3da73ddc3227d1ed1b8ce48a375d/arviz-1.3.0.tar.gz", hash = "sha256:9e332c0a0da370cb1c00823678065e9b0462fbdf1efa0f38c37485cc78c8a576", size = 8723, upload-time = "2026-08-11T08:17:43.668Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/29/0b/eb202f715c9ca99198200d3ca14df7cafb57a5c1f2b32f00491c75c5ada4/arviz-1.4.0.tar.gz", hash = "sha256:f93375d0df12d859f44221b3ff619f1c8e6fc409dbadf00572993baea476b27d", size = 8788, upload-time = "2026-12-21T12:43:44.766Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/67/b7/f37610512b621cda1153dd82ff61678b787545a2914eaa2b8daacaeee924/arviz-1.3.0-py3-none-any.whl", hash = "sha256:16ab348e94c80295d205ea65e695d835b66daef8b31eddf71b88fd9b48490a85", size = 9219, upload-time = "2026-08-11T08:17:42.379Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/f3/bc78f52e447571a81f5a479b52dd42392849391f325f2f5ca85c57d7d6a8/arviz-1.4.0-py3-none-any.whl", hash = "sha256:3513e873e459d3868a8afef1d91f4f32afbe63415cb0890b11669ea430fe9600", size = 9281, upload-time = "2026-12-21T12:43:43.623Z" },
 ]
 
 [[package]]
 name = "arviz-base"
-version = "1.3.1"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lazy-loader" },
@@ -87,35 +87,35 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "xarray" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/e6/4cbf049a330a6b36cb4c2ed6913564965d397e30304b1e1ac13067630d26/arviz_base-1.3.1.tar.gz", hash = "sha256:f83c49d1842ca93821d38bc03f1d75df18d56d507694804a07ce6c1b3bbf2d6c", size = 1410984, upload-time = "2026-09-25T09:43:21.898Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/81/33/ca0bbf5d3bab4d2a98cccf10fb6aa3b466797afde386e2aa10654283c805/arviz_base-1.4.0.tar.gz", hash = "sha256:1bde4f94f913a9b96c3d6016b8647056613d3ce528f0b7b715816e646ef1e7b2", size = 1412030, upload-time = "2026-12-21T08:30:20.618Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/34/8f/1cdf6dbab034fdf9fea31c05599497b1d14e2f62d51a6045c1a647d93af4/arviz_base-1.3.1-py3-none-any.whl", hash = "sha256:4b4d60807f0e136af295a3c64aa13d87d3b7ba78b54acb015f6cb515ffd4b8fd", size = 1428088, upload-time = "2026-09-25T09:43:20.071Z" },
+    { url = "https://files.pythonhosted.org/packages/78/60/aaf5b5bc21393058c9fcfe56a9672a34bd157b8f4e1f5364aad361401d6f/arviz_base-1.4.0-py3-none-any.whl", hash = "sha256:893ab1f6a1f5f78b6f3dade71bc39fe4303bed54b949bc26f926103bf7724584", size = 1429143, upload-time = "2026-12-21T08:30:18.655Z" },
 ]
 
 [[package]]
 name = "arviz-plots"
-version = "1.3.2"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "arviz-base" },
     { name = "arviz-stats", extra = ["xarray"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4e/08/ff7e5f5edb4e019017a5754a9a211a4589c9d3d51127b64a7b61bf2da941/arviz_plots-1.3.2.tar.gz", hash = "sha256:040b5672f186e39ea21554f8fa60c01786798bd10eb0853cab1fc09e54eacead", size = 167771, upload-time = "2026-09-25T18:17:09.383Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/11/c4/c08c49479d8c33cb6ee5e110ab5432b7e03c86bf09c777f3e0156c4c4ed0/arviz_plots-1.4.0.tar.gz", hash = "sha256:b17319d0c9678d06611841163f065c01209f203bb92f633f50466292a7f8f485", size = 174808, upload-time = "2026-12-21T09:17:56.076Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/b8/d4c4938e3d3dfbb331c61c9e32b824ab692229eb750c87f705d896b7a2cd/arviz_plots-1.3.2-py3-none-any.whl", hash = "sha256:17d66e373eef7340ca25d8a318a4eebe29532ea76dc4723924d4608e21ed3c64", size = 253332, upload-time = "2026-09-25T18:17:07.804Z" },
+    { url = "https://files.pythonhosted.org/packages/61/0f/9ee407ad97bb49037d74fb310a867cf82b288f2cade362c552a01bb2e964/arviz_plots-1.4.0-py3-none-any.whl", hash = "sha256:06d598d8dcbbf1ad6873f784e81d16c8f759e11487eb1a8f3ba026e1c5b2449b", size = 260794, upload-time = "2026-12-21T09:17:54.483Z" },
 ]
 
 [[package]]
 name = "arviz-stats"
-version = "1.3.3"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/e0/3d6815e0026a12b8719ff4dfdbaa7cc45d0c0e0cc7ae371d768fc08d2c6e/arviz_stats-1.3.3.tar.gz", hash = "sha256:3fed50cc2a9bb8e2719fd675691b1c332c15394e13d4b7a2bef64f6a6c2a6ccf", size = 180679, upload-time = "2026-09-25T10:20:45.105Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/3a/a049adc3289c8922469e95434060ad23cfb50447f140bf03b574b0f08e37/arviz_stats-1.4.0.tar.gz", hash = "sha256:42af2d63cde6a01a073da11067d41dbc84a10d3f7be8cff63d9b98028e536c72", size = 204367, upload-time = "2026-12-21T08:51:31.815Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/c5/b68639b3a766469838d7053b6929e092679d014e8d336034b67441cd0da7/arviz_stats-1.3.3-py3-none-any.whl", hash = "sha256:2fdd79ac91a95235c3820343a31ada37437a195a6d544b7561122429ba54771d", size = 209422, upload-time = "2026-09-25T10:20:42.934Z" },
+    { url = "https://files.pythonhosted.org/packages/94/5a/0c196082509e5e9ef8c91ab21a37011e513b8afd610369deb7c06bcb6f0e/arviz_stats-1.4.0-py3-none-any.whl", hash = "sha256:0cfb6197e1014049bd1b24d0701c927cac7562e6d39bc4eb3933dfafe74d79a7", size = 237598, upload-time = "2026-12-21T08:51:30.657Z" },
 ]
 
 [package.optional-dependencies]
@@ -2897,8 +2897,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arcweight", marker = "extra == 'arcweight'", specifier = ">=0.4" },
-    { name = "arviz", marker = "extra == 'diagnostics'", specifier = ">=1.3" },
-    { name = "arviz", marker = "extra == 'formulas'", specifier = ">=1.3" },
+    { name = "arviz", marker = "extra == 'diagnostics'", specifier = ">=1.4" },
+    { name = "arviz", marker = "extra == 'formulas'", specifier = ">=1.4" },
     { name = "blake3", specifier = ">=1.0.11" },
     { name = "didactic", specifier = ">=0.18.3" },
     { name = "formulae", marker = "extra == 'formulas'", specifier = ">=0.6" },

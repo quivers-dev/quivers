@@ -869,39 +869,14 @@ class PosteriorAnalysis(ValueModel):
         arviz.ELPDData
             ArviZ's PSIS-LOO result. Variational draws use relative efficiency
             one; this does not correct variational approximation error.
-            If every likelihood column is constant across draws, exact uniform
-            weights replace an undefined tail fit, and Pareto shapes are NaN.
+            An observation whose likelihood is constant across draws has
+            exactly uniform weights, no tail to fit, and a NaN Pareto shape.
         """
         import arviz as az
 
         name = self._likelihood_name(var_name)
-        tree = self.to_datatree()
-        scores = self.log_likelihood[name]
-        if (
-            scores.numel()
-            and bool(torch.isfinite(scores).all())
-            and torch.equal(scores, scores[0, 0].expand_as(scores))
-        ):
-            # Constant likelihood columns have exactly uniform importance
-            # weights. No tail distribution exists to fit or diagnose.
-            import xarray as xr
-
-            likelihood = tree["log_likelihood"].dataset[name]
-            count = scores.shape[0] * scores.shape[1]
-            return az.loo(
-                tree,
-                var_name=name,
-                pointwise=pointwise,
-                reff=1.0,
-                log_weights=xr.full_like(
-                    likelihood.transpose(..., "chain", "draw"), -math.log(count)
-                ),
-                pareto_k=xr.full_like(
-                    likelihood.isel(chain=0, draw=0, drop=True), math.nan
-                ),
-            )
         return az.loo(
-            tree,
+            self.to_datatree(),
             var_name=name,
             pointwise=pointwise,
             reff=1.0 if self.kind != "mcmc" or not self.samples else None,

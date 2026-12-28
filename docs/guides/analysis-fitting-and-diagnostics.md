@@ -650,6 +650,9 @@ with brms's estimates table and pointwise terms.
 its log density at the posterior mean (`"plpd"`, brms's default), only the
 subsample is scored at every draw, and the difference estimator corrects the
 approximation. The estimate reports the subsampling standard error separately.
+`loo_compare` accepts subsampled estimates. `loo_model_weights` accepts them for
+pseudo-BMA without the bootstrap only, whose weights depend on the total ELPDs;
+the other weights need the pointwise term of every row.
 The posterior mean is taken in the sampler's unconstrained coordinates, which
 gives a valid point for correlation and simplex sites. brms averages
 constrained draws instead. The estimator stays unbiased for either point.
