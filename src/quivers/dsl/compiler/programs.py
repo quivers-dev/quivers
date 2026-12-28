@@ -3512,7 +3512,7 @@ class _ProgramsMixin:
         reads: set[str] = set(_arg_names(prior))
         bound = {latent}
         for step in body:
-            if isinstance(step, LetStep):
+            if isinstance(step, LetStep | ScoreStep):
                 reads |= _let_expr_reads(step.value) - bound
                 bound.add(step.name)
             elif isinstance(step, GroupedMarginalizeStep):
@@ -3920,10 +3920,11 @@ class _ProgramsMixin:
                     ungrouped_scope = self._expand_bind_steps(
                         step.scope if step.scope is not None else ()
                     )
-                    # Partition the body: deterministic lets, the
+                    # Partition the body: deterministic lets, scores, the
                     # terminal observe and the blocks nested in the body
                     # drive the marginal score (they are re-evaluated at
-                    # each value of the latent's support), while any inner
+                    # each value of the latent's support, and what they add
+                    # is weighed inside the reduction), while any inner
                     # latent samples that do not participate in the
                     # marginal are emitted into the main IR and scored as
                     # ordinary latents. A nested block that reads nothing
@@ -3935,12 +3936,12 @@ class _ProgramsMixin:
                         *(
                             scoped.name
                             for scoped in ungrouped_scope
-                            if isinstance(scoped, LetStep)
+                            if isinstance(scoped, LetStep | ScoreStep)
                         ),
                     }
                     for scoped in ungrouped_scope:
                         if (
-                            isinstance(scoped, LetStep)
+                            isinstance(scoped, LetStep | ScoreStep)
                             or (isinstance(scoped, DrawStep) and scoped.is_observed)
                             or isinstance(scoped, VectorisedObserveStep)
                             or (
@@ -9240,7 +9241,8 @@ class _ProgramsMixin:
         `let` steps are re-evaluated with the latent bound to that
         value and the terminal ``observe`` is scored against the
         clamped response, producing a per-row per-class log-likelihood
-        ``(N, K)`` tensor. Adding the per-class log-prior and reducing
+        ``(N, K)`` tensor. A ``score`` of the body adds its value to the
+        log weight of the value of the latent it is computed at. Adding the per-class log-prior and reducing
         over the class axis (log-sum-exp by default) yields each row's
         marginal log-density; their sum is the block's single
         contribution to the joint. A block nested in the body is
@@ -9294,18 +9296,20 @@ class _ProgramsMixin:
         parameter_spaces[latent_name] = Euclidean(name=f"_{latent_name}", dim=1)
         deductions_globals = self._let_globals()
         body_lets: list[tuple[str, Callable]] = []
+        potentials: list[str] = []
         inner: list[_Enumeration] = []
         observe_step: VectorisedObserveStep | DrawStep | None = None
         plates = self._site_plate_stack[-1] if self._site_plate_stack else {}
         for bstep in body_steps:
             if isinstance(bstep, VectorisedObserveStep | DrawStep):
                 bstep = self._stated_by_rows(bstep, plates)
-            if isinstance(bstep, LetStep):
+            if isinstance(bstep, LetStep | ScoreStep):
+                form = "let" if isinstance(bstep, LetStep) else "score"
                 self._reject_unknown_let_calls(
                     bstep.value,
                     deductions_globals,
                     local_bv,
-                    "let",
+                    form,
                     bstep.name,
                     bstep.line,
                     bstep.col,
@@ -9313,8 +9317,14 @@ class _ProgramsMixin:
                 body_reads = self._let_reads(bstep.value)
                 fn = self._compiled_let(
                     _checked_layout(
-                        self._compile_let_expr(
-                            bstep.value, globals_=deductions_globals
+                        self._locate_let_failure(
+                            self._compile_let_expr(
+                                bstep.value, globals_=deductions_globals
+                            ),
+                            form,
+                            bstep.name,
+                            bstep.line,
+                            bstep.col,
                         ),
                         body_reads,
                         (
@@ -9328,6 +9338,8 @@ class _ProgramsMixin:
                     bstep.value,
                 )
                 body_lets.append((bstep.name, fn))
+                if isinstance(bstep, ScoreStep):
+                    potentials.append(bstep.name)
                 local_bv[bstep.name] = None
                 let_space = _let_space(
                     bstep.value, local_bv, parameter_spaces, self._function_widths()
@@ -9369,7 +9381,7 @@ class _ProgramsMixin:
             else:
                 raise CompileError(
                     f"marginalize {latent_name!r}: an ungrouped marginalize "
-                    f"body admits only `let` bindings and a single `observe` "
+                    f"body admits only `let` bindings, scores and a single `observe` "
                     f"step; got {type(bstep).__name__}",
                     step.line,
                     step.col,
@@ -9576,6 +9588,7 @@ class _ProgramsMixin:
             parameterization=prior_parameterization,
             reduction=cast(Reduction, step.reduction or "logsumexp"),
             lets=tuple(body_lets),
+            potentials=tuple(potentials),
             observation=observation,
             body_reads=frozenset(body_reads - body_names),
             inner=tuple(item.block for item in inner),
@@ -9596,7 +9609,13 @@ class _ProgramsMixin:
         bound_vars: dict[str, AnySpace | None],
         codomain: SetObject | ContinuousSpace | None,
     ) -> None:
-        """Compile an ungrouped ``marginalize`` block into one score step.
+        """Compile an ungrouped ``marginalize`` block into its score steps.
+
+        A block without a ``score`` in its body is one step, the
+        observations' likelihood. One with a ``score`` is two whose sum is
+        the block's log weight: what the block weighs without its
+        observations, a potential of the prior, and what the observations
+        change that by, which prior-only inference omits.
 
         The latents, the bodies' deterministic lets and the responses stay
         live, so a forward trace still samples them. A latent is a
@@ -9638,7 +9657,7 @@ class _ProgramsMixin:
         def _enumerated_score(
             env: dict[str, torch.Tensor], _block: EnumeratedBlock = block
         ) -> torch.Tensor:
-            """The block's score.
+            """The block's observations' part of the score.
 
             Parameters
             ----------
@@ -9652,7 +9671,41 @@ class _ProgramsMixin:
             """
             return _block.score(env)
 
+        def _enumerated_potential(
+            env: dict[str, torch.Tensor], _block: EnumeratedBlock = block
+        ) -> torch.Tensor:
+            """The part of the block's score that its scores alone leave.
+
+            Parameters
+            ----------
+            env : dict[str, torch.Tensor]
+                The bindings.
+
+            Returns
+            -------
+            torch.Tensor
+                ``(1,)``.
+            """
+            return _block.potential_weights(env).sum().reshape(1)
+
         parts, shared = enumeration.scored_parts()
+        if block.has_potential:
+            potential_name = f"{marg_name}$potential"
+            bound_vars[potential_name] = None
+            steps.append(
+                Score(
+                    name=potential_name,
+                    role="potential",
+                    score=_compiled_step(
+                        _enumerated_potential,
+                        block.score_reads,
+                        _first_obstacle(*parts),
+                        shared,
+                    ),
+                )
+            )
+        if block.has_potential and not block.responses:
+            return
         steps.append(
             Score(
                 name=marg_name,

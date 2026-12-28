@@ -2818,6 +2818,10 @@ class EnumeratedBlock(ValueModel):
     inner : tuple[EnumeratedBlock, ...]
         The blocks nested in the body, each run at every atom of this
         block's latent. Its weight there joins this block's.
+    potentials : tuple[str, ...]
+        The names among ``lets`` that a ``score`` of the body binds, whose
+        value at an atom joins the atom's log weight. The latent of a block
+        that has one is a single latent.
     """
 
     latent: str
@@ -2837,6 +2841,7 @@ class EnumeratedBlock(ValueModel):
     inner: tuple[EnumeratedBlock, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    potentials: tuple[str, ...] = ()
 
     @property
     def units(self) -> int:
@@ -2942,6 +2947,26 @@ class EnumeratedBlock(ValueModel):
             environments.append(local)
         return environments
 
+    def weighed_atoms(self, env: Environment) -> list[tuple[Environment, torch.Tensor]]:
+        """Each atom of the block's one latent with its log weight.
+
+        Parameters
+        ----------
+        env : Environment
+            The bindings before the block.
+
+        Returns
+        -------
+        list[tuple[Environment, torch.Tensor]]
+            The body's bindings at the atom, and its log prior with what
+            the scores of the body add.
+        """
+        atoms = self.atoms(env)
+        weights = self.log_prior(env)[0]
+        if self.potentials:
+            weights = weights + self.potential_values(atoms)
+        return list(zip(atoms, weights, strict=True))
+
     def unit_rows(self, env: Environment) -> torch.Tensor:
         """The unit each row of the response belongs to.
 
@@ -2995,9 +3020,11 @@ class EnumeratedBlock(ValueModel):
             If the block has one latent per element of an object, and its
             observation does not hold one row per element.
         """
-        weighted = self.log_prior(env)
         observation = self.observation
         atoms = self.atoms(env)
+        weighted = self.log_prior(env)
+        if self.potentials:
+            weighted = weighted + self.potential_values(atoms)
         for block in self.inner:
             weighted = weighted + torch.stack(
                 [
@@ -3041,6 +3068,102 @@ class EnumeratedBlock(ValueModel):
         if self.reduction == "sum":
             return weighted.sum(dim=-1)
         return weighted.mean(dim=-1)
+
+    def potential_values(self, atoms: list[Environment]) -> torch.Tensor:
+        """What the scores of the body add at each atom.
+
+        Parameters
+        ----------
+        atoms : list[Environment]
+            The bindings of the body at each atom.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(atoms,)``.
+        """
+        return torch.stack(
+            [
+                sum(
+                    (atom[name].sum() for name in self.potentials[1:]),
+                    atom[self.potentials[0]].sum(),
+                )
+                for atom in atoms
+            ]
+        )
+
+    @property
+    def has_potential(self) -> bool:
+        """Whether a score is written in the body, or in a nested block's.
+
+        Returns
+        -------
+        bool
+            ``True`` when the block weighs its atoms by one.
+        """
+        return bool(self.potentials) or any(block.has_potential for block in self.inner)
+
+    @property
+    def responses(self) -> frozenset[str]:
+        """The responses the block and those nested in it observe.
+
+        Returns
+        -------
+        frozenset[str]
+            Their names.
+        """
+        own = () if self.observation is None else (self.observation,)
+        return frozenset(item.response for item in (*own, *self.observations))
+
+    def potential_weights(self, env: Environment) -> torch.Tensor:
+        """The log weight of each unit without any observation.
+
+        Parameters
+        ----------
+        env : Environment
+            The bindings before the block.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(units,)``: the prior and the scores of the body, reduced.
+        """
+        return self.unit_weights(env, conditions=RunConditions(fixed=self.responses))
+
+    def likelihood_weights(
+        self,
+        env: Environment,
+        *,
+        powers: bool = True,
+        conditions: RunConditions = UNCONDITIONED,
+    ) -> torch.Tensor:
+        """What the observations change the log weight of each unit by.
+
+        Under a logsumexp reduction it is the log density of the unit's
+        rows with the latent distributed as the prior and the body's scores
+        weigh it.
+
+        Parameters
+        ----------
+        env : Environment
+            The bindings before the block, with the response.
+        powers : bool
+            Whether the observation's likelihood powers apply.
+        conditions : RunConditions
+            The run's conditions.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(units,)``. A block without a score gives its whole weight,
+            and a unit whose scores alone weigh nothing gives zero.
+        """
+        whole = self.unit_weights(env, powers=powers, conditions=conditions)
+        if not self.has_potential:
+            return whole
+        base = self.potential_weights(env)
+        void = torch.isneginf(base)
+        return whole.masked_fill(void, 0.0) - base.masked_fill(void, 0.0)
 
     def density_obstacle(self) -> str | None:
         """Why a unit's weight is not the log density of its rows.
@@ -3126,7 +3249,7 @@ class EnumeratedBlock(ValueModel):
     def score(
         self, env: Environment, conditions: RunConditions = UNCONDITIONED
     ) -> torch.Tensor:
-        """The block's contribution to the joint.
+        """The observations' contribution to the joint, given the block's scores.
 
         Parameters
         ----------
@@ -3142,7 +3265,7 @@ class EnumeratedBlock(ValueModel):
             the units a subsampled plate keeps.
         """
         if conditions.unconditioned:
-            return self.unit_weights(env).sum().reshape(1)
+            return self.likelihood_weights(env).sum().reshape(1)
         return self.factorization(conditions).weights(env).sum().reshape(1)
 
     def factorization(
@@ -3175,7 +3298,7 @@ class EnumeratedBlock(ValueModel):
             torch.Tensor
                 ``(units,)``.
             """
-            return self.unit_weights(env, conditions=conditions)
+            return self.likelihood_weights(env, conditions=conditions)
 
         def raw_weights(env: Environment) -> torch.Tensor:
             """The log weight of each unit without likelihood powers.
@@ -3190,7 +3313,7 @@ class EnumeratedBlock(ValueModel):
             torch.Tensor
                 ``(units,)``.
             """
-            return self.unit_weights(env, powers=False, conditions=conditions)
+            return self.likelihood_weights(env, powers=False, conditions=conditions)
 
         rows: tuple[UnitRows, ...] = ()
         members: tuple[PlateMembers, ...] = ()
@@ -3349,21 +3472,27 @@ class EnumeratedBlock(ValueModel):
                 outer = [
                     (atom, weight + own)
                     for local, weight in outer
-                    for atom, own in zip(
-                        block.atoms(local), block.log_prior(local)[0], strict=True
-                    )
+                    for atom, own in block.weighed_atoms(local)
                 ]
             environments: list[Environment] = []
             weights: list[torch.Tensor] = []
             for local, weight in outer:
+                atoms = self.atoms(local)
                 prior = self.log_prior(local)
+                if self.potentials:
+                    prior = prior + self.potential_values(atoms)
                 if not self.axes:
                     prior = prior[0]
                 elif observation.index_map is not None:
                     prior = prior[self.unit_rows(local)]
-                environments.extend(self.atoms(local))
+                environments.extend(atoms)
                 weights.append(prior + weight)
-            return observation.marginal(environments, torch.cat(weights, dim=-1).exp())
+            joined = torch.cat(weights, dim=-1)
+            if any(block.potentials for block in (*enclosing, self)):
+                # A score weighs the atoms beside the prior, so their
+                # weights are a distribution once normalized.
+                joined = torch.log_softmax(joined, dim=-1)
+            return observation.marginal(environments, joined.exp())
 
         def draw(env: Environment) -> torch.Tensor:
             """Draw the rows at the latent the run drew.

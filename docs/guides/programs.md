@@ -383,7 +383,7 @@ source. The step records are:
 | [`Draw`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Draw) | `let x <- program f(a, b)` | `names`, `morphism`, `args` |
 | [`Observe`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Observe) | `observe y <- f(a, b)` | `names`, `morphism`, `args`, and `law` inside a `marginalize` block |
 | [`Let`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Let) | `let w = expression` | `name`, `value`, `batched` |
-| [`Score`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Score) | a `marginalize` block | `name`, `score`, `role`, `batched`, `units` |
+| [`Score`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Score) | a `score` step, or a `marginalize` block: one record for its observations, and one for the scores in its body when it has any | `name`, `score`, `role`, `batched`, `units` |
 
 A draw's `args` are names of earlier bindings or
 [`Indexed`](../api/continuous/program_steps.md#quivers.continuous.program_steps.Indexed)

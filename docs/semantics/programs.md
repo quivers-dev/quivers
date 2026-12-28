@@ -1426,6 +1426,10 @@ is the enumeration of Pyro [@pyroEnumeration] and the marginalization of a mixtu
 [@stanFiniteMixtures]. The option `reduction = R` replaces log-sum-exp by `sum` or `mean` of the log
 weights, which is not a marginalization. After the block, $c$ is out of scope.
 
+The scope's weight at $c$ is the sum of the log densities of its observations and the values of its
+`score` steps at $c$. A `score` is thus added at each value of $c$, before the reduction, whether or
+not it reads $c$.
+
 When $F$ does not have finite support, the elaborator draws one value of $c$ and runs the scope
 with it. The block then contributes the weight of one sampled configuration, not the integral over
 $c$, and the elaborator rejects `reduction` on this path.
@@ -2456,6 +2460,12 @@ evaluated. Latent `sample` scores and authored `score` potentials retain their
 ordinary meanings. A compiler-generated factor that integrates a response's
 latent assignment is classified as a likelihood factor and follows the same
 policy; an authored factor defaults to a potential.
+
+A `marginalize` block whose scope holds both a `score` and an observation is two
+factors. Its potential is the block's log weight without the observations, that
+is, the reduction over the latent of its log prior and the scores. Its
+likelihood is the rest of the block's log weight. With scoring disabled the
+block thus contributes what its scores leave.
 
 This distinction preserves the same prior-only target before and after exact
 response marginalization. It also preserves observation clamping and sampling:
