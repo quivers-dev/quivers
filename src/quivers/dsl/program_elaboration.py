@@ -2214,6 +2214,32 @@ type _Shape = tuple[IndexTerm, ...]
 """The dimensions of a value, outermost first; empty for a scalar."""
 
 
+def _leading_axes_over(held: AxisObjects, plate: AxisObjects) -> int:
+    """How many leading axes of a value range over the axes of a plate.
+
+    Parameters
+    ----------
+    held : AxisObjects
+        The objects of the value's axes.
+    plate : AxisObjects
+        The objects of the plate's axes.
+
+    Returns
+    -------
+    int
+        The number of leading axes over declared objects of the plate, each
+        axis of the plate counted once.
+    """
+    free = [item for item in plate if item is not None]
+    count = 0
+    for item in held:
+        if item not in free:
+            break
+        free.remove(item)
+        count += 1
+    return count
+
+
 def _tie_extents(
     parameter: TypeExpr, bound: TypeExpr, extents: dict[str, IndexTerm]
 ) -> None:
@@ -13835,7 +13861,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         morphism = self._program_morphisms.get(step.morphism)
         plate = self._step_plate(step, record, morphism, group)
-        if record.measure:
+        if record.measure or any(
+            parameter.constraint == "sampleable" for parameter in record.parameters
+        ):
             # A measure family denotes a measure of any mass, which the
             # step normalizes at its boundary: the construction itself is
             # unplated, and the normalization carries the step's plate. The
@@ -13854,13 +13882,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 if positions
                 else scope
             )
-            inner: Value = self._nested_distribution(
+            built = self._nested_distribution(
                 DrawArgDist(family=resolved.family, args=tuple(step.args)),
                 inner_scope,
                 state,
                 step,
                 positions=positions,
             )
+            inner: Value = built
+            if built.family == self.distribution_families["Normalize"].id:
+                # The step normalizes the measure a written normalization
+                # holds; it does so once, at the step's plate.
+                inner = dict(built.arguments)["base"]
             # The outer normalization owns replication. Construct a scalar
             # conditional measure at each declared batch coordinate rather
             # than making a vector-valued inner event and replicating it again.
@@ -17267,6 +17300,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         context: CheckContext,
         node: object,
         label: str,
+        leading: int = 0,
     ) -> Value:
         """Gather a parameter's leading plate axes at the enclosing positions.
 
@@ -17287,6 +17321,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The source node.
         label : str
             The parameter, as diagnostics name it.
+        leading : int
+            How many leading axes are the plate's by their objects.
 
         Returns
         -------
@@ -17312,6 +17348,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             consumed, _ = reserved_parameter_axes(
                 tuple(shape[1]), rank, len(positions), reserve
             )
+            consumed = max(consumed, leading)
         if consumed <= 0:
             return value
         axes = tuple(axis.size for axis in outer)
@@ -17677,6 +17714,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._fail(node, str(error), code="qiec-distribution")
             reserve = count + (reserved_batch_ndims or 0)
         arguments: list[tuple[str, Value]] = []
+        numeric: dict[int, FamilyParameter] = {}
         spread: list[tuple[int, FamilyParameter, int | float]] = []
         for parameter_name, parameter_argument in bound:
             try:
@@ -17746,16 +17784,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     state,
                     node,
                 )
-                lowered = self._at_positions(
-                    lowered,
-                    parameter.rank,
-                    positions,
-                    reserve,
-                    scope.context(),
-                    node,
-                    f"parameter {parameter_name!r} of {record.name!r}",
-                )
+                numeric[len(arguments)] = parameter
             arguments.append((parameter.name, lowered))
+        gathered = self._read_at_plate(
+            record, arguments, numeric, positions, reserve, scope, state, node
+        )
         if spread:
             arguments = self._nested_spread(
                 record, arguments, spread, positions, reserve, scope, state, node
@@ -17766,7 +17799,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         intrinsic_plate = PlateShape()
         if reserve is not None and not record.compositional:
             arguments, intrinsic_plate = align_base(
-                self, record, arguments, scope, state.axis_objects, node
+                self, record, arguments, gathered, scope, state.axis_objects, node
             )
         provisional = DistributionValue(
             family=record.id,
@@ -17796,6 +17829,105 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             origin=provisional.origin,
             plate=intrinsic_plate,
         )
+
+    def _read_at_plate(
+        self: _Elaborator,
+        record: DistributionFamily,
+        arguments: list[tuple[str, Value]],
+        numeric: Mapping[int, FamilyParameter],
+        positions: tuple[tuple[PlateAxis, Local], ...],
+        reserve: int | None,
+        scope: _Scope,
+        state: _ProgramState,
+        node: object,
+    ) -> set[str]:
+        """Read a nested law's numerical parameters at the enclosing plate.
+
+        A leading axis over an object of the plate varies along the plate,
+        unless the law would then have fewer axes of its own than are
+        reinterpreted as its event: the axis is one of those.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The nested family.
+        arguments : list[tuple[str, Value]]
+            The lowered arguments, whose numerical ones are replaced.
+        numeric : Mapping[int, FamilyParameter]
+            The numerical parameters, by their places among the arguments.
+        positions : tuple[tuple[PlateAxis, Local], ...]
+            The enclosing batch coordinates.
+        reserve : int or None
+            Trailing base batch dimensions an enclosing ``Independent``
+            reserves; ``None`` outside one.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state.
+        node : object
+            The nested application, for diagnostics.
+
+        Returns
+        -------
+        set[str]
+            The parameters that vary along the plate, under an
+            ``Independent``.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a parameter's one axis over an object may be the step's or one
+            the law has itself.
+        """
+        plate = plate_objects(self, tuple(axis for axis, _ in positions))
+        batches: dict[int, AxisObjects] = {}
+        for place, parameter in numeric.items():
+            held = read_objects(self, arguments[place][1], state.axis_objects, node)
+            batches[place] = held[: max(len(held) - parameter.rank, 0)]
+        leading = {
+            place: _leading_axes_over(batch, plate) for place, batch in batches.items()
+        }
+        if reserve is not None and reserve > max(
+            (len(batch) - leading[place] for place, batch in batches.items()),
+            default=0,
+        ):
+            leading = dict.fromkeys(leading, 0)
+        gathered: set[str] = set()
+        at_plate: dict[str, str] = {}
+        own: set[str | None] = set()
+        for place, parameter in numeric.items():
+            name, value = arguments[place]
+            value = self._at_positions(
+                value,
+                parameter.rank,
+                positions,
+                reserve,
+                scope.context(),
+                node,
+                f"parameter {name!r} of {record.name!r}",
+                leading[place],
+            )
+            arguments[place] = (name, value)
+            if reserve is None:
+                continue
+            kept = read_objects(self, value, state.axis_objects, node)
+            batch = batches[place]
+            taken = batch[: max(len(batch) + parameter.rank - len(kept), 0)]
+            own.update(batch[len(taken) :])
+            if taken:
+                gathered.add(name)
+            if len(batch) <= reserve:
+                at_plate.update((item, name) for item in taken if item is not None)
+        for item, name in at_plate.items():
+            if item in own:
+                self._fail(
+                    node,
+                    f"the axis over {item!r} of parameter {name!r} of "
+                    f"{record.name!r} may be the step's or one the law has itself; "
+                    "give the parameter both axes",
+                    code="qiec-axis",
+                )
+        return gathered
 
     def _nested_spread(
         self: _Elaborator,

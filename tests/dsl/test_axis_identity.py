@@ -332,13 +332,12 @@ def test_a_written_normalize_reads_a_computed_parameter_as_an_unwritten_one() ->
 
 
 @pytest.mark.parametrize("sizes", [_TIED, _APART], ids=["tied", "apart"])
-@pytest.mark.parametrize("own", ["N", "CB"])
 def test_a_nested_law_refuses_axes_its_base_does_not_have(
-    own: str, sizes: dict[str, int]
+    sizes: dict[str, int],
 ) -> None:
-    """A parameter over no axis of the base, or over them reversed, is refused."""
+    """A parameter over the axes of the base reversed is refused."""
     message = _refusal(
-        f"u : {_type('NBC')}, s : {_type(own)}",
+        f"u : {_type('NBC')}, s : {_type('CB')}",
         "observe y : N <- Independent(base=Normal(loc=u, scale=s), "
         "reinterpreted_batch_ndims=2)",
         sizes=sizes,

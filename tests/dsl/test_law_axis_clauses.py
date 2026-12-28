@@ -210,7 +210,7 @@ def test_a_clause_that_misses_an_axis_of_the_law_is_refused(
     with pytest.raises(QiecDiagnosticError) as failure:
         loads(_source(_independent(count), "AB", draw, "[over=B]"))
     assert str(failure.value) == (
-        "<source>:6:4: [qiec-distribution] the law drawn at 'v' has axes of 2 x 3 "
+        "<source>:8:4: [qiec-distribution] the law drawn at 'v' has axes of 2 x 3 "
         "entries, and its `over` clause names axes of 3; name the law's own axes, "
         "or omit the clause"
     )

@@ -3,7 +3,8 @@
 At v0.98.0 the axes of a draw's parameter were matched to the draw's by
 their sizes, so that with two objects of one size a parameter could be read
 along the wrong one, and tensors over two different objects of one size could
-be combined entry by entry. The compiler now matches an axis by its object.
+be combined entry by entry. The parameters of a law nested in another were
+matched by their number of axes. The compiler now matches an axis by its object.
 Every form keeps its spelling. A draw that was read along the wrong axis now
 has the density its declarations state, which is the correction and has no
 spelling that would keep the released value.

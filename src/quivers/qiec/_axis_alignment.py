@@ -92,7 +92,7 @@ def lay_out(
     value : Value
         The argument.
     type_ : TypeExpr
-        Its type, a tensor.
+        Its type.
     positions : Sequence[int]
         For each of its leading axes, the position of the draw's axis it is.
     sizes : Sequence[IndexTerm]
@@ -107,9 +107,7 @@ def lay_out(
     last = len(sizes)
     if tuple(positions) == tuple(range(last)):
         return value
-    shape = tensor_shape(type_)
-    assert shape is not None
-    element, held = shape
+    element, held = tensor_shape(type_) or (type_, ())
     if isinstance(value, Var):
         source, shared = value, None
     else:

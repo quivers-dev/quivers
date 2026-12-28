@@ -9,7 +9,7 @@ every transpile target reads.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from quivers.dsl._axis_objects import (
@@ -509,6 +509,7 @@ def align_base(
     elaborator: _Elaborator,
     record: DistributionFamily,
     arguments: Sequence[tuple[str, Value]],
+    gathered: Collection[str],
     scope: _Scope,
     bound: Mapping[str, AxisObjects],
     node: object,
@@ -526,6 +527,10 @@ def align_base(
         The base's family.
     arguments : Sequence[tuple[str, Value]]
         Its lowered arguments, read at one element of the enclosing plate.
+    gathered : Collection[str]
+        The parameters that vary along the enclosing plate. One with no axis
+        of the base is laid out over them too, so that the base is one shape
+        at every element.
     scope : _Scope
         The scope.
     bound : Mapping[str, AxisObjects]
@@ -569,8 +574,10 @@ def align_base(
     )
     aligned: list[tuple[str, Value]] = []
     for name, value in arguments:
-        if name in held and len(held[name][1]) < len(sizes):
-            type_, batch = held[name]
+        type_, batch = held.get(name, (None, ()))
+        if type_ is None and name in gathered:
+            type_ = elaborator._value_type(value, scope.context(), node)
+        if type_ is not None and len(batch) < len(sizes):
             places = match_positions(
                 elaborator,
                 f"parameter {name!r} of {record.name!r}",
