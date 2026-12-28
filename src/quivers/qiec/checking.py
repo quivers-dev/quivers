@@ -54,7 +54,7 @@ from quivers.qiec.coverage import (
     refine_branch,
     solve_equations,
 )
-from quivers.qiec.erasure import erase_axes
+from quivers.qiec.erasure import Erasure, FiniteLayout
 from quivers.qiec.evidence import BranchGiven, EqualityEvidence, Reflexivity
 from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.index_sort_types import finite_index_sort, index_sort_type
@@ -627,12 +627,13 @@ class KernelRegistry(QiecModel):
         The instances whose higher-order requests elaboration replaces,
         each with the row its elaborator introduces: a request to one
         performs that row, which is what the request becomes.
-    axis_erased
-        Whether the module is axis-erased (`is_axis_erased`), so its terms
-        are checked in the erased type system: a kernel's claimed result
-        type is compared with the type its rule derives with axis names
-        and finite types erased. Read off the module when its registry is
-        built, never stated by it.
+    layout
+        The layout the module records it was erased by
+        (`erased_layout`), or None for a module that is not erased. The
+        terms of an erased module are checked in the erased type system: a
+        kernel's claimed result type is compared with the erasure, by this
+        layout, of the type its rule derives. Read off the module when its
+        registry is built, which checks the record.
     """
 
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
@@ -671,7 +672,20 @@ class KernelRegistry(QiecModel):
     elaborated: dict[EffectInstanceId, EffectRow] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    axis_erased: bool = dx.field(default=False, opaque=True, extras=OPAQUE_BY_VALUE)
+    layout: FiniteLayout | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    @property
+    def axis_erased(self) -> bool:
+        """Whether the module is checked in the erased type system.
+
+        Returns
+        -------
+        bool
+            True when the module has a `layout`.
+        """
+        return self.layout is not None
 
     @cached_property
     def _pure_records(self) -> dict[TypeConstructorRef, ConstructorDecl]:
@@ -3987,7 +4001,10 @@ def infer_value(
         # claims have forgotten the axis names and finite types a rule
         # still derives from erased operands: the sum a join of positional
         # axes ranges over, or the Fin s a position belongs to.
-        actual = erase_axes(derived, registry) if registry.axis_erased else derived
+        layout = registry.layout
+        actual = (
+            derived if layout is None else Erasure(layout.over(registry)).erase(derived)
+        )
         if context.converts(value.result_type, actual):
             return actual
         if context.converts(value.result_type, _first_order_record(actual)):

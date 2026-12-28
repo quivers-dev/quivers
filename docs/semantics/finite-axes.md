@@ -115,10 +115,18 @@ separate suspension). In every other case, a value with no tensor form fails wit
 
 The reference machine runs the checked module, whose types carry axis names. The compiled runtime
 and every transpile target read the first-order module, in which
-[`erase_axes`][quivers.qiec.erasure.erase_axes] has replaced every named extent by its plain extent
-before elimination. Erasure changes no term: a named and a positional dimension of one extent have
-one layout, so every run agrees with the reference machine on the same positional arrays. A tensor
-type with positional axes only is the same core type, byte for byte, whichever spelling wrote it.
+[`erase_axes`][quivers.qiec.erasure.erase_axes] has replaced every named extent by its plain extent.
+A named and a positional dimension of one extent have one layout, so every run agrees with the
+reference machine on the same positional arrays. A tensor type with positional axes only is the same
+core type, byte for byte, whichever spelling wrote it.
+
+An element of a finite family or sum has two forms in an erased module, and the module records which
+one it holds in its [`ErasedForm`][quivers.qiec.erasure.ErasedForm]. A transpile target reads the
+form in which every element is its position in the canonical order. A module that a host runs, such as
+the result of [`discharge_module`][quivers.qiec.discharge.discharge_module], keeps each element as
+itself, so that the host passes a constructor, or a law over constructors, at the type the source
+declares. Checking an erased module checks the record first: the module must be unchanged by the
+erasure it states, and only then are its terms typed up to that erasure.
 
 ## 5. Data binding
 

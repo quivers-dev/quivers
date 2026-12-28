@@ -35,7 +35,7 @@ from quivers.qiec.checking import (
 from quivers.qiec.holes import holes_in
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.axes import FiniteAxisError, registration_order
-from quivers.qiec.erasure import is_axis_erased
+from quivers.qiec.erasure import ErasedForm, erased_layout
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
@@ -142,7 +142,13 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.qiec.names import member_name
-from quivers.qiec.phrases import joined, mention_row, mention_static, phrase
+from quivers.qiec.phrases import (
+    joined,
+    mention_name,
+    mention_row,
+    mention_static,
+    phrase,
+)
 
 if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
@@ -371,6 +377,10 @@ class QiecModule(QiecModel):
         The diagnostic of a program the module lowered without, because
         it uses a construct whose elaboration is not yet defined; empty
         when every program elaborated.
+    erasure
+        How the module was erased (`quivers.qiec.erasure`), or None for a
+        module as it was elaborated. The registry checks the record and
+        types the module's terms by it.
     abi
         The kernel ABI the module is expressed against; must equal
         :data:`QIEC_ABI`.
@@ -419,6 +429,9 @@ class QiecModule(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     gap: str = ""
+    erasure: ErasedForm | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
     abi: str = QIEC_ABI
 
     @cached_property
@@ -1042,6 +1055,10 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         If a declaration is ill-formed or an instance's interface is
         unknown.
     """
+    try:
+        layout = erased_layout(module)
+    except ValueError as error:
+        raise KernelError(str(error), "qiec-erasure") from error
     registry = KernelRegistry(
         distribution_families=(
             *module.distribution_families,
@@ -1049,7 +1066,7 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         ),
         bijectors=declared_bijector_table(module),
         computation_bodies={item.id: item.body for item in module.computations},
-        axis_erased=is_axis_erased(module),
+        layout=layout,
     )
     for family in module.families:
         registry.register_family(family)
@@ -1888,11 +1905,32 @@ def _infer_named_body(
     -------
     ComputationType
         The inferred result and outstanding effect row.
+
+    Raises
+    ------
+    KernelError
+        If the body is ill-typed. The message names the computation, since a
+        module read from its wire form may carry no source position.
     """
     context = CheckContext().with_rows(signature_row_theory(computation))
     for parameter in computation.parameters:
         context = context.extend(parameter)
-    return infer_computation(computation.body, registry, context)
+    try:
+        return infer_computation(computation.body, registry, context)
+    except KernelError as error:
+        raise KernelError(
+            phrase(
+                "in computation ",
+                mention_name(computation.name, quoted=True),
+                ": ",
+                error.message if error.phrase is None else error.phrase,
+            ),
+            error.code,
+            expected=error.expected,
+            actual=error.actual,
+            operand=error.operand,
+            argument=error.argument,
+        ) from error
 
 
 def _rows_in(type_: TypeExpr) -> tuple[TypeRow, ...]:

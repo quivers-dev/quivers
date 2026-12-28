@@ -3284,7 +3284,7 @@ def _lower_target_ir(module: QiecModule) -> IRQiecModule:
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "structures", "checking", "abstract")
+        if name not in ("tag", "structures", "checking", "abstract", "erasure")
     }
     values["programs"] = tuple(
         _id(identity)

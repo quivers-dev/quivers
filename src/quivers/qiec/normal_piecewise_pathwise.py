@@ -215,6 +215,7 @@ def _affine_arms(
             )
             for name, body in zip(names, (lower, upper), strict=True)
         ),
+        erasure=module.erasure,
     )
     try:
         proof = check_polynomial_law(arms, *names, max_work=max_work)

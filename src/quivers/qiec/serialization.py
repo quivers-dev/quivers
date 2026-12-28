@@ -354,6 +354,7 @@ from quivers.qiec.kinds import (
     TypeKind,
     UserIndexSort,
 )
+from quivers.qiec.erasure import ErasedForm
 from quivers.qiec.module import (
     NamedComputation,
     NamedEffectInstance,
@@ -568,6 +569,7 @@ _ENUM_CLASSES = (
 )
 
 _NODE_CLASSES = (
+    ErasedForm,
     _signature.Signature,
     _signature.Sort,
     _signature.SortVocabEntry,
@@ -1006,7 +1008,13 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     ),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset(
-        {"declared_families", "declared_bijectors", "checking", "abstract"}
+        {
+            "declared_families",
+            "declared_bijectors",
+            "checking",
+            "abstract",
+            "erasure",
+        }
     ),
     RulePresentation: frozenset({"laws", "abstract", "total", "normal_forms"}),
     _TermGuard: frozenset({"abstract", "total"}),

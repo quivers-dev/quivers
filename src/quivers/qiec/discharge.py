@@ -3533,7 +3533,7 @@ def _has_shared_state_calls(computation: NamedComputation, tables: _Tables) -> b
 
 
 def discharge_module(
-    module: QiecModule, *, evidence_passing: bool = True, elements: bool = True
+    module: QiecModule, *, evidence_passing: bool = True, elements: bool = False
 ) -> DischargedModule:
     """Discharge the handlers of every computation of a module.
 
@@ -3555,7 +3555,9 @@ def discharge_module(
         is how the two compilations are compared.
     elements : bool
         Whether an element of a finite family or sum becomes its position,
-        as `quivers.qiec.erasure.erase_axes` states.
+        as `quivers.qiec.erasure.erase_axes` states. By default it is held
+        as itself, so an entry of the result takes the host values its
+        source takes.
 
     Returns
     -------
@@ -3577,7 +3579,7 @@ def _discharge_module(
     *,
     share_pure_transitions: bool,
     evidence_passing: bool = True,
-    elements: bool = True,
+    elements: bool = False,
 ) -> DischargedModule:
     """Select shared native transitions or the existing bounded target projection.
 

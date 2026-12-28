@@ -87,6 +87,7 @@ from quivers.qiec.effects import (
     RowSubstitution,
 )
 from quivers.qiec.erasure import (
+    ErasedForm,
     FiniteLayout,
     ModuleFamilies,
     erase_axes,
@@ -3635,6 +3636,9 @@ def eliminate(
         entries=tuple(eraser.term(item) for item in module.entries),
         declared_families=tuple(eraser.law(item) for item in module.declared_families),
         abstract=module.abstract_among(computations, copies),
+        # The closures' families are not erased, so a module that held
+        # elements as ordinals has only its axes erased.
+        erasure=None if module.erasure is None else ErasedForm(elements=False),
     )
     first_order = _weakened(draft, original)
     validate_module(first_order)

@@ -1161,6 +1161,7 @@ def compile_reverse_diff(
         computations=(entry.with_(body=_compiled_body(entry, vertices, chosen)),),
         entries=module.entries,
         gap=module.gap,
+        erasure=module.erasure,
     )
     validate_module(compiled)
     return compiled

@@ -144,7 +144,7 @@ from quivers.qiec.kinds import (
 from quivers.qiec.distributions import DistributionBackend
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.goals import HoleGoal, check_filling, hole_goals
-from quivers.qiec.erasure import is_axis_erased
+from quivers.qiec.erasure import is_own_erasure
 from quivers.qiec.holes import holes_in
 from quivers.qiec.module import (
     NamedComputation,
@@ -2466,7 +2466,8 @@ def _check_expression(module: QiecModule, term: NamedComputation) -> bool:
             instances=module.instances,
             computations=(term,),
         )
-        if registry.axis_erased and not is_axis_erased(fragment):
+        layout = registry.layout
+        if layout is not None and not is_own_erasure(term, layout.over(registry)):
             return False
         _recheck_bodies(fragment, registry)
     except KernelError, ValueError:

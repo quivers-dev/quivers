@@ -745,6 +745,9 @@ branch by branch. Its branches carry a join frame. Branches that arrive at one j
 frames, up to handler parameters, are brought together there, and any others are followed
 separately.
 
+The result holds an element of a finite family or sum as itself unless it is asked for positions
+(`elements=True`), so its entries take and give the host values the source's entries do.
+
 The pass runs once per compilation or target request, and every reader takes its result:
 
 | Reader | What it reads |
@@ -793,7 +796,9 @@ broadcast of a primitive, a plate's size) keeps axis names without a rule of its
 ([`check_axes`][quivers.qiec.axes.check_axes]). Tabulations, reductions, and selection by value
 elaborate to `Comprehension`, `Reduction`, and `Gather` ([Finite axes](../semantics/finite-axes.md)),
 and [`first_order_module`][quivers.qiec.elimination.first_order_module] erases every name before
-elimination, so the compiled runtime and the targets read positional shapes.
+elimination, so the compiled runtime and the targets read positional shapes. An erased module says
+so in its [`erasure`][quivers.qiec.module.QiecModule] record, and a module without a record is a
+source module, whose terms are checked by the source rules.
 
 ### Effects, instances, and handlers
 

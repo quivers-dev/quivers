@@ -685,6 +685,9 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
         ):
             # Preserve the canonical encoding of homogeneous index sorts.
             continue
+        if isinstance(value, QiecModule) and name == "erasure" and not value.erasure:
+            # Preserve the canonical encoding of modules that are not erased.
+            continue
         if isinstance(value, Rule) and name == "scopes" and not value.scopes:
             # Preserve the canonical encoding of rules without scopes.
             continue

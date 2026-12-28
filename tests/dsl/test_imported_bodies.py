@@ -518,7 +518,7 @@ def test_every_table_of_a_registry_is_compared() -> None:
     """A field added to the registry must be read here or named as unread."""
     reported_only = {"instance_names"}
     recorded_on_use = {"type_constructors"}
-    compared = {"distribution_families", "bijectors", "axis_erased", "elaborated"}
+    compared = {"distribution_families", "bijectors", "layout", "elaborated"}
     tables = {
         "families",
         "constructors",

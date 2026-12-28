@@ -18,7 +18,8 @@ position the canonical order gives it
 | a product | the tuple of its components, each held by this table |
 | any other type | itself, over the erasure of its parts |
 
-How an element is held is a function of its type alone, given by this table.
+Where elements are erased, how one is held is a function of its type alone,
+given by this table.
 `Erasure.encode` and `Erasure.decode` are the only conversions between an
 element so held and its position, and each is the inverse of the other on every
 element of a finite type.
@@ -33,6 +34,25 @@ ordinal, and the mixed-radix encoding of a product. The element an open static
 term denotes ([`StaticElement`][quivers.qiec.terms.StaticElement]) keeps its
 type under an ``Ordinal``, whose number is known once the term is closed.
 
+**Two regimes.** Whether elements are ordinals is a property of a module. The
+erasure records it on the module it returns
+([`ErasedForm`][quivers.qiec.erasure.ErasedForm]), and a module's registry
+checks the record and types the module's terms by it.
+
+- A module erased with ``elements=True`` holds elements by the table above. The
+  exported readers take it.
+- A module erased with ``elements=False`` has lost its axis names and holds an
+  element of a family or sum as itself. A host runs its entries, and the host
+  holds a constructor, or a law over constructors, as the entry's checked type
+  says.
+
+Within one module how an element is held is a function of its type alone. A
+value passes between a module that keeps elements and one that erases them only
+through a conversion between an element and its position: `Erasure.encode` and
+`Erasure.decode` on terms, and [`element_ordinal`][quivers.qiec.axes.element_ordinal]
+and [`element_at`][quivers.qiec.axes.element_at] on values, which count by the
+same canonical order.
+
 **Instantiation.** A declaration that mentions ``Option[A]`` holds it as a
 family, since ``Option[A]`` is not finite for every ``A``. Its uses at
 ``A = Bool`` must hold the same type the same way, so an instance of a
@@ -46,7 +66,7 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Callable, Iterator, Mapping
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, cast
 
 import didactic.api as dx
 
@@ -60,7 +80,7 @@ from quivers.qiec.axes import (
     family_of,
     product_components,
 )
-from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
+from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId, SourceOrigin
 from quivers.qiec.index_sort_types import index_sort_families
@@ -155,6 +175,25 @@ class ElementAlternative(QiecModel):
     fields: tuple[TypeExpr, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
+class ErasedForm(QiecModel):
+    """What a module records of its erasure.
+
+    Parameters
+    ----------
+    elements : bool
+        Whether elements of finite families and sums are ordinals. When
+        False they are held as themselves and the axes alone are erased.
+    pinned : tuple[TypeExpr, ...]
+        The finite instances held as themselves although elements are
+        ordinals.
+    """
+
+    elements: bool
+    pinned: tuple[TypeExpr, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
 class ModuleFamilies:
     """The families a module declares, with those of its finite index sorts.
 
@@ -221,6 +260,21 @@ class FiniteLayout:
         self.pinned = pinned
         self._alternatives: dict[TypeExpr, tuple[ElementAlternative, ...] | None] = {}
         self._held = enumerated_types(declarations)
+
+    def over(self, declarations: Declarations) -> FiniteLayout:
+        """This layout, reading its families from other declarations.
+
+        Parameters
+        ----------
+        declarations : Declarations
+            The families and constructors to read.
+
+        Returns
+        -------
+        FiniteLayout
+            The layout with the same pinned instances and treatment of elements.
+        """
+        return FiniteLayout(declarations, self.pinned, elements=self.elements)
 
     def alternatives(self, type_: TypeExpr) -> tuple[ElementAlternative, ...] | None:
         """The alternatives of a named type held as its ordinal.
@@ -549,17 +603,6 @@ def module_layout(module: QiecModule) -> FiniteLayout:
     """
     declarations = ModuleFamilies(module)
     candidates: set[TypeExpr] = set()
-    # A host law retains its declared element type and its support.
-    # Pin these elements across the entire module so a term passed to
-    # log_prob and the law that reads it agree on the representation.
-    for node in _models(tuple((c.parameters, c.type) for c in module.computations)):
-        if (
-            isinstance(node, TypeApplication)
-            and (element := sampled_element(node)) is not None
-        ):
-            candidates.update(
-                t for t in _models(element) if isinstance(t, TypeApplication)
-            )
     for types, substitution in _instances(module, declarations):
         for application in open_applications(types):
             candidates.add(substitute_type(application, substitution))
@@ -568,7 +611,7 @@ def module_layout(module: QiecModule) -> FiniteLayout:
         candidate
         for candidate in candidates
         if layout.alternatives(candidate) is not None
-    )
+    ).union(() if module.erasure is None else module.erasure.pinned)
     return FiniteLayout(declarations, pinned)
 
 
@@ -722,6 +765,41 @@ that needs them.
 """
 
 
+def _is_open_ordinal(node: object) -> bool:
+    """Whether a node is the number of the element an open static term denotes.
+
+    Parameters
+    ----------
+    node : object
+        A kernel node.
+
+    Returns
+    -------
+    bool
+        True for an ``Ordinal`` over a ``StaticElement``.
+    """
+    return isinstance(node, Ordinal) and isinstance(node.value, StaticElement)
+
+
+def _read_whole(node: object) -> bool:
+    """Whether erasure reads a node without erasing its parts first.
+
+    An open ordinal is its own erasure, though the static element in it, met
+    anywhere else, erases to that ordinal.
+
+    Parameters
+    ----------
+    node : object
+        A kernel node.
+
+    Returns
+    -------
+    bool
+        True when the node's erasure is a function of the node itself.
+    """
+    return isinstance(node, _READ_WHOLE) or _is_open_ordinal(node)
+
+
 class Erasure:
     """Erase the axis names and finite elements of one kernel graph.
 
@@ -783,7 +861,7 @@ class Erasure:
             node, parts_done = pending.pop()
             if id(node) in self._memo:
                 continue
-            if not parts_done and not isinstance(node, _READ_WHOLE):
+            if not parts_done and not _read_whole(node):
                 self._note_ranges(node)
                 pending.append((node, True))
                 pending.extend(
@@ -833,7 +911,7 @@ class Erasure:
             if not self.layout.held_as_ordinal(node.result_type):
                 return node
             return Ordinal(value=node, axis=node.result_type, result_type=INT)
-        if isinstance(node, Ordinal) and isinstance(node.value, StaticElement):
+        if _is_open_ordinal(node):
             # The number of an open static term is fixed when the term is
             # closed, so the coercion stays until then.
             return node
@@ -1625,14 +1703,33 @@ def _erased_module(module: QiecModule, elements: bool = True) -> QiecModule:
     """
     key = (id(module), elements)
     entry = _ERASED.get(key)
-    if entry is not None and entry[0]() is module and entry[1] is not False:
+    if entry is not None and entry[0]() is module:
         return module if entry[1] is None else entry[1]
     layout = (
         module_layout(module)
         if elements
         else FiniteLayout(ModuleFamilies(module), elements=False)
     )
-    erased = Erasure(layout).erase(module)
+    eraser = Erasure(layout)
+    erased = eraser.erase(module)
+    form = module.erasure
+    # Erasing the elements of a module that holds none changes no term, but
+    # it changes what the module records of the elements it may be given.
+    if erased is not module or (form is not None and elements and not form.elements):
+        plain = FiniteLayout(layout.declarations, elements=elements)
+        # A pinned type's parts are erased, which may leave it not finite.
+        held = {eraser.erase(type_) for type_ in layout.pinned}
+        erased = erased.with_(
+            erasure=ErasedForm(
+                elements=elements,
+                pinned=tuple(
+                    sorted(
+                        (type_ for type_ in held if plain.alternatives(type_)),
+                        key=render_static,
+                    )
+                ),
+            )
+        )
     # An unchanged module is remembered as None, so the entry holds no
     # strong reference to the module it is keyed by.
     _ERASED[key] = (
@@ -1642,12 +1739,76 @@ def _erased_module(module: QiecModule, elements: bool = True) -> QiecModule:
     return erased
 
 
+def is_own_erasure(node: QiecModel, layout: FiniteLayout) -> bool:
+    """Whether erasing a node by a layout leaves it unchanged.
+
+    Parameters
+    ----------
+    node : QiecModel
+        A module, or any kernel node.
+    layout : FiniteLayout
+        How finite types are held.
+
+    Returns
+    -------
+    bool
+        True when the node is already in the form the layout describes.
+        Nothing is rebuilt to decide it.
+    """
+    try:
+        _FixedPoint(layout).erase(node)
+    except _Unerased:
+        return False
+    return True
+
+
+def erased_layout(module: QiecModule) -> FiniteLayout | None:
+    """The layout a module records it was erased by.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    FiniteLayout or None
+        The layout, or ``None`` for a module that records no erasure.
+
+    Raises
+    ------
+    ValueError
+        If the module is not its own erasure by the layout it records, so
+        its terms would be checked in a type system they are not in.
+    """
+    form = module.erasure
+    if form is None:
+        return None
+    layout = FiniteLayout(
+        ModuleFamilies(module), frozenset(form.pinned), elements=form.elements
+    )
+    known = _VERIFIED.get(id(module))
+    if known is not None and known[0]() is module:
+        return layout
+    # A checking program's types may state the size of an abstract family,
+    # which no erased type does, so such a program is never erased.
+    if module.checking or not is_own_erasure(module, layout):
+        raise ValueError(
+            f"module {module.module!r} records an erasure it does not have: a type "
+            "in it is not held as the record says"
+        )
+    _VERIFIED[id(module)] = (
+        weakref.ref(module, _forgetter(_VERIFIED, id(module))),
+        form,
+    )
+    return layout
+
+
 def is_axis_erased(module: QiecModule) -> bool:
-    """Whether a module is its own erasure.
+    """Whether a module records that its axis names are erased.
 
     Such a module is in the type system compiled runtimes and transpile
-    targets read. The property is read off the module, so no stored mark
-    can claim it.
+    targets read. `erased_layout` checks the record against the module.
 
     Parameters
     ----------
@@ -1657,24 +1818,10 @@ def is_axis_erased(module: QiecModule) -> bool:
     Returns
     -------
     bool
-        Whether `erase_axes` returns the module itself; False for a
-        checking program's module, which it refuses.
+        True for a module `erase_axes` changed, whether or not it holds
+        elements as ordinals.
     """
-    key = (id(module), True)
-    entry = _ERASED.get(key)
-    if entry is not None and entry[0]() is module:
-        return entry[1] is None
-    try:
-        _FixedPoint(module_layout(module)).erase(module)
-    except _Unerased:
-        # Repeated checks of the same immutable module need no further
-        # traversal. Only an explicit request for erasure builds the result.
-        _ERASED[key] = (weakref.ref(module, _forgetter(_ERASED, key)), False)
-        return False
-    except TypeError:
-        return False
-    _ERASED[key] = (weakref.ref(module, _forgetter(_ERASED, key)), None)
-    return True
+    return module.erasure is not None
 
 
 def _forgetter[K, V](
@@ -1711,16 +1858,16 @@ def _forgetter[K, V](
     return forget
 
 
-_ERASED: dict[
-    tuple[int, bool], tuple[weakref.ref[QiecModule], QiecModule | None | Literal[False]]
-] = {}
+_ERASED: dict[tuple[int, bool], tuple[weakref.ref[QiecModule], QiecModule | None]] = {}
 """The erasure of each live module already erased, keyed by its identity.
 
 Two equal modules are distinct objects whose readers may compare what they
 are given by identity, so an erasure is never shared between them. ``None``
-records a module erasure leaves unchanged. ``False`` records that erasure
-would change the module but has not yet been requested.
+records a module erasure leaves unchanged.
 """
+
+_VERIFIED: dict[int, tuple[weakref.ref[QiecModule], ErasedForm]] = {}
+"""Each live module whose recorded erasure was checked, keyed as `_ERASED` is."""
 
 
 __all__ = ["erase_axes"]
