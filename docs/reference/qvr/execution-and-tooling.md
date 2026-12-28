@@ -177,8 +177,8 @@ Every command that checks a program, `qvr check` and `qvr test` among them, keep
 checked lowering, the checked QIEC module with the source companions a compiler reads beside it, for
 the command and in the project cache. The key is the text of the flat program, which holds every
 module it imports, with the names it is lowered under, the bytes of every table a relation reads,
-and the engine identity, which covers the version and sources of Quivers, its grammar, its
-numerical backends, and the platform. Two compilers of one program in a command lower it once, and
+and the engine identity, which covers the version and sources of Quivers, its grammar, the
+distributions it depends on, its numerical backends, and the platform. Two compilers of one program in a command lower it once, and
 a later command on an unchanged program reads the lowering instead of lowering again. A lowering is
 kept only after the kernel recheck of its module passed, and never for a module with typed holes,
 whose goals are reported from that recheck. It is stored as data: the checked module and its

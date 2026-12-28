@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Iterator
+from importlib import metadata
+import json
 from types import ModuleType
 import os
 from pathlib import Path
 import sys
 
+from packaging.utils import canonicalize_name
 import pytest
+
+import quivers
 
 from quivers.core.relations.engine.interchange import SCHEMA_VERSION
 from quivers.incremental import engine
 from quivers.incremental.engine import (
     backend_identities,
+    dependency_identities,
     engine_identity,
     source_fingerprint,
 )
@@ -288,3 +295,225 @@ def test_the_identity_names_the_numerical_backends() -> None:
     """The torch and NumPy versions enter the identity next to ArcWeight's."""
     identities = backend_identities()
     assert set(identities) == {"torch", "numpy", "arcweight"}
+
+
+def _install(
+    root: Path,
+    name: str,
+    *,
+    version: str = "1.0",
+    requires: tuple[str, ...] = (),
+    extras: tuple[str, ...] = (),
+    code: str = "VALUE = 1\n",
+    record: str | None = "installed",
+    direct_url: str | None = None,
+) -> Path:
+    """Write an installed distribution of one module.
+
+    Parameters
+    ----------
+    root : Path
+        The directory on the import path.
+    name : str
+        The distribution and its module.
+    version : str
+        The version.
+    requires : tuple of str
+        The ``Requires-Dist`` lines.
+    extras : tuple of str
+        The ``Provides-Extra`` names.
+    code : str
+        The module's text.
+    record : str or None
+        The digest the record states for the module, or None for no record.
+    direct_url : str or None
+        The text of ``direct_url.json``, when the distribution has one.
+
+    Returns
+    -------
+    Path
+        The module's file.
+    """
+    module = root / f"{name}.py"
+    module.write_text(code)
+    info = root / f"{name}-{version}.dist-info"
+    info.mkdir()
+    lines = ["Metadata-Version: 2.1", f"Name: {name}", f"Version: {version}"]
+    lines += [f"Provides-Extra: {extra}" for extra in extras]
+    lines += [f"Requires-Dist: {line}" for line in requires]
+    (info / "METADATA").write_text("\n".join(lines) + "\n")
+    if record is not None:
+        (info / "RECORD").write_text(f"{name}.py,sha256={record},{len(code)}\n")
+    if direct_url is not None:
+        (info / "direct_url.json").write_text(direct_url)
+    return module
+
+
+@pytest.fixture
+def environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """An import path that holds only what the test installs.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        A per-test directory.
+    monkeypatch : pytest.MonkeyPatch
+        Restores the import path afterwards.
+
+    Yields
+    ------
+    Path
+        The directory to install into.
+    """
+    site = tmp_path / "site"
+    site.mkdir()
+    monkeypatch.setattr(sys, "path", [str(site)])
+    dependency_identities.cache_clear()
+    yield site
+    dependency_identities.cache_clear()
+
+
+def _dependencies() -> dict[str, str]:
+    """The dependency identities as a new process would compute them."""
+    dependency_identities.cache_clear()
+    engine._file_digest.cache_clear()
+    return dependency_identities()
+
+
+def test_what_a_dependency_requires_is_a_dependency(environment: Path) -> None:
+    """A requirement is followed through others, extras and markers included."""
+    _install(
+        environment,
+        "quivers",
+        requires=(
+            "Direct_One[fast]>=1",
+            'optional ; extra == "models"',
+            'linter ; extra == "dev"',
+            'elsewhere ; sys_platform == "no-such-platform"',
+        ),
+        extras=("models", "dev"),
+    )
+    _install(
+        environment,
+        "direct_one",
+        requires=(
+            "deep",
+            'quick ; extra == "fast"',
+            'unasked ; extra == "other"',
+        ),
+        extras=("fast", "other"),
+    )
+    # The cycle back to `direct_one` ends.
+    _install(environment, "deep", version="2.0", requires=("direct-one",))
+    _install(environment, "quick")
+    _install(environment, "unasked")
+    _install(environment, "linter")
+    found = _dependencies()
+    assert set(found) == {"direct-one", "deep", "quick", "optional"}
+    assert found["optional"] == "absent"
+    assert found["deep"].startswith("2.0+")
+
+
+def test_another_build_of_a_dependency_changes_its_identity(environment: Path) -> None:
+    """A build with the version of the last one has another record."""
+    _install(environment, "quivers", requires=("checker",))
+    _install(environment, "checker", record="first")
+    first = _dependencies()
+    (environment / "checker-1.0.dist-info" / "RECORD").write_text(
+        "checker.py,sha256=second,10\n"
+    )
+    second = _dependencies()
+    assert first["checker"].startswith("1.0+")
+    assert second["checker"].startswith("1.0+")
+    assert first != second
+
+
+def test_an_editable_dependency_is_read_where_it_is_written(
+    environment: Path, tmp_path: Path
+) -> None:
+    """The record of an editable install names no module, so its source is read."""
+    source = tmp_path / "a checkout"
+    source.mkdir()
+    module = source / "checker.py"
+    module.write_text("VALUE = 1\n")
+    _install(environment, "quivers", requires=("checker",))
+    _install(
+        environment,
+        "checker",
+        direct_url=json.dumps({"url": source.as_uri(), "dir_info": {"editable": True}}),
+    )
+    first = _dependencies()
+    module.write_text("VALUE = 2\n")
+    assert _dependencies() != first
+
+
+def test_a_dependency_installed_from_a_directory_is_read_by_content(
+    environment: Path, tmp_path: Path
+) -> None:
+    """Editing the installed module is seen though the record stays as it was."""
+    _install(environment, "quivers", requires=("checker",))
+    module = _install(
+        environment,
+        "checker",
+        direct_url=json.dumps({"url": tmp_path.as_uri(), "dir_info": {}}),
+    )
+    first = _dependencies()
+    module.write_text("VALUE = 2\n")
+    assert _dependencies() != first
+
+
+def test_a_dependency_without_a_record_shares_no_entry(
+    environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its files cannot be compared, so another process has another identity."""
+    _install(environment, "quivers", requires=("checker",))
+    _install(environment, "checker", record=None)
+    first = _dependencies()
+    assert _dependencies() == first
+    monkeypatch.setattr(engine, "_UNRECORDED", "another process")
+    assert _dependencies() != first
+
+
+def test_the_identity_covers_the_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another build of one dependency is another engine."""
+    before = engine_identity()
+    others = {**dependency_identities(), "didactic": "another build"}
+    monkeypatch.setattr(engine, "dependency_identities", lambda: others)
+    assert engine_identity() != before
+
+
+def _imported_modules() -> dict[str, str]:
+    """Every top-level module the package imports, with a file that does."""
+    found: dict[str, str] = {}
+    root = Path(quivers.__file__).resolve().parent
+    for path in sorted(root.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [item.name for item in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                found.setdefault(name.split(".")[0], path.relative_to(root).as_posix())
+    return found
+
+
+def test_every_distribution_the_package_imports_is_in_the_identity() -> None:
+    """An import of a distribution the identity omits fails here."""
+    identities = dependency_identities()
+    owners = metadata.packages_distributions()
+    missing = {
+        name: path
+        for name, path in _imported_modules().items()
+        if name != "quivers"
+        and name not in sys.stdlib_module_names
+        and not {str(canonicalize_name(owner)) for owner in owners.get(name, ())}
+        & set(identities)
+    }
+    # This module is written out for a program that runs in NumPyro's own
+    # environment. Quivers never imports it.
+    assert missing == {
+        "jax": "transpile/runtime_numpyro.py",
+        "numpyro": "transpile/runtime_numpyro.py",
+    }
