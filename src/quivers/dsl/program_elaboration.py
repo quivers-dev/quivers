@@ -16924,7 +16924,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         scope: _Scope,
         state: _ProgramState,
     ) -> bool:
-        """Fix open extents so that two tensor types are one type.
+        """Fix open extents so that two tensor or law types are one type.
 
         Parameters
         ----------
@@ -16941,13 +16941,19 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         bool
             Whether the types are equal once their open extents are
-            fixed: tensors of one element and rank whose extents unify.
+            fixed: tensors of one element and rank whose extents unify, or
+            laws of two such types.
         """
         left_shape = tensor_shape(left) or (left, ())
         right_shape = tensor_shape(right) or (right, ())
         if len(left_shape[1]) != len(right_shape[1]):
             return False
         pairs = list(zip(left_shape[1], right_shape[1], strict=True))
+        drawn = sampled_element(left_shape[0]), sampled_element(right_shape[0])
+        if drawn[0] is not None and drawn[1] is not None:
+            return self._unify_types(
+                drawn[0], drawn[1], scope, state
+            ) and self._unify_extents(pairs, scope, state)
         if left_shape[0] != right_shape[0]:
             left_size, right_size = (
                 fin_extent(left_shape[0]),
@@ -17601,6 +17607,15 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
             items.append(lowered)
+        types = [self._value_type(item, scope.context(), node) for item in items]
+        for other in types[1:]:
+            # The components are laws of one type, which fixes an extent one
+            # of them leaves open.
+            self._unify_types(types[0], other, scope, state)
+        solved, _ = self._at_solved_extents(
+            [("component", item) for item in items], PlateShape(), state
+        )
+        items = [item for _, item in solved]
         context = scope.context()
         types = [self._value_type(item, context, node) for item in items]
         if any(item != types[0] for item in types):
@@ -17795,6 +17810,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         self._refuse_static_arguments(
             record, argument.family, argument.args, tuple(arguments), node
+        )
+        arguments, _ = self._unify_event_shape(
+            record, arguments, PlateShape(), scope, state, node, ()
         )
         intrinsic_plate = PlateShape()
         if reserve is not None and not record.compositional:
