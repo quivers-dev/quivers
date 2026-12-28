@@ -69,10 +69,16 @@ from quivers.core.algebra_morphisms import (
 
 from quivers.dsl.ast_nodes import (
     AxisSpec,
+    Module,
     ObjectEffectApply,
     ObjectProduct,
     SortVocabLiteral,
     TypeName,
+)
+
+from quivers.dsl.ast_nodes.module_language import (
+    CHECKING_STATEMENT_TYPES,
+    INTERPRETED_STATEMENT_TYPES,
 )
 
 # Registry of composition rules the DSL knows about by name.
@@ -543,6 +549,40 @@ class CompileError(Exception):
         error.__dict__.update(self.__dict__)
         CompileError.__init__(error, message, self.line, self.col, code=self.code)
         return error
+
+
+def refuse_uninterpreted(module: Module, *, checking: bool) -> None:
+    """Refuse a module whose module language has not been interpreted.
+
+    An import, a nested module, a signature, or a name for a type denotes
+    no declaration of a program: interpreting the module graph resolves the
+    names they give and leaves none of them in the flat program, which is
+    what the compiler and every transpilation target read.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+    checking : bool
+        Whether the module may be a checking program, which declares the
+        abstract relations and distributions of its signatures.
+
+    Raises
+    ------
+    CompileError
+        At the first statement that interpretation resolves away.
+    """
+    for statement in module.statements:
+        if isinstance(statement, INTERPRETED_STATEMENT_TYPES) and not (
+            checking and isinstance(statement, CHECKING_STATEMENT_TYPES)
+        ):
+            raise CompileError(
+                "this source uses the module language; interpret its module "
+                "graph with quivers.dsl.modules (quivers.dsl.load and "
+                "quivers.dsl.loads do) and pass on the flat program's module",
+                statement.line,
+                statement.col,
+            )
 
 
 class ProgramGapError(CompileError):

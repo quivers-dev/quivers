@@ -28,8 +28,6 @@ from quivers.dsl.ast_nodes import (
     DefineDecl,
     EncoderDecl,
     ExportDecl,
-    ImportDecl,
-    OpenDecl,
     Expr,
     ExprIdent,
     LossDecl,
@@ -81,6 +79,7 @@ from quivers.dsl.compiler._prelude import (
     _CompiledContraction,
     _build_default_trans_constructors,
     _build_default_trans_singletons,
+    refuse_uninterpreted,
 )
 from quivers.dsl.compiler._checked_lowerings import checked_lowerings, lowering_key
 from quivers.dsl.compiler.declarations import _DeclarationsMixin, _type_names
@@ -393,15 +392,7 @@ class Compiler(
         self._structures = StructureLayer()
         self._theory_layer = TheoryLayer()
         self._semirings: dict[str, CheckedSemiring] = {}
-        for statement in module.statements:
-            if isinstance(statement, ImportDecl | OpenDecl):
-                raise CompileError(
-                    "this source imports other modules; interpret its module "
-                    "graph with quivers.dsl.modules (quivers.dsl.load and "
-                    "quivers.dsl.loads do) and compile the flat program",
-                    statement.line,
-                    statement.col,
-                )
+        refuse_uninterpreted(module, checking=True)
         try:
             module = compose_deductions(module)
         except CompositionError as error:

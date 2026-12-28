@@ -25,6 +25,7 @@ import didactic.api as dx
 from quivers.dsl.ast_nodes._shared import Statement
 from quivers.dsl.ast_nodes.declarations import OptionEntry, ProgramParam
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.modules import MODULE_STATEMENT_TYPES
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
@@ -624,12 +625,31 @@ MODULE_LANGUAGE_STATEMENT_TYPES: tuple[type[Statement], ...] = (
 """Module-language statements, which static interpretation consumes."""
 
 
+CHECKING_STATEMENT_TYPES: tuple[type[Statement], ...] = (RelationSpec, DistributionSpec)
+"""Specifications a checking program declares its abstract items by.
+
+The run-time program has a declaration for each in their place."""
+
+
+INTERPRETED_STATEMENT_TYPES: tuple[type[Statement], ...] = (
+    *MODULE_STATEMENT_TYPES,
+    *MODULE_LANGUAGE_STATEMENT_TYPES,
+    QiecFamilySpec,
+)
+"""Every statement a flat run-time program is without.
+
+A family with no constructors is among them: an abstract one is a
+signature's item, and a defined one is a name for the type it equals."""
+
+
 __all__ = [
     "AlphabetSpec",
     "RelationSpec",
     "DeductionSpec",
     "DistributionSpec",
     "ImplicitDecl",
+    "CHECKING_STATEMENT_TYPES",
+    "INTERPRETED_STATEMENT_TYPES",
     "MODULE_LANGUAGE_STATEMENT_TYPES",
     "ModuleApplication",
     "ModuleDecl",

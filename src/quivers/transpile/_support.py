@@ -75,6 +75,21 @@ module that declares or imports one renders as without it.
 """
 
 
+CHECKED_LAYERS: frozenset[str] = (
+    QIEC_SURFACE
+    | THEORY_LAYER
+    | SEMIRING_LAYER
+    | NOTATION_LAYER
+    | META_LAYER
+    | JUDGMENT_LAYER
+)
+"""Every statement kind a backend accepts in any module.
+
+What interpretation and deduction composition resolve away is in none of
+these: such a statement never reaches a backend.
+"""
+
+
 class Backend(Protocol):
     """The protocol every backend module satisfies.
 
@@ -173,15 +188,7 @@ def unsupported_for(target: str, module: Module, *, allow: frozenset[str]) -> No
     has_structural = "syntax_decl" in kinds and bool(
         kinds & {"encoder_decl", "decoder_decl", "interpretation_decl"}
     )
-    effective_allow = (
-        allow
-        | QIEC_SURFACE
-        | THEORY_LAYER
-        | SEMIRING_LAYER
-        | NOTATION_LAYER
-        | META_LAYER
-        | JUDGMENT_LAYER
-    )
+    effective_allow = allow | CHECKED_LAYERS
     if has_program or has_schema_parser:
         effective_allow |= CATEGORICAL_METADATA_IGNORABLE
     if has_structural:
