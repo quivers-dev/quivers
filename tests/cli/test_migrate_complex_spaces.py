@@ -1,34 +1,21 @@
-"""Released uses of ``Complex`` migrate unchanged."""
+"""An object or a symbol named ``Complex`` is refused where it is used."""
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import pytest
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations._features import IdentityProbe, migrate_unit_with
-from quivers.cli.migrations._unit import MigrationUnit
-from quivers.cli.migrations.v0_97_0_to_v0_98_0.complex_spaces import FEATURE
+from quivers.cli.migrations._common import MigrationError
+from quivers.cli.migrations._features import Cut
+from tests.cli._release_0_98_support import feature
 
 
-@pytest.mark.parametrize("probe", FEATURE.probes, ids=lambda probe: probe.name)
-def test_a_released_use_of_complex_migrates_unchanged(
-    tmp_path: Path, probe: IdentityProbe
-) -> None:
-    path = tmp_path / "complex.qvr"
-    path.write_bytes(probe.source)
-    result = migrate_unit_with(
-        hop.FEATURES,
-        MigrationUnit.of(((str(path), probe.source),)),
-        source_revision="v0.97.0",
-        target_revision="HEAD",
-    )
-    assert result.files[0].source == probe.source
-
-
-def test_complex_stays_a_contextual_keyword() -> None:
-    assert [(item.word, item.policy) for item in FEATURE.keywords] == [
-        ("Complex", "contextual")
-    ]
-    assert not FEATURE.rewrites
+@pytest.mark.parametrize(
+    "cut", feature("complex_spaces").cuts, ids=lambda cut: cut.name
+)
+def test_an_object_named_complex_is_refused_where_it_is_used(cut: Cut) -> None:
+    with pytest.raises(MigrationError) as caught:
+        hop.migrate(cut.source)
+    message = str(caught.value)
+    assert f"line {cut.line}, column {cut.column}:" in message
+    assert cut.replacement in message
