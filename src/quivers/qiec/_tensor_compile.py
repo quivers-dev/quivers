@@ -238,6 +238,38 @@ def _column(x: _Expr) -> _Expr:
     return _Expr("column", (*x.shape, 1), (x,))
 
 
+def _align(x: _Expr, rank: int) -> _Expr:
+    """Insert singleton axes between a mapped axis and the operand's own axes.
+
+    Operands of a pointwise operation align at their last axes. A mapped
+    operand of lower rank than its slice must therefore leave the axes it
+    lacks between the new leading axis and the axes it already has.
+
+    Parameters
+    ----------
+    x
+        Operand whose first axis is the mapped one.
+    rank
+        Number of axes in the mapped result.
+
+    Returns
+    -------
+    _Expr
+        A view of the operand with exactly ``rank`` axes.
+    """
+    if len(x.shape) == 1:
+        # The operand holds one scalar per slice, so the inserted axes trail.
+        # Normalizations are recognized by this spelling of the view.
+        while len(x.shape) < rank:
+            x = _column(x)
+        return x
+    if len(x.shape) == rank:
+        return x
+    lead, *own = x.shape
+    ones = (1,) * (rank - len(x.shape))
+    return _Expr("align", (lead, *ones, *own), (x,))
+
+
 def _is_column(x: _Expr, y: _Expr) -> bool:
     """Check for a particular broadcast operand.
 
@@ -566,15 +598,12 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
             args = []
             for x in body.args:
                 if x.uses(axis):
-                    y = lift(x)
-                    # Each mapped scalar may broadcast only over the inner axes.
-                    for _ in range(len(body.shape) - len(x.shape)):
-                        y = _column(y)
-                    args.append(y)
+                    args.append(_align(lift(x), len(shape)))
                 else:
                     args.append(x)
             return _point(body.op, shape, tuple(args))
         if body.op in (
+            "align",
             "column",
             "mean",
             "sum",
@@ -1238,6 +1267,8 @@ def _emit(
             node = graph.call_function(torch.transpose, (args[0], -2, -1))
         elif x.op == "column":
             node = graph.call_function(torch.unsqueeze, (args[0], -1))
+        elif x.op == "align":
+            node = graph.call_method("reshape", (args[0], x.shape))
         elif x.op == "select_rows":
             node = graph.call_method("index_select", (args[0], 0, args[1]))
         elif x.op == "select_columns":
