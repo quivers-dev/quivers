@@ -71,7 +71,7 @@ class RecordedObservation(ContinuousMorphism):
         """
         return self._inner.log_prob_event(x, y, self._event)
 
-    def log_prob_pointwise(self, x, y):
+    def log_prob_pointwise(self, x, y, *, counted=None):
         """Read unweighted recorded-event scores for each observation row.
 
         Parameters
@@ -80,6 +80,9 @@ class RecordedObservation(ContinuousMorphism):
             Resolved response-family parameters, shared or one row per observation.
         y : Tensor or None
             Observed values or censoring endpoints; None uses the registered response.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
@@ -87,10 +90,12 @@ class RecordedObservation(ContinuousMorphism):
             Recorded-event log likelihoods under the method's row and event reductions.
         """
         if self._plated:
-            return self._inner.log_prob_pointwise_event(x, y, self._event)
+            return self._inner.log_prob_pointwise_event(
+                x, y, self._event, counted=counted
+            )
         return self._inner.log_prob_event(x, y, self._event)
 
-    def log_prob_pointwise_rows(self, x, y, *rows):
+    def log_prob_pointwise_rows(self, x, y, *rows, counted=None):
         """Read selected event scores using the existing plate index rules.
 
         Parameters
@@ -101,13 +106,18 @@ class RecordedObservation(ContinuousMorphism):
             Observed values or censoring endpoints; None uses the registered response.
         *rows : tuple[Tensor, ...]
             Selected plate indices, outermost observation axis first.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
         Tensor
             Recorded-event log likelihoods under the method's row and event reductions.
         """
-        return self._inner.log_prob_pointwise_rows_event(x, y, self._event, *rows)
+        return self._inner.log_prob_pointwise_rows_event(
+            x, y, self._event, *rows, counted=counted
+        )
 
     def log_prob_rows(self, x, y, *rows):
         """Sum selected event scores before subsampling rescaling.

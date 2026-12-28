@@ -15,10 +15,20 @@ from quivers.continuous.plate import VectorisedObserve
 class _RowDensity(Protocol):
     """Row-scoring interface implemented by observation plate wrappers."""
 
-    def log_prob_pointwise(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor: ...
+    def log_prob_pointwise(
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        *,
+        counted: torch.Tensor | None = None,
+    ) -> torch.Tensor: ...
 
     def log_prob_pointwise_rows(
-        self, x: torch.Tensor, y: torch.Tensor, *rows: torch.Tensor
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        *rows: torch.Tensor,
+        counted: torch.Tensor | None = None,
     ) -> torch.Tensor: ...
 
     def log_prob_rows(
@@ -27,9 +37,37 @@ class _RowDensity(Protocol):
 
 
 def checked_weights(
-    value: object, input: torch.Tensor, rows: int | None
+    value: object,
+    input: torch.Tensor,
+    rows: int | None,
+    entries: tuple[int, ...] = (),
 ) -> torch.Tensor:
-    """Validate a scalar weight or one real weight per observation row."""
+    """Validate a scalar weight, or one real weight for each density.
+
+    Parameters
+    ----------
+    value : object
+        The weights.
+    input : torch.Tensor
+        A tensor on the device they are read on.
+    rows : int or None
+        The observation's rows, or ``None`` for one with no rows.
+    entries : tuple[int, ...]
+        The extents of the entries of a row that have densities of their own.
+
+    Returns
+    -------
+    torch.Tensor
+        The weights: a scalar, or one for each row and entry.
+
+    Raises
+    ------
+    TypeError
+        If the weights are not real floating data.
+    ValueError
+        If one is negative or not finite, or their shape is not the
+        observation's.
+    """
     weights = torch.as_tensor(value, device=input.device)
     if not weights.is_floating_point() or weights.is_complex():
         raise TypeError("observation weights require real-valued floating data")
@@ -39,12 +77,33 @@ def checked_weights(
     )
     if weights.numel() == 1:
         return weights.reshape(())
-    if rows is None or tuple(weights.shape) != (rows,):
-        expected = "a scalar" if rows is None else f"a scalar or shape ({rows},)"
+    if rows is None or tuple(weights.shape) != (rows, *entries):
+        expected = (
+            "a scalar" if rows is None else f"a scalar or shape {(rows, *entries)}"
+        )
         raise ValueError(
             f"observation weights require {expected}, got {tuple(weights.shape)}"
         )
     return weights
+
+
+def _partial(weights: torch.Tensor) -> torch.Tensor | None:
+    """The entries that count, where some entry of a counted row does not.
+
+    Parameters
+    ----------
+    weights : torch.Tensor
+        The weights of the rows scored.
+
+    Returns
+    -------
+    torch.Tensor or None
+        Whether each weight is positive, or ``None`` when every one is.
+    """
+    if weights.ndim < 2:
+        return None
+    counted = weights > 0
+    return None if bool(counted.all()) else counted
 
 
 class WeightedObservation(ContinuousMorphism):
@@ -62,10 +121,12 @@ class WeightedObservation(ContinuousMorphism):
         self._plated = isinstance(declared, VectorisedObserve)
         self._rows: int | None = None
         self._array_shape: tuple[int, ...] = ()
+        entries: tuple[int, ...] = ()
         if isinstance(declared, VectorisedObserve):
             self._rows = int(declared.response.shape[0])
             self._array_shape = declared.array_shape
-        self._weights = checked_weights(weights, input, self._rows)
+            entries = declared.density_shape
+        self._weights = checked_weights(weights, input, self._rows, entries)
 
     @property
     def _row_density(self) -> _RowDensity:
@@ -124,20 +185,23 @@ class WeightedObservation(ContinuousMorphism):
             return weights * method(x, y, kept, *arrays)
         full_rows = kept is None
         if kept is None:
-            kept = torch.arange(weights.numel(), device=weights.device)
+            kept = torch.arange(weights.shape[0], device=weights.device)
         selected = weights.index_select(0, kept.to(weights.device))
-        active = torch.nonzero(selected > 0, as_tuple=False).flatten()
+        counted = (selected > 0).reshape(selected.shape[0], -1).any(dim=-1)
+        active = torch.nonzero(counted, as_tuple=False).flatten()
         if active.numel() == 0:
             zero = self._zero(x)
-            return zero.expand(kept.numel()) if pointwise else zero
-        if active.numel() == selected.numel():
+            return zero.expand(selected.shape) if pointwise else zero
+        if active.numel() == selected.shape[0]:
             arrays = tuple(
                 torch.arange(n, device=kept.device) for n in self._array_shape
             )
             density = (
-                self._row_density.log_prob_pointwise(x, y)
+                self._row_density.log_prob_pointwise(x, y, counted=_partial(selected))
                 if full_rows
-                else self._row_density.log_prob_pointwise_rows(x, y, kept, *arrays)
+                else self._row_density.log_prob_pointwise_rows(
+                    x, y, kept, *arrays, counted=_partial(selected)
+                )
             )
             weighted = selected.to(density.device) * density
             return weighted if pointwise else weighted.sum()
@@ -150,10 +214,15 @@ class WeightedObservation(ContinuousMorphism):
                 y = y.index_select(0, active.to(y.device))
             if x.ndim and int(x.shape[0]) == kept.numel() and x.shape[0] != 1:
                 x = x.index_select(0, active.to(x.device))
-        density = self._row_density.log_prob_pointwise_rows(x, y, active_rows, *arrays)
-        weighted = selected.index_select(0, active).to(density.device) * density
+        selected = selected.index_select(0, active)
+        density = self._row_density.log_prob_pointwise_rows(
+            x, y, active_rows, *arrays, counted=_partial(selected)
+        )
+        weighted = selected.to(density.device) * density
         if pointwise:
-            return weighted.new_zeros(kept.numel()).index_copy(0, active, weighted)
+            return weighted.new_zeros(kept.numel(), *weighted.shape[1:]).index_copy(
+                0, active, weighted
+            )
         return weighted.sum()
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:

@@ -6856,7 +6856,9 @@ class _ProgramsMixin:
                     placeholder,
                     array_shape=array_shape,
                     array_batch_ndims=(
-                        max(len(observed_plate.batch) - 1, 0)
+                        len(array_shape)
+                        if self._weighs_entries(step, array_shape)
+                        else max(len(observed_plate.batch) - 1, 0)
                         if checked_batch and observed_plate is not None
                         else 0
                     ),
@@ -10945,6 +10947,28 @@ class _ProgramsMixin:
                 )
             )
         )
+
+    def _weighs_entries(
+        self, step: VectorisedObserveStep, array_shape: tuple[int, ...]
+    ) -> bool:
+        """Whether an observation has a weight for each entry of its rows.
+
+        Parameters
+        ----------
+        step : VectorisedObserveStep
+            The observation.
+        array_shape : tuple[int, ...]
+            The extents of each row's independent entries.
+
+        Returns
+        -------
+        bool
+            Whether its weights name a value with those axes after the rows.
+        """
+        if not array_shape or not isinstance(step.weights, str):
+            return False
+        extents = self._value_extents_stack[-1].get(step.weights, ())
+        return extents[1:] == array_shape
 
     def _stated_by_rows(
         self,

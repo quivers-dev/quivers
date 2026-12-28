@@ -244,7 +244,12 @@ class _Method(torch.nn.Module):
         super().__init__()
         self.inner = inner
 
-    def forward(self, method: str, *arguments: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        method: str,
+        *arguments: torch.Tensor,
+        **options: torch.Tensor | None,
+    ) -> torch.Tensor:
         """Call a method of the inner module.
 
         Parameters
@@ -253,13 +258,15 @@ class _Method(torch.nn.Module):
             The method's name.
         *arguments : torch.Tensor
             Its arguments.
+        **options : torch.Tensor or None
+            Its keyword arguments.
 
         Returns
         -------
         torch.Tensor
             What the method returned.
         """
-        return getattr(self.inner, method)(*arguments)
+        return getattr(self.inner, method)(*arguments, **options)
 
 
 class _ParameterizedMorphism(ContinuousMorphism):
@@ -282,7 +289,12 @@ class _ParameterizedMorphism(ContinuousMorphism):
         self._method = _Method(inner)
         self._values = {f"inner.{name}": value for name, value in parameters.items()}
 
-    def _call(self, method: str, *arguments: torch.Tensor) -> torch.Tensor:
+    def _call(
+        self,
+        method: str,
+        *arguments: torch.Tensor,
+        **options: torch.Tensor | None,
+    ) -> torch.Tensor:
         """Run one method of the inner morphism under the supplied parameters.
 
         Parameters
@@ -291,6 +303,8 @@ class _ParameterizedMorphism(ContinuousMorphism):
             The method's name.
         *arguments : torch.Tensor
             Its arguments.
+        **options : torch.Tensor or None
+            Its keyword arguments.
 
         Returns
         -------
@@ -298,7 +312,7 @@ class _ParameterizedMorphism(ContinuousMorphism):
             What the method returned.
         """
         return torch.func.functional_call(
-            self._method, self._values, (method, *arguments)
+            self._method, self._values, (method, *arguments), options
         )
 
     def rsample(  # type: ignore[override]
@@ -372,20 +386,61 @@ class _ParameterizedMorphism(ContinuousMorphism):
         """
         return tuple(self._values.values())
 
-    def log_prob_pointwise(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """Read raw row densities under the supplied parameter values."""
-        method = (
-            "log_prob_pointwise"
-            if callable(getattr(self._inner, "log_prob_pointwise", None))
-            else "log_prob"
-        )
-        return self._call(method, x, y)
+    def log_prob_pointwise(
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        *,
+        counted: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Read raw row densities under the supplied parameter values.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input.
+        y : torch.Tensor
+            The value scored.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
+
+        Returns
+        -------
+        torch.Tensor
+            The densities of the rows.
+        """
+        if not callable(getattr(self._inner, "log_prob_pointwise", None)):
+            return self._call("log_prob", x, y)
+        return self._call("log_prob_pointwise", x, y, counted=counted)
 
     def log_prob_pointwise_rows(
-        self, x: torch.Tensor, y: torch.Tensor, *rows: torch.Tensor
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        *rows: torch.Tensor,
+        counted: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Read selected raw row densities under the supplied parameters."""
-        return self._call("log_prob_pointwise_rows", x, y, *rows)
+        """Read selected raw row densities under the supplied parameters.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input.
+        y : torch.Tensor
+            The value scored.
+        *rows : torch.Tensor
+            One index per plate axis.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
+
+        Returns
+        -------
+        torch.Tensor
+            The densities of the kept rows.
+        """
+        return self._call("log_prob_pointwise_rows", x, y, *rows, counted=counted)
 
     def log_prob_event(self, x, y, event):
         """Score recorded events under the current parameter overrides.
@@ -406,7 +461,7 @@ class _ParameterizedMorphism(ContinuousMorphism):
         """
         return self._call("log_prob_event", x, y, event)
 
-    def log_prob_pointwise_event(self, x, y, event):
+    def log_prob_pointwise_event(self, x, y, event, *, counted=None):
         """Read event scores per row under parameter overrides.
 
         Parameters
@@ -417,15 +472,18 @@ class _ParameterizedMorphism(ContinuousMorphism):
             Observed values or censoring endpoints; None uses the registered response.
         event : dict[str, object] or None
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
         Tensor
             Recorded-event log likelihoods under the method's row and event reductions.
         """
-        return self._call("log_prob_pointwise_event", x, y, event)
+        return self._call("log_prob_pointwise_event", x, y, event, counted=counted)
 
-    def log_prob_pointwise_rows_event(self, x, y, event, *rows):
+    def log_prob_pointwise_rows_event(self, x, y, event, *rows, counted=None):
         """Read selected event scores under parameter overrides.
 
         Parameters
@@ -438,13 +496,18 @@ class _ParameterizedMorphism(ContinuousMorphism):
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
         *rows : tuple[Tensor, ...]
             Selected plate indices, outermost observation axis first.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
         Tensor
             Recorded-event log likelihoods under the method's row and event reductions.
         """
-        return self._call("log_prob_pointwise_rows_event", x, y, event, *rows)
+        return self._call(
+            "log_prob_pointwise_rows_event", x, y, event, *rows, counted=counted
+        )
 
     def log_prob_rows_event(self, x, y, event, *rows):
         """Sum selected event scores under parameter overrides.

@@ -852,6 +852,17 @@ class VectorisedObserve(ContinuousMorphism):
         """
         return self._array_shape
 
+    @property
+    def density_shape(self) -> tuple[int, ...]:
+        """The extents of a row's entries that have log densities of their own.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The extents a pointwise score keeps after its rows.
+        """
+        return self._array_shape[: self._array_batch_ndims]
+
     def _entry_parameters(self, x: torch.Tensor, rows: int) -> torch.Tensor:
         """The parameters of every entry of the rows' arrays, one row each.
 
@@ -1232,7 +1243,11 @@ class VectorisedObserve(ContinuousMorphism):
         return density.sum()
 
     def log_prob_pointwise(
-        self, x: torch.Tensor, y: torch.Tensor | None = None
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor | None = None,
+        *,
+        counted: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Score each observation row without summing the observation plate.
 
@@ -1242,14 +1257,18 @@ class VectorisedObserve(ContinuousMorphism):
             Family parameters at each row, or shared across rows.
         y : torch.Tensor or None
             Observations; the registered response when omitted.
+        counted : torch.Tensor or None
+            Whether each density counts, one entry for each axis the result
+            has; one that does not is zero and is not evaluated.
 
         Returns
         -------
         torch.Tensor
-            One log density per observation row. Event dimensions and each
-            row's array axes are reduced together, as in ``log_prob``.
+            One log density per observation row, and per entry of the array
+            axes a score keeps. Event dimensions and each row's other array
+            axes are reduced together, as in ``log_prob``.
         """
-        return self._log_prob_pointwise(x, y, None)
+        return self._log_prob_pointwise(x, y, None, counted)
 
     def log_prob_event(self, x, y, event):
         """Sum unweighted recorded-event likelihoods over this observation plate.
@@ -1270,7 +1289,7 @@ class VectorisedObserve(ContinuousMorphism):
         """
         return self._log_prob_pointwise(x, y, event).sum()
 
-    def log_prob_pointwise_event(self, x, y, event):
+    def log_prob_pointwise_event(self, x, y, event, *, counted=None):
         """Score recorded events with the existing row and event reductions.
 
         Parameters
@@ -1281,15 +1300,18 @@ class VectorisedObserve(ContinuousMorphism):
             Observed values or censoring endpoints; None uses the registered response.
         event : dict[str, object] or None
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
         Tensor
             Recorded-event log likelihoods under the method's row and event reductions.
         """
-        return self._log_prob_pointwise(x, y, event)
+        return self._log_prob_pointwise(x, y, event, counted)
 
-    def _log_prob_pointwise(self, x, y, event):
+    def _log_prob_pointwise(self, x, y, event, counted=None):
         """Apply one scoring rule using the canonical observation layout.
 
         Parameters
@@ -1300,6 +1322,9 @@ class VectorisedObserve(ContinuousMorphism):
             Observed values or censoring endpoints; None uses the registered response.
         event : dict[str, object] or None
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
@@ -1315,13 +1340,30 @@ class VectorisedObserve(ContinuousMorphism):
             flat = target.reshape(target.shape[0] * entries, event_size).squeeze(-1)
             theta = self._entry_parameters(x, int(target.shape[0]))
             point = self._align_response(flat)
+            layout = self._event_layout(event, target, flatten=True)
+            count = target.shape[0] * entries
+            read = None
+            if counted is not None:
+                each = counted.reshape(target.shape[0], -1, 1)
+                each = each.expand(-1, -1, entries // each.shape[1]).flatten()
+                read = torch.nonzero(each, as_tuple=False).flatten().to(point.device)
+                point = point.index_select(0, read)
+                theta = theta.index_select(0, read)
+                if layout is not None:
+                    layout = {
+                        name: None if role is None else role.index_select(0, read)
+                        for name, role in layout.items()
+                    }
             density = (
                 self._family.log_prob(theta, point)
-                if event is None
-                else self._family.log_prob_event(
-                    theta, point, self._event_layout(event, target, flatten=True)
-                )
+                if layout is None
+                else self._family.log_prob_event(theta, point, layout)
             )
+            if read is not None:
+                density = density.reshape(read.numel(), -1)
+                density = density.new_zeros(count, density.shape[1]).index_copy(
+                    0, read, density
+                )
             # Retain the proved response width even for an empty row axis;
             # inferring -1 from zero elements is ambiguous.
             score_width = math.prod(density.shape[1:])
@@ -1342,7 +1384,11 @@ class VectorisedObserve(ContinuousMorphism):
         return density
 
     def log_prob_pointwise_rows(
-        self, x: torch.Tensor, y: torch.Tensor, *rows: torch.Tensor
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        *rows: torch.Tensor,
+        counted: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Per-observation log densities at a selected subset of the rows.
 
@@ -1358,6 +1404,9 @@ class VectorisedObserve(ContinuousMorphism):
             One index per plate axis of the observation, outermost first:
             the rows kept along the observation's rows, then every entry
             of each axis of its array.
+        counted : torch.Tensor or None
+            Whether each density counts, one entry for each axis the result
+            has; one that does not is zero and is not evaluated.
 
         Returns
         -------
@@ -1371,9 +1420,9 @@ class VectorisedObserve(ContinuousMorphism):
             an array axis, or leaves its axis, or if ``x`` or ``y`` has
             neither the plate's rows nor the kept rows.
         """
-        return self._log_prob_pointwise_rows(x, y, rows, None)
+        return self._log_prob_pointwise_rows(x, y, rows, None, counted)
 
-    def log_prob_pointwise_rows_event(self, x, y, event, *rows):
+    def log_prob_pointwise_rows_event(self, x, y, event, *rows, counted=None):
         """Score selected recorded events with the same plate indexing rules.
 
         Parameters
@@ -1386,13 +1435,16 @@ class VectorisedObserve(ContinuousMorphism):
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
         *rows : tuple[Tensor, ...]
             Selected plate indices, outermost observation axis first.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
         Tensor
             Recorded-event log likelihoods under the method's row and event reductions.
         """
-        return self._log_prob_pointwise_rows(x, y, rows, event)
+        return self._log_prob_pointwise_rows(x, y, rows, event, counted)
 
     def log_prob_rows_event(self, x, y, event, *rows):
         """Sum recorded-event scores over selected plate rows.
@@ -1415,7 +1467,7 @@ class VectorisedObserve(ContinuousMorphism):
         """
         return self._log_prob_pointwise_rows(x, y, rows, event).sum()
 
-    def _log_prob_pointwise_rows(self, x, y, rows, event):
+    def _log_prob_pointwise_rows(self, x, y, rows, event, counted=None):
         """Select parameters, outcomes, and recording roles together.
 
         Parameters
@@ -1428,6 +1480,9 @@ class VectorisedObserve(ContinuousMorphism):
             Selected plate indices, outermost observation axis first.
         event : dict[str, object] or None
             Bound recording roles and sampling bounds; None requests ordinary response scoring.
+        counted : torch.Tensor or None
+            Whether each density counts; one that does not is zero and is not
+            evaluated.
 
         Returns
         -------
@@ -1503,7 +1558,7 @@ class VectorisedObserve(ContinuousMorphism):
                 else value
                 for name, value in event.items()
             }
-        return self._log_prob_pointwise(theta, target, event)
+        return self._log_prob_pointwise(theta, target, event, counted)
 
     def log_prob_rows(
         self, x: torch.Tensor, y: torch.Tensor, *rows: torch.Tensor

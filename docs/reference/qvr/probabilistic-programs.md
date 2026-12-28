@@ -850,7 +850,12 @@ An undeclared `w` is inferred as a `Real` tensor over the observation's batch
 axes, or a scalar `Real` when there are no batch axes. An explicitly declared
 `w : Real` broadcasts one scalar over the batch axes. A tensor weight must
 match the batch shape exactly: components of one multivariate event share one
-weight. Value validation rejects
+weight. The axes that an `over` clause gives a scalar family hold separate
+entries, so `observe y : Row <- Normal(loc=mean, scale=1.0) [over=Item, weights=w]`
+also reads one weight for each entry, from `w : Real[Fin Row, Fin Item]`. There
+a weight over the rows alone raises the likelihood of the whole row to its power.
+The axes of `w` are matched by their objects, in the order the observation holds
+them. Value validation rejects
 Boolean, negative, and nonfinite weights. The option accepts a name or a
 numeric literal; bind a computed expression with `let` and name that binding.
 

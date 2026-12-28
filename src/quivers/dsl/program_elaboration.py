@@ -33,6 +33,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
 from quivers._independent import reserved_parameter_axes
+from quivers._observation import EVENT_OPTIONS
 from quivers._simplex import SIMPLEX_SETS
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
@@ -8056,9 +8057,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             point, indicator = observed_point(
                 self, reading, point, observed_type, step, path
             )
+        scored = distribution
+        if group is None and (
+            any(entry.key in EVENT_OPTIONS for entry in step.options)
+            or self._weighs_entries(step, scope, distribution)
+        ):
+            scored = self._entrywise(distribution, scope, step)
+            batch_axes, event_axes = distribution_axes(
+                scored, families=self.distribution_families
+            )
         density: Value = recorded_density(
             self,
-            distribution,
+            scored,
             point,
             step,
             scope,
@@ -8145,6 +8155,77 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             weight_scope.weight_instance_cell[0], weight, scope, state, step
         )
 
+    def _weighs_entries(
+        self: _Elaborator,
+        step: ObserveStep,
+        scope: _Scope,
+        distribution: DistributionValue,
+    ) -> bool:
+        """Whether an observation's weights have an axis for each of its entries.
+
+        Parameters
+        ----------
+        step : ObserveStep
+            The observation.
+        scope : _Scope
+            The bindings its weights may name.
+        distribution : DistributionValue
+            Its distribution.
+
+        Returns
+        -------
+        bool
+            Whether the weights name a tensor with more axes than the
+            observation has rows for.
+        """
+        for entry in step.options:
+            if entry.key != "weights" or not isinstance(entry.value, OptionName):
+                continue
+            local = scope.lookup(entry.value.value)
+            shape = None if local is None else tensor_shape(local.type)
+            if shape is not None:
+                return len(shape[1]) > len(distribution.plate.batch)
+        return False
+
+    def _entrywise(
+        self: _Elaborator,
+        distribution: DistributionValue,
+        scope: _Scope,
+        node: object,
+    ) -> DistributionValue:
+        """A distribution with every independent axis of its draw a batch axis.
+
+        A clause's axes past the event rank of its family are axes of
+        independent entries, whichever of them the site holds as its event.
+
+        Parameters
+        ----------
+        distribution : DistributionValue
+            The distribution.
+        scope : _Scope
+            The scope it is read in.
+        node : object
+            The source node.
+
+        Returns
+        -------
+        DistributionValue
+            The same law with one density for each entry; the distribution
+            itself when its rows are its entries, or when it is built from
+            another law, which holds the entries of its event together.
+        """
+        record = self.distribution_families[distribution.name]
+        plate = distribution.plate
+        count = len(plate.event) - record.event_rank
+        if record.compositional or count <= 0:
+            return distribution
+        entrywise = distribution.with_(
+            plate=PlateShape(
+                batch=(*plate.batch, *plate.event[:count]), event=plate.event[count:]
+            )
+        )
+        return entrywise.with_(result_type=self._plated_type(entrywise, scope, node))
+
     def _weighted_observation(
         self: _Elaborator,
         density: Value,
@@ -8225,7 +8306,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             weight = Var(local=local)
             actual = local.type
-            if actual != REAL and actual != expected:
+            held = state.axis_objects.get(option.value, (None,) * len(dimensions))
+            if actual != REAL and (
+                actual != expected
+                or not joinable(held, plate_objects(self, plate.batch))
+            ):
                 self._fail(
                     step,
                     phrase(
