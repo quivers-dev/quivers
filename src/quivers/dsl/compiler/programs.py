@@ -642,6 +642,38 @@ def _law_argument(
     return _value_type(value)
 
 
+def _hoisted_argument_extents(
+    steps: tuple[ProgramStep, ...],
+    parts: tuple[tuple[Local, ...] | Computation, ...],
+) -> dict[str, tuple[int, ...]]:
+    """The extents of the computed draw arguments generated lets hold.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        The surface steps, their draws' arguments as written.
+    parts : tuple[tuple[Local, ...] | Computation, ...]
+        The checked parameter lists and bodies the steps elaborate to.
+
+    Returns
+    -------
+    dict[str, tuple[int, ...]]
+        The extents of each checked draw's argument, by the name of the let
+        `_hoist_value_calls` binds it to. A name is absent when the
+        checked draws leave its extents open or disagree on them.
+    """
+    hoisted = tuple(_hoisted_arguments(steps))
+    laws = _checked_laws(parts) if hoisted else {}
+    extents: dict[str, tuple[int, ...]] = {}
+    for name, bound, path in hoisted:
+        types = {_law_argument(law, path) for law in laws.get(bound, ())}
+        type_ = types.pop() if len(types) == 1 else None
+        static = None if type_ is None else _static_extents(type_)
+        if static is not None:
+            extents[name] = static
+    return extents
+
+
 def _per_row_parameters(
     family: str,
     args: tuple,
@@ -7918,6 +7950,27 @@ class _ProgramsMixin:
                     frozenset(item.name for item in module.computations),
                 )
                 cell = cell.with_(prefix=tuple(prefix), block=block)
+            parts = (
+                None
+                if row is None or module is None
+                else (row.parameters, row.body, *_program_helpers(module, row.body))
+            )
+            extents = {} if parts is None else _checked_local_extents(parts)
+            if gaussian is None:
+                # The computed arguments of a finite chain's draws are lets of
+                # its cell; a Gaussian chain's are quantities of its filter.
+                if parts is not None:
+                    extents |= _hoisted_argument_extents((cell.block,), parts)
+                *prefix, block = _hoist_value_calls((*cell.prefix, cell.block))
+                assert isinstance(block, MarginalizeStep)
+                cell = cell.with_(
+                    prefix=tuple(
+                        inner
+                        for inner in prefix
+                        if isinstance(inner, LetStep | CallStep)
+                    ),
+                    block=block.with_(scope=_hoist_value_calls(block.scope)),
+                )
             lowered = lower_chain_cell(
                 declaration,
                 cell,
@@ -7926,11 +7979,7 @@ class _ProgramsMixin:
                 module,
                 cards,
                 _names_in((*cell.prefix, cell.block)),
-                {}
-                if row is None or module is None
-                else _checked_local_extents(
-                    (row.parameters, row.body, *_program_helpers(module, row.body))
-                ),
+                extents,
             )
             if row is not None and lowered.refusal is None:
                 body = declaration.with_(
@@ -10200,16 +10249,10 @@ class _ProgramsMixin:
             )
             body = substitute_computation(body, substitution)
         parts = (parameters, body, *_program_helpers(module, body))
-        extents = _checked_local_extents(parts)
-        hoisted = tuple(_hoisted_arguments(steps))
-        laws = _checked_laws(parts) if hoisted else {}
-        for name, bound, path in hoisted:
-            types = {_law_argument(law, path) for law in laws.get(bound, ())}
-            type_ = types.pop() if len(types) == 1 else None
-            static = None if type_ is None else _static_extents(type_)
-            if static is not None:
-                extents[name] = static
-        return extents
+        return {
+            **_checked_local_extents(parts),
+            **_hoisted_argument_extents(steps, parts),
+        }
 
     def _checked_site_plate(
         self, plates: Mapping[str, PlateShape], name: str, line: int, col: int
