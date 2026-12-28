@@ -147,6 +147,7 @@ from quivers.dsl.ast_nodes.axes import (
     QiecTensorType,
 )
 from quivers.dsl.ast_nodes import (
+    DiscreteConstructor,
     AxisSpec,
     BindStep,
     ContractionDecl,
@@ -6337,6 +6338,7 @@ class _ProgramsMixin:
         }
         for step in expanded_draws:
             if isinstance(step, PlateDrawStep | VectorisedObserveStep | DrawStep):
+                step = self._stated_by_coordinates(step)
                 step = self._law_draw_step(step, checked_plates)
                 step = self._stated_by_rows(step, checked_plates)
             if isinstance(step, GroupedLatentInitStep):
@@ -10545,6 +10547,10 @@ class _ProgramsMixin:
                 coordinates=width if law else None,
                 steps=steps,
             )
+            if not law and typed == bound_vars and family.codomain.dim == 1 != width:
+                # No argument varies over the coordinates the annotation
+                # states: each is one variate at the shared parameters.
+                return _plated(family, batch), step_args
             if getattr(family.codomain, "dim", None) != width:
                 raise CompileError(
                     f"{draw.morphism} draw of {draw.vars[0]!r} is one variate per "
@@ -10803,6 +10809,57 @@ class _ProgramsMixin:
         event = over[len(independent) :]
         return tuple(sizes), (axes.with_(over=event, iid_over=()) if event else None)
 
+    def _stated_by_coordinates(
+        self, step: PlateDrawStep | DrawStep | VectorisedObserveStep
+    ) -> PlateDrawStep | DrawStep | VectorisedObserveStep:
+        """State a site annotated with a space of coordinates as one draw.
+
+        The annotation in ``x : Real 3 <- Normal(...)`` states the coordinates
+        of the value. It names no elements to draw a value for, so the draw is
+        the one with no annotation, whose checked site holds the coordinates.
+        An observation with a weight for each coordinate scores each apart, so
+        its coordinates are its rows.
+
+        Parameters
+        ----------
+        step : PlateDrawStep | DrawStep | VectorisedObserveStep
+            A draw or observation.
+
+        Returns
+        -------
+        PlateDrawStep | DrawStep | VectorisedObserveStep
+            The draw with no annotation, the observation whose rows are the
+            coordinates, or the step as it is when its annotation names a
+            finite object, or it reads its rows through an index map.
+        """
+        if isinstance(step, DrawStep):
+            return step
+        observed = isinstance(step, VectorisedObserveStep)
+        annotation = step.index_set if observed else step.index
+        space = self._resolve_any_space(annotation)
+        if (observed and step.index_map_var) or isinstance(space, SetObject):
+            return step
+        if observed and self._weighs_entries(step, (space.dim,), rows=0):
+            return step.with_(
+                index_set=DiscreteConstructor(
+                    constructor="FinSet",
+                    args=(str(space.dim),),
+                    line=step.line,
+                    col=step.col,
+                )
+            )
+        return DrawStep(
+            vars=(step.response_var if observed else step.name,),
+            morphism=step.morphism,
+            args=step.args,
+            is_observed=observed,
+            axes=step.axes,
+            weights=step.weights if observed else None,
+            event=step.event if observed else None,
+            line=step.line,
+            col=step.col,
+        )
+
     def _law_draw_step(
         self,
         step: PlateDrawStep | DrawStep | VectorisedObserveStep,
@@ -10949,7 +11006,10 @@ class _ProgramsMixin:
         )
 
     def _weighs_entries(
-        self, step: VectorisedObserveStep, array_shape: tuple[int, ...]
+        self,
+        step: VectorisedObserveStep,
+        array_shape: tuple[int, ...],
+        rows: int = 1,
     ) -> bool:
         """Whether an observation has a weight for each entry of its rows.
 
@@ -10959,6 +11019,8 @@ class _ProgramsMixin:
             The observation.
         array_shape : tuple[int, ...]
             The extents of each row's independent entries.
+        rows : int
+            How many axes of the weights run over its rows.
 
         Returns
         -------
@@ -10968,7 +11030,7 @@ class _ProgramsMixin:
         if not array_shape or not isinstance(step.weights, str):
             return False
         extents = self._value_extents_stack[-1].get(step.weights, ())
-        return extents[1:] == array_shape
+        return extents[rows:] == array_shape
 
     def _stated_by_rows(
         self,

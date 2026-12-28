@@ -18,7 +18,6 @@ import torch
 from torch.distributions import Normal
 
 from quivers.dsl.ast_nodes import ProgramDecl, QiecIndexBinder
-from quivers.dsl.compiler import CompileError
 from quivers.dsl.parser import parse
 from quivers.dsl.program_templates import specialize_program
 from quivers.modeling import Model
@@ -283,12 +282,8 @@ define again(start : Real[Fin 2], moves : Real[Fin 2, Fin 2], means : Real[Fin 2
     assert scored.sum().item() == pytest.approx(expected, abs=_TOLERANCE)
 
 
-def test_an_annotation_by_a_real_space_of_the_size_is_refused() -> None:
-    """The compiled runtime takes a draw's annotation for a plate.
-
-    The machine reads ``x : Real n`` as the type of the drawn vector and
-    scores the program.
-    """
+def test_an_annotation_by_a_real_space_of_the_size_states_the_coordinates() -> None:
+    """Both executors read ``x : Real n`` as the type of the drawn vector."""
     source = """\
 program p[n : Nat](s : Real) : Item -> Real n
     let m = for i : Fin n. s
@@ -303,8 +298,9 @@ program p[n : Nat](s : Real) : Item -> Real n
     )
     expected = _normal(_X, torch.full((3,), 1.5, dtype=torch.float64))
     assert run.log_joint.item() == pytest.approx(expected, abs=_TOLERANCE)
-    with pytest.raises(CompileError, match="resolves to the continuous space"):
-        model.bind(data, parameters={"n": 3})
+    bound = model.bind(data, parameters={"n": 3})
+    scored = bound.program.log_joint(bound.input, {**bound.tensor_data(), "x": _X})
+    assert scored.sum().item() == pytest.approx(expected, abs=_TOLERANCE)
 
 
 def test_specializing_one_size_keeps_the_others() -> None:
