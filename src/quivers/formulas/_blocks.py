@@ -32,6 +32,8 @@ from quivers.dsl.ast_nodes import (
     LetExprNode,
     Module,
     ObjectDecl,
+    ObjectExpr,
+    ObjectProduct,
     ProgramDecl,
     ProgramStep,
     QiecIndexName,
@@ -497,6 +499,33 @@ def emit_block(
     )
 
 
+def product_space(spaces: Sequence[ObjectExpr]) -> ObjectExpr:
+    """The codomain of a program returning one value of each space.
+
+    Parameters
+    ----------
+    spaces : Sequence[ObjectExpr]
+        The object holding each returned value, in order; a product stands
+        for several values.
+
+    Returns
+    -------
+    ObjectExpr
+        The one space, or the product of all of them; the unit type when
+        the program returns no value.
+    """
+    factors = tuple(
+        factor
+        for space in spaces
+        for factor in (
+            space.components if isinstance(space, ObjectProduct) else (space,)
+        )
+    )
+    if not factors:
+        return TypeName(name="Unit")
+    return factors[0] if len(factors) == 1 else ObjectProduct(components=factors)
+
+
 def emit_model(
     declarations: Sequence[Statement],
     steps: Sequence[ProgramStep],
@@ -504,7 +533,7 @@ def emit_model(
     returned: Sequence[str],
     *,
     axis: str,
-    support: str | None = None,
+    spaces: Sequence[ObjectExpr],
     blocks: Iterable[Module] = (),
 ) -> Module:
     """Assemble one QVR model from ordered root parts and placed blocks.
@@ -525,9 +554,8 @@ def emit_model(
         Bindings returned before the placed blocks' returns.
     axis : str
         Declared object used as the model's domain.
-    support : str or None
-        Object naming the possible response values, when these differ
-        from the elements of the domain.
+    spaces : Sequence[ObjectExpr]
+        The object holding one value of each returned binding.
     blocks : Iterable[Module]
         Response emissions already placed in the model's namespace.
 
@@ -549,6 +577,7 @@ def emit_model(
     draws = list(steps)
     inputs = list(parameters)
     outputs = list(returned)
+    held = list(spaces)
     for block in blocks:
         for statement in block.statements:
             if isinstance(statement, ObjectDecl):
@@ -564,6 +593,7 @@ def emit_model(
                 draws.extend(statement.draws)
                 inputs.extend(statement.value_parameters)
                 outputs.extend(statement.return_vars)
+                held.append(statement.codomain)
     return Module(
         statements=(
             *statements,
@@ -572,7 +602,7 @@ def emit_model(
                 params=None,
                 value_parameters=tuple(inputs),
                 domain=TypeName(name=axis),
-                codomain=TypeName(name=support or axis),
+                codomain=product_space(held),
                 draws=tuple(draws),
                 return_vars=tuple(outputs),
             ),
