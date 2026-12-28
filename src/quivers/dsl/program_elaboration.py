@@ -15831,20 +15831,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The unbound name when the argument requires intrinsic tensor
             dimensions. A scalar-broadcasting vector beside event axes keeps
             the existing scalar interpretation; matrices and structural
-            tables require their signature dimensions. ``None`` otherwise.
+            tables require their signature dimensions, and so does a name
+            read through a rowwise operation. ``None`` otherwise.
         """
         if not parameter.rank:
             return None
         if isinstance(argument, DrawArgNamed):
             argument = argument.value
+        rowwise = False
         if isinstance(argument, DrawArgName):
             name = argument.text
-        elif (
-            isinstance(argument, str)
-            and not _is_number_text(argument)
-            and "[" not in argument
-        ):
+        elif isinstance(argument, str):
+            if _is_number_text(argument) or "[" in argument:
+                return None
             name = argument
+        elif isinstance(argument, DrawArg) and isinstance(
+            row := _row_operand(argument), LetExprVar
+        ):
+            # A rowwise operation keeps every axis of the name it reads, and
+            # reads a tensor: the name has no scalar interpretation.
+            name = row.name
+            rowwise = True
         else:
             return None
         if (
@@ -15855,6 +15862,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return None
         if (
             parameter.scalar_broadcast
+            and not rowwise
             and plate.event
             and parameter.constraint not in _MATRIX_CONSTRAINTS
             and parameter.rank < 2
@@ -16084,6 +16092,26 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         elif isinstance(argument, DrawArgName):
             return self._named_argument(
                 argument.text,
+                element,
+                rank,
+                constraint,
+                plate,
+                scope,
+                state,
+                node,
+                extents,
+            )
+        row = _row_operand(argument) if isinstance(argument, DrawArg) else None
+        if (
+            rank > 0
+            and isinstance(row, LetExprVar)
+            and scope.lookup(row.name) is None
+            and scope.reads(row.name) is None
+        ):
+            # A rowwise operation keeps every axis of its operand, so a free
+            # name under one has the type it has as the argument itself.
+            self._named_argument(
+                row.name,
                 element,
                 rank,
                 constraint,
