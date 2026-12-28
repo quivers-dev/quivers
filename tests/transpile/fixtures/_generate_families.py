@@ -452,7 +452,7 @@ _MORPHISM_KERNEL_DEFAULT_ARGS: dict[str, str] = {
     "Kumaraswamy": "concentration1=2.0, concentration0=2.0",
     "Laplace": "loc=0.0, scale=1.0",
     "Pareto": "scale=1.0, alpha=2.0",
-    "RelaxedBernoulli": "temperature=0.5, probs=1.0",
+    "RelaxedBernoulli": "temperature=0.5, probs=0.5",
     "StudentT": "df=5.0, loc=0.0, scale=1.0",
     "Weibull": "scale=1.5, concentration=1.0",
     "GeneralizedPareto": "loc=0.0, scale=1.0, concentration=0.5",

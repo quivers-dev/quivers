@@ -1623,7 +1623,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     DistributionFamily(
         name="ContinuousBernoulli",
         parameters=(
-            FamilyParameter(name="probs", constraint="unit_interval", rank=0),
+            FamilyParameter(name="probs", constraint="unit_interval_open", rank=0),
             FamilyParameter(name="logits", constraint="real", rank=0),
         ),
         support="unit_interval",
@@ -1806,7 +1806,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         name="RelaxedBernoulli",
         parameters=(
             FamilyParameter(name="temperature", constraint="positive", rank=0),
-            FamilyParameter(name="probs", constraint="unit_interval", rank=0),
+            FamilyParameter(name="probs", constraint="unit_interval_open", rank=0),
             FamilyParameter(name="logits", constraint="real", rank=0),
         ),
         support="unit_interval",
@@ -1827,7 +1827,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         parameters=(
             FamilyParameter(name="temperature", constraint="positive", rank=0),
             FamilyParameter(
-                name="probs", constraint="simplex", rank=1, event_dims=(0,)
+                name="probs", constraint="simplex_open", rank=1, event_dims=(0,)
             ),
             FamilyParameter(name="logits", constraint="real", rank=1, event_dims=(0,)),
         ),

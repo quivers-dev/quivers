@@ -381,44 +381,51 @@ class Multinomial(Distribution):
             return torch.where(valid, n * 0 + categorical.probs.sum(-1) * 0, -torch.inf)
         remaining = _remaining_counts(point, n)
         k = point[..., :-1]
+        # Each category is a binomial event among those from it onward. The two
+        # shares are computed separately, so a share next to one leaves the
+        # other its own small value.
         if self._from_probs:
             probabilities = categorical.probs
             tail = probabilities.flip(-1).cumsum(-1).flip(-1)
-            denom = tail[..., :-1]
-            p = torch.where(
-                denom > 0,
-                probabilities[..., :-1] / torch.where(denom > 0, denom, 1.0),
-                0.0,
+            occupied = tail[..., :-1] > 0
+            total = torch.where(occupied, tail[..., :-1], 1.0)
+            share = probabilities[..., :-1] / total
+            rest = tail[..., 1:] / total
+            some, others = share > 0, rest > 0
+            log_p = torch.where(some, torch.where(some, share, 1.0).log(), -torch.inf)
+            small = share < 0.5
+            log_q = torch.where(
+                small,
+                torch.log1p(-torch.where(small, share, 0.0)),
+                torch.where(others, torch.where(others, rest, 1.0).log(), -torch.inf),
             )
-            scores = ClosedBinomial(remaining, probs=p, validate_args=False).log_prob(k)
         else:
             logits = cast(Tensor, categorical.logits)
             tail = _log_tails(logits)
-            active = torch.isfinite(tail[..., :-1])
-            base = torch.where(active, tail[..., :-1], 0.0)
+            occupied = torch.isfinite(tail[..., :-1])
+            base = torch.where(occupied, tail[..., :-1], 0.0)
             log_p = logits[..., :-1] - base
             log_q = tail[..., 1:] - base
-            ordinary = active & torch.isfinite(log_p) & torch.isfinite(log_q)
-            scores = _binomial_log_mass(
-                k,
-                remaining,
-                torch.where(ordinary, log_p, -0.6931471805599453),
-                torch.where(ordinary, log_q, -0.6931471805599453),
-            )
-            left = torch.where(
-                k == 0, 0.0, k * torch.where(torch.isfinite(log_p), log_p, 0.0)
-            )
-            right = torch.where(
-                remaining == k,
-                0.0,
-                (remaining - k) * torch.where(torch.isfinite(log_q), log_q, 0.0),
-            )
-            endpoint = left + right
-            impossible = ((k > 0) & ~torch.isfinite(log_p)) | (
-                (remaining > k) & ~torch.isfinite(log_q)
-            )
-            endpoint = torch.where(impossible, -torch.inf, endpoint)
-            scores = torch.where(ordinary, scores, endpoint)
+        ordinary = occupied & torch.isfinite(log_p) & torch.isfinite(log_q)
+        scores = _binomial_log_mass(
+            k,
+            remaining,
+            torch.where(ordinary, log_p, -0.6931471805599453),
+            torch.where(ordinary, log_q, -0.6931471805599453),
+        )
+        left = torch.where(
+            k == 0, 0.0, k * torch.where(torch.isfinite(log_p), log_p, 0.0)
+        )
+        right = torch.where(
+            remaining == k,
+            0.0,
+            (remaining - k) * torch.where(torch.isfinite(log_q), log_q, 0.0),
+        )
+        impossible = ((k > 0) & ~torch.isfinite(log_p)) | (
+            (remaining > k) & ~torch.isfinite(log_q)
+        )
+        endpoint = torch.where(impossible, -torch.inf, left + right)
+        scores = torch.where(ordinary, scores, endpoint)
         return torch.where(valid, scores.sum(-1), -torch.inf)
 
     def sample(self, sample_shape: torch.Size | Sequence[int] = torch.Size()):

@@ -33,6 +33,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
 from quivers._independent import reserved_parameter_axes
+from quivers._simplex import SIMPLEX_SETS
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl._row_elaboration import match_static
@@ -15666,7 +15667,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             # A plate mismatch may prevent lowering the argument altogether.
             # Check a written matrix row by row before assigning its axes.
             if (
-                parameter.constraint == "simplex"
+                parameter.constraint in SIMPLEX_SETS
                 and isinstance(source_argument, DrawArgList)
                 and any(isinstance(item, DrawArgList) for item in source_argument.items)
                 and (value := written_value(source_argument)) is not None

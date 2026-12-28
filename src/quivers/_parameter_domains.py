@@ -31,7 +31,7 @@ from quivers._positions import (
     mapped_interval,
     reject_unless,
 )
-from quivers._simplex import demand_simplex
+from quivers._simplex import SIMPLEX_SETS, demand_simplex
 from quivers._values import ValueModel
 from quivers.continuous._complex import (
     ComplexConstraint,
@@ -76,6 +76,7 @@ IMPLIED_CONSTRAINTS: Mapping[str, tuple[constraints.Constraint, ...]] = (
             "unit_interval_half_open": (constraints.unit_interval,),
             "unit_interval_open_left": (constraints.unit_interval,),
             "simplex": (constraints.simplex,),
+            "simplex_open": (constraints.simplex,),
             "category_logits": (constraints.real_vector,),
             "lower_cholesky": (constraints.lower_cholesky,),
             "positive_definite": (constraints.positive_definite,),
@@ -101,6 +102,7 @@ DESCRIPTIONS: Mapping[str, str] = MappingProxyType(
         "nonnegative_integer": "a nonnegative integer",
         "boolean": "a Boolean",
         "simplex": "a point of the probability simplex",
+        "simplex_open": "a point of the probability simplex with no zero entry",
         "category_logits": "a vector with a finite maximum",
         "lower_cholesky": "a lower triangular matrix with a positive diagonal",
         "positive_definite": "a symmetric positive definite matrix",
@@ -359,7 +361,7 @@ def demand_parameter(
         The parameter, for the diagnostic.
     constraint : str
         The set: a name of `NAMED_SUPPORTS` or `STRUCTURED_SETS`, or
-        ``"simplex"`` or ``"category_logits"``.
+        one of `SIMPLEX_SETS` or ``"category_logits"``.
     precision : torch.dtype or None
         The floating dtype a simplex point was computed in, when a caller
         has since widened it; ``None`` reads the value's own dtype.
@@ -374,8 +376,8 @@ def demand_parameter(
     KeyError
         If no set has the name.
     """
-    if constraint == "simplex":
-        demand_simplex(value, family, parameter, precision)
+    if constraint in SIMPLEX_SETS:
+        demand_simplex(value, family, parameter, precision, constraint)
         return
     if constraint == "category_logits":
         # A finite maximum allows impossible categories (-inf), but a NaN,

@@ -161,6 +161,68 @@ _SMALL_COUNT_DTYPES = (
 )
 
 
+class ClosedOneHotCategorical(D.OneHotCategorical):
+    """One-hot categories scored from the probability of the category drawn.
+
+    Parameters
+    ----------
+    probs : torch.Tensor or None
+        A point of the probability simplex per row. A category of
+        probability zero has log mass negative infinity.
+    logits : torch.Tensor or None
+        Alternative unnormalized log weights. Supply only one representation.
+    validate_args : bool or None
+        Whether to validate the parameters and the scored values.
+    """
+
+    _categorical: _ValidatedCategorical
+
+    def __init__(
+        self,
+        probs: torch.Tensor | None = None,
+        logits: torch.Tensor | None = None,
+        validate_args: bool | None = None,
+    ) -> None:
+        self._categorical = _ValidatedCategorical(
+            probs=probs, logits=logits, validate_args=validate_args
+        )
+        D.Distribution.__init__(
+            self,
+            self._categorical.batch_shape,
+            self._categorical.param_shape[-1:],
+            validate_args=validate_args,
+        )
+
+    def expand(
+        self,
+        batch_shape: torch.Size | Sequence[int],
+        _instance: D.OneHotCategorical | None = None,
+    ) -> ClosedOneHotCategorical:
+        """The law broadcast to a larger batch shape.
+
+        Parameters
+        ----------
+        batch_shape : torch.Size or Sequence[int]
+            Desired batch shape.
+        _instance : D.OneHotCategorical or None
+            Instance for torch's constructor bypass protocol.
+
+        Returns
+        -------
+        ClosedOneHotCategorical
+            The law with its categorical broadcast.
+        """
+        new = cast(
+            ClosedOneHotCategorical,
+            self._get_checked_instance(ClosedOneHotCategorical, _instance),
+        )
+        shape = torch.Size(batch_shape)
+        new._categorical = self._categorical.expand(shape)
+        D.Distribution.__init__(new, shape, self.event_shape, validate_args=False)
+        new._validate_args = self._validate_args
+        return new
+
+
 class _CountSourceCapacity(torch.autograd.Function):
     """Validate a physical count batch under reverse, forward, and mapped AD."""
 

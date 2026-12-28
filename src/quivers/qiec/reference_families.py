@@ -21,6 +21,7 @@ import heapq
 import math
 from typing import cast
 import random
+import sys
 
 from quivers.qiec._onion import onion_cholesky_rows
 from quivers.qiec._sampling import (
@@ -142,6 +143,28 @@ def _sigmoid(value: float) -> float:
         return 1.0 / (1.0 + math.exp(-value))
     exponent = math.exp(value)
     return exponent / (1.0 + exponent)
+
+
+_SMALLEST_INSIDE = sys.float_info.min
+_LARGEST_INSIDE = 1.0 - 2.0**-53
+"""The ends of the open unit interval in double precision."""
+
+
+def _inside_unit(value: float) -> float:
+    """The nearest number of the open unit interval to a rounded draw.
+
+    Parameters
+    ----------
+    value : float
+        A number of the closed unit interval.
+
+    Returns
+    -------
+    float
+        The number itself, or the end of the open interval's range when the
+        draw rounded to zero or one, where the law has no density.
+    """
+    return min(max(value, _SMALLEST_INSIDE), _LARGEST_INSIDE)
 
 
 def _log_sigmoid(value: float) -> float:
@@ -1734,7 +1757,10 @@ def _continuousbernoulli_density(a: Mapping[str, object], value: object) -> floa
         if magnitude < 0.1:
             square = logit * logit
             log_normalizer = math.log(2.0) + math.log1p(
-                square / 12.0 - square * square / 720.0
+                square / 12.0
+                - square**2 / 720.0
+                + square**3 / 30240.0
+                - square**4 / 1209600.0
             )
         else:
             log_normalizer = math.log(magnitude) - math.log(math.tanh(magnitude / 2.0))
@@ -1747,8 +1773,12 @@ def _continuousbernoulli_density(a: Mapping[str, object], value: object) -> floa
     shift = 1.0 - 2.0 * lam
     if abs(shift) < 1e-3:
         log_normalizer = math.log(2.0) + math.log1p(shift * shift / 3 + shift**4 / 5)
-    else:
+    elif abs(shift) < 0.5:
         log_normalizer = math.log(2.0 * math.atanh(shift) / shift)
+    else:
+        # The same quotient, where a probability next to an endpoint would
+        # round the argument of ``atanh`` to one.
+        log_normalizer = math.log((math.log1p(-lam) - math.log(lam)) / shift)
     return point * math.log(lam) + (1.0 - point) * math.log1p(-lam) + log_normalizer
 
 
@@ -1824,7 +1854,9 @@ def _relaxedbernoulli_sample(a: Mapping[str, object], rng: random.Random) -> obj
         uniform = rng.random()
     logit = math.log(lam) - math.log1p(-lam)
     noise = math.log(uniform) - math.log1p(-uniform)
-    return _sigmoid((logit + noise) / relaxation_temperature(a, "RelaxedBernoulli"))
+    return _inside_unit(
+        _sigmoid((logit + noise) / relaxation_temperature(a, "RelaxedBernoulli"))
+    )
 
 
 def _relaxedbernoulli_density(a: Mapping[str, object], value: object) -> float:
@@ -2441,7 +2473,7 @@ def _relaxedonehot_sample(a: Mapping[str, object], rng: random.Random) -> object
     peak = max(perturbed)
     weights = [math.exp(item - peak) for item in perturbed]
     total = sum(weights)
-    return tuple(item / total for item in weights)
+    return tuple(max(item / total, _SMALLEST_INSIDE) for item in weights)
 
 
 def _relaxedonehot_density(a: Mapping[str, object], value: object) -> float:

@@ -73,6 +73,9 @@ PREDICATES: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
     "real": torch.isfinite,
     "extended_real": constraints.real.check,
     "simplex": constraints.simplex.check,
+    "simplex_open": lambda value: (
+        constraints.simplex.check(value) & (value > 0).all(-1)
+    ),
     "unit_interval": constraints.unit_interval.check,
     "unit_interval_half_open": constraints.half_open_interval(0.0, 1.0).check,
     "unit_interval_open": lambda value: (value > 0) & (value < 1),
@@ -95,6 +98,7 @@ RANKS = {
     "one_hot": 1,
     "positive_definite": 2,
     "simplex": 1,
+    "simplex_open": 1,
 }
 """The axes of one event, for a constraint on more than single entries."""
 

@@ -745,7 +745,7 @@ of $-\infty$ assigns probability zero to one category, so at least one category
 in each row must have finite log weight.
 
 A parameter whose [registry](../../api/qiec/families.md) constraint is `simplex`, the `probs` of
-`Categorical`, `Multinomial`, `OneHotCategorical` and `RelaxedOneHotCategorical`, takes a point of
+`Categorical`, `Multinomial` and `OneHotCategorical`, takes a point of
 the [probability simplex](https://en.wikipedia.org/wiki/Simplex#Probability): finite nonnegative
 entries whose sum is one. A vector off the simplex is refused when the distribution is built, on
 the reference machine and on the compiled runtime, with a message that names its sum; it is never
@@ -757,6 +757,13 @@ where $\gamma_k(u) = ku/(1-ku)$. That is the largest error of a vector normalize
 a softmax row included, plus the error of the check's own sum [@higham2002accuracy]: for three
 entries in `float64` it is about $7.8 \times 10^{-16}$, and for a `float32` softmax row of 280
 entries about $3.3 \times 10^{-5}$.
+
+A relaxed law has no density where a category has probability zero, since its mass then lies on the
+boundary of its support. The `probs` of `RelaxedOneHotCategorical` therefore has the constraint
+`simplex_open`: every entry is positive, and the sum is held to the same bound. The `probs` of
+`RelaxedBernoulli` and `ContinuousBernoulli` lies strictly between zero and one for the same
+reason. A probability computed as a softmax can round to zero, and is then refused; the `logits`
+of the same law are finite there.
 
 <!-- compile: qiec -->
 ```qvr

@@ -8,8 +8,8 @@ logits from -30 to 30, with a tolerance of 64 float32 ulps fixed from
 single-precision resolution. `torch.distributions.ContinuousBernoulli`,
 which forms its normalizer from the probability, is shown to fall outside
 that tolerance at a large logit. A distribution built from its probability
-scores as `torch.distributions` does, and an expanded distribution scores
-as the one it was expanded from.
+scores by the same closed form, and an expanded distribution scores as the
+one it was expanded from.
 """
 
 from __future__ import annotations
@@ -84,12 +84,15 @@ def test_the_probability_normalizer_falls_outside_the_tolerance() -> None:
     assert abs(scored - expected) > _FLOAT32_TOLERANCE * abs(expected)
 
 
-def test_probabilities_score_as_torch_does() -> None:
-    probs = torch.tensor([0.2, 0.5, 0.7])
-    points = torch.tensor([0.3, 0.9, 0.05])
-    scored = _family()(probs=probs).log_prob(points)
-    expected = D.ContinuousBernoulli(probs=probs).log_prob(points)
-    assert torch.equal(scored, expected)
+def test_probabilities_score_the_closed_form_in_single_precision() -> None:
+    probs = (0.2, 0.5, 0.7)
+    points = (0.3, 0.9, 0.05)
+    scored = _family()(probs=torch.tensor(probs)).log_prob(torch.tensor(points))
+    for given, point, value in zip(probs, points, scored.tolist(), strict=True):
+        expected = _exact(math.log(given / (1.0 - given)), point)
+        assert value == pytest.approx(
+            expected, rel=_FLOAT32_TOLERANCE, abs=_FLOAT32_TOLERANCE
+        )
 
 
 def test_an_expanded_distribution_scores_as_its_source() -> None:

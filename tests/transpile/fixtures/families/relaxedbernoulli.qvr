@@ -1,8 +1,8 @@
 # Auto-generated fixture exercising the RelaxedBernoulli family.
 # Family lacks an inline factory; declared via a morphism
-# kernel with `~ RelaxedBernoulli(temperature=0.5, probs=1.0)`.
+# kernel with `~ RelaxedBernoulli(temperature=0.5, probs=0.5)`.
 object Obs : Real 4
-morphism relaxedbernoulli_kernel : Obs -> Obs [role=kernel] ~ RelaxedBernoulli(temperature=0.5, probs=1.0)
+morphism relaxedbernoulli_kernel : Obs -> Obs [role=kernel] ~ RelaxedBernoulli(temperature=0.5, probs=0.5)
 program relaxedbernoulli_fixture : Obs -> Obs
     let x <- sample relaxedbernoulli_kernel
     return x

@@ -221,6 +221,7 @@ def _outside(constraint: str, value: Entry) -> list[Entry]:
         "unit_interval_half_open": (1.0, -0.5, _NAN),
         "unit_interval_open_left": (0.0, 1.5, _NAN),
         "simplex": (0.9, -0.5, _NAN),
+        "simplex_open": (0.9, 0.0, _NAN),
         "category_logits": (_INF, _NAN),
         "lower_cholesky": (-1.0, 0.0, _NAN),
         "complex_lower_cholesky": (-1.0, 0.0),

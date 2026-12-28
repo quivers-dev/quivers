@@ -1,9 +1,12 @@
 """Points of the probability simplex, decided in the run's numbers.
 
 A parameter whose registry constraint is ``simplex`` (the ``probs`` of
-``Categorical``, ``Multinomial``, ``OneHotCategorical`` and
-``RelaxedOneHotCategorical``) takes a point of the probability simplex:
-finite nonnegative entries whose sum is one. A vector off the simplex is
+``Categorical``, ``Multinomial`` and ``OneHotCategorical``) takes a point of
+the probability simplex: finite nonnegative entries whose sum is one. One
+whose constraint is ``simplex_open`` (the ``probs`` of
+``RelaxedOneHotCategorical``) takes a point of the simplex's interior, whose
+entries are all positive: with a zero entry the law has no density. The sum
+is held to one bound in both. A vector off the simplex is
 refused; it is never divided by its sum. Unnormalized weights are given
 as ``logits`` or normalized by the program.
 
@@ -59,6 +62,12 @@ import torch
 from quivers._domain_errors import ParameterDomainError
 from quivers._positions import demand, depends_on_position
 from quivers.core.exact import RationalTensor
+
+SIMPLEX_SETS = {
+    "simplex": "nonnegative",
+    "simplex_open": "positive",
+}
+"""What each set of probability vectors asks of an entry, by the set's name."""
 
 _FLOAT64_ROUNDOFF = Fraction(1, 2**53)
 """The unit roundoff of the ``float64`` sum the check computes."""
@@ -207,11 +216,12 @@ def demand_simplex(
     family: str,
     parameter: str,
     precision: torch.dtype | None = None,
+    constraint: str = "simplex",
 ) -> None:
     """Refuse a parameter that is not a point of the simplex on its last axis.
 
-    Every row along the trailing axis must hold finite nonnegative entries
-    whose sum is one: exactly for exact rationals, within
+    Every row along the trailing axis must hold finite entries of the sign
+    the set asks for, whose sum is one: exactly for exact rationals, within
     `simplex_sum_bound` of the value's dtype for floating numbers.
 
     Parameters
@@ -226,25 +236,30 @@ def demand_simplex(
     precision : torch.dtype or None
         The floating dtype the vector was computed in, when a caller has
         since widened it; ``None`` reads the value's own dtype.
+    constraint : str
+        The set, a name of `SIMPLEX_SETS`.
 
     Raises
     ------
     ValueError
         If the value has no entries on a trailing axis, an entry is not a
-        finite nonnegative number, or a row's sum is off the simplex.
+        finite number of the sign the set asks for, or a row's sum is off the
+        simplex.
     """
     if value.ndim < 1 or value.shape[-1] == 0:
         raise ParameterDomainError(
             f"{family} {parameter} needs a nonempty trailing axis"
         )
+    sign = SIMPLEX_SETS[constraint]
+    interior = sign == "positive"
     if isinstance(value, RationalTensor):
         entries = value.entries
         rows = entries.reshape(-1, entries.shape[-1])
         for row in rows:
             points: list[Fraction] = [Fraction(item) for item in row]
-            if any(item < 0 for item in points):
+            if any(item < 0 or (interior and item == 0) for item in points):
                 raise ParameterDomainError(
-                    f"{family} {parameter} must have nonnegative entries"
+                    f"{family} {parameter} must have {sign} entries"
                 )
             total = sum(points, Fraction(0))
             if total != 1:
@@ -253,10 +268,10 @@ def demand_simplex(
     with torch.no_grad():
         detached = value.detach()
         demand(
-            torch.isfinite(detached) & (detached >= 0),
+            torch.isfinite(detached) & (detached > 0 if interior else detached >= 0),
             lambda: ParameterDomainError(
                 f"{family} {parameter} must be a point of the probability "
-                "simplex, and has an entry that is not a finite nonnegative number"
+                f"simplex, and has an entry that is not a finite {sign} number"
             ),
         )
         bound = simplex_sum_bound(

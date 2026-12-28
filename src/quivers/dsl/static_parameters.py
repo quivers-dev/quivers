@@ -29,6 +29,7 @@ from quivers._parameter_domains import (
     evaluated,
     is_numeric,
 )
+from quivers._simplex import SIMPLEX_SETS
 from quivers._values import ValueModel
 from quivers.core.exact import decimal_fraction
 from quivers._family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
@@ -234,10 +235,10 @@ def refused_argument(
     """
     if not is_numeric(parameter.constraint):
         return None
-    exact = parameter.constraint == "simplex"
+    exact = parameter.constraint in SIMPLEX_SETS
     rows = _literal_rows(value) if exact else None
     if rows is not None:
-        message = off_simplex(family, name, rows)
+        message = off_simplex(family, name, rows, parameter.constraint)
         return (
             None
             if message is None
@@ -293,7 +294,9 @@ def refused_arguments(
     return None
 
 
-def off_simplex(family: str, parameter: str, rows: Rows) -> str | None:
+def off_simplex(
+    family: str, parameter: str, rows: Rows, constraint: str = "simplex"
+) -> str | None:
     """Why a written probability vector is not a point of the simplex.
 
     Parameters
@@ -304,14 +307,23 @@ def off_simplex(family: str, parameter: str, rows: Rows) -> str | None:
         The parameter.
     rows : Rows
         The vector's rows along its last axis.
+    constraint : str
+        The set, a name of `SIMPLEX_SETS`.
 
     Returns
     -------
     str | None
-        The refusal, naming the first negative entry or the first row
+        The refusal, naming the first entry of the wrong sign or the first row
         whose sum is not one, exactly; ``None`` when every row is a point.
     """
+    interior = SIMPLEX_SETS[constraint] == "positive"
     for row in rows:
+        if interior and 0 in row:
+            return (
+                f"{family} {parameter} must be a point of the probability "
+                "simplex with no zero entry: its density does not exist where an "
+                "entry is zero"
+            )
         negative = next((entry for entry in row if entry < 0), None)
         if negative is not None:
             return (
