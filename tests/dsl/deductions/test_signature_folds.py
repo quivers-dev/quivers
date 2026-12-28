@@ -216,6 +216,10 @@ def test_a_case_of_the_wrong_type_is_refused_with_no_deduction() -> None:
         "argument 3: expected Formula -> Int, got Formula -> String, for its "
         "parameter 'case_hyp'" in str(error)
     )
+    lines = (CALCULI + wrong).splitlines()
+    line = next(i for i, text in enumerate(lines, 1) if "K.Item.fold.Core" in text)
+    assert isinstance(error, QiecDiagnosticError)
+    assert error.line == line
     short = SIZE.replace("leaf, both, other, x)", "leaf, both, x)")
     assert "supplies 6 argument(s); the declaration takes 7" in str(
         _refusal(CALCULI + short)

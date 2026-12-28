@@ -211,3 +211,30 @@ export define through(p : Real) : Real !{} =
     assert isinstance(total, torch.Tensor)
     assert total.item() == pytest.approx(0.25)
     assert torch.autograd.grad(total, p)[0].item() == pytest.approx(1.0)
+
+
+_BY_HAND = """relation hand [algebra=markov]
+    input Tick
+    output Mark
+    state first, second, third
+    initial first [weight=1.0]
+    final third [weight=1.0]
+    arc first -> second [labels=(step, odd), weight=step_size]
+    arc second -> third [labels=(step, even), weight=step_size]
+"""
+
+
+def test_an_application_is_the_relation_written_by_hand() -> None:
+    """``chain[3]`` has the states, boundaries and arcs of its expansion."""
+    expanded = _expand(_CHAIN + _BY_HAND)
+    family, hand = expanded["three"], expanded["hand"]
+    assert family.n_states == hand.n_states == 3
+    assert [(b.state, b.slot) for b in family.initial] == [
+        (b.state, b.slot) for b in hand.initial
+    ]
+    assert [(b.state, b.slot) for b in family.final] == [
+        (b.state, b.slot) for b in hand.final
+    ]
+    assert [(a.source, a.target, a.labels, a.slot) for a in family.arcs] == [
+        (a.source, a.target, a.labels, a.slot) for a in hand.arcs
+    ]

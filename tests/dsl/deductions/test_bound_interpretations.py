@@ -17,6 +17,7 @@ from quivers.dsl.ast_nodes import QiecInterpretationDecl
 from quivers.dsl.loading import check_module_language
 from quivers.dsl.modules import MappingLoader, ModuleError, interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from tests.dsl.deductions.test_deduction_bounds import _outcomes
 
 CALCULI = """import std.semiring
@@ -812,3 +813,37 @@ module Q = Count(Extra)
                     sort = abstract.type.constructor.name.removeprefix("main.Count#K:")
                     assert sort in {"Item", "Certificate"}
                     assert actual.type.constructor.name == f"{name}.{sort}"
+
+
+@pytest.mark.parametrize("target", available_targets())
+def test_a_target_treats_an_instance_as_the_interpretation_over_its_argument(
+    target: str,
+) -> None:
+    """A program that calls the fold through the functor and one that calls the
+    interpretation written over the argument get the same refusal, which names
+    the capability the target lacks. Mutation caught: a target that reads the
+    instance as another construct, or drops it."""
+    program = """
+object Trial : FinSet 1
+object Count : Int
+
+program scored() : Trial -> Count
+    let n <- {call}(Longer.more, Longer.weighted_nil)
+    return n
+
+export scored
+"""
+    sources = (
+        CALCULI
+        + SIZES
+        + "\nmodule R = Sizes(Longer)\n"
+        + program.format(call="R.measure"),
+        CALCULI + DIRECT + program.format(call="measured"),
+    )
+    refusals = []
+    for source in sources:
+        flat = interpret_source(source, loader=MappingLoader({}))
+        with pytest.raises(UnsupportedConstruct, match="deduction-outcomes") as raised:
+            transpile(flat.module, target=target)
+        refusals.append(str(raised.value))
+    assert refusals[0] == refusals[1]

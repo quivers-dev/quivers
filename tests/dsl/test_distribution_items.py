@@ -16,6 +16,8 @@ from quivers.dsl import QiecDiagnosticError, check_module_language, loads, parse
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.modules import ModuleError, interpret_source
 from quivers.dsl.parser import ParseError
+from quivers.modeling import Model
+from quivers.qiec.entries import HostValue
 
 HEADER = "distribution Flip(p : Real) [support=boolean, p=unit_interval] : Int"
 
@@ -303,6 +305,39 @@ export scored
     observed = loads(source).run("scored", data={"y": 1})
     assert observed.log_joint is not None
     assert float(observed.log_joint) == pytest.approx(math.log(0.25))
+
+
+DIRECT_RECORD = """record Coin {bias : Real}
+object Trial : FinSet 3
+object Response : Int
+distribution Flip(p : Coin) [support=nonnegative_integer] : Int
+    define log_density(y : Int) : Real !{} =
+        return log(select(y == 1, p.bias, select(y == 0, 1.0 - p.bias, 0.0)))
+program scored(y : Int[Fin Trial]) : Trial -> Response
+    observe y : Trial <- Flip(p={bias = 0.25})
+    return y
+export scored
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "data", "mass"),
+    [(DIRECT_RECORD, [1, 0, 1], 0.25 * 0.75 * 0.25), (RECORD_LAW, 1, 0.25)],
+    ids=["direct", "functor"],
+)
+def test_both_runtimes_score_a_record_distribution(
+    source: str, data: HostValue, mass: float
+) -> None:
+    """The reference machine and the compiled program give the Bernoulli mass.
+
+    The compiled program computes in single precision.
+    """
+    observed = loads(source).run("scored", data={"y": data})
+    assert observed.log_joint is not None
+    assert float(observed.log_joint) == pytest.approx(math.log(mass), rel=1e-12)
+    trace = Model(source, entry="scored").bind({"y": data}).trace({})
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(math.log(mass), rel=1e-6)
 
 
 def test_record_distribution_cannot_be_omitted() -> None:
