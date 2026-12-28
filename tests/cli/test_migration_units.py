@@ -29,6 +29,7 @@ from quivers.dsl import qiec_lowering
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.loading import CheckedFlatProgram
 from quivers.dsl.modules.interpret import FlatProgram
+from quivers.dsl.program_elaboration import CodomainRefusal
 from tests.packages._support import package_manifest, write_package
 from quivers.cli.migrations._unit import (
     FileContext,
@@ -779,12 +780,20 @@ def test_a_three_level_chain_migrates_in_one_run(tmp_path: Path) -> None:
 def test_no_file_is_checked_over_an_unmigrated_import(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A file listed first is loaded, set aside, and checked once, over migrated text."""
+    """A file listed first is set aside before any check, then checked by each hop.
+
+    Its import is written at the target, so a check made over the released
+    reading would be a third.
+    """
     checked: list[str] = []
-    check = unit_module.check_flat_program
+    check = unit_module.check_past_codomains
 
     def recorded(
-        flat: FlatProgram, *, module_name: str, file_path: str
+        flat: FlatProgram,
+        refusals: list[CodomainRefusal],
+        *,
+        module_name: str,
+        file_path: str,
     ) -> CheckedFlatProgram:
         """Record a check and make it.
 
@@ -792,6 +801,8 @@ def test_no_file_is_checked_over_an_unmigrated_import(
         ----------
         flat : FlatProgram
             The program.
+        refusals : list[CodomainRefusal]
+            Filled with its codomain refusals.
         module_name : str
             Its module's name.
         file_path : str
@@ -803,15 +814,15 @@ def test_no_file_is_checked_over_an_unmigrated_import(
             The check's result.
         """
         checked.append(Path(file_path.split("#", 1)[0]).name)
-        return check(flat, module_name=module_name, file_path=file_path)
+        return check(flat, refusals, module_name=module_name, file_path=file_path)
 
-    monkeypatch.setattr(unit_module, "check_flat_program", recorded)
+    monkeypatch.setattr(unit_module, "check_past_codomains", recorded)
     durations = tmp_path / "dur.qvr.md"
     durations.write_text(_DURATIONS.replace("Real * Real", "Real, Real"))
     widths = tmp_path / "use.qvr.md"
     widths.write_text(_WIDTHS)
     assert migrate_cli.main(_args(widths, durations)) == 0
-    assert checked == ["use.qvr.md"]
+    assert checked == ["use.qvr.md"] * 2
 
 
 _SITES = """\
@@ -1160,20 +1171,24 @@ def _fail_on(monkeypatch: pytest.MonkeyPatch, name: str, error: Exception) -> li
     list[str]
         The files checked, as they are checked.
     """
-    check = unit_module.check_flat_program
+    check = unit_module.check_past_codomains
     seen: list[str] = []
 
     def failing(
-        flat: FlatProgram, *, module_name: str, file_path: str
+        flat: FlatProgram,
+        refusals: list[CodomainRefusal],
+        *,
+        module_name: str,
+        file_path: str,
     ) -> CheckedFlatProgram:
         """The check, failing on the named files once it has read them."""
         seen.append(Path(file_path).name)
-        found = check(flat, module_name=module_name, file_path=file_path)
+        found = check(flat, refusals, module_name=module_name, file_path=file_path)
         if Path(file_path).name == name:
             raise error
         return found
 
-    monkeypatch.setattr(unit_module, "check_flat_program", failing)
+    monkeypatch.setattr(unit_module, "check_past_codomains", failing)
     return seen
 
 
