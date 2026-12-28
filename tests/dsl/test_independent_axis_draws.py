@@ -438,10 +438,13 @@ def test_an_argument_with_other_axes_is_refused() -> None:
 def test_an_argument_is_laid_out_only_from_its_checked_axes() -> None:
     """A value of as many entries in another layout is refused, and one run's read."""
     table = torch.arange(6.0, dtype=_DTYPE).reshape(3, 2)
-    laid_out = _entry_layout("u", (3, 2), (3, 2), (2, 3, 2), 12, ())
+    laid_out = _entry_layout("u", (3, 2), (3, 2), (0, 1), (2, 3, 2), 12, ())
     expected = table.expand(2, 3, 2).flatten()
     assert torch.equal(laid_out({"u": table}), expected)
     assert torch.equal(laid_out({"u": table[None]}), expected)
+    crossed = _entry_layout("u", (2, 1, 3), (3, 2), (1, 0), (2, 4, 3), 24, ())
+    expected = table.T[:, None].expand(2, 4, 3).flatten()
+    assert torch.equal(crossed({"u": table}), expected)
     for other in (table.T, table.flatten()):
         with pytest.raises(ValueError, match=r"the checked program gives it \(3, 2\)"):
             laid_out({"u": other})

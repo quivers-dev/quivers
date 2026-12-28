@@ -30,11 +30,13 @@ from quivers.qiec import (
     tensor_type,
 )
 from quivers.qiec._distribution_axes import distribution_axes
+from quivers.qiec.bijectors import bijector_entry
+from quivers.qiec.host_bijectors import HostBijector
 from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.kinds import NAT
 from quivers.qiec.program_runtime import run_program
 from quivers.qiec.reference_support import DistributionError
-from quivers.qiec.terms import PlateAxis, PlateShape
+from quivers.qiec.terms import PlateAxis, PlateShape, TensorValue
 from quivers.qiec.types import IndexLiteral
 
 
@@ -139,7 +141,9 @@ def test_invalid_axis_counts_fail_native_reference_and_checked_kernel(count):
 
 def test_prefix_selection_preserves_unselected_trailing_broadcast_parameters():
     base = HostLaw(
-        family="Normal", arguments={"loc": (1.0, 2.0, 3.0), "scale": 1.0}, batch=(2, 3)
+        family="Normal",
+        arguments={"loc": ((1.0, 2.0, 3.0), (1.0, 2.0, 3.0)), "scale": 1.0},
+        batch=(2, 3),
     )
     first = base.at((1,))
     assert first.batch == (3,)
@@ -147,6 +151,47 @@ def test_prefix_selection_preserves_unselected_trailing_broadcast_parameters():
     assert first.log_prob((0.0, 0.0, 0.0)) == pytest.approx(
         sum(-0.5 * x * x - 0.5 * math.log(2 * math.pi) for x in (1.0, 2.0, 3.0))
     )
+
+
+def test_an_argument_with_some_of_its_draws_axes_is_refused_until_laid_out():
+    base = HostLaw(
+        family="Normal", arguments={"loc": (1.0, 2.0, 3.0), "scale": 1.0}, batch=(2, 3)
+    )
+    with pytest.raises(DistributionError, match="1 of the 2 axes of its draw"):
+        base.at((1,))
+
+
+def test_a_bijectors_argument_with_some_of_its_draws_axes_is_refused():
+    shift = HostBijector(
+        name="Affine",
+        entry=bijector_entry("Affine"),
+        arguments={"loc": (1.0, 2.0, 3.0), "scale": 1.0},
+        ranks={"loc": 0, "scale": 0},
+    )
+    assert shift.at((1,), 1).arguments == {"loc": 2.0, "scale": 1.0}
+    with pytest.raises(ValueError, match="1 of the 2 axes of its draw"):
+        shift.at((1,), 2)
+
+
+@pytest.mark.parametrize(
+    ("held", "accepted"), [((), True), ((2, 3), True), ((3,), False), ((2,), False)]
+)
+def test_a_checked_argument_has_every_axis_of_its_draw_or_none(held, accepted):
+    entries = LiteralValue(value=0.0, type=REAL)
+    axes: tuple[IndexLiteral, ...] = ()
+    for size in reversed(held):
+        axes = (IndexLiteral(value=size, sort=NAT), *axes)
+        entries = TensorValue(
+            items=(entries,) * size,
+            result_type=tensor_type(REAL, axes),
+        )
+    base = _normal((2, 3))
+    term = base.with_(arguments=(("loc", entries), base.arguments[1]))
+    if accepted:
+        assert infer_value(term, KernelRegistry()) == term.result_type
+    else:
+        with pytest.raises(KernelError, match="'loc'"):
+            infer_value(term, KernelRegistry())
 
 
 @pytest.mark.parametrize("shape,count", [((2, 3), 0), ((2, 3), 1), ((2, 3), 2)])
@@ -296,8 +341,11 @@ export p
     )
     response = torch.linspace(-0.1, 0.2, 12, dtype=torch.float64).reshape(2, 2, 3)
     program = loads(source).morphism
-    observer = program.steps[0].morphism
-    theta = torch.cat((location.reshape(2, 6), scale), dim=-1)
+    observer = program.steps[-1].morphism
+    # The scale varies along two of the law's three axes, and a step before the
+    # observation holds it over all of them.
+    laid_out = scale[:, None, :].expand_as(location)
+    theta = torch.cat((location.reshape(2, 6), laid_out.reshape(2, 6)), dim=-1)
     expected = (
         torch.distributions.Normal(location, scale[:, None, :])
         .log_prob(response)

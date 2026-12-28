@@ -52,6 +52,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.theories import TheoryError, TheoryLayer
+from quivers.dsl.compiler._axis_layouts import LawArgument
 from quivers.dsl.compiler._call_lowering import holds_positions
 from quivers.dsl.compiler._deduction_positions import position_slots
 from quivers.dsl.semirings import (
@@ -483,9 +484,11 @@ class Compiler(
         # The checked extents of the values the program being compiled
         # binds, innermost last, by name.
         self._value_extents_stack: list[dict[str, tuple[int, ...]]] = []
-        # The object each axis of each input's declared type names,
-        # innermost program last, by input.
-        self._input_axes_stack: list[dict[str, tuple[str | None, ...]]] = []
+        # The axis of its draw each axis of a parameter is, innermost program
+        # last, by draw and by parameter, as the checked program lays them out.
+        self._alignment_stack: list[
+            dict[str, dict[tuple[str | int, ...], LawArgument]]
+        ] = []
         # The checked plate of each site of the program being compiled,
         # innermost last, by name.
         self._site_plate_stack: list[dict[str, PlateShape]] = []

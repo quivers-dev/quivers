@@ -248,9 +248,44 @@ export batched
 
 Here `x` is a `Real[3]` of independent normals, and `w` is a `2 x 3` array that holds one point of
 the 3-simplex per row of `c`, scored as the sum of the rows' densities. Arguments whose batches
-differ are refused at the draw unless an `over` clause names the draw's axes. With
-`u : Real[Fin A, Fin B]` and `s : Real[Fin B]`, `Normal(loc=u, scale=s) [over=[A, B]]` reads `s` at
-the position along `B`, since the axes an argument has are the last of the draw's.
+differ are refused at the draw unless an `over` clause names the draw's axes.
+
+### Which axis a parameter reads
+
+A parameter of a draw that names its axes is read along the axes that range over the same objects as
+its own. With `u : Real[Fin B, Fin A]` and `s : Real[Fin A]`, each entry of
+`Normal(loc=u, scale=s) [over=[A, B]]` reads `u` at its positions along `B` and `A`, and `s` at its
+position along `A`:
+
+```qvr
+object A : FinSet 3
+object B : FinSet 3
+object Val : Real 1
+
+program crossed(u : Real[Fin B, Fin A], s : Real[Fin A]) : A -> Val
+    let x <- sample Normal(loc=u, scale=exp(s)) [over=[A, B]]
+    let total = sum(x)
+    return total
+export crossed
+```
+
+The sizes of the objects play no part: `A` and `B` have three elements each here, and the program
+means the same as it would with any other sizes. An axis takes its object from the type of the input
+it belongs to, from the axes its draw names, or from the binder that forms it (`for i : Fin A. ...`),
+and a `let` keeps the objects of the values it combines. A second name of an object, `object C : A`,
+is that object.
+
+A declared object tells apart axes that a size alone does not, which gives three refusals, all with
+the code `qiec-axis`:
+
+- an axis over an object the draw does not name has no place in it;
+- an axis no declared object gives, such as that of `u : Real[Fin 3]`, is the draw's one axis
+  of its size, and is refused when several have that size;
+- an elementwise operation, such as `u + v` with `u : Real[Fin A]` and `v : Real[Fin B]`, relates the
+  two operands entry by entry, which two different objects do not.
+
+[`reindex_axis[Fin A](v)`](finite-axes.md#sum-axes) reads `v` over the axis of `A`, position by
+position, where that is what the program means.
 
 ### A draw's shape
 

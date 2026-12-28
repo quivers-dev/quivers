@@ -223,20 +223,32 @@ def test_a_parameter_over_the_last_axis_is_read_along_it_at_any_size(
     assert score.tolist() == pytest.approx([expected.item()], abs=1e-6)
 
 
-def test_an_observation_with_no_annotation_reads_a_computed_table_by_its_last_axis() -> (
-    None
-):
-    """A table with no declared axis is read as the reference machine reads it."""
+@pytest.mark.parametrize(
+    ("declared", "aligned"),
+    [("Fin C", (1, 1, 4)), ("Fin D", (4, 1, 1))],
+)
+def test_an_observation_with_no_annotation_reads_a_computed_table_by_its_object(
+    declared: str, aligned: tuple[int, ...]
+) -> None:
+    """A table computed from a declared input varies along the input's axis.
+
+    Parameters
+    ----------
+    declared : str
+        The axis of the input, one of two with four entries.
+    aligned : tuple[int, ...]
+        The table's extents at the observation's axes.
+    """
     torch.manual_seed(53)
     u, v = torch.randn(4, dtype=_DTYPE), torch.randn(4, 3, 4, dtype=_DTYPE)
     program = loads(
         f"{_OBJECTS}object D : FinSet 4\n"
-        "export program many(u : Real[Fin 4]) : A -> A\n"
+        f"export program many(u : Real[{declared}]) : A -> A\n"
         "    let m = u * 1.0\n"
         "    observe v <- Normal(loc=m, scale=0.5) [over=[D, A, C]]\n"
         "    return v\n"
     )
-    expected = Normal(u, 0.5).log_prob(v).sum().item()
+    expected = Normal(u.reshape(aligned), 0.5).log_prob(v).sum().item()
     score = program.morphism.log_joint(
         torch.zeros(1, 1, dtype=_DTYPE), {"u": u, "v": v}
     )

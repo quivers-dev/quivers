@@ -2614,8 +2614,7 @@ def _parameter_expectation(
         The supplied value's type.
     plate : PlateShape
         The plate the family is constructed over. A parameter may carry
-        leading dimensions following a suffix of the plate's axes and
-        broadcast over the rest.
+        the plate's axes, all of them in order, before its own.
     event_rank : int
         Native distribution event rank. Its trailing plate event dimensions
         belong to each variate, not to the parameter's leading batch axes.
@@ -2630,8 +2629,8 @@ def _parameter_expectation(
         an integer constraint takes ``Int`` and a Boolean one ``Bool``,
         a complex one ``Complex`` or ``Real``, otherwise ``Real``; a parameter of rank ``r`` takes that element
         under ``r`` dimensions, or, over a plate, a scalar broadcast to
-        every position or a tensor whose leading dimensions are a
-        suffix of the plate's axes.
+        every position or a tensor whose leading dimensions are the
+        plate's axes.
     """
     if parameter.constraint == "sampleable":
         if sampled_element(actual) is not None:
@@ -2673,10 +2672,7 @@ def _parameter_expectation(
         leading = len(shape[1]) - parameter.rank
         if leading == 0:
             return None
-        if (
-            0 < leading <= len(axes)
-            and tuple(shape[1][:leading]) == axes[len(axes) - leading :]
-        ):
+        if leading > 0 and tuple(shape[1][:leading]) == axes:
             return None
     if parameter.rank == 0 and not axes:
         return f"a {element.constructor.name}"

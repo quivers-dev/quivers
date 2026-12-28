@@ -205,6 +205,7 @@ from quivers.dsl.structural_elaboration import _StructuralElaboration
 from quivers.structural.families import SignatureFamilies, VariableKey
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.patterns.unification import _StaticInference, unsolved
+from quivers.dsl._axis_matching import note_written_object
 from quivers.dsl._axis_elaboration import (
     OBSERVED_KERNELS,
     _AxisElaboration,
@@ -3346,6 +3347,13 @@ class _Elaborator(
         self._program_objects: dict[str, ObjectInfo] = {}
         # The size argument that each object name introduced for a size stands for.
         self._introduced_sizes: dict[str, surface.QiecStaticArgument] = {}
+        # What each object declared as another one's name stands for, and the
+        # factors of each product an annotation writes out.
+        self._object_aliases: dict[str, str] = {}
+        self._product_objects: dict[str, str] = {}
+        # The object a comprehension's binder, or a kernel's static axis, is
+        # written over, by the identity of the term, which is kept with it.
+        self._written_objects: dict[int, tuple[Comprehension | TensorKernel, str]] = {}
         self._type_objects: dict[str, ObjectInfo] = {}
         self._declared_object_table: dict[str, ObjectInfo] | None = None
         self._program_morphisms: dict[str, surface.MorphismDecl] = {}
@@ -9786,6 +9794,8 @@ class _Elaborator(
             options=options,
             result_type=result,
         )
+        if statics:
+            note_written_object(self, call, statics[0])
         if spec.positions is None:
             return call
         along = spec.positions(
@@ -11346,6 +11356,7 @@ class _Elaborator(
             value = Comprehension(
                 binder=local, extent=extent, body=value, result_type=result
             )
+            note_written_object(self, value, binder.index)
             value_type = result
         return value
 

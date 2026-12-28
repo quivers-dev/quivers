@@ -36,6 +36,27 @@ from quivers._independent import reserved_parameter_axes
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl._row_elaboration import match_static
+from quivers.dsl._axis_objects import (
+    AxisObjectConflict,
+    AxisObjects,
+    join_objects,
+    joinable,
+)
+from quivers.dsl._axis_matching import (
+    align_arguments,
+    align_base,
+    canonical_object,
+    draw_axes,
+    joined_batch,
+    law_objects,
+    match_positions,
+    object_aliases,
+    parameter_objects,
+    plate_objects,
+    read_objects,
+    variate_objects,
+    written_object,
+)
 from quivers.dsl._grouping_plates import (
     grouping_factors,
     identity_refusal,
@@ -4950,6 +4971,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if isinstance(statement, ProgramDecl) and _is_entry_point(statement)
         ]
         self._program_objects = _object_table(self.source.syntax.statements)
+        self._object_aliases = object_aliases(self.source.syntax.statements)
         self._type_objects = self._named_type_objects()
         self._program_objects.update(self._type_objects)
         if not declarations or not self.source.elaborate_programs:
@@ -6292,6 +6314,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
             axes = self._axes_of_type(declared_type)
             written = self._written_axis_names(step.type_expr, declared_type)
+            objects: tuple[str | None, ...] | None = (
+                None
+                if written is None
+                else tuple(
+                    canonical_object(self, name)
+                    if name is not None and name in self._program_objects
+                    else None
+                    for name in written
+                )
+            )
             if written is not None:
                 # Lowering closed dimensions replaces their names by sizes.
                 # Keep the authored nominal axes beside the checked type;
@@ -6302,6 +6334,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
             if arrow is not None:
                 axes = (arrow.domain.name, arrow.codomain.name)
+                objects = plate_objects(self, (arrow.domain, arrow.codomain))
             self._declare_parameter(
                 step.name,
                 declared_type,
@@ -6313,6 +6346,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state,
                 step,
                 axes=axes,
+                objects=objects,
                 constraint="nonnegative"
                 if isinstance(step.type_expr, QiecTypeName)
                 and step.type_expr.name == "Nat"
@@ -6452,6 +6486,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         axes: tuple[str, ...] | None = None,
         *,
         constraint: Literal["nonnegative"] | None = None,
+        objects: tuple[str | None, ...] | None = None,
     ) -> Local:
         """Bind one program parameter in the body's scope.
 
@@ -6477,6 +6512,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             the dimension's position.
         constraint : Literal["nonnegative"] | None
             An additional value restriction retained on the input contract.
+        objects : tuple[str | None, ...] | None
+            The declared object each dimension ranges over; ``None`` when
+            nothing states one.
 
         Returns
         -------
@@ -6500,6 +6538,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         # is bound at the fixed extent, as the inputs bound before are
         # retyped when it is fixed.
         type_ = substitute_type(type_, self._extent_substitution(state))
+        if objects is not None:
+            state.axis_objects.setdefault(name, objects)
         root = scope
         while root.outer is not None:
             root = root.outer
@@ -7562,6 +7602,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 static_bindings,
             )
         checked_values = dict(bindings.values)
+        # The objects each argument's axes are over, and the names the
+        # parameter's declared type gives them.
+        ascribed: list[tuple[str, AxisObjects, tuple[str | None, ...]]] = []
         for parameter, argument in zip(
             runtime_program_parameters(template), arguments, strict=True
         ):
@@ -7654,10 +7697,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     ),
                     code="qiec-program",
                 )
+            held = read_objects(self, value, state.axis_objects, node)
+            names = (
+                self._written_axis_names(parameter.type_expr, expected)
+                if isinstance(parameter, QiecValueParameter)
+                else None
+            ) or (None,) * len(held)
             if isinstance(expression, LetExprVar | LetExprLiteral):
                 # Variables and literals already denote one value. Reusing them
                 # avoids administrative bindings and preserves lexical identity.
                 checked_values[parameter.name] = expression
+                if held and isinstance(expression, LetExprVar):
+                    ascribed.append((expression.name, held, names))
                 continue
             alias = f"{'_'.join(binders)}$argument${parameter.name}"
             while scope.lookup(alias) is not None:
@@ -7669,6 +7720,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if is_nat:
                 state.parameter_constraints[alias] = "nonnegative"
             checked_values[parameter.name] = LetExprVar(name=alias)
+            if held:
+                ascribed.append((alias, held, names))
         bindings, introduced = self._specialize_program_indices(
             template, bindings.with_(values=checked_values), node, "_".join(binders)
         )
@@ -7700,10 +7753,24 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 template, bindings, node, scope, state, tied=tied
             )
             scope.barriers.append(barrier)
+            outside = dict(state.axis_objects)
+            state.axis_objects.update(
+                parameter_objects(self, ascribed, bindings.objects)
+            )
             try:
                 self._elaborate_steps(steps, scope, state)
             finally:
                 scope.barriers.remove(barrier)
+                for name, _, _ in ascribed:
+                    state.axis_objects.pop(name, None)
+                    if name in outside:
+                        state.axis_objects[name] = outside[name]
+                # An object introduced for a size is one only inside the body.
+                for name, held in state.axis_objects.items():
+                    if any(item in introduced for item in held):
+                        state.axis_objects[name] = tuple(
+                            None if item in introduced else item for item in held
+                        )
             self._compare_instance_codomain(
                 template,
                 written_statics(bindings),
@@ -7941,6 +8008,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state,
                 step,
                 axes=tuple(axis.name for axis in (*batch_axes, *event_axes)),
+                objects=state.axis_objects.get(name),
             )
         self._record_draw(step, name, "observe", distribution, state)
         state.sites.append(
@@ -8126,6 +8194,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     state,
                     step,
                     axes=tuple(axis.name for axis in plate.batch),
+                    objects=plate_objects(self, plate.batch),
                 )
             weight = Var(local=local)
             actual = local.type
@@ -8359,6 +8428,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else self._arrow_orientation(authored, context)
         )
         held, held_type, reading = self._held_part(value, type_, type_)
+        state.axis_objects[step.name] = read_objects(
+            self, value, state.axis_objects, step
+        )
         local = self._bind_step(scope, step.name, held_type, Return(value=held), step)
         self._read_as(local, reading)
         if arrow is not None:
@@ -10339,7 +10411,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"`factor i : <Object> in {name}[i]`",
                     code="qiec-program",
                 )
-            self._declare_parameter(name, type_, "data", scope, state, node, axes=axes)
+            self._declare_parameter(
+                name,
+                type_,
+                "data",
+                scope,
+                state,
+                node,
+                axes=axes,
+                objects=None
+                if axes is None or axis is None
+                else plate_objects(self, (axis,)),
+            )
             split = tensor_shape(type_)
             if split is not None and name not in state.tables:
                 state.batch_shapes[name] = tuple(split[1])
@@ -12948,10 +13031,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         arguments: list[tuple[str, Value]] = []
         for name, value in distribution.arguments:
             axes = tensor_shape(self._value_type(value, scope.context(), step))
-            if (
-                axes is not None
-                and len(axes[1]) > ranks[name]
-                and axes[1][0] == elements.size
+            # A parameter's leading axes are the last of the draw's, so it has
+            # the outermost one, the elements, when it has them all.
+            if axes is not None and len(axes[1]) - ranks[name] == len(
+                draw_axes(record, distribution.plate)[0]
             ):
                 value = Gather(
                     value=value,
@@ -13781,7 +13864,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             # conditional measure at each declared batch coordinate rather
             # than making a vector-valued inner event and replicating it again.
             inner_type = self._value_type(inner, inner_scope.context(), step)
-            plate = self._named_law_axes(step, plate, outer, named, inner_type)
+            plate = self._named_law_axes(step, plate, outer, named, inner, inner_type)
             if outer and plate.batch + plate.event != outer:
                 # The law has no axis of its own. Its copies along the clause
                 # are drawn together at each element of the outer plate, so
@@ -13812,6 +13895,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._value_type(value, scope.context(), step)
             return value
         if morphism is not None and self._conditional_map(morphism, record.name):
+            # A conditional map forms every parameter over the draw's own axes.
+            named = False
+            stated = True
             arguments = self._mapped_arguments(
                 record, morphism, step, plate, scope, state
             )
@@ -13821,6 +13907,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
             arguments = list(lowered.arguments)
             plate = self._annotated_plate(record, step, morphism, plate, lowered, scope)
+            named = stated = bool(plate.batch or plate.event)
             plate = self._broadcast_plate(record, step, plate, arguments, scope)
         if refinement is not None:
             ranks = {parameter.name: parameter.rank for parameter in record.parameters}
@@ -13831,6 +13918,22 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 )
                 for name, value in arguments
             ]
+        if named:
+            arguments = align_arguments(
+                self, record, arguments, plate, scope, state.axis_objects, step
+            )
+        axes, _ = draw_axes(record, plate)
+        batch = (
+            plate_objects(self, axes)
+            if stated
+            else joined_batch(
+                self, record, arguments, len(axes), state.axis_objects, step
+            )
+        )
+        state.axis_objects[site] = (
+            *batch,
+            *variate_objects(self, record, arguments, plate, state.axis_objects, step),
+        )
         arguments, plate = self._size_classes(
             record, arguments, plate, step, scope, state
         )
@@ -13931,6 +14034,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         plate: PlateShape,
         outer: tuple[PlateAxis, ...],
         named: tuple[PlateAxis, ...],
+        value: Value,
         law: TypeExpr,
     ) -> PlateShape:
         """Read a clause's axes as the ones the drawn law already has.
@@ -13950,8 +14054,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The plate's axes before the clause's.
         named : tuple[PlateAxis, ...]
             The clause's axes.
+        value : Value
+            The law at one element of the batch.
         law : TypeExpr
-            The ``Sampleable`` type of the law at one element of the batch.
+            Its ``Sampleable`` type.
 
         Returns
         -------
@@ -13986,6 +14092,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     "; name the law's own axes, or omit the clause",
                 ),
                 code="qiec-distribution",
+            )
+        state = self._program_state
+        assert state is not None, "a law is drawn inside a program"
+        own = law_objects(self, value, len(sizes), state.axis_objects, step)
+        try:
+            join_objects(plate_objects(self, named), own)
+        except AxisObjectConflict as conflict:
+            self._fail(
+                step,
+                f"the clause names an axis of the law over {conflict.first!r}, and the "
+                f"law has it over {conflict.second!r}, which are two objects; name "
+                f"{conflict.second!r}, or read the parameter over {conflict.first!r} "
+                f"with `reindex_axis[Fin {conflict.first}](...)`",
+                code="qiec-axis",
             )
         return PlateShape(batch=outer, event=())
 
@@ -14369,7 +14489,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         telescope = (*state.static_binders, *state.extents.values())
         dimensions = tuple(axis.size for axis in plate.batch)
         lifted = tuple(
-            self._lifted_argument(argument, parameter, dimensions, context, path)
+            self._lifted_argument(argument, parameter, plate.batch, context, path)
             for argument, parameter in zip(arguments, signature.parameters, strict=True)
         )
         if not any(lifted):
@@ -14448,7 +14568,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self: _Elaborator,
         argument: LetExprNode,
         parameter: TypeExpr,
-        dimensions: tuple[IndexTerm, ...],
+        axes: tuple[PlateAxis, ...],
         context: CheckContext,
         path: tuple[str | int, ...],
     ) -> bool:
@@ -14460,8 +14580,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The argument.
         parameter : TypeExpr
             The parameter's declared type.
-        dimensions : tuple[IndexTerm, ...]
-            The extents of the step's batch axes.
+        axes : tuple[PlateAxis, ...]
+            The step's batch axes.
         context : CheckContext
             The values in scope.
         path : tuple[str | int, ...]
@@ -14471,18 +14591,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         bool
             True when the step has batch axes, the argument's shape leads
-            with their extents, and its rank exceeds the parameter's by
-            their number.
+            with them, and its rank exceeds the parameter's by their number.
         """
+        dimensions = tuple(axis.size for axis in axes)
         if not dimensions:
             return False
-        actual = self._value_type(
-            self._lower_value(argument, (), context, None, path, None),
-            context,
-            argument,
-        )
-        shape = tensor_shape(actual)
+        value = self._lower_value(argument, (), context, None, path, None)
+        shape = tensor_shape(self._value_type(value, context, argument))
         if shape is None or shape[1][: len(dimensions)] != dimensions:
+            return False
+        state = self._program_state
+        held = read_objects(
+            self, value, {} if state is None else state.axis_objects, argument
+        )
+        if not joinable(held[: len(dimensions)], plate_objects(self, axes)):
             return False
         declared = tensor_shape(parameter)
         rank = len(declared[1]) if declared is not None else 0
@@ -14528,7 +14650,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             law_type, sizes = actual, ()
         elif shape is not None and sampled_element(shape[0]) is not None:
             law_type, sizes = shape
-            if sizes != dimensions:
+            state = self._program_state
+            held = read_objects(
+                self, law, {} if state is None else state.axis_objects, step
+            )
+            if sizes != dimensions or not joinable(
+                held, plate_objects(self, plate.batch)
+            ):
                 self._fail(
                     step,
                     phrase(
@@ -15293,6 +15421,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._fail(
                 node, "an index annotation needs a static extent", code="qiec-program"
             )
+        named = written_object(self, expr)
+        if named is not None:
+            self._product_objects[_axis_name(expr)] = named
         return PlateAxis(name=_axis_name(expr), size=_extent(info.extent))
 
     def _nominal_factors_of(self: _Elaborator, name: str) -> tuple[str, ...]:
@@ -16530,6 +16661,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state,
                 node,
                 axes=tuple(axes_per_row),
+                objects=(*plate_objects(self, (axis,)), *(None for _ in own)),
             )
             state.per_row.add(name)
             state.batch_shapes[name] = (axis.size,)
@@ -17169,6 +17301,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         shape = tensor_shape(self._value_type(value, context, node))
         if shape is None or not positions:
             return value
+        state = self._program_state
+        outer = tuple(axis for axis, _ in positions)
+        objects = read_objects(
+            self, value, {} if state is None else state.axis_objects, node
+        )
         consumed = len(shape[1]) - rank
         if reserve is not None:
             consumed, _ = reserved_parameter_axes(
@@ -17176,8 +17313,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         if consumed <= 0:
             return value
-        axes = tuple(axis.size for axis, _ in positions)
-        if consumed > len(axes) or tuple(shape[1][:consumed]) != axes[-consumed:]:
+        axes = tuple(axis.size for axis in outer)
+        if consumed > len(axes) or any(
+            size not in axes for size in shape[1][:consumed]
+        ):
             self._fail(
                 node,
                 phrase(
@@ -17191,7 +17330,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 ),
                 code="qiec-distribution",
             )
-        for _, position in positions[-consumed:]:
+        places = match_positions(
+            self, label, objects[:consumed], shape[1][:consumed], outer, node
+        )
+        for place in places:
+            _, position = positions[place]
             assert shape is not None
             value = Gather(
                 value=value,
@@ -17534,7 +17677,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             reserve = count + (reserved_batch_ndims or 0)
         arguments: list[tuple[str, Value]] = []
         spread: list[tuple[int, FamilyParameter, int | float]] = []
-        intrinsic_batch: tuple[IndexTerm, ...] = ()
         for parameter_name, parameter_argument in bound:
             try:
                 parameter = _semantic_family_parameter(
@@ -17612,22 +17754,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     node,
                     f"parameter {parameter_name!r} of {record.name!r}",
                 )
-                shape = tensor_shape(self._value_type(lowered, scope.context(), node))
-                if (
-                    reserve is not None
-                    and not record.compositional
-                    and shape is not None
-                ):
-                    residual = tuple(shape[1][: len(shape[1]) - parameter.rank])
-                    if residual:
-                        shorter, longer = sorted((intrinsic_batch, residual), key=len)
-                        if shorter and longer[-len(shorter) :] != shorter:
-                            self._fail(
-                                node,
-                                "Independent base parameters have incompatible batch axes",
-                                code="qiec-distribution",
-                            )
-                        intrinsic_batch = longer
             arguments.append((parameter.name, lowered))
         if spread:
             arguments = self._nested_spread(
@@ -17636,12 +17762,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._refuse_static_arguments(
             record, argument.family, argument.args, tuple(arguments), node
         )
-        intrinsic_plate = PlateShape(
-            batch=tuple(
-                PlateAxis(name=f"__independent_batch_{i}", size=extent)
-                for i, extent in enumerate(intrinsic_batch)
+        intrinsic_plate = PlateShape()
+        if reserve is not None and not record.compositional:
+            arguments, intrinsic_plate = align_base(
+                self, record, arguments, scope, state.axis_objects, node
             )
-        )
         provisional = DistributionValue(
             family=record.id,
             name=record.name,
@@ -19665,6 +19790,9 @@ class _ProgramState(QiecModel):
         Oriented finite tables and the locals that bind them.
     parameter_axes
         The axis names of each parameter's dimensions.
+    axis_objects
+        The declared object each axis of each bound name ranges over,
+        ``None`` for an axis whose object nothing states.
     per_row
         The inputs that fill a family parameter of a plated draw
         directly, whose leading axis is that draw's plate.
@@ -19774,6 +19902,9 @@ class _ProgramState(QiecModel):
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     arrows: dict[str, tuple[Local, _FiniteArrow]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    axis_objects: dict[str, tuple[str | None, ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     parameter_axes: dict[str, tuple[str, ...]] = dx.field(

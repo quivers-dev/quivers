@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, NoReturn, cast
 
 import didactic.api as dx
 
+from quivers.dsl._axis_matching import note_written_object
 from quivers.dsl._import_scope import in_own_module
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.dsl import ast_nodes as surface
@@ -2953,7 +2954,9 @@ class _AxisElaboration:
         body_type = self._value_type(lowered, body_context, body)
         value: Value = lowered
         value_type = body_type
-        for index, dimension in reversed(tuple(zip(indices, dimensions, strict=True))):
+        for index, dimension, written in reversed(
+            tuple(zip(indices, dimensions, binders, strict=True))
+        ):
             split = tensor_shape(value_type)
             value_type = (
                 tensor_type(value_type, (dimension,))
@@ -2963,6 +2966,7 @@ class _AxisElaboration:
             value = Comprehension(
                 binder=index, extent=dimension, body=value, result_type=value_type
             )
+            note_written_object(self, value, written.axis)
         return value, value_type
 
     def _lower_tabulation(
