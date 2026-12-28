@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from random import Random
 
+import pytest
+
+from quivers.qiec._deduction_guards import GuardCarriers
 from quivers.qiec._held_types import HeldTypes, OpenedFamily
 from quivers.qiec.axes import (
     constructor_field_types,
@@ -17,8 +20,9 @@ from quivers.qiec.axes import (
     product_components,
 )
 from quivers.qiec.erasure import ModuleFamilies
-from quivers.qiec.module import QiecModule
-from quivers.qiec.types import BOOL, TypeApplication, TypeExpr
+from quivers.qiec.host_values import host_sum
+from quivers.qiec.module import QiecModule, declaration_registry
+from quivers.qiec.types import BOOL, TypeApplication, TypeExpr, render_static
 from tests.dsl.meta._support import compile_source
 
 _LIMIT = 400
@@ -176,10 +180,91 @@ family Option[A : Type] : Type
     constructor Some : A -> Option[A]
 """
 
+_LATER = """\
+family Later[A : Type, B : Type] : Type
+    constructor Now : A -> Later[A, B]
+    constructor Next : Later[B, Int + Bool] -> Later[A, B]
+"""
+
 _GHOST = """\
 family Ghost[A : Type] : Type
     constructor Seen : Ghost[A]
 """
+
+
+@pytest.mark.parametrize(
+    ("declarations", "type_", "found"),
+    [
+        (_NEST, "Nest[Bool]", None),
+        (_NEST, "Nest[Bool + Int]", "(Bool + Int)"),
+        (_OPTION, "Option[Option[Bool + Int]]", "(Bool + Int)"),
+        (_LATER, "Later[Bool, Bool]", "(Int + Bool)"),
+        (_GHOST, "Ghost[Bool + Int]", None),
+    ],
+    ids=["growing", "growing-over-a-sum", "applied-to-itself", "exchanged", "ghost"],
+)
+def test_the_sum_a_host_value_would_hold_is_found(
+    declarations: str, type_: str, found: str | None
+) -> None:
+    """The search ends for a family that holds ever larger ones."""
+    module, applied = _probe(declarations, type_)
+    sum_ = host_sum(declaration_registry(module), applied)
+    assert (None if sum_ is None else render_static(sum_)) == found
+
+
+@pytest.mark.parametrize(
+    ("type_", "culprit"),
+    [
+        ("Nest[Bool]", None),
+        ("Nest[Option[Int]]", None),
+        ("Nest[Real]", "Real"),
+        ("Nest[Option[Real]]", "Real"),
+    ],
+)
+def test_a_guard_decides_a_family_that_holds_ever_larger_ones(
+    type_: str, culprit: str | None
+) -> None:
+    module, applied = _probe(_NEST + "\n" + _OPTION, type_)
+    reason = GuardCarriers.of(module.families, module.constructors).refusal(applied)
+    assert (reason is None) is (culprit is None), reason
+    assert reason is None or f"{culprit}, whose equality a guard" in reason
+
+
+def test_a_guard_reads_the_arguments_a_growing_family_exchanges() -> None:
+    """``Real`` is held only at the second application met."""
+    module, applied = _probe(
+        """\
+family Later[A : Type, B : Type] : Type
+    constructor Now : A -> Later[A, B]
+    constructor Next : Later[B, Real * A] -> Later[A, B]
+""",
+        "Later[Bool, Bool]",
+    )
+    reason = GuardCarriers.of(module.families, module.constructors).refusal(applied)
+    assert reason is not None and "Real, whose equality a guard" in reason
+
+
+def test_a_guard_keeps_no_answer_that_rested_on_a_refused_type() -> None:
+    """``Inner`` is met while ``Outer`` is assumed to be a carrier."""
+    module, outer = _probe(
+        """\
+family Outer : Type
+    constructor Wrap : Inner, Real -> Outer
+
+family Inner : Type
+    constructor Leaf : Inner
+    constructor Back : Outer -> Inner
+""",
+        "Outer",
+    )
+    inner = next(
+        TypeApplication(constructor=item.type_constructor)
+        for item in module.families
+        if item.name.endswith("Inner")
+    )
+    carriers = GuardCarriers.of(module.families, module.constructors)
+    assert carriers.refusal(outer) is not None
+    assert carriers.refusal(inner) is not None
 
 
 def test_a_family_is_opened_only_when_its_values_are_held() -> None:

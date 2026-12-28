@@ -41,6 +41,7 @@ import torch
 
 from quivers._positions import everywhere
 from quivers._values import HeldValue
+from quivers.qiec._held_types import HeldTypes, OpenedFamily
 from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
@@ -748,80 +749,35 @@ def host_sum(registry: KernelRegistry, type_: TypeExpr) -> TypeApplication | Non
         The first sum the value reaches, in the order the value is read,
         or None when it reaches none.
     """
-    return _reached_sum(registry, type_, frozenset())
 
+    def opened(applied: TypeApplication) -> OpenedFamily | None:
+        """The family a type applies, with the constructors a host value has.
 
-def _reached_sum(
-    registry: KernelRegistry, type_: TypeExpr, visiting: frozenset[TypeApplication]
-) -> TypeApplication | None:
-    """The first sum a host value at a type reaches.
+        Parameters
+        ----------
+        applied : TypeApplication
+            The application.
 
-    Parameters
-    ----------
-    registry : KernelRegistry
-        The module's declarations.
-    type_ : TypeExpr
-        The type.
-    visiting : frozenset[TypeApplication]
-        The family types enclosing this one, so a recursive family is read
-        once.
-
-    Returns
-    -------
-    TypeApplication or None
-        The sum, or None.
-    """
-    if isinstance(type_, TypeApplication) and sum_summands(type_) is not None:
-        return type_
-    if isinstance(type_, RecordType | VariantType):
-        parts: tuple[TypeExpr, ...] = tuple(field.type for field in type_.row.fields)
-    elif (shape := tensor_shape(type_)) is not None and shape[1]:
-        parts = (shape[0],)
-    elif isinstance(type_, TypeApplication) and type_ not in visiting:
-        reading = _family_shape(registry, type_)
+        Returns
+        -------
+        OpenedFamily or None
+            The family, or ``None`` for a type that is no declared family's.
+        """
+        reading = _family_shape(registry, applied)
         if reading is None:
-            parts = tuple(item for item in type_.arguments if is_type(item))
-        else:
-            parts = tuple(
-                field
-                for constructor in reading[1]
-                for field in _declared_field_types(registry, constructor, type_)
-            )
-            visiting = visiting | {type_}
-    else:
-        parts = ()
-    for part in parts:
-        found = _reached_sum(registry, part, visiting)
-        if found is not None:
-            return found
-    return None
+            return None
+        return OpenedFamily(
+            family=registry.family_for_type(applied), constructors=reading[1]
+        )
 
-
-def _declared_field_types(
-    registry: KernelRegistry, constructor: ConstructorDecl, type_: TypeApplication
-) -> tuple[TypeExpr, ...]:
-    """A constructor's field types, at the family type's arguments where it has them.
-
-    Parameters
-    ----------
-    registry : KernelRegistry
-        The module's declarations.
-    constructor : ConstructorDecl
-        The constructor.
-    type_ : TypeApplication
-        The family type.
-
-    Returns
-    -------
-    tuple of TypeExpr
-        Each field's type with the family's parameters substituted, or as
-        declared for an indexed family, whose fields are typed under its
-        indices.
-    """
-    family = registry.family_for_type(type_)
-    if family.indices or constructor.telescope:
-        return tuple(field.type for field in constructor.fields)
-    return _field_types(registry, constructor, type_, "$")
+    return next(
+        (
+            held
+            for held in HeldTypes(opened).types_in(type_)
+            if isinstance(held, TypeApplication) and sum_summands(held) is not None
+        ),
+        None,
+    )
 
 
 def position_count(registry: KernelRegistry, type_: TypeExpr) -> int | None:

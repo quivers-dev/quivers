@@ -42,6 +42,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec._ground_values import MalformedTerm
+from quivers.qiec._held_types import HeldTypes, OpenedFamily
 from quivers.qiec.axes import constructor_field_types, product_components
 from quivers.qiec.checking import KernelError, _computation_static_scopes
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
@@ -144,6 +145,33 @@ class GuardCarriers:
         self.families = families
         self.constructors = constructors
         self._decided: dict[TypeExpr, str | None] = {}
+        self._assumed: dict[TypeExpr, None] = {}
+        self._held = HeldTypes(self._opened)
+
+    def _opened(self, type_: TypeApplication) -> OpenedFamily | None:
+        """The family a type applies, with the constructors declared here.
+
+        Parameters
+        ----------
+        type_ : TypeApplication
+            The application.
+
+        Returns
+        -------
+        OpenedFamily or None
+            The family, or ``None`` for a type none of the families declares.
+        """
+        family = self.families.get(type_.constructor)
+        if family is None:
+            return None
+        return OpenedFamily(
+            family=family,
+            constructors=tuple(
+                self.constructors[identity]
+                for identity in family.constructors
+                if identity in self.constructors
+            ),
+        )
 
     @classmethod
     def of(
@@ -185,11 +213,21 @@ class GuardCarriers:
             return None
         if type_ in self._decided:
             return self._decided[type_]
-        # A recursive family is a carrier when its other fields are; the
-        # provisional answer stands for the type inside its own fields.
-        self._decided[type_] = None
+        if type_ in self._assumed:
+            return None
+        # A recursive family is a carrier when its other fields are, so a type
+        # is assumed to be one inside its own fields. A refusal found under
+        # assumptions stands without them; an acceptance stands once the
+        # outermost type, whose fields hold all those assumed, is accepted.
+        outermost = not self._assumed
+        self._assumed[type_] = None
         reason = self._family_refusal(type_)
-        self._decided[type_] = reason
+        if reason is not None:
+            self._decided[type_] = reason
+        elif outermost:
+            self._decided.update(self._assumed)
+        if outermost:
+            self._assumed.clear()
         return reason
 
     def _family_refusal(self, type_: TypeExpr) -> str | None:
@@ -224,6 +262,19 @@ class GuardCarriers:
                 f"{family.name}, which is not a closed family without indices, "
                 "so its equality is not decided structurally"
             )
+        if self._held.holds_ever_larger(type_) and any(
+            isinstance(outer, TypeApplication)
+            and outer.constructor == type_.constructor
+            and outer != type_
+            for outer in self._assumed
+        ):
+            # The fields are being read at other arguments. What is new at
+            # these are the arguments themselves, at the places they are held.
+            for argument in self._held.held_arguments(type_):
+                inner = self.refusal(argument)
+                if inner is not None:
+                    return f"{family.name}, which holds {inner}"
+            return None
         for identity in family.constructors:
             constructor = self.constructors.get(identity)
             if constructor is None:
