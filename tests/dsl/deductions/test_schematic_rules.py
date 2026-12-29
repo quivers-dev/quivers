@@ -66,12 +66,12 @@ define verdict(result : G.WitnessResult) : String !{} =
             return "invalid"
 
 define search(facts : G.WeightedItems, goal : G.Item) : String !{} =
-    let result <- G.Certificate.search(facts, goal, 100, 10000)
+    let result <- G.Certificate.search(facts, goal, 100, 10000, G.SearchOrder.Earliest)
     verdict(result)
 
 define replayed() : String !{} =
     let fs <- facts()
-    let result <- G.Certificate.search(fs, G.done(G.all, G.goal), 100, 10000)
+    let result <- G.Certificate.search(fs, G.done(G.all, G.goal), 100, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             let checked <- G.Certificate.check(fs, G.done(G.all, G.goal), proof)
@@ -85,7 +85,7 @@ define replayed() : String !{} =
 
 define chosen() : G.Item !{} =
     let fs <- facts()
-    let result <- G.Certificate.search(fs, G.done(G.all, G.goal), 100, 10000)
+    let result <- G.Certificate.search(fs, G.done(G.all, G.goal), 100, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             instance(proof)
@@ -146,7 +146,7 @@ define h_facts() : H.WeightedItems !{} =
 
 define h_search(goal : H.Item, items : Int, work : Int) : String !{} =
     let fs <- h_facts()
-    let result <- H.Certificate.search(fs, goal, items, work)
+    let result <- H.Certificate.search(fs, goal, items, work, H.SearchOrder.Earliest)
     case result
         H.WitnessResult.Proved(_) =>
             return "proved"
@@ -190,7 +190,7 @@ define far(n : Int) : K.Item !{} =
 
 define k_search(goal : K.Item, items : Int, work : Int) : String !{} =
     let fs = K.weighted_cons(K.start, true, K.weighted_nil)
-    let result <- K.Certificate.search(fs, goal, items, work)
+    let result <- K.Certificate.search(fs, goal, items, work, K.SearchOrder.Earliest)
     case result
         K.WitnessResult.Proved(_) =>
             return "proved"
@@ -369,7 +369,7 @@ ARITHMETIC = _source(
     "    rule next : box(num(N)) |- at(N)\n",
     program=(
         "\ndefine query() : D.WitnessResult !{} =\n"
-        "    D.Certificate.search(D.weighted_nil, D.done, 10, 100)\n"
+        "    D.Certificate.search(D.weighted_nil, D.done, 10, 100, D.SearchOrder.Earliest)\n"
     ),
 )
 
@@ -460,7 +460,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define found() : String !{{}} =
     let facts = D.weighted_cons(D.start, true, D.weighted_nil)
-    let result <- D.Certificate.search(facts, D.done, 100, 10000)
+    let result <- D.Certificate.search(facts, D.done, 100, 10000, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(facts, D.done, proof)

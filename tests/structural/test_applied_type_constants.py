@@ -164,7 +164,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain
 
 define verdict(goal : G.Item) : Bool !{} =
     let tree = Node(Leaf(Present(3)), Leaf(Absent))
-    let r <- G.Certificate.search(G.weighted_cons(G.tree(tree), true, G.weighted_nil), goal, 20, 2000)
+    let r <- G.Certificate.search(G.weighted_cons(G.tree(tree), true, G.weighted_nil), goal, 20, 2000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(_) =>
             return true

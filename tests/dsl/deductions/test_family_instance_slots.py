@@ -59,7 +59,7 @@ define code(g : D.Item, x : Formula, y : Formula, c : Formula) : Int !{} =
     let start = D.weighted_cons(D.need(g, c), true, D.weighted_nil)
     let one <- shapes(x, start)
     let facts <- shapes(y, one)
-    let r <- D.Certificate.search(facts, D.done(g, c), 2000, 200000)
+    let r <- D.Certificate.search(facts, D.done(g, c), 2000, 200000, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return 1

@@ -55,7 +55,7 @@ where
 QUERIES = """
 define proves(fact : D.Item, goal : D.Item) : Bool !{} =
     let facts = D.weighted_cons(fact, true, D.weighted_nil)
-    let found <- D.Certificate.search(facts, goal, 20, 2000)
+    let found <- D.Certificate.search(facts, goal, 20, 2000, D.SearchOrder.Earliest)
     case found
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(facts, goal, proof)
@@ -377,7 +377,7 @@ PROVER = """
 module Prover(K : Deduction[W = std.semiring.Boolean] extends Flipping)
     export define proved(x : Trees.Tree, y : Trees.Tree) : Bool !{} =
         let facts = K.weighted_cons(K.have(x), true, K.weighted_nil)
-        let found <- K.Certificate.search(facts, K.got(y), 20, 2000)
+        let found <- K.Certificate.search(facts, K.got(y), 20, 2000, K.SearchOrder.Earliest)
         case found
             K.WitnessResult.Proved(proof) =>
                 return true
@@ -429,7 +429,7 @@ module Search(C : Change)
         rule flip : have(X) |- got(C.change(X))
 
     export define proved(x : Trees.Tree, y : Trees.Tree) : Bool !{} =
-        let found <- G.Certificate.search(G.weighted_cons(G.have(x), true, G.weighted_nil), G.got(y), 20, 2000)
+        let found <- G.Certificate.search(G.weighted_cons(G.have(x), true, G.weighted_nil), G.got(y), 20, 2000, G.SearchOrder.Earliest)
         case found
             G.WitnessResult.Proved(proof) =>
                 return true

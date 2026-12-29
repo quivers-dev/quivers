@@ -90,7 +90,7 @@ define closed(p : FO.Proof, q : FO.Proof) : Bool !{} =
 
 define searched(p : FO.Proof, q : FO.Proof) : Bool !{} =
     let facts = G.weighted_cons(G.red(p), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.got(q), 50, 10000)
+    let result <- G.Certificate.search(facts, G.got(q), 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             let checked <- G.Certificate.check(facts, G.got(q), proof)
@@ -386,7 +386,7 @@ define closed(n : Int, k : Int, h : Int, p : FO.Proof) : Bool !{} =
 
 define searched(n : Int, k : Int, h : Int, p : FO.Proof) : Bool !{} =
     let start <- facts(n, k, h, p)
-    let result <- G.Certificate.search(start, G.closed(p), 100, 10000)
+    let result <- G.Certificate.search(start, G.closed(p), 100, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true

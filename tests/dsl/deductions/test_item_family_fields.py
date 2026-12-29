@@ -56,7 +56,7 @@ test "last" =
 """
 
 SEARCH = """define found() : Bool !{} =
-    let result <- G.Certificate.search(G.weighted_nil, G.ok, 10, 100)
+    let result <- G.Certificate.search(G.weighted_nil, G.ok, 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             return true
@@ -112,7 +112,7 @@ def test_a_field_holds_certificates_and_step_positions() -> None:
     constructor Entry : K.Certificate, K.StructuralPosition -> Record
 
 define kept() : Bool !{} =
-    let result <- K.Certificate.search(K.weighted_nil, K.pair(K.a, K.b), 10, 100)
+    let result <- K.Certificate.search(K.weighted_nil, K.pair(K.a, K.b), 10, 100, K.SearchOrder.Earliest)
     case result
         K.WitnessResult.Proved(proof) =>
             case Entry(proof, K.StructuralPosition.end)

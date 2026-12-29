@@ -84,7 +84,7 @@ module Sizes(K : Deduction[W = std.semiring.Boolean] extends S)
         return 10000 * (index + 1)
 
     export define measure(goal : K.Item, facts : K.WeightedItems) : Int !{} =
-        let result <- K.Certificate.search(facts, goal, 20, 1000)
+        let result <- K.Certificate.search(facts, goal, 20, 1000, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 size(proof)
@@ -116,7 +116,7 @@ define given(item : Longer.Item, index : Int) : Int !{} =
     return 10000 * (index + 1)
 
 define measured(goal : Longer.Item, facts : Longer.WeightedItems) : Int !{} =
-    let result <- Longer.Certificate.search(facts, goal, 20, 1000)
+    let result <- Longer.Certificate.search(facts, goal, 20, 1000, Longer.SearchOrder.Earliest)
     case result
         Longer.WitnessResult.Proved(proof) =>
             direct(proof)
@@ -479,7 +479,7 @@ module X = Sizes(Words)
 module P = Sizes(Plain)
 
 define read(tokens : String[Fin 1]) : Int !{} =
-    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.a, 10, 100)
+    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.a, 10, 100, Words.SearchOrder.Earliest)
     case result
         Words.WitnessResult.Proved(proof) =>
             X.size(proof)
@@ -571,7 +571,7 @@ module Sums(K : Deduction[W = std.semiring.Boolean] extends Counting)
         return 0
 
     export define total(facts : K.WeightedItems, goal : K.Item) : Int !{} =
-        let result <- K.Certificate.search(facts, goal, 20, 1000)
+        let result <- K.Certificate.search(facts, goal, 20, 1000, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 sum(proof)
@@ -624,7 +624,7 @@ module Sizes(K : Deduction[W = std.semiring.Boolean] extends S)
         axiom fact = nought
 
     export define measure(goal : K.Item) : Int !{} =
-        let result <- K.Certificate.search(K.weighted_nil, goal, 10, 100)
+        let result <- K.Certificate.search(K.weighted_nil, goal, 10, 100, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 size(proof)
@@ -653,7 +653,7 @@ import library as L
 module Here = L.Sizes(D.Longer)
 
 define folded(goal : D.Longer.Item) : Int !{} =
-    let result <- D.Longer.Certificate.search(D.Longer.weighted_nil, goal, 20, 1000)
+    let result <- D.Longer.Certificate.search(D.Longer.weighted_nil, goal, 20, 1000, D.Longer.SearchOrder.Earliest)
     case result
         D.Longer.WitnessResult.Proved(proof) =>
             Here.size(proof)

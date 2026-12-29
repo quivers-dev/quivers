@@ -73,7 +73,7 @@ define facts() : {d}.WeightedItems !{{}} =
     return {d}.weighted_cons({d}.need({d}.a), true, {d}.weighted_nil)
 
 define proved() : Bool !{{}} =
-    let r <- {d}.Certificate.search(facts(), {d}.done({d}.a), 100, 10000)
+    let r <- {d}.Certificate.search(facts(), {d}.done({d}.a), 100, 10000, {d}.SearchOrder.Earliest)
     case r
         {d}.WitnessResult.Proved(c) =>
             let v <- {d}.Certificate.check(facts(), {d}.done({d}.a), c)

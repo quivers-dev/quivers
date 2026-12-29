@@ -511,7 +511,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain
 
 define proved(p : S.D, q : S.D) : Bool !{} =
     let facts = G.weighted_cons(G.red(p), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.got(q), 50, 10000)
+    let result <- G.Certificate.search(facts, G.got(q), 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             let checked <- G.Certificate.check(facts, G.got(q), proof)

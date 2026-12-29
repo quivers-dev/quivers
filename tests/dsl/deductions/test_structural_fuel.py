@@ -45,7 +45,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain
 define found(n : Int) : Bool !{} =
     let ctx = G.fork(G.plain, G.a, G.fork(G.plain, G.b, G.fork(G.plain, G.c, G.fork(G.plain, G.d, G.fork(G.plain, G.e, G.fork(G.plain, G.f, G.fork(G.plain, G.g, G.h)))))))
     let facts = G.weighted_cons(G.s(ctx), true, G.weighted_nil)
-    let r <- G.Certificate.search(facts, G.t(G.h), 100000, 100000000)
+    let r <- G.Certificate.search(facts, G.t(G.h), 100000, 100000000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(_) =>
             return true

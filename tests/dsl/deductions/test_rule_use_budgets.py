@@ -74,7 +74,7 @@ define facts(g : D.Item, c : Formula) : D.WeightedItems !{} =
 
 define search(g : D.Item, c : Formula, copies : Int) : D.WitnessResult !{} =
     let given <- facts(g, c)
-    D.Certificate.search(given, D.done(g, c), 4000, 4000000, copies)
+    D.Certificate.search(given, D.done(g, c), 4000, 4000000, copies, D.SearchOrder.Earliest)
 
 define check(g : D.Item, c : Formula, proof : D.Certificate, copies : Int) : D.WitnessResult !{} =
     let given <- facts(g, c)
@@ -115,7 +115,7 @@ deduction L[W = std.semiring.Boolean] : Domain -> Domain
     rule again : p |- p #[uses = rounds]
 
 define search(goal : L.Item, rounds : Int) : L.WitnessResult !{} =
-    L.Certificate.search(L.weighted_nil, goal, 100, 1000, rounds)
+    L.Certificate.search(L.weighted_nil, goal, 100, 1000, rounds, L.SearchOrder.Earliest)
 """
 
 INCOMPLETE_AT_ZERO = (
@@ -230,7 +230,7 @@ def test_the_queries_take_one_value_per_budget(contracting):
     check = next(
         item for item in contracting.computations if item.name == "D.Certificate.check"
     )
-    assert len(search.parameters) == 5
+    assert len(search.parameters) == 6
     assert len(check.parameters) == 4
 
 
@@ -248,11 +248,11 @@ def test_the_queries_take_one_value_per_budget(contracting):
         ),
         (
             (
-                "D.Certificate.search(given, D.done(g, c), 4000, 4000000, copies)",
-                "D.Certificate.search(given, D.done(g, c), 4000, 4000000)",
+                "D.Certificate.search(given, D.done(g, c), 4000, 4000000, copies, D.SearchOrder.Earliest)",
+                "D.Certificate.search(given, D.done(g, c), 4000, 4000000, D.SearchOrder.Earliest)",
             ),
-            "call to 'D.Certificate.search' passes 4 argument(s); the declaration "
-            "takes 5",
+            "call to 'D.Certificate.search' passes 5 argument(s); the declaration "
+            "takes 6",
         ),
         (
             (
@@ -331,7 +331,7 @@ deduction S[W = std.semiring.Boolean] : Domain -> Domain
     rule close : hold(p) |- q
 
 define search(rounds : Int) : S.WitnessResult !{} =
-    S.Certificate.search(S.weighted_nil, S.q, 100, 1000, rounds)
+    S.Certificate.search(S.weighted_nil, S.q, 100, 1000, rounds, S.SearchOrder.Earliest)
 """
 
 

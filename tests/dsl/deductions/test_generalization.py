@@ -68,7 +68,7 @@ RULES = """    rule axiom : infer(N, Ax(A)) |- has(N, Ax(A), A)
 QUERIES = """
 define proves(p : Logic.Proof, a : Logic.Formula) : Bool !{} =
     let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Proved(c) =>
             let v <- Checks.Certificate.check(facts, Checks.has(0, p, a), c)
@@ -82,7 +82,7 @@ define proves(p : Logic.Proof, a : Logic.Formula) : Bool !{} =
 
 define refuted(p : Logic.Proof, a : Logic.Formula) : Bool !{} =
     let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Refuted =>
             return true
@@ -246,7 +246,7 @@ define both(goal : Checks.Item) : Bool !{} =
     let start <- facts()
     let all <- Checks.closure(start)
     let closed <- listed(all, goal)
-    let r <- Checks.Certificate.search(start, goal, 100, 10000)
+    let r <- Checks.Certificate.search(start, goal, 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Proved(_) =>
             return closed
@@ -257,7 +257,7 @@ define neither(goal : Checks.Item) : Bool !{} =
     let start <- facts()
     let all <- Checks.closure(start)
     let closed <- listed(all, goal)
-    let r <- Checks.Certificate.search(start, goal, 100, 10000)
+    let r <- Checks.Certificate.search(start, goal, 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Refuted =>
             return not closed
@@ -357,7 +357,7 @@ SCHEMATIC = (
     + """
 define incomplete(p : Logic.Proof, a : Logic.Formula) : Bool !{} =
     let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Incomplete(_) =>
             return true

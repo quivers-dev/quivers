@@ -95,7 +95,7 @@ define holds(rows : F.WeightedItems, wanted : F.Item) : Bool !{} =
                 holds(tail, wanted)
 
 define proved(facts : F.WeightedItems, wanted : F.Item) : Bool !{} =
-    let result <- F.Certificate.search(facts, wanted, 50, 10000)
+    let result <- F.Certificate.search(facts, wanted, 50, 10000, F.SearchOrder.Earliest)
     case result
         F.WitnessResult.Proved(proof) =>
             let checked <- F.Certificate.check(facts, wanted, proof)

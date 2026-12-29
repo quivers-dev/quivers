@@ -70,6 +70,7 @@ from quivers.qiec._deduction_witness import (
     QUERY_MEMBERS,
     REFUTED,
     ROOT,
+    SEARCH_ORDER,
     STRUCTURAL_POSITION,
     STRUCTURAL_SUBSTITUTION,
     SUBSTITUTION_END,
@@ -77,6 +78,7 @@ from quivers.qiec._deduction_witness import (
     VALID,
     WITNESS_RESULT,
 )
+from quivers.qiec._search_order import SEARCH_ORDERS
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.names import hidden_member_name, member_name
 
@@ -124,6 +126,7 @@ INTERFACE_TYPES: frozenset[str] = frozenset(
         WEIGHTED_ITEMS[0],
         CERTIFICATE,
         CERTIFICATE_PATH,
+        SEARCH_ORDER,
         STRUCTURAL_POSITION,
         STRUCTURAL_SUBSTITUTION,
         WITNESS_RESULT,
@@ -131,7 +134,7 @@ INTERFACE_TYPES: frozenset[str] = frozenset(
 )
 """The types a member of the interface names: a family of the interface
 (the item family, the weight sort, the fact list, the certificate, path,
-structural position and substitution, and verdict families) or a kernel
+search order, structural position and substitution, and verdict families) or a kernel
 type."""
 
 type InterfacePart = Literal["weights", "facts", "witness"]
@@ -435,6 +438,11 @@ DEDUCTION_INTERFACE: tuple[InterfaceMember, ...] = (
         "Item",
         STRUCTURAL_SUBSTITUTION,
     ),
+    _family(SEARCH_ORDER, "witness"),
+    *(
+        _constructor(member_name(SEARCH_ORDER, name), "witness", SEARCH_ORDER)
+        for name in SEARCH_ORDERS
+    ),
     _family(WITNESS_RESULT, "witness"),
     _constructor(PROVED, "witness", WITNESS_RESULT, CERTIFICATE),
     _constructor(REFUTED, "witness", WITNESS_RESULT),
@@ -452,6 +460,7 @@ DEDUCTION_INTERFACE: tuple[InterfaceMember, ...] = (
         "Item",
         "Int",
         "Int",
+        SEARCH_ORDER,
         settles=True,
     ),
     _query(
@@ -625,6 +634,11 @@ PROGRAM_MEMBERS: Mapping[str, ProgramMember] = MappingProxyType(
                 name=CERTIFICATE_PATH,
                 namespace="type",
                 description="certificate path family",
+            ),
+            ProgramMember(
+                name=SEARCH_ORDER,
+                namespace="type",
+                description="search order family",
             ),
             ProgramMember(
                 name=STRUCTURAL_POSITION,

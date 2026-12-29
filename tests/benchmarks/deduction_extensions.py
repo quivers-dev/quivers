@@ -97,7 +97,7 @@ view both : AC -> Core
     fork(x, y) => with(x, y)
 
 define solved(module K : Deduction[W = std.semiring.Boolean] extends Core, facts : K.WeightedItems, goal : K.Item) : Bool !{} =
-    let result <- K.Certificate.search(facts, goal, 10, 100)
+    let result <- K.Certificate.search(facts, goal, 10, 100, K.SearchOrder.Earliest)
     case result
         K.WitnessResult.Proved(_) =>
             return true

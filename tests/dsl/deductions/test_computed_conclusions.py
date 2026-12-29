@@ -46,7 +46,7 @@ object Domain : FinSet 1
 #: certificate checked, and whether its closure holds an item.
 QUERIES = """
 define proves(facts : D.WeightedItems, goal : D.Item) : Bool !{} =
-    let found <- D.Certificate.search(facts, goal, 200, 20000)
+    let found <- D.Certificate.search(facts, goal, 200, 20000, D.SearchOrder.Earliest)
     case found
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(facts, goal, proof)

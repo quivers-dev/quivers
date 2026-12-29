@@ -47,7 +47,7 @@ module Proves(K : Deduction[W = std.semiring.Boolean] extends S)
     export family Goal : Type = K.Item
 
     export define proves(goal : K.Item) : Bool !{} =
-        let r <- K.Certificate.search(K.weighted_nil, goal, 10, 100)
+        let r <- K.Certificate.search(K.weighted_nil, goal, 10, 100, K.SearchOrder.Earliest)
         case r
             K.WitnessResult.Proved(p) =>
                 return true

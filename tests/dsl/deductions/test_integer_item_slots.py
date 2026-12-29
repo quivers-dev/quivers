@@ -52,7 +52,7 @@ deduction Sorted[W = std.semiring.Boolean] : Domain -> Domain
 
 define searched(shape : Shapes.Shape, goal : Sorted.Item) : Int !{} =
     let facts = Sorted.weighted_cons(Sorted.measure(shape), true, Sorted.weighted_nil)
-    let found <- Sorted.Certificate.search(facts, goal, 1000, 100000)
+    let found <- Sorted.Certificate.search(facts, goal, 1000, 100000, Sorted.SearchOrder.Earliest)
     case found
         Sorted.WitnessResult.Proved(_) =>
             return 1

@@ -90,7 +90,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 define searched(p : FO.Derivation, h : FO.Derivation, a : FO.Formula) : Bool !{{}} =
     let q = Pred("q", Con("c"))
     let facts = ND.weighted_cons(ND.infer(0, p), true, ND.weighted_cons(ND.holds(h, q), true, ND.weighted_nil))
-    let r <- ND.Certificate.search(facts, ND.has(0, p, a), 1000, 100000)
+    let r <- ND.Certificate.search(facts, ND.has(0, p, a), 1000, 100000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true

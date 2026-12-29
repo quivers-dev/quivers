@@ -67,7 +67,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
 #: What a search of the calculus says of a goal, with a found certificate checked.
 VERDICT = """
 define verdict(goal : D.Item) : String !{{}} =
-    let found <- D.Certificate.search(D.weighted_nil, goal, 20, 2000{budget})
+    let found <- D.Certificate.search(D.weighted_nil, goal, 20, 2000{budget}, D.SearchOrder.Earliest)
     case found
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(D.weighted_nil, goal, proof{budget})

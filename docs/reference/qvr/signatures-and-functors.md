@@ -686,7 +686,7 @@ module Proves(K : Deduction[W = std.semiring.Boolean] extends Steps) : Prover
 
     export define proves(goal : Goal) : Bool !{} =
         let facts = K.weighted_cons(K.start, true, K.weighted_nil)
-        let result <- K.Certificate.search(facts, goal, 10, 100)
+        let result <- K.Certificate.search(facts, goal, 10, 100, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(_) =>
                 return true

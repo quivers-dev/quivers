@@ -30,7 +30,7 @@ family Label : Type deriving (Eq)
 QUERY = """
 define proved(a : {argument}, b : {argument}) : Bool !{{}} =
     let fs = Names.weighted_cons(Names.word(0, 1, Names.Cat({wrap}(a))), true, Names.weighted_cons(Names.word(1, 2, Names.Cat({wrap}(b))), true, Names.weighted_nil))
-    let found <- Names.Certificate.search(fs, Names.differ(0, 2), 10000, 1000000)
+    let found <- Names.Certificate.search(fs, Names.differ(0, 2), 10000, 1000000, Names.SearchOrder.Earliest)
     case found
         Names.WitnessResult.Proved(_) =>
             return true
@@ -187,7 +187,7 @@ deduction Uses[W = std.semiring.Boolean] : Domain -> Domain [start=c]
 
 PROVES_C = """
 define proved() : Bool !{} =
-    let found <- Uses.Certificate.search(Uses.weighted_nil, Uses.c, 1000, 100000)
+    let found <- Uses.Certificate.search(Uses.weighted_nil, Uses.c, 1000, 100000, Uses.SearchOrder.Earliest)
     case found
         Uses.WitnessResult.Proved(_) =>
             return true
@@ -232,7 +232,7 @@ define subject_only(i : Int, k : Int, y : Licensed.Item, j : Int, x : Licensed.I
 {body}
 
 define proved(t : String[Fin 2]) : Bool !{} =
-    let r <- Licensed.Certificate.search(t, Licensed.weighted_nil, Licensed.span(0, 2, Licensed.S), 100, 10000)
+    let r <- Licensed.Certificate.search(t, Licensed.weighted_nil, Licensed.span(0, 2, Licensed.S), 100, 10000, Licensed.SearchOrder.Earliest)
     case r
         Licensed.WitnessResult.Proved(_) =>
             return true
@@ -273,7 +273,7 @@ deduction Yield[W = std.semiring.Boolean] : Domain -> Domain [start=ok]
     rule merge : said(S, v), said(T, d), said(U, d) |- said(U, ok) when U == S + T
 
 define proved(s : String) : Bool !{} =
-    let found <- Yield.Certificate.search(Yield.weighted_nil, Yield.said(s, Yield.ok), 1000, 100000)
+    let found <- Yield.Certificate.search(Yield.weighted_nil, Yield.said(s, Yield.ok), 1000, 100000, Yield.SearchOrder.Earliest)
     case found
         Yield.WitnessResult.Proved(_) =>
             return true

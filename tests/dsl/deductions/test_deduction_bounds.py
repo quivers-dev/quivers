@@ -127,7 +127,7 @@ export deduction JD[W = std.semiring.Boolean] : Domain -> Domain
 #: One proof search, stated once over the bound.
 PROVED = """define proved(module K : Deduction[W = std.semiring.Boolean] extends __CORE__, g : K.Item, c : __FORMULA__) : Bool !{} =
     let facts = K.weighted_cons(K.need(g, c), true, K.weighted_nil)
-    let r <- K.Certificate.search(facts, K.done(g, c), 5000, 500000)
+    let r <- K.Certificate.search(facts, K.done(g, c), 5000, 500000, K.SearchOrder.Earliest)
     case r
         K.WitnessResult.Proved(_) =>
             return true
@@ -345,10 +345,10 @@ def test_a_bound_passes_its_deduction_on():
     [
         (
             "define proved(module K : Deduction extends Steps, x : K.Item) : Bool !{} =\n"
-            "    let r <- K.Certificate.search(K.weighted_nil, x, 10, 10)\n"
+            "    let r <- K.Certificate.search(K.weighted_nil, x, 10, 10, K.SearchOrder.Earliest)\n"
             "    return true\n",
             "exports no 'Certificate': the finite witnesses (Certificate, "
-            "CertificatePath, StructuralPosition, StructuralSubstitution, "
+            "CertificatePath, SearchOrder, StructuralPosition, StructuralSubstitution, "
             "WitnessResult and the queries Certificate.search and "
             "Certificate.check) are members of a deduction whose semiring's algebra "
             "is Boolean, and Deduction extends Steps leaves the weights abstract; "
@@ -356,7 +356,7 @@ def test_a_bound_passes_its_deduction_on():
         ),
         (
             "define proved(module K : Deduction[W = std.semiring.Counting] extends Steps, x : K.Item) : Bool !{} =\n"
-            "    let r <- K.Certificate.search(K.weighted_nil, x, 10, 10)\n"
+            "    let r <- K.Certificate.search(K.weighted_nil, x, 10, 10, K.SearchOrder.Earliest)\n"
             "    return true\n",
             "and Deduction[W = std.semiring.Counting] extends Steps fixes the algebra "
             "Counting on Int; bound the parameter by "
@@ -604,7 +604,7 @@ define every() : Bool !{} =
     let g <- D.goals(facts)
     let c <- D.closure(facts)
     let n <- D.WeightedItems.fold[Int](u -> 0, q -> q[2] + 1, c)
-    let r <- D.Certificate.search(facts, D.done(D.a), 10, 10)
+    let r <- D.Certificate.search(facts, D.done(D.a), 10, 10, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(proof) =>
             let k <- D.Certificate.check(facts, D.done(D.a), proof)

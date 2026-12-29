@@ -80,7 +80,7 @@ HEADER = (
 VERDICTS = """
 define verdict(a : Logic.Formula, c : Logic.Formula) : String !{} =
     let facts = G.weighted_cons(G.need(0, a, c), true, G.weighted_nil)
-    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000)
+    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(proof) =>
             let checked <- G.Certificate.check(facts, G.done(0, a, c), proof)
@@ -281,7 +281,7 @@ define closed(wanted : G.Item) : Bool !{} =
 
 define searched(wanted : G.Item) : Bool !{} =
     let start <- facts()
-    let result <- G.Certificate.search(start, wanted, 50, 10000)
+    let result <- G.Certificate.search(start, wanted, 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true
@@ -384,7 +384,7 @@ SCHEMA = (
     """
 define grown(k : Int) : Bool !{} =
     let facts = G.weighted_cons(G.back(0), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.back(k), 50, 10000)
+    let result <- G.Certificate.search(facts, G.back(k), 50, 10000, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true
@@ -539,7 +539,7 @@ deduction Checker[W = std.semiring.Boolean] : Domain -> Domain
 define accepted(i : Int) : Bool !{} =
     let term = Logic.Term.var(i)
     let facts = Checker.weighted_cons(Checker.ask(0, term), true, Checker.weighted_nil)
-    let found <- Checker.Certificate.search(facts, Checker.good, 100, 500)
+    let found <- Checker.Certificate.search(facts, Checker.good, 100, 500, Checker.SearchOrder.Earliest)
     case found
         Checker.WitnessResult.Proved(_) =>
             return true

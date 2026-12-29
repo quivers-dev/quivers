@@ -42,7 +42,7 @@ deduction Products[W = std.semiring.Boolean] : Word -> Word [start=S]
         "twice" : Bwd(S, Tns(NP, NP)) = twice
 
 define applied(words : String[Fin 2]) : Bool !{} =
-    let found <- Applied.Certificate.search(words, Applied.weighted_nil, Applied.goal(0, 2), 100, 10000)
+    let found <- Applied.Certificate.search(words, Applied.weighted_nil, Applied.goal(0, 2), 100, 10000, Applied.SearchOrder.Earliest)
     case found
         Applied.WitnessResult.Proved(_) =>
             return true
@@ -50,7 +50,7 @@ define applied(words : String[Fin 2]) : Bool !{} =
             return false
 
 define products(words : String[Fin 3]) : Bool !{} =
-    let found <- Products.Certificate.search(words, Products.weighted_nil, Products.goal(0, 3), 100, 10000)
+    let found <- Products.Certificate.search(words, Products.weighted_nil, Products.goal(0, 3), 100, 10000, Products.SearchOrder.Earliest)
     case found
         Products.WitnessResult.Proved(_) =>
             return true

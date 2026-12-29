@@ -1,8 +1,8 @@
 """Generate typed finite proof queries for Boolean deductions that request them.
 
 A deduction ``D`` provides its finite witness surface, the families
-``D.Certificate``, ``D.CertificatePath``, ``D.StructuralPosition``,
-``D.StructuralSubstitution`` and ``D.WitnessResult`` with the constructors and
+``D.Certificate``, ``D.CertificatePath``, ``D.SearchOrder``,
+``D.StructuralPosition``, ``D.StructuralSubstitution`` and ``D.WitnessResult`` with the constructors and
 computations below them, only when the program names one of those members.
 Every member lies below one of these family names, so no
 atom or constructor of ``D``, whose name is a single segment, can coincide
@@ -412,6 +412,7 @@ def witness_queries(
                     else ("item_limit", "work_limit")
                 ),
                 *(f"uses_{name}" for name in adapter.budget_names),
+                *(("order",) if mode == "witness" else ()),
             )
         )
         operation = OperationDef(

@@ -11,6 +11,7 @@ from quivers.cli.migrations._features import IdentityProbe, migrate_unit_with
 from quivers.cli.migrations._unit import MigrationUnit
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.rule_guards import FEATURE
 from quivers.testing import run_module
+from tests.cli._migration_support import from_v0_98
 
 
 @pytest.mark.parametrize("probe", FEATURE.probes, ids=lambda probe: probe.name)
@@ -27,6 +28,7 @@ def test_a_released_guard_migrates_unchanged_and_its_tests_pass(
         target_revision="HEAD",
     )
     assert result.files[0].source == probe.source
+    path.write_bytes(from_v0_98(str(path), result.files[0].source))
     report = run_module(path, roots=(tmp_path,))
     assert report.error == ""
     assert [item.status for item in report.results] == ["passed"]

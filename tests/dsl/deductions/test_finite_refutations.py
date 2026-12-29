@@ -59,7 +59,7 @@ object Domain : FinSet 1
 
 QUERY = """
 define ask(given : D.Item, goal : D.Item, rounds : Int) : D.WitnessResult !{} =
-    D.Certificate.search(D.weighted_cons(given, true, D.weighted_nil), goal, 60, 1000000, rounds)
+    D.Certificate.search(D.weighted_cons(given, true, D.weighted_nil), goal, 60, 1000000, rounds, D.SearchOrder.Earliest)
 """
 
 
@@ -468,6 +468,7 @@ def _closure(
         (budget,),
         lambda item: True,
         lambda: None,
+        order="earliest",
     )
     found = []
     for item, _, _ in closure.discoveries((item, None) for item in given):
@@ -785,7 +786,7 @@ def test_a_search_without_a_budget_is_refuted_at_its_item_limit(
         + f"""
 define ask() : Int !{{}} =
     let facts = D.weighted_cons(D.has(D.a), true, D.weighted_nil)
-    let result <- D.Certificate.search(facts, {goal}, {limit}, 100000)
+    let result <- D.Certificate.search(facts, {goal}, {limit}, 100000, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(_) =>
             return 1

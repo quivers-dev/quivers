@@ -58,7 +58,7 @@ define word_leaf(word : String) : Int !{} =
         return 1011
 
 define read(tokens : String[Fin 2], facts : Words.WeightedItems) : Int !{} =
-    let result <- Words.Certificate.search(tokens, facts, Words.span(0, 2, Words.S), 10, 100)
+    let result <- Words.Certificate.search(tokens, facts, Words.span(0, 2, Words.S), 10, 100, Words.SearchOrder.Earliest)
     case result
         Words.WitnessResult.Proved(proof) =>
             size(proof)

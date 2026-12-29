@@ -251,7 +251,7 @@ that sort alone, so a world keeps its number under a hypothesis binder.
 A deduction's atoms, binders and item constructors share the names below it with the members it
 generates. A program reads a name there by its position. A type position, or a path below a
 family such as `D.Certificate.search`, reads the families `Item`, `W`, `WeightedItems`,
-`Certificate`, `CertificatePath`, `WitnessResult`, `StructuralPosition`,
+`Certificate`, `CertificatePath`, `SearchOrder`, `WitnessResult`, `StructuralPosition`,
 `StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
 `Proofs` and `BooleanOutcomes`. A handler position reads `search`, `collect` and `settle`. A value
 position reads a local binder first, then a constructor, then a computation, so `D.need` is the
@@ -976,7 +976,7 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define proved() : Bool !{} =
     let goal = D.done(D.a)
-    let result <- D.Certificate.search(D.weighted_nil, goal, 100, 1000)
+    let result <- D.Certificate.search(D.weighted_nil, goal, 100, 1000, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check(D.weighted_nil, goal, proof)
@@ -995,7 +995,10 @@ test "the cycle has a finite proof from its seed" =
 Here `done(b)` would return `D.WitnessResult.Refuted` once the closure is
 complete. An item limit of one would give
 `D.WitnessResult.Incomplete("item limit")` for `done(a)`, and work limits charge
-agenda and join steps. The declared `depth` belongs to the deduction rather than
+agenda and join steps. The search takes its open items in the order its last
+argument states, the earliest or the latest first
+([The order of a search](../reference/qvr/composable-deductions.md#the-order-of-a-search)).
+The declared `depth` belongs to the deduction rather than
 to the search: a conclusion deeper than the bound is not derivable, so a search
 that exhausts the bounded closure without the goal returns
 `D.WitnessResult.Refuted`, and a certificate with such a conclusion is invalid,

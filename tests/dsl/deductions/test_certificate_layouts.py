@@ -46,7 +46,7 @@ deduction Words[W = std.semiring.Boolean] : Token -> Token [start=S]
 
 define checked(tokens : String[Fin 2]) : Words.WitnessResult !{} =
     let goal = Words.span(0, 2, Words.S)
-    let result <- Words.Certificate.search(tokens, Words.weighted_nil, goal, 10, 100)
+    let result <- Words.Certificate.search(tokens, Words.weighted_nil, goal, 10, 100, Words.SearchOrder.Earliest)
     case result
         Words.WitnessResult.Proved(proof) =>
             Words.Certificate.check(tokens, Words.weighted_nil, goal, proof)

@@ -11,6 +11,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._ground_values import ground_application
 from quivers.qiec._models import QiecModel
+from quivers.qiec._search_order import SearchOrder, take_open
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
@@ -106,6 +107,7 @@ def boolean_discoveries[T](
     allows: Callable[[Item], bool],
     spend_step: Callable[[], None],
     *,
+    order: SearchOrder,
     spend_trigger: Callable[[], None] | None = None,
 ) -> Iterator[tuple[Item, T | BooleanInference]]:
     """Discover supported items once, after discovering all their premises.
@@ -120,6 +122,8 @@ def boolean_discoveries[T](
         Decide whether to admit a newly inferred conclusion.
     spend_step : Callable[[], None]
         Charge a conclusion or agenda step.
+    order : SearchOrder
+        Which open item to take next.
     spend_trigger : Callable[[], None] or None
         Optionally charge trying a rule at one premise position.
 
@@ -170,7 +174,7 @@ def boolean_discoveries[T](
     by_premise = chart.presentation.rules_by_premise
     while agenda:
         spend_step()
-        item = agenda.popleft()
+        item = take_open(agenda, order)
         admitted.add(item)
         chart.add(item)
         for rule, position in by_premise.get(item.family, ()):
@@ -602,8 +606,8 @@ def boolean_chart_handler(
                 "indexed Boolean chart expected its nominal fact list"
             )
 
-        # The agenda is first in, first out, so an item is discovered from
-        # premises of the earliest round that concludes it.
+        # Taking the earliest item first discovers an item from premises of
+        # the earliest round that concludes it, which the listing reads.
         rounds: dict[Item, int] = {}
         for item, source in boolean_discoveries(
             chart,
@@ -612,6 +616,7 @@ def boolean_chart_handler(
                 adapter.depth is None or chart_depth(term_of(item)) <= adapter.depth
             ),
             context.spend_step,
+            order="earliest",
         ):
             premises = () if source is None else source.premises
             rounds[item] = 1 + max((rounds[premise] for premise in premises), default=0)

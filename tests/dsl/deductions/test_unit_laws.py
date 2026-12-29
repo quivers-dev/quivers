@@ -591,7 +591,7 @@ def test_a_rule_that_shrinks_at_every_unit_is_no_cycle() -> None:
 
 CERTIFIED = """
 define search() : G.WitnessResult !{} =
-    G.Certificate.search(G.weighted_cons(G.s(G.a), true, G.weighted_nil), G.goal, 100, 10000)
+    G.Certificate.search(G.weighted_cons(G.s(G.a), true, G.weighted_nil), G.goal, 100, 10000, G.SearchOrder.Earliest)
 
 define replay(proof : G.Certificate) : G.WitnessResult !{} =
     G.Certificate.check(G.weighted_cons(G.s(G.a), true, G.weighted_nil), G.goal, proof)
@@ -799,7 +799,7 @@ def unit_program(deduction: str) -> str:
         + f"""
 define derives(structure : {deduction}.Item, formula : Formula) : Int !{{}} =
     let facts = {deduction}.weighted_cons({deduction}.need(structure, formula), true, {deduction}.weighted_nil)
-    let result <- {deduction}.Certificate.search(facts, {deduction}.done(structure, formula), 200, 40000)
+    let result <- {deduction}.Certificate.search(facts, {deduction}.done(structure, formula), 200, 40000, {deduction}.SearchOrder.Earliest)
     case result
         {deduction}.WitnessResult.Proved(_) =>
             return 1

@@ -428,7 +428,7 @@ define NAME_item(s : Shape) : D.Item !{} =
 define NAME(s : Shape, c : Formula) : Term !{} =
     let g <- NAME_item(s)
     let facts = D.weighted_cons(D.need(g, c), true, D.weighted_nil)
-    let result <- D.Certificate.search(facts, D.done(g, c), 10000, 1000000)
+    let result <- D.Certificate.search(facts, D.done(g, c), 10000, 1000000, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(proof) =>
             let meaning <- NAME_meaning(proof)

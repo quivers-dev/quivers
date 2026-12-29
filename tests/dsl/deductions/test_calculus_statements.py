@@ -31,7 +31,7 @@ define proved() : Bool !{} =
     let a = Atom(0)
     let x = D.hyp(a)
     let facts = D.weighted_cons(D.need(x, a), true, D.weighted_nil)
-    let result <- D.Certificate.search(facts, D.done(x, a), 10, 100)
+    let result <- D.Certificate.search(facts, D.done(x, a), 10, 100, D.SearchOrder.Earliest)
     case result
         D.WitnessResult.Proved(_) =>
             return true
@@ -64,7 +64,7 @@ module P = Rules(Props)
 define proved() : Bool !{} =
     let f = Props.Atom(1)
     let facts = P.D.weighted_cons(P.D.need(P.D.hyp(f), f), true, P.D.weighted_nil)
-    let result <- P.D.Certificate.search(facts, P.D.done(P.D.hyp(f), f), 10, 100)
+    let result <- P.D.Certificate.search(facts, P.D.done(P.D.hyp(f), f), 10, 100, P.D.SearchOrder.Earliest)
     case result
         P.D.WitnessResult.Proved(_) =>
             return true
@@ -117,7 +117,7 @@ define leaf(item : G.Item) : Int !{} =
 
 define read() : Int !{} =
     let facts = G.weighted_cons(G.need(G.a), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.done(G.a), 10, 100)
+    let result <- G.Certificate.search(facts, G.done(G.a), 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(proof) =>
             meaning(proof)
@@ -140,7 +140,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define proved() : Bool !{} =
     let facts = G.weighted_cons(G.need(G.all, G.goal), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100)
+    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true

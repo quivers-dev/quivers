@@ -53,7 +53,7 @@ deduction D[W = std.semiring.Boolean] : Token -> Token [start=done]
     rule wait : dead(X) |- dormant(X)
 
 define query(item : D.Item, items : Int, work : Int) : D.WitnessResult !{} =
-    D.Certificate.search(D.weighted_nil, item, items, work)
+    D.Certificate.search(D.weighted_nil, item, items, work, D.SearchOrder.Earliest)
 
 define evidence() : D.Certificate !{} =
     let seed = D.Certificate.rule.seed(D.need(D.a))
@@ -79,7 +79,7 @@ define step(item : D.Item, name : String, premises : D.Item[Fin 2]) : D.WitnessR
 define fact_proof() : D.WitnessResult !{} =
     let with_true = D.weighted_cons(D.need(D.b), true, D.weighted_nil)
     let facts = D.weighted_cons(D.need(D.b), false, with_true)
-    D.Certificate.search(facts, D.done(D.b), 1000, 1000)
+    D.Certificate.search(facts, D.done(D.b), 1000, 1000, D.SearchOrder.Earliest)
 
 define facts_replay(index : Int) : D.WitnessResult !{} =
     let with_true = D.weighted_cons(D.need(D.b), true, D.weighted_nil)
@@ -121,7 +121,7 @@ define two(x : D.Item) : Bool !{} =
             return false
 
 define lexical(tokens : String[Fin 2], goal : D.Item) : D.WitnessResult !{} =
-    D.Certificate.search(tokens, D.weighted_nil, goal, 1000, 1000)
+    D.Certificate.search(tokens, D.weighted_nil, goal, 1000, 1000, D.SearchOrder.Earliest)
 
 define chart(tokens : String[Fin 2]) : D.WeightedItems !{} =
     D.goals(tokens, D.weighted_nil)
@@ -139,7 +139,7 @@ define silent() : D.WitnessResult !{} =
     let input = D.span(0, 0, D.leaf)
     let facts = D.weighted_cons(input, true, D.weighted_nil)
     let goal = D.state(D.hold(0, 0, D.nil))
-    let found <- D.Certificate.search[0]([], facts, goal, 100, 100)
+    let found <- D.Certificate.search[0]([], facts, goal, 100, 100, D.SearchOrder.Earliest)
     case found
         D.WitnessResult.Proved(proof) =>
             let checked <- D.Certificate.check[0]([], facts, goal, proof)
@@ -536,7 +536,7 @@ export define seed(facts : D.WeightedItems) : D.WeightedItems !{} =
         + """
 define query() : D.WitnessResult !{} =
     let facts <- seed(D.weighted_nil)
-    D.Certificate.search(facts, D.done(D.a), 100, 1000)
+    D.Certificate.search(facts, D.done(D.a), 100, 1000, D.SearchOrder.Earliest)
 """
     )
     family = next(

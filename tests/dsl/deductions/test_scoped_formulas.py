@@ -61,7 +61,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 
 define infers(p : FO.Derivation, a : FO.Formula) : Bool !{} =
     let facts = ND.weighted_cons(ND.infer(0, p), true, ND.weighted_cons(ND.assumed(0, Exists(Pred("p", FO.Term.var(0)))), true, ND.weighted_nil))
-    let r <- ND.Certificate.search(facts, ND.has(0, p, a), 1000, 100000)
+    let r <- ND.Certificate.search(facts, ND.has(0, p, a), 1000, 100000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true
@@ -91,7 +91,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 
 define searched(n : Int, p : FO.Derivation, a : FO.Formula) : Bool !{} =
     let facts = ND.weighted_cons(ND.infer(n, p), true, ND.weighted_nil)
-    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000)
+    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true

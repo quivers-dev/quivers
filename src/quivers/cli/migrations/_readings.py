@@ -8,9 +8,32 @@ did. The compiler itself has one reading and always refuses such a program.
 
 from collections.abc import Callable, Mapping, Sequence
 
+import didactic.api as dx
+
+from quivers.dsl.ast_nodes import Module, QiecCallComputation
+from quivers.dsl.ast_nodes.let_expressions import LetExprCall, LetExprVar
+from quivers.dsl.deduction_interface import DEDUCTION_INTERFACE
+from quivers.dsl.modules.interpret import FlatProgram
 from quivers.dsl.program_elaboration import CodomainFactor, CodomainRefusal
 
 __all__: list[str] = []
+
+SEARCH = "Certificate.search"
+"""The certificate search, below its deduction."""
+
+SEARCH_ORDER_FAMILY = "SearchOrder"
+"""The orders of a search, below its deduction."""
+
+EARLIEST_FIRST = f"{SEARCH_ORDER_FAMILY}.Earliest"
+"""The order in which every release without an order argument searched."""
+
+_INTERFACE_ARGUMENTS = next(
+    len(member.parameters) for member in DEDUCTION_INTERFACE if member.name == SEARCH
+)
+"""How many arguments the search of a deduction bound takes, its order included."""
+
+_UNORDERED_SEARCHES: frozenset[str] = frozenset({"v0.98.0"})
+"""The releases at which a search took no order."""
 
 
 def _finite_codomain(factor: CodomainFactor) -> bool:
@@ -121,3 +144,92 @@ def refusal_at(
         ):
             return refusal.error
     return None if any(item.error is error for item in codomains) else error
+
+
+def _searched(name: str) -> str | None:
+    """The deduction whose certificate search a flat name is.
+
+    Parameters
+    ----------
+    name : str
+        The callee of a call in a flat program: ``main:D.Certificate.search``,
+        or ``main.f#K:Certificate.search`` for a parameter's.
+
+    Returns
+    -------
+    str | None
+        The name up to the member and its separator, or None when the call
+        is of something else.
+    """
+    head = name.removesuffix(SEARCH)
+    return head if head != name and head.endswith((".", ":")) else None
+
+
+def _ordered[T: dx.Model](node: T) -> T:
+    """A syntax tree whose certificate searches state the released order.
+
+    Parameters
+    ----------
+    node : T
+        The tree.
+
+    Returns
+    -------
+    T
+        The tree with the order as the last argument of each search, or
+        ``node`` itself when it holds none. Every place is kept.
+    """
+    changed = {}
+    for field in type(node).__field_specs__:
+        value = getattr(node, field)
+        if isinstance(value, dx.Model):
+            after = _ordered(value)
+            if after is not value:
+                changed[field] = after
+        elif isinstance(value, tuple):
+            items = tuple(
+                _ordered(item) if isinstance(item, dx.Model) else item for item in value
+            )
+            if any(new is not old for new, old in zip(items, value, strict=True)):
+                changed[field] = items
+    result = node.with_(**changed) if changed else node
+    match result:
+        case QiecCallComputation(callee=name, arguments=arguments):
+            field = "arguments"
+        case LetExprCall(func=name, args=arguments):
+            field = "args"
+        case _:
+            return result
+    head = _searched(name)
+    if head is None:
+        return result
+    if head.endswith(":") and len(arguments) == _INTERFACE_ARGUMENTS:
+        # A witness that a bound's member has its type, made from the interface.
+        return result
+    order = LetExprVar(name=f"{head}{EARLIEST_FIRST}", line=result.line, col=result.col)
+    return result.with_(**{field: (*arguments, order)})
+
+
+def read_searches(revision: str | None, flat: FlatProgram) -> FlatProgram:
+    """A flat program whose searches read as a release read them.
+
+    Parameters
+    ----------
+    revision : str | None
+        The release, or None for the compiler's own reading.
+    flat : FlatProgram
+        The program.
+
+    Returns
+    -------
+    FlatProgram
+        The program with the released order stated at each certificate
+        search, when the release's searches took none; ``flat`` otherwise.
+    """
+    if revision not in _UNORDERED_SEARCHES:
+        return flat
+    module: Module = _ordered(flat.module)
+    checking = None if flat.checking is None else _ordered(flat.checking)
+    if module is flat.module and checking is flat.checking:
+        return flat
+    return flat.with_(module=module, checking=checking)

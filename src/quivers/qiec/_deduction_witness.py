@@ -31,6 +31,7 @@ from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
+from quivers.qiec.erasure import Erasure
 from quivers.qiec.evaluator import (
     ClauseContext,
     Resumption,
@@ -77,6 +78,7 @@ from quivers.qiec.rules import (
 )
 from quivers.qiec._refutation_search import find_refutation
 from quivers.qiec._schematic_search import SchematicSearch, SchematicSorts
+from quivers.qiec._search_order import SEARCH_ORDERS, SearchOrder
 from quivers.qiec._slot_normalizer import normalizing
 from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Value
@@ -197,9 +199,13 @@ STRUCTURAL_POSITION = "StructuralPosition"
 STRUCTURAL_SUBSTITUTION = "StructuralSubstitution"
 """The member name of the family of a structural step's substitutions."""
 
+SEARCH_ORDER = "SearchOrder"
+"""The member name of the family of the orders a search takes its items in."""
+
 WITNESS_FAMILIES = (
     CERTIFICATE,
     CERTIFICATE_PATH,
+    SEARCH_ORDER,
     STRUCTURAL_POSITION,
     STRUCTURAL_SUBSTITUTION,
     WITNESS_RESULT,
@@ -339,7 +345,7 @@ class WitnessLayout(QiecModel):
     Parameters
     ----------
     families : tuple[FamilyDecl, ...]
-        Declarations of the certificate, path and verdict families, then
+        Declarations of the certificate, path, order and verdict families, then
         of the structural position and substitution families, and of the
         conversion family when the presentation has laws.
     constructors : Mapping[str, ConstructorDecl]
@@ -354,6 +360,8 @@ class WitnessLayout(QiecModel):
         The type of evidence.
     path : TypeApplication
         The type of a path to a certificate node.
+    order : TypeApplication
+        The type of the order a search takes its open items in.
     verdict : TypeApplication
         The type of query and replay results.
     """
@@ -367,6 +375,7 @@ class WitnessLayout(QiecModel):
     fact_cons: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     certificate: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     path: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    order: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     verdict: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     def type_of(self, label: str) -> TypeApplication:
@@ -403,7 +412,7 @@ class WitnessLayout(QiecModel):
         tuple[TypeExpr, ...]
             Input types in the operation's argument order: after the
             search limits or the certificate, one ``Int`` per budget of
-            ``adapter.budget_names``.
+            ``adapter.budget_names``, and last, for a search, its order.
         """
         goal = adapter.item_type
         if adapter.mode == "check_step":
@@ -416,7 +425,7 @@ class WitnessLayout(QiecModel):
         budgets = (INT,) * len(adapter.budget_names)
         if adapter.mode == "check_certificate":
             return (*inputs, self.certificate, *budgets)
-        return (*inputs, INT, INT, *budgets)
+        return (*inputs, INT, INT, *budgets, self.order)
 
 
 def witness_layout(
@@ -654,6 +663,7 @@ def witness_layout(
         recursive="tail",
         recursive_count=(0, 1),
     )
+    order = family(SEARCH_ORDER, tuple(SEARCH_ORDERS), tuple(() for _ in SEARCH_ORDERS))
     verdict = family(
         WITNESS_RESULT,
         tuple(
@@ -681,13 +691,14 @@ def witness_layout(
     facts = weighted_items_family(module, owner)
     nil, cons = facts.constructors
     return WitnessLayout(
-        families=(certificate, path, verdict, *structural),
+        families=(certificate, path, order, verdict, *structural),
         constructors=constructors,
         facts=_type(facts),
         fact_nil=nil,
         fact_cons=cons,
         certificate=_type(certificate),
         path=_type(path),
+        order=_type(order),
         verdict=_type(verdict),
     )
 
@@ -1028,9 +1039,13 @@ def validate_witness(
         if not isinstance(binder, IndexBinder) or binder.sort != NAT:
             raise KernelError("invalid finite witness query extent", "qiec-foreign")
         name = binder.name
+    signature = layout.signature(adapter, IndexVariable(name=name, sort=NAT))
+    if registry.layout is not None:
+        # An erased module holds the order, an element of a finite family, as
+        # its layout does.
+        signature = Erasure(registry.layout.over(registry)).erase(signature)
     if (
-        tuple(argument.type for argument in operation.arguments)
-        != layout.signature(adapter, IndexVariable(name=name, sort=NAT))
+        tuple(argument.type for argument in operation.arguments) != signature
         or operation.result_type != layout.verdict
         or definition.input_type != layout.verdict
         or definition.output_type != layout.verdict
@@ -1704,8 +1719,51 @@ class _WitnessQuery:
             for rule, counted in self.adapter.budgets
         }
 
+    def read_order(self, value: HeldValue) -> SearchOrder:
+        """Read the order a query takes its open items in.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The query's last argument: a constructor of the order family, or
+            its position among them in a module that holds the elements of
+            finite families as positions.
+
+        Returns
+        -------
+        SearchOrder
+            The order the constructor names.
+
+        Raises
+        ------
+        InternalInvariantError
+            If the value is no element of the order family, which the
+            type of the checked argument rules out.
+        """
+        if isinstance(value, RuntimeConstructor) and value.result_type == (
+            self.layout.order
+        ):
+            for name, order in SEARCH_ORDERS.items():
+                label = member_name(SEARCH_ORDER, name)
+                if value.constructor == self.layout.constructors[label].id:
+                    return order
+        elif not isinstance(value, RuntimeConstructor):
+            position = host_index(value, "search order")
+            orders = tuple(SEARCH_ORDERS.values())
+            if position < len(orders):
+                return orders[position]
+        raise InternalInvariantError(
+            f"the order of a search in deduction {self.bridge.presentation.name!r} "
+            f"is {value!r}, which its type does not admit"
+        )
+
     def witness(
-        self, goal: Item, item_limit: int, work_limit: int, budget: Grade = ()
+        self,
+        goal: Item,
+        item_limit: int,
+        work_limit: int,
+        budget: Grade,
+        order: SearchOrder,
     ) -> TailResume:
         """Search for a finite derivation of one ground goal.
 
@@ -1720,6 +1778,9 @@ class _WitnessQuery:
         budget : Grade
             The value of each budget of ``budget_names``; empty when no rule
             counts toward a bound.
+        order : SearchOrder
+            Which open item to take next. Under budgets it orders the items
+            whose counts have the same sum.
 
         Returns
         -------
@@ -1772,9 +1833,11 @@ class _WitnessQuery:
                 yield item, (FACT, (index,))
 
         if self.bridge.sorts is not None:
-            return self.schematic_witness(goal, item_limit, charge, inputs())
+            return self.schematic_witness(goal, item_limit, charge, inputs(), order)
         if self.adapter.budgets:
-            return self.graded_witness(goal, item_limit, charge, inputs(), budget)
+            return self.graded_witness(
+                goal, item_limit, charge, inputs(), budget, order
+            )
         try:
             chart = IndexedChart(self.bridge.presentation, spend=charge)
             for item, source in boolean_discoveries(
@@ -1782,6 +1845,7 @@ class _WitnessQuery:
                 inputs(),
                 lambda item: within_depth(self.adapter, self.bridge.term_of(item)),
                 charge,
+                order=order,
                 spend_trigger=charge,
             ):
                 if len(evidence) >= item_limit:
@@ -1800,6 +1864,7 @@ class _WitnessQuery:
         charge: Callable[[], None],
         inputs: Iterator[tuple[Item, _InputEvidence]],
         budget: Grade,
+        order: SearchOrder,
     ) -> TailResume:
         """Search for a derivation that uses each bounded rule within its budget.
 
@@ -1815,6 +1880,9 @@ class _WitnessQuery:
             The ground inputs with their occurrences.
         budget : Grade
             The value of each budget of ``budget_names``.
+        order : SearchOrder
+            Which of the open items whose counts have the same sum to take
+            next.
 
         Returns
         -------
@@ -1836,6 +1904,7 @@ class _WitnessQuery:
             budget,
             lambda item: within_depth(self.adapter, self.bridge.term_of(item)),
             charge,
+            order=order,
             spend_trigger=charge,
         )
         sources: dict[tuple[Item, Grade], _InputEvidence | GradedInference] = {}
@@ -1974,6 +2043,7 @@ class _WitnessQuery:
         item_limit: int,
         charge: Callable[[], None],
         inputs: Iterator[tuple[Item, _InputEvidence]],
+        order: SearchOrder,
     ) -> TailResume:
         """Search for a derivation of a ground goal under schematic rules.
 
@@ -1992,6 +2062,8 @@ class _WitnessQuery:
             Spend one unit of work; raises `_Cutoff` at the work limit.
         inputs : Iterator of tuple of Item and _InputEvidence
             The ground inputs with their occurrences.
+        order : SearchOrder
+            Which open item to take next.
 
         Returns
         -------
@@ -2010,7 +2082,9 @@ class _WitnessQuery:
         """
         sorts = self.bridge.sorts
         assert sorts is not None
-        search = SchematicSearch(self.bridge.presentation, sorts, self.quotient, charge)
+        search = SchematicSearch(
+            self.bridge.presentation, sorts, self.quotient, charge, order
+        )
         try:
             for entry in search.discoveries(inputs):
                 if len(search.admitted) > item_limit:
@@ -2446,6 +2520,9 @@ def witness_handler(
             if adapter.lexicon:
                 tokens, arguments = arguments[0], arguments[1:]
             facts, raw_goal, *rest = arguments
+            order: SearchOrder | None = None
+            if adapter.mode == "witness":
+                order = query.read_order(rest.pop())
             names = adapter.budget_names
             supplied = rest[len(rest) - len(names) :] if names else []
             rest = rest[: len(rest) - len(names)]
@@ -2458,12 +2535,12 @@ def witness_handler(
                     )
             goal = query.canonical(bridge.read_item(raw_goal))
             query.read_inputs(tokens, facts)
-            if adapter.mode == "check_certificate":
+            if order is None:
                 return query.check(goal, rest[0], budget)
             item_limit, work_limit = (
                 host_index(arg, "witness query limit") for arg in rest
             )
-            return query.witness(goal, item_limit, work_limit, budget)
+            return query.witness(goal, item_limit, work_limit, budget, order)
         except (ValueError, TypeError) as error:
             if adapter.mode == "check_step":
                 return query.verdict(

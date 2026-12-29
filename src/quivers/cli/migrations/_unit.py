@@ -41,6 +41,7 @@ from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
 from quivers.cli.migrations._readings import (
     accepts_codomain,
+    read_searches,
     reads_single_number_lengths,
     refusal_at,
 )
@@ -1496,7 +1497,7 @@ class MigrationUnit(ValueModel):
             What the check found, a compiler fault included.
         """
         try:
-            flat = self.flat_program(path)
+            flat = read_searches(self.revision, self.flat_program(path))
         except COMPILER_REFUSALS as error:
             code, failed_in, failed_at, failed_column = _diagnostic(error)
             return CheckedFile(
@@ -1772,7 +1773,8 @@ class MigrationUnit(ValueModel):
         path : str
             A file of the unit.
         names : Collection[str]
-            The members asked for, as ``closure``.
+            The members asked for, as ``closure``, or as
+            ``Certificate.check`` for one below a family.
 
         Returns
         -------
@@ -1792,7 +1794,10 @@ class MigrationUnit(ValueModel):
         for item in self._file_resolutions(path, graph):
             if item.symbol is None or item.role != "reference":
                 continue
-            if (item.path[-1] if item.path else item.symbol.name) not in names:
+            written = ".".join((item.symbol.name, *item.path))
+            if not any(
+                written == name or written.endswith(f".{name}") for name in names
+            ):
                 continue
             location = SourceLocation(file=path, line=item.line, column=item.column)
             try:
@@ -1803,8 +1808,9 @@ class MigrationUnit(ValueModel):
                     f"{path}: line {item.line}, column {item.column + 1}: the name "
                     f"does not resolve: {error}"
                 ) from error
-            if len(rest) == 1 and "deduction" in symbol.kinds:
-                found.add((item.start, rest[0]))
+            member = ".".join(rest)
+            if member in names and "deduction" in symbol.kinds:
+                found.add((item.start, member))
             elif known is not None and known.deduction is not None:
                 found.add((item.start, symbol.name))
         return tuple(sorted(found))

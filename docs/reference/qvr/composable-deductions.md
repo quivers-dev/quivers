@@ -332,7 +332,7 @@ module Written = Calculus(Slashes)
 
 define derives(f : Slashes.Formula, g : Slashes.Formula, a : Slashes.Formula) : Bool !{} =
     let facts = Written.D.weighted_cons(Written.D.have(f), true, Written.D.weighted_cons(Written.D.have(g), true, Written.D.weighted_nil))
-    let r <- Written.D.Certificate.search(facts, Written.D.got(a), 10, 1000)
+    let r <- Written.D.Certificate.search(facts, Written.D.got(a), 10, 1000, Written.D.SearchOrder.Earliest)
     case r
         Written.D.WitnessResult.Proved(_) =>
             return true
@@ -450,7 +450,7 @@ deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
 
 define verdict(p : Logic.Proof, a : Logic.Formula) : String !{} =
     let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)
-    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)
+    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000, Checks.SearchOrder.Earliest)
     case r
         Checks.WitnessResult.Proved(_) =>
             return "proved"
@@ -535,7 +535,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain
 
 define verdict(a : Logic.Formula, c : Logic.Formula) : String !{} =
     let facts = G.weighted_cons(G.need(0, a, c), true, G.weighted_nil)
-    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000)
+    let r <- G.Certificate.search(facts, G.done(0, a, c), 2000, 200000, G.SearchOrder.Earliest)
     case r
         G.WitnessResult.Proved(_) =>
             return "proved"
@@ -601,7 +601,7 @@ deduction ND[W = std.semiring.Boolean] : Domain -> Domain
 
 define infers(n : Int, p : FO.Derivation, a : FO.Formula) : Bool !{} =
     let facts = ND.weighted_cons(ND.infer(n, p), true, ND.weighted_nil)
-    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000)
+    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000, ND.SearchOrder.Earliest)
     case r
         ND.WitnessResult.Proved(_) =>
             return true
@@ -647,7 +647,7 @@ deduction Scopes[W = std.semiring.Boolean] : Domain -> Domain
 
 define scoped(n : Int, h : Int, p : NK.Proof) : Bool !{} =
     let facts = Scopes.weighted_cons(Scopes.world(n, h, p), true, Scopes.weighted_cons(Scopes.candidate(p), true, Scopes.weighted_nil))
-    let r <- Scopes.Certificate.search(facts, Scopes.closed(n, h, p), 100, 10000)
+    let r <- Scopes.Certificate.search(facts, Scopes.closed(n, h, p), 100, 10000, Scopes.SearchOrder.Earliest)
     case r
         Scopes.WitnessResult.Proved(_) =>
             return true
@@ -829,7 +829,7 @@ goals.
 
 | Computation | Argument order |
 | --- | --- |
-| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit, then one `Int` per budget |
+| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit, then one `Int` per budget, then a [`D.SearchOrder`](#the-order-of-a-search) |
 | `D.Certificate.check` | Facts, goal, certificate, then one `Int` per budget |
 | `D.Certificate.check_step` | Goal, rule name as `String`, ordered premises as `D.Item[Fin n]` |
 
@@ -848,7 +848,8 @@ query cuts the closure off and no such model is found. A malformed query gives
 `D.WitnessResult.Invalid_query(reason)`. The checkers return
 `D.WitnessResult.Valid` or `D.WitnessResult.Invalid_certificate(path, reason)`
 and use `D.WitnessResult.Invalid_query` for malformed certificate-checking
-inputs. A path uses `D.CertificatePath.root` and
+inputs. The order of a search is `D.SearchOrder.Earliest` or
+`D.SearchOrder.Latest`. A path uses `D.CertificatePath.root` and
 `D.CertificatePath.child(index, tail)` to identify a node by zero-based premise
 positions. Two further families describe one use of a [structural law](#structural-laws):
 `D.StructuralSubstitution`, the items its variables stand for, and
@@ -871,7 +872,7 @@ respect the declared `depth`. They accept finite derivations independently of
 the search order and its limits.
 
 A deduction provides these members only when the program names one of them.
-Every member lies below `D.Certificate`, `D.CertificatePath`,
+Every member lies below `D.Certificate`, `D.CertificatePath`, `D.SearchOrder`,
 `D.WitnessResult`, `D.StructuralSubstitution`, or `D.StructuralPosition`, so an atom such as `Proved` or a rule such as `search`
 never shares a name with a generated member. The supported rules have closed
 premises, checked guards, and constructor slots that preserve their judgment
@@ -880,6 +881,58 @@ or one whose terms embed numerals or binder levels reports a diagnostic at the
 first reference to the surface, naming the reason. The checked interpreter runs
 these queries. An emitter without this runtime reports a capability diagnostic.
 See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
+
+### The order of a search
+
+The last argument of `D.Certificate.search` says which of the open items, those concluded and not
+yet used, the search takes next: `D.SearchOrder.Earliest` takes the one that arrived earliest,
+and `D.SearchOrder.Latest` the one that arrived latest. Under [budgets](#bounded-uses-of-a-rule),
+an item that has spent less is always taken first, and the order chooses among those that have
+spent the same.
+
+Taking the earliest item first settles every alternative at one height before any at the next.
+Taking the latest first follows one alternative to its end, which reaches a first proof sooner
+where many alternatives each lead to one. A question below has two alternatives one lower, and
+every question at height 0 has an answer. At height 12 there are 8191 questions, of which one
+branch holds 13:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+family Path : Type deriving (Eq, Show)
+    constructor Root : Path
+    constructor First : Path -> Path
+    constructor Second : Path -> Path
+
+deduction Tree[W = std.semiring.Boolean] : Domain -> Domain
+    constructor need : Nat, Path -> Item
+    constructor done : Nat, Path -> Item
+    rule ask_first : need(N + 1, P) |- need(N, First(P))
+    rule ask_second : need(N + 1, P) |- need(N, Second(P))
+    rule leaf : need(0, P) |- done(0, P)
+    rule by_first : need(N + 1, P), done(N, First(P)) |- done(N + 1, P)
+    rule by_second : need(N + 1, P), done(N, Second(P)) |- done(N + 1, P)
+
+define answered(height : Int, order : Tree.SearchOrder) : Bool !{} =
+    let facts = Tree.weighted_cons(Tree.need(height, Root), true, Tree.weighted_nil)
+    let found <- Tree.Certificate.search(facts, Tree.done(height, Root), 100000, 1000, order)
+    case found
+        Tree.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "one branch answers the root" =
+    expect answered(12, Tree.SearchOrder.Latest)
+    expect not answered(12, Tree.SearchOrder.Earliest)
+```
+
+The closure is the same set of items in either order, so a search that completes it gives the same
+refutation, and `D.Certificate.check` accepts a proof found in either. Where the item or work limit
+cuts the search, the order can change which goals are decided. The chart queries (`D.goals`,
+`D.closure`, a parse) complete the closure and take no order.
 
 ### Schematic rules
 
@@ -902,7 +955,7 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define proved() : Bool !{} =
     let facts = G.weighted_cons(G.need(G.all, G.goal), true, G.weighted_nil)
-    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100)
+    let result <- G.Certificate.search(facts, G.done(G.all, G.goal), 10, 100, G.SearchOrder.Earliest)
     case result
         G.WitnessResult.Proved(_) =>
             return true
@@ -1002,12 +1055,12 @@ deduction C[W = std.semiring.Boolean] : Domain -> Domain
 define copied(copies : Int) : C.WitnessResult !{} =
     let a = Atom("a")
     let facts = C.weighted_cons(C.need(C.hyp(a), Times(a, a)), true, C.weighted_nil)
-    C.Certificate.search(facts, C.done(C.hyp(a), Times(a, a)), 1000, 100000, copies)
+    C.Certificate.search(facts, C.done(C.hyp(a), Times(a, a)), 1000, 100000, copies, C.SearchOrder.Earliest)
 ```
 
 `D.Certificate.search` and `D.Certificate.check` take one `Int` after their
-other arguments for each budget the deduction's rules name, in the order of
-the budgets' names. A negative budget gives `Invalid_query`. Search returns
+limits, or after the certificate, for each budget the deduction's rules name, in the
+order of the budgets' names. A negative budget gives `Invalid_query`. Search returns
 `Proved(certificate)` when the goal has a derivation within the budget. It
 returns `Refuted` only when the goal has no derivation at any budget, which it establishes in
 one of two ways. First, the closure within the budget may be complete with no derivation of an
@@ -1146,7 +1199,7 @@ define leaf(item : Words.Item, position : Int, entry : Int) : Int !{} =
     return 1
 
 define read(tokens : String[Fin 2]) : Int !{} =
-    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.span(0, 2, Words.S), 10, 100)
+    let result <- Words.Certificate.search(tokens, Words.weighted_nil, Words.span(0, 2, Words.S), 10, 100, Words.SearchOrder.Earliest)
     case result
         Words.WitnessResult.Proved(proof) =>
             size(proof)
@@ -1197,7 +1250,7 @@ module Sizes(K : Deduction[W = std.semiring.Boolean] extends Steps)
 
     export define measure(goal : K.Item) : Int !{} =
         let facts = K.weighted_cons(K.need(K.a), true, K.weighted_cons(K.need(K.b), true, K.weighted_nil))
-        let result <- K.Certificate.search(facts, goal, 10, 100)
+        let result <- K.Certificate.search(facts, goal, 10, 100, K.SearchOrder.Earliest)
         case result
             K.WitnessResult.Proved(proof) =>
                 size(proof)
@@ -1407,7 +1460,7 @@ deduction Yields[W = std.semiring.Boolean] : Token -> Token
     rule pass : said(S, N, C) |- said(S, N, target(C)) when C != target(C)
 
 define derives(goal : Yields.Item) : Bool !{} =
-    let result <- Yields.Certificate.search(Yields.weighted_nil, goal, 20, 1000)
+    let result <- Yields.Certificate.search(Yields.weighted_nil, goal, 20, 1000, Yields.SearchOrder.Earliest)
     case result
         Yields.WitnessResult.Proved(_) =>
             return true
@@ -1463,7 +1516,7 @@ deduction Flip[W = std.semiring.Boolean] : Token -> Token
     rule flip : have(T) |- got(mirror(T))
 
 define derives(goal : Flip.Item) : Bool !{} =
-    let result <- Flip.Certificate.search(Flip.weighted_nil, goal, 20, 1000)
+    let result <- Flip.Certificate.search(Flip.weighted_nil, goal, 20, 1000, Flip.SearchOrder.Earliest)
     case result
         Flip.WitnessResult.Proved(_) =>
             return true
@@ -1866,8 +1919,8 @@ carrier by that theory's sort, `D.W`, and their operations by its operations:
 | `D.WeightedItems`, `D.weighted_nil`, `D.weighted_cons(D.Item, D.W, D.WeightedItems)` | the weighted fact list | facts |
 | `D.goals`, `D.closure` | `(D.WeightedItems) -> D.WeightedItems` | facts |
 | `D.WeightedItems.fold[R]` | `(Unit -> R, D.Item * D.W * R -> R, D.WeightedItems) -> R` | facts |
-| `D.Certificate`, `D.CertificatePath`, `D.WitnessResult`, `D.StructuralSubstitution`, `D.StructuralPosition` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
-| `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int) -> D.WitnessResult` | witness |
+| `D.Certificate`, `D.CertificatePath`, `D.SearchOrder`, `D.WitnessResult`, `D.StructuralSubstitution`, `D.StructuralPosition` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
+| `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int, D.SearchOrder) -> D.WitnessResult` | witness |
 | `D.Certificate.check` | `(D.WeightedItems, D.Item, D.Certificate) -> D.WitnessResult` | witness |
 
 Every computation is pure. `D.WeightedItems.fold` is the fold
@@ -1914,7 +1967,7 @@ define two(module D : Deduction extends Steps) : D.W !{} =
 
 define proved(module D : Deduction[W = std.semiring.Boolean] extends Steps) : Bool !{} =
     let facts = D.weighted_cons(D.need(D.a), true, D.weighted_nil)
-    let r <- D.Certificate.search(facts, D.done(D.a), 100, 1000)
+    let r <- D.Certificate.search(facts, D.done(D.a), 100, 1000, D.SearchOrder.Earliest)
     case r
         D.WitnessResult.Proved(_) =>
             return true
@@ -1951,7 +2004,7 @@ rules) and the members a program names share the names below it, in three namesp
 
 | Namespace | Members a program names | Beside a vocabulary symbol of the same name |
 | --- | --- | --- |
-| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `StructuralPosition`, `StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
+| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `SearchOrder`, `WitnessResult`, `StructuralPosition`, `StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
 | handlers | `search`, `collect`, `settle` | both stand: a handler is named only after `with` |
 | values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, `chart_nil`, `chart_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
 

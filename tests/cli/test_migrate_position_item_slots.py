@@ -22,6 +22,7 @@ from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import line_column, migrate_unit_with
 from quivers.cli.migrations._unit import FileMigrationError, MigrationUnit
 from quivers.dsl import load, loads
+from tests.cli._migration_support import from_v0_98
 
 _RECORDED = json.loads(
     (
@@ -104,7 +105,7 @@ def test_the_hop_writes_the_released_verdict(
     for line, name, index, inferred in slots:
         verdict = "Nat" if name in bounds else inferred
         assert written[line, name][index] == verdict, (line, name, index)
-    loads(migrated)
+    loads(from_v0_98(path, migrated.encode()).decode())
 
 
 def test_a_slot_is_read_in_the_deductions_of_other_files(tmp_path: Path) -> None:
