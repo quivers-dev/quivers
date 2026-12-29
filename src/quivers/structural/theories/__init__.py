@@ -48,6 +48,8 @@ if TYPE_CHECKING:
         VariablePattern,
         build_atom,
         check_modes,
+        UndeterminedOutput,
+        numbered_reason,
         probability_weights,
         rule_from_text,
     )
@@ -96,6 +98,8 @@ __all__ = [
     "VariablePattern",
     "build_atom",
     "check_modes",
+    "UndeterminedOutput",
+    "numbered_reason",
     "probability_weights",
     "rule_from_text",
     "OPAQUE_TYPE",

@@ -231,7 +231,7 @@ def from_term(term: Term) -> Pattern:
             return done
 
 
-class _Finished[V]:
+class Finished[V]:
     """What a node contributes to a fold without its arguments.
 
     Parameters
@@ -250,9 +250,9 @@ type _Node = Metavariable | PatternApplication
 """A pattern with arguments to visit."""
 
 
-def _fold[V](
+def fold_pattern[V](
     root: PatternArgument,
-    enter: Callable[[PatternArgument, tuple[str, ...]], _Finished[V] | _Node],
+    enter: Callable[[PatternArgument, tuple[str, ...]], Finished[V] | _Node],
     build: Callable[[_Node, tuple[str, ...], tuple[V, ...]], V],
     signature: Signature | None,
     around: tuple[str, ...] = (),
@@ -286,13 +286,11 @@ def _fold[V](
     current, passed = root, around
     while True:
         found = enter(current, passed)
-        if not isinstance(found, _Finished) and found.args:
+        if not isinstance(found, Finished) and found.args:
             frames.append((found, passed, []))
         else:
             value = (
-                found.value
-                if isinstance(found, _Finished)
-                else build(found, passed, ())
+                found.value if isinstance(found, Finished) else build(found, passed, ())
             )
             while frames:
                 node, scope, built = frames[-1]
@@ -382,7 +380,7 @@ def render_pattern(pattern: PatternArgument, signature: Signature) -> str:
     """
     several = len(signature.variable_sorts) > 1
 
-    def enter(node: PatternArgument, passed: tuple[str, ...]) -> _Finished[str] | _Node:
+    def enter(node: PatternArgument, passed: tuple[str, ...]) -> Finished[str] | _Node:
         """The text of a leaf, or the node to visit.
 
         Parameters
@@ -394,16 +392,16 @@ def render_pattern(pattern: PatternArgument, signature: Signature) -> str:
 
         Returns
         -------
-        _Finished or _Node
+        Finished or _Node
             The text or the node.
         """
         if isinstance(node, Metavariable | PatternApplication):
             return node
         if isinstance(node, PatternVariable):
-            return _Finished(f"{node.sort if several else ''}#{node.index}")
+            return Finished(f"{node.sort if several else ''}#{node.index}")
         if isinstance(node, FreeVariable):
-            return _Finished(f"_{node.name}")
-        return _Finished(repr(node))
+            return Finished(f"_{node.name}")
+        return Finished(repr(node))
 
     def build(node: _Node, passed: tuple[str, ...], texts: tuple[str, ...]) -> str:
         """The text of a node from its arguments' texts.
@@ -435,7 +433,7 @@ def render_pattern(pattern: PatternArgument, signature: Signature) -> str:
             parts.append(text)
         return f"{node.op}({', '.join(parts)})"
 
-    return _fold(pattern, enter, build, None)
+    return fold_pattern(pattern, enter, build, None)
 
 
 # ---------------------------------------------------------------------------
@@ -907,7 +905,7 @@ def instantiate_pattern(
 
     def enter(
         node: PatternArgument, passed: tuple[str, ...]
-    ) -> _Finished[TermArg] | _Node:
+    ) -> Finished[TermArg] | _Node:
         """The term of a leaf, or the node to visit.
 
         Parameters
@@ -919,7 +917,7 @@ def instantiate_pattern(
 
         Returns
         -------
-        _Finished or _Node
+        Finished or _Node
             The term or the node.
 
         Raises
@@ -929,7 +927,7 @@ def instantiate_pattern(
             arguments, or the node is a free variable.
         """
         if isinstance(node, PatternVariable):
-            return _Finished(bound_var(node.sort, node.index))
+            return Finished(bound_var(node.sort, node.index))
         if isinstance(node, FreeVariable):
             raise PatternError("a free variable has no term without a context")
         if isinstance(node, Metavariable):
@@ -945,7 +943,7 @@ def instantiate_pattern(
         if isinstance(node, PatternApplication):
             signature.constructor(node.op)
             return node
-        return _Finished(node)
+        return Finished(node)
 
     def build(
         node: _Node, passed: tuple[str, ...], values: tuple[TermArg, ...]
@@ -990,7 +988,7 @@ def instantiate_pattern(
             signature,
         )
 
-    return _fold(pattern, enter, build, signature, around)
+    return fold_pattern(pattern, enter, build, signature, around)
 
 
 def index_or_term(argument: TermArg, sort: str, signature: Signature) -> TermArg:
@@ -1157,7 +1155,7 @@ class UnificationProblem:
 
         def enter(
             node: PatternArgument, passed: tuple[str, ...]
-        ) -> _Finished[PatternArgument] | _Node:
+        ) -> Finished[PatternArgument] | _Node:
             """A leaf, or the node with its head resolved.
 
             Parameters
@@ -1169,15 +1167,15 @@ class UnificationProblem:
 
             Returns
             -------
-            _Finished or _Node
+            Finished or _Node
                 The leaf or the node to visit.
             """
             node = self.resolve(node, passed)
             if isinstance(node, Metavariable | PatternApplication):
                 return node
-            return _Finished(node)
+            return Finished(node)
 
-        return _fold(pattern, enter, _rebuilt, self.signature)
+        return fold_pattern(pattern, enter, _rebuilt, self.signature)
 
     def fresh_meta(self, arguments: tuple[str, ...], result: str) -> str:
         """A new metavariable.
@@ -1542,7 +1540,7 @@ def _replace_indices(
 
     def enter(
         node: PatternArgument, inside: tuple[str, ...]
-    ) -> _Finished[PatternArgument] | _Node:
+    ) -> Finished[PatternArgument] | _Node:
         """The image of a variable, or the node to visit.
 
         Parameters
@@ -1554,26 +1552,26 @@ def _replace_indices(
 
         Returns
         -------
-        _Finished or _Node
+        Finished or _Node
             The image or the node.
         """
         if isinstance(node, Metavariable | PatternApplication):
             return node
         if not isinstance(node, PatternVariable):
-            return _Finished(node)
+            return Finished(node)
         offset = node.index - inside.count(node.sort)
         if offset < 0:
-            return _Finished(node)
+            return Finished(node)
         own = [
             value
             for sort, value in zip(sorts, values, strict=True)
             if sort == node.sort
         ]
         if offset < len(own):
-            return _Finished(_shift(own[-1 - offset], inside, (), signature))
-        return _Finished(PatternVariable(sort=node.sort, index=node.index - len(own)))
+            return Finished(_shift(own[-1 - offset], inside, (), signature))
+        return Finished(PatternVariable(sort=node.sort, index=node.index - len(own)))
 
-    return _fold(pattern, enter, _rebuilt, signature, passed)
+    return fold_pattern(pattern, enter, _rebuilt, signature, passed)
 
 
 def _shift(
@@ -1606,7 +1604,7 @@ def _shift(
 
     def enter(
         node: PatternArgument, inside: tuple[str, ...]
-    ) -> _Finished[PatternArgument] | _Node:
+    ) -> Finished[PatternArgument] | _Node:
         """The moved variable, or the node to visit.
 
         Parameters
@@ -1618,7 +1616,7 @@ def _shift(
 
         Returns
         -------
-        _Finished or _Node
+        Finished or _Node
             The variable or the node.
         """
         if isinstance(node, Metavariable | PatternApplication):
@@ -1626,12 +1624,12 @@ def _shift(
         if not isinstance(node, PatternVariable) or node.index < inside.count(
             node.sort
         ):
-            return _Finished(node)
-        return _Finished(
+            return Finished(node)
+        return Finished(
             PatternVariable(sort=node.sort, index=node.index + added.count(node.sort))
         )
 
-    return _fold(pattern, enter, _rebuilt, signature, passed)
+    return fold_pattern(pattern, enter, _rebuilt, signature, passed)
 
 
 def _bind_frees(
@@ -1665,7 +1663,7 @@ def _bind_frees(
 
     def enter(
         node: PatternArgument, inside: tuple[str, ...]
-    ) -> _Finished[PatternArgument] | _Node:
+    ) -> Finished[PatternArgument] | _Node:
         """The bound or moved variable, or the node to visit.
 
         Parameters
@@ -1677,7 +1675,7 @@ def _bind_frees(
 
         Returns
         -------
-        _Finished or _Node
+        Finished or _Node
             The variable or the node.
         """
         if isinstance(node, Metavariable | PatternApplication):
@@ -1685,21 +1683,21 @@ def _bind_frees(
         if isinstance(node, FreeVariable) and node.name in names:
             position = names.index(node.name)
             sort = sorts[position]
-            return _Finished(
+            return Finished(
                 PatternVariable(
                     sort=sort,
                     index=inside.count(sort) + argument_index(sorts, position),
                 )
             )
         if isinstance(node, PatternVariable) and node.index >= inside.count(node.sort):
-            return _Finished(
+            return Finished(
                 PatternVariable(
                     sort=node.sort, index=node.index + sorts.count(node.sort)
                 )
             )
-        return _Finished(node)
+        return Finished(node)
 
-    return _fold(pattern, enter, _rebuilt, signature, passed)
+    return fold_pattern(pattern, enter, _rebuilt, signature, passed)
 
 
 def rename_metavariables(
@@ -1743,7 +1741,7 @@ def rename_metavariables(
             return Metavariable(name=names.get(node.name, node.name), args=values)
         return _rebuilt(node, passed, values)
 
-    return _fold(pattern, _visited, build, None)
+    return fold_pattern(pattern, _visited, build, None)
 
 
 def replace_metavariables(
@@ -1796,12 +1794,12 @@ def replace_metavariables(
             return body
         return _replace_indices(body, solution.binders, values, (), signature)
 
-    return _fold(pattern, _visited, build, signature)
+    return fold_pattern(pattern, _visited, build, signature)
 
 
 def _visited(
     node: PatternArgument, passed: tuple[str, ...]
-) -> _Finished[PatternArgument] | _Node:
+) -> Finished[PatternArgument] | _Node:
     """A leaf as it is, or the node to visit.
 
     Parameters
@@ -1813,12 +1811,12 @@ def _visited(
 
     Returns
     -------
-    _Finished or _Node
+    Finished or _Node
         The leaf or the node.
     """
     if isinstance(node, Metavariable | PatternApplication):
         return node
-    return _Finished(node)
+    return Finished(node)
 
 
 # ---------------------------------------------------------------------------
@@ -2172,6 +2170,7 @@ def generic_name(meta: str) -> str:
 
 
 __all__ = [
+    "Finished",
     "FreeVariable",
     "MetaSort",
     "Metavariable",
@@ -2185,6 +2184,7 @@ __all__ = [
     "UnificationProblem",
     "check_miller_pattern",
     "check_pattern_sorts",
+    "fold_pattern",
     "from_term",
     "generic_name",
     "infer_metavariable_sorts",

@@ -82,7 +82,8 @@ define fails() : Bool !{} =
     let r <- Ty.infer(App(Const("c"), Const("c")))
     case r
         Err(e) =>
-            return e != ""
+            let text <- Ty.Failure.show(e)
+            return text != ""
         _ =>
             return false
 

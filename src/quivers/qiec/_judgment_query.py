@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import torch
 
+from quivers.qiec._judgment_failures import JudgmentFailures, failure_type
 from quivers.qiec._tape_symbols import sequence_items
 from quivers.qiec._text_relation_contract import require_compute_signature
 from quivers.qiec.builtins import compute_handler
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.effects import HandlerDef
+from quivers.qiec.erasure import Erasure, FiniteLayout
 from quivers.qiec.evaluator import (
     ClauseContext,
     RuntimeConstructor,
@@ -20,6 +22,7 @@ from quivers.qiec.numbers import machine_value
 from quivers.qiec.types import (
     BOOL,
     STRING,
+    UNIT,
     RowField,
     TypeApplication,
     TypeExpr,
@@ -32,13 +35,20 @@ from quivers.structural.families import (
     data_value_type,
     signature_families,
 )
-from quivers.structural.patterns import PatternError, from_term, instantiate_pattern
+from quivers.structural.patterns import (
+    from_term,
+    instantiate_pattern,
+    metavariables,
+)
 from quivers.structural.signature import Term
 from quivers.structural.theories.judgments import (
     ContextValue,
+    Failure,
     GoalArgument,
     JudgmentFailure,
     JudgmentSystem,
+    UndeterminedOutput,
+    numbered_reason,
 )
 
 
@@ -57,8 +67,8 @@ def judgment_types(
     Returns
     -------
     tuple[tuple[TypeExpr, ...], TypeExpr]
-        The input types and either Bool for checking or the two alternatives for
-        inference.
+        The input types and either Bool for checking, String for writing out
+        a failure, or the two alternatives of the other operations.
 
     Raises
     ------
@@ -68,6 +78,9 @@ def judgment_types(
     form = next((f for f in query.forms if f.name == query.name), None)
     if form is None:
         raise ValueError("the queried judgment has no declaration")
+    failure = failure_type(query.name, families.module)
+    if query.operation == "show":
+        return (failure,), STRING
     inputs: list[TypeExpr] = []
     outputs: list[TypeExpr] = []
     context = False
@@ -94,12 +107,14 @@ def judgment_types(
         raise ValueError("this judgment has no context")
     if query.operation == "check":
         return tuple(inputs), BOOL
+    if query.operation == "explain":
+        outputs.append(UNIT)
     if len(outputs) != 1:
         raise ValueError("judgment inference requires one output argument")
     return tuple(inputs), VariantType(
         row=TypeRow(
             fields=(
-                RowField(label="Err", type=STRING),
+                RowField(label="Err", type=failure),
                 RowField(label="Ok", type=outputs[0]),
             )
         )
@@ -139,6 +154,22 @@ def validate_judgment(
                 raise ValueError(
                     "a syntax constructor differs from its checked declaration"
                 )
+        if query.operation != "check":
+            erasure = (
+                None
+                if registry.layout is None
+                else Erasure(registry.layout.over(registry))
+            )
+            failures = JudgmentFailures(system, query.name, module)
+            for constructor in failures.constructors.values():
+                expected = (
+                    constructor if erasure is None else erasure.erase(constructor)
+                )
+                if registry.constructor(constructor.id) != expected:
+                    raise ValueError(
+                        "a constructor of the judgment's failures differs from its "
+                        "checked declaration"
+                    )
         if (query.context is None) != (query.sequence is None):
             raise ValueError("incomplete judgment context adapter")
         if query.context is not None and query.sequence is not None:
@@ -171,7 +202,10 @@ def validate_judgment(
 
 
 def judgment_handler(
-    definition: HandlerDef, query: JudgmentQuery, module: str
+    definition: HandlerDef,
+    query: JudgmentQuery,
+    module: str,
+    layout: FiniteLayout | None = None,
 ) -> RuntimeHandler:
     """Run the existing structural solver over a request's checked term values.
 
@@ -183,6 +217,9 @@ def judgment_handler(
         The judgment, its rules and the operation requested.
     module
         The module that owns the term constructors.
+    layout
+        How the module holds the elements of finite types, None for one that
+        is not erased.
 
     Returns
     -------
@@ -194,10 +231,12 @@ def judgment_handler(
     form = system.forms[query.name]
     scoped = system.scoped_position(form)
     infer = query.operation == "infer"
+    answers = query.operation in ("infer", "explain")
+    failures = JudgmentFailures(system, query.name, module, layout)
 
     output_type = definition.output_type
     alternatives = {}
-    if infer and isinstance(output_type, TypeApplication):
+    if answers and isinstance(output_type, TypeApplication):
         from quivers.qiec.elimination import erased_variant
 
         _, variant = judgment_types(query, families)
@@ -268,7 +307,8 @@ def judgment_handler(
         Returns
         -------
         object
-            The truth of the goal or the result of inferring its output.
+            The truth of the goal, the result of inferring its output or of
+            explaining its failure, or the text of a failure.
 
         Raises
         ------
@@ -276,6 +316,11 @@ def judgment_handler(
             If an input does not represent a term or datum of its declared sort.
         """
         assert isinstance(argument, tuple)
+        if query.operation == "show":
+            (given,) = argument
+            if not isinstance(given, RuntimeConstructor):
+                raise TypeError(f"expected a value of {query.name}.Failure")
+            return failures.failure(given).message(query.signature)
         values = iter(argument)
         actuals: list[GoalArgument | None] = []
         output = None
@@ -307,18 +352,24 @@ def judgment_handler(
                     actuals.append(value)
         goal = system.goal(query.name, *actuals)
         numbers = context.attachments.numbers
-        if not infer:
+        if not answers:
             return machine_value(
                 BOOL, next(system.solve(goal), None) is not None, numbers
             )
-        assert output is not None
         try:
             ((_, problem),) = system.derivations(goal, limit=1)
-            solved = problem.full(goal.arguments[output])
-            decoded = instantiate_pattern(solved, {}, query.signature)
-        except (JudgmentFailure, PatternError) as error:
-            return inject("Err", f"{query.name}: {error}")
+        except JudgmentFailure as error:
+            assert error.failure is not None
+            return inject("Err", failures.value(error.failure, numbers))
+        if not infer:
+            return inject("Ok", None)
+        assert output is not None
         sort = form.arguments[output].sort
+        solved = problem.full(goal.arguments[output])
+        if next(metavariables(solved), None) is not None:
+            reason = numbered_reason(UndeterminedOutput(result=solved, sort=sort))
+            return inject("Err", failures.value(Failure(reason=reason), numbers))
+        decoded = instantiate_pattern(solved, {}, query.signature)
         value = (
             families.value(decoded, sort)
             if isinstance(decoded, Term)
@@ -339,7 +390,9 @@ def judgment_handler(
         bool
             Whether its representation matches the requested operation.
         """
-        if not infer:
+        if query.operation == "show":
+            return isinstance(value, str)
+        if not answers:
             return (
                 isinstance(value, bool)
                 or isinstance(value, torch.Tensor)

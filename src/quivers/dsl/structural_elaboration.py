@@ -34,6 +34,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl._judgment_failures import declare_failures
 from quivers.dsl._object_languages import check_object_languages, compile_theory
 from quivers.structural.theories.theory import SignatureTheory
 from quivers.dsl._signature_normalizer import NormalizerRefusal, SignatureNormalizer
@@ -433,6 +434,7 @@ class _StructuralElaboration:
             )
         except CompileError as error:
             self._fail(error, error.message, code=error.code)
+        declare_failures(self, self._judgment_systems)
 
     def _declare_term_signature(
         self: _Elaborator, declaration: surface.SyntaxDecl

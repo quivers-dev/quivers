@@ -1304,7 +1304,8 @@ class JudgmentQuery(QiecModel):
     signature, forms, rules
         The checked term signature and the mutually recursive judgments.
     name, operation
-        The judgment and the reading of its output positions.
+        The judgment, and whether its output is computed, a derivation is
+        asked for or its absence explained, or a failure is written out.
     sequence, context
         The constructors and applied type of a stated context list.
         Both are absent when the context is empty or the form has none.
@@ -1316,7 +1317,7 @@ class JudgmentQuery(QiecModel):
     forms: tuple[JudgmentForm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     rules: tuple[JudgmentRule, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     name: str
-    operation: Literal["infer", "check"]
+    operation: Literal["infer", "check", "explain", "show"]
     sequence: tuple[ConstructorId, ConstructorId] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )

@@ -326,6 +326,7 @@ type FailureReason = (
     | NoMatchingRule
     | ExhaustedBudget
     | OutsideFragment
+    | UndeterminedOutput
 )
 """Why a goal has no derivation."""
 
@@ -335,13 +336,16 @@ class FailureStep(dx.Model):
 
     Parameters
     ----------
+    judgment : str
+        The judgment of the goal.
     rule : str
-        A rule whose conclusion matches the goal's inputs.
+        A rule of it whose conclusion matches the goal's inputs.
     premise : int or None
         The premise that failed, counted from zero, or ``None`` when the
         rule's conclusion did.
     """
 
+    judgment: str
     rule: str
     premise: int | None = None
 
@@ -368,10 +372,13 @@ class TermClash(ValueModel):
     ----------
     left, right : PatternArgument
         The rule's value and the goal's.
+    sort : str
+        The sort of both.
     """
 
     left: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     right: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sort: str = ""
 
 
 class CyclicTerm(ValueModel):
@@ -379,18 +386,21 @@ class CyclicTerm(ValueModel):
 
     Parameters
     ----------
-    unknown : Metavariable
-        The unknown.
+    unknown : PatternArgument
+        The unknown, a metavariable.
     part : PatternArgument
         The term that contains it.
     left, right : PatternArgument
         The rule's value and the goal's, whose equation requires it.
+    sort : str
+        The sort of all four.
     """
 
-    unknown: Metavariable = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    unknown: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     part: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     left: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     right: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sort: str = ""
 
 
 class NoMatchingRule(ValueModel):
@@ -430,10 +440,28 @@ class OutsideFragment(ValueModel):
     ----------
     left, right : PatternArgument
         Its sides.
+    sort : str
+        The sort of both.
     """
 
     left: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     right: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sort: str = ""
+
+
+class UndeterminedOutput(ValueModel):
+    """An output that its derivation leaves with unknowns.
+
+    Parameters
+    ----------
+    result : PatternArgument
+        The output.
+    sort : str
+        Its sort.
+    """
+
+    result: PatternArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sort: str = ""
 
 
 class Failure(ValueModel):
@@ -481,6 +509,9 @@ class Failure(ValueModel):
         if isinstance(reason, NoMatchingRule):
             inputs = ", ".join(_argument_text(a, signature) for a in reason.inputs)
             return f"no rule concludes {reason.judgment} from the inputs [{inputs}]"
+        if isinstance(reason, UndeterminedOutput):
+            result = render_pattern(reason.result, signature)
+            return f"the output {result} is not determined"
         left = render_pattern(reason.left, signature)
         right = render_pattern(reason.right, signature)
         text = f"cannot unify {left} with {right}"
@@ -514,7 +545,7 @@ def _argument_text(argument: GoalArgument, signature: Signature) -> str:
     return render_pattern(argument, signature)
 
 
-def _numbered_reason(reason: FailureReason) -> FailureReason:
+def numbered_reason(reason: FailureReason) -> FailureReason:
     """A reason with its unknowns named by order of first occurrence.
 
     Parameters
@@ -568,14 +599,14 @@ def _numbered_reason(reason: FailureReason) -> FailureReason:
     if isinstance(reason, NoMatchingRule):
         return reason.with_(inputs=tuple(argument(a) for a in reason.inputs))
     if isinstance(reason, CyclicTerm):
-        unknown = rename(reason.unknown)
-        assert isinstance(unknown, Metavariable)
-        return CyclicTerm(
-            unknown=unknown,
+        return reason.with_(
+            unknown=rename(reason.unknown),
             part=rename(reason.part),
             left=rename(reason.left),
             right=rename(reason.right),
         )
+    if isinstance(reason, UndeterminedOutput):
+        return reason.with_(result=rename(reason.result))
     if isinstance(reason, TermClash | OutsideFragment):
         return reason.with_(left=rename(reason.left), right=rename(reason.right))
     return reason
@@ -710,13 +741,22 @@ class _Failed:
         Failure
             The failure.
         """
-        steps = [] if self.rule is None else [FailureStep(rule=self.rule)]
+        steps: list[FailureStep] = []
+        if self.rule is not None:
+            judgment = self.owner.goal.judgment
+            steps.append(FailureStep(judgment=judgment, rule=self.rule))
         parent = self.owner.parent
         while parent is not None:
-            steps.append(FailureStep(rule=parent.rule.name, premise=len(parent.done)))
+            steps.append(
+                FailureStep(
+                    judgment=parent.owner.goal.judgment,
+                    rule=parent.rule.name,
+                    premise=len(parent.done),
+                )
+            )
             parent = parent.owner.parent
         return Failure(
-            steps=tuple(reversed(steps)), reason=_numbered_reason(self.reason)
+            steps=tuple(reversed(steps)), reason=numbered_reason(self.reason)
         )
 
 
@@ -930,6 +970,7 @@ class _Search:
         rule: str | None,
         left: PatternArgument,
         right: PatternArgument,
+        sort: str,
     ) -> bool:
         """Unify a value a rule requires with the goal's.
 
@@ -941,6 +982,8 @@ class _Search:
             The rule whose conclusion requires it, ``None`` for ``lookup``.
         left, right : PatternArgument
             The values.
+        sort : str
+            Their sort.
 
         Returns
         -------
@@ -956,7 +999,7 @@ class _Search:
             return self.problem.unify(left, right)
         except PatternError as error:
             reason = OutsideFragment(
-                left=self.problem.full(left), right=self.problem.full(right)
+                left=self.problem.full(left), right=self.problem.full(right), sort=sort
             )
             raise self.undecided(_Failed(goal, rule, reason)) from error
 
@@ -966,6 +1009,7 @@ class _Search:
         rule: str | None,
         left: PatternArgument,
         right: PatternArgument,
+        sort: str,
     ) -> None:
         """Record why the last equation has no solution.
 
@@ -977,6 +1021,8 @@ class _Search:
             The rule whose conclusion requires it, ``None`` for ``lookup``.
         left, right : PatternArgument
             The values.
+        sort : str
+            Their sort.
         """
         if goal.failure is not None:
             return
@@ -985,13 +1031,14 @@ class _Search:
         self._refuse(
             goal,
             rule,
-            TermClash(left=left, right=right)
+            TermClash(left=left, right=right, sort=sort)
             if cycle is None
             else CyclicTerm(
                 unknown=Metavariable(name=cycle[0]),
                 part=cycle[1],
                 left=left,
                 right=right,
+                sort=sort,
             ),
         )
 
@@ -1017,8 +1064,11 @@ class _Search:
             self._refuse(goal, None, UnboundIndex(index=position, size=size))
             return None
         value = context.entries[-1 - position]
-        if not self._unify(goal, None, entry, value):
-            self._mismatch(goal, None, entry, value)
+        assert goal.parent is not None
+        called = self.system.forms[goal.parent.owner.goal.judgment]
+        sort = next(a.sort for a in called.arguments if a.context)
+        if not self._unify(goal, None, entry, value, sort):
+            self._mismatch(goal, None, entry, value, sort)
             return None
         return Derivation(rule=LOOKUP, goal=goal.goal)
 
@@ -1072,7 +1122,7 @@ class _Search:
                 entries=value.entries[:outer]
             )
             for entry, given in zip(argument.types, value.entries[outer:], strict=True):
-                if not self._unify(goal, rule.name, entry, given):
+                if not self._unify(goal, rule.name, entry, given, declared.sort):
                     return None
         if scoped is not None:
             argument, value, _ = places[scoped]
@@ -1085,10 +1135,10 @@ class _Search:
                     continue
                 assert not isinstance(value, ContextValue | Term)
                 closed = system._closed(argument, application.terms)
-                if self._unify(goal, rule.name, closed, value):
+                if self._unify(goal, rule.name, closed, value, declared.sort):
                     continue
                 if mode == "out":
-                    self._mismatch(goal, rule.name, closed, value)
+                    self._mismatch(goal, rule.name, closed, value, declared.sort)
                 return None
         return application
 
@@ -1634,7 +1684,7 @@ class JudgmentSystem:
             for name in self.forms
         }
 
-    def _reached(self, judgment: str) -> frozenset[str]:
+    def reached(self, judgment: str) -> frozenset[str]:
         """The judgments a search for one can pose.
 
         Parameters
@@ -1684,7 +1734,7 @@ class JudgmentSystem:
             The judgments it reaches that are on a cycle without descent
             and state no budget, in declaration order.
         """
-        reached = self._reached(judgment)
+        reached = self.reached(judgment)
         return tuple(
             name
             for name, form in self.forms.items()
@@ -1705,7 +1755,7 @@ class JudgmentSystem:
             Whether it or a judgment it reaches states a budget.
         """
         return any(
-            self.forms[name].budget is not None for name in self._reached(judgment)
+            self.forms[name].budget is not None for name in self.reached(judgment)
         )
 
     def require_bounded(self, judgment: str) -> None:
@@ -2749,9 +2799,11 @@ __all__ = [
     "OutsideFragment",
     "TermClash",
     "UnboundIndex",
+    "UndeterminedOutput",
     "VariablePattern",
     "build_atom",
     "check_modes",
     "probability_weights",
+    "numbered_reason",
     "rule_from_text",
 ]

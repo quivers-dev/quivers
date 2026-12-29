@@ -44,7 +44,11 @@ def judgment_queries(
         if layout is None:
             continue
 
-        operations: tuple[Literal["check", "infer"], ...] = ("check", "infer")
+        operations: tuple[Literal["check", "infer", "explain"], ...] = (
+            "check",
+            "infer",
+            "explain",
+        )
         for operation in operations:
             qualified = member_name(name, operation)
             if qualified not in calls and qualified not in elaborator.source.members:
@@ -59,7 +63,7 @@ def judgment_queries(
                     declaration,
                     f"{qualified} answers with a Bool, which cannot say that a search "
                     f"ended at its budget; {name} can, so ask "
-                    f"{member_name(name, 'infer')}",
+                    f"{member_name(name, 'explain')}",
                     code="qiec-route",
                 )
             requested = calls.get(qualified, set())
@@ -130,4 +134,32 @@ def judgment_queries(
                         slots_helper=None,
                     )
                 )
+        shown = member_name(name, "Failure", "show")
+        if shown in elaborator.demanded_members:
+            require_compute(elaborator, declaration, "judgment queries", "qiec-route")
+            query = JudgmentQuery(
+                signature=signature,
+                forms=tuple(system.forms.values()),
+                rules=system.rules,
+                name=name,
+                operation="show",
+            )
+            inputs, answer = judgment_types(query, layout)
+            queries.append(
+                declare_query(
+                    elaborator,
+                    declaration,
+                    shown,
+                    ("judgment_queries", name, shown),
+                    query,
+                    inputs,
+                    answer,
+                    observations=("failure",),
+                    rendering=True,
+                    layout=None,
+                    user_weights=RecordType(row=TypeRow()),
+                    user_result=answer,
+                    slots_helper=None,
+                )
+            )
     return tuple(queries)

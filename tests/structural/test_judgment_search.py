@@ -436,27 +436,33 @@ def test_each_reason_carries_its_place() -> None:
     system = _typing()
     type_o = from_term(BASE)
     assert _failure(system, "Ty", EMPTY, bound_var("Term", 3), None) == Failure(
-        steps=(FailureStep(rule="var", premise=0),),
+        steps=(FailureStep(judgment="Ty", rule="var", premise=0),),
         reason=UnboundIndex(index=3, size=0),
     )
     # Star against an arrow: the rule's inputs match and its output does not.
     assert _failure(system, "Ty", EMPTY, _app(STAR, STAR), None) == Failure(
-        steps=(FailureStep(rule="app", premise=0), FailureStep(rule="star")),
-        reason=TermClash(left=type_o, right=_arrow(_unknown(0), _unknown(1))),
+        steps=(
+            FailureStep(judgment="Ty", rule="app", premise=0),
+            FailureStep(judgment="Ty", rule="star"),
+        ),
+        reason=TermClash(
+            left=type_o, right=_arrow(_unknown(0), _unknown(1)), sort="Type"
+        ),
     )
     # x x: the domain ?0 of the function is the function's own type.
     zero = bound_var("Term", 0)
     assert _failure(system, "Ty", EMPTY, _lam(_app(zero, zero)), None) == Failure(
         steps=(
-            FailureStep(rule="lam", premise=0),
-            FailureStep(rule="app", premise=1),
-            FailureStep(rule="var", premise=0),
+            FailureStep(judgment="Ty", rule="lam", premise=0),
+            FailureStep(judgment="Ty", rule="app", premise=1),
+            FailureStep(judgment="Ty", rule="var", premise=0),
         ),
         reason=CyclicTerm(
             unknown=_unknown(0),
             part=_arrow(_unknown(0), _unknown(1)),
             left=_unknown(0),
             right=_arrow(_unknown(0), _unknown(1)),
+            sort="Type",
         ),
     )
     constant = Term(op="Const", args=("c",))
@@ -469,8 +475,8 @@ def test_a_check_fails_at_the_output_of_a_rule_whose_inputs_match() -> None:
     """`Star` checked against an arrow is a clash of the rule `star`."""
     system = _typing()
     assert _failure(system, "Ty", EMPTY, STAR, from_term(ONE)) == Failure(
-        steps=(FailureStep(rule="star"),),
-        reason=TermClash(left=from_term(BASE), right=from_term(ONE)),
+        steps=(FailureStep(judgment="Ty", rule="star"),),
+        reason=TermClash(left=from_term(BASE), right=from_term(ONE), sort="Type"),
     )
 
 
@@ -489,7 +495,7 @@ def test_a_repeated_input_variable_that_differs_does_not_match() -> None:
     listed = from_term(entries)
     assert system.infer("Declares", listed, "b", None) == ((from_term(BASE),),)
     assert _failure(system, "Declares", listed, "zz", None) == Failure(
-        steps=(FailureStep(rule="there", premise=0),) * 2,
+        steps=(FailureStep(judgment="Declares", rule="there", premise=0),) * 2,
         reason=NoMatchingRule(
             judgment="Declares", inputs=(PatternApplication(op="Empty"), "zz")
         ),
@@ -517,7 +523,7 @@ def test_the_first_matching_rule_and_premise_give_the_failure() -> None:
     # premise poses Is(O, Star), which no rule concludes.
     star = from_term(STAR)
     assert _failure(system, "Go", star) == Failure(
-        steps=(FailureStep(rule="first", premise=1),),
+        steps=(FailureStep(judgment="Go", rule="first", premise=1),),
         reason=NoMatchingRule(judgment="Is", inputs=(from_term(BASE), star)),
     )
 

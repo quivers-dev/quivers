@@ -946,7 +946,8 @@ class CoreRuntimeProvider(QiecModel):
         if isinstance(semantics, JudgmentQuery):
             from quivers.qiec._judgment_query import judgment_handler
 
-            return judgment_handler(definition, semantics, module.module)
+            layout = _registry_of(module).layout
+            return judgment_handler(definition, semantics, module.module, layout)
         if isinstance(semantics, TapeSymbols):
             return _tape_symbols.tape_symbols_handler(definition, semantics)
         if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):

@@ -425,7 +425,7 @@ A judgment needs a `budget` only if some cycle of its premises makes no input sm
 ([the criterion](../../semantics/judgments.md#6-guarantees-and-limits)). Without one, a call of the
 judgment, or a lexicon it checks, is refused with the cycle. A search that ends at the budget makes
 `J.infer` return an error value. A Bool could not say so, and thus `J.check` is refused for a judgment
-that states a budget or has a premise that does.
+that states a budget or has a premise that does; `J.explain` takes the same arguments.
 
 The words `judgment` and
 `out` are keywords only where a judgment declaration or a mode can start, and `syntax` only where a
@@ -453,11 +453,49 @@ for the output of the first derivation. The solver tries rules in declaration
 order. If two rules assign different types to the same term, `Ty.check` accepts
 both types and `Ty.infer` picks the first. Two proofs of the same typing give
 the same answer. Inference returns `Ok(ty)` if the first derivation
-determines a type, and `Err(message)` if search fails or leaves a variable unsolved.
+determines a type, and `Err(failure)` if search fails or leaves a variable unsolved.
 Thus a polymorphic constant may check at a particular type even when inference
 alone cannot determine its type.
 
-Both calls above use the empty context. With `import std.data as D`, the explicit
+`Ty.explain` takes the arguments of `Ty.check` and returns `Ok` where `Ty.check` is
+true, and otherwise `Err(failure)`. A failure is a value of a family generated under the judgment's
+name:
+
+| Constructor of `Ty.Failure` | Meaning |
+| --- | --- |
+| `Within(rule, premise, failure)` | the premise of the rule, counted from 0, fails for the reason inside |
+| `Concluding(rule, failure)` | the rule matches the inputs and its conclusion has another output |
+| `Unbound(index, size)` | a `lookup` in a context with `size` entries names no entry |
+| `Clash(left, right)` | the term a rule requires and the one it met have no common instance |
+| `Cyclic(unknown, part, left, right)` | an equation asks for a term that contains itself |
+| `NoRule(judgment, inputs)` | no rule concludes the judgment from the inputs |
+| `Exhausted(judgment, budget)` | a derivation would be higher than the stated budget |
+| `OutsideFragment(left, right)` | an equation is not one of higher-order patterns |
+| `Undetermined(result)` | the output keeps unknowns, for `infer` only |
+
+The failure is that of the first failing premise of the first rule in declaration order whose
+conclusion matches the inputs ([the definition](../../semantics/judgments.md)). A rule is a value of
+`Ty.Rule`, such as `Ty.Rule.app`, and `Ty.Rule.K.r` is the rule `r` of another judgment `K`. The
+terms are values of `Ty.Open`, which has a constructor for each one of the syntax, such as
+`Ty.Open.Arr`, one for the variables and one for the data values of a sort, `Ty.Open.Term.var(i)` and
+`Ty.Open.Name.value(s)`, and `Ty.Unknown(n)` for an unknown. The inputs are a list of `Ty.Inputs.Nil`
+and `Ty.Inputs.Cons`, where a context is `Ty.Context(entries)`. A program can thus find the rule and
+the term at fault, and `Ty.Failure.show(failure)` writes them out:
+
+<!-- compile: cumulative -->
+```qvr
+define missing_function() : String !{} =
+    let r <- Ty.infer(App(Const("c"), Const("c")))
+    case r
+        Err(Ty.Failure.Within(Ty.Rule.app, 0, Ty.Failure.Concluding(_, Ty.Failure.Clash(Ty.Open.Base(Ty.Open.Name.value(b)), _)))) =>
+            return b + " is no function type"
+        Err(failure) =>
+            Ty.Failure.show(failure)
+        Ok(_) =>
+            return "typed"
+```
+
+Both calls of `Ty.check` and `Ty.infer` above use the empty context. With `import std.data as D`, the explicit
 context is a `D.List[Lambda.Type]` in order of introduction. The last entry
 corresponds to index zero. For instance, `Ty.check(D.Cons(Base("o"), D.Nil),
 Lambda.Term.var(0), Base("o"))` succeeds. Both forms of inference return the

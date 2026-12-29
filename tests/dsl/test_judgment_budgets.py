@@ -44,8 +44,8 @@ define value(t : Lambda.Term) : String !{} =
             return "Star"
         Ok(_) =>
             return "another"
-        Err(message) =>
-            return message
+        Err(failure) =>
+            Val.Failure.show(failure)
 """
 
 
@@ -131,7 +131,7 @@ def test_an_exhausted_budget_is_an_error_value():
         for term in ({"App": (IDENTITY, twice)}, looping):
             assert (
                 invoke_entry(module, "value", (term,)).value
-                == "Val: no derivation of Val within its budget of height 3"
+                == "no derivation of Val within its budget of height 3"
             )
 
 
