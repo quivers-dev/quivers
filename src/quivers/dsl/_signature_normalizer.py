@@ -17,7 +17,9 @@ its sort families, next to the term operations of
   arguments, then the root, and the contractum again), or leftmost-outermost
   normalization under ``[strategy=outermost]``.
 - ``Sig.S.build.C(a_1, ..., a_n)``: under ``[strategy=nodewise]``, a
-  constructor that normalizes the node it builds from normal arguments.
+  constructor that normalizes the node it builds from normal arguments. ``C``
+  is the name source writes where ``S`` is expected (`written_member`), so a
+  constructor another module declares and a copy have it too.
 - ``Sig.S.equal_modulo(a, b)``: equality of normal forms.
 
 A right side ``M[N_1, ..., N_k]`` instantiates ``M`` by shifting its free
@@ -54,6 +56,7 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import BOOL, REAL, TypeApplication, TypeExpr
 from quivers.dsl._signature_operations import SignatureOperations
+from quivers.dsl.notation.table import written_member
 from quivers.structural.binding import argument_context
 from quivers.structural.patterns import (
     Metavariable,
@@ -1240,6 +1243,10 @@ class SignatureNormalizer:
     def _declare_builders(self, sort: str) -> None:
         """Declare a normalizing builder per constructor of a sort.
 
+        A builder is ``Sig.S.build.C`` for the constructor source writes as
+        ``C`` where the sort is expected. An extension whose members share
+        such a name is refused, so the names of a sort's builders differ.
+
         Parameters
         ----------
         sort : str
@@ -1277,7 +1284,11 @@ class SignatureNormalizer:
                 return self._reduce_root(sort, node)
 
             ops.declare(
-                ops.op(sort, "build", constructor.member), types, family, body, hints
+                ops.op(sort, "build", written_member(constructor)),
+                types,
+                family,
+                body,
+                hints,
             )
 
     def _declare_equal_modulo(self, sort: str) -> None:

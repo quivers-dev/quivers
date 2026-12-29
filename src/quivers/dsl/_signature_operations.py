@@ -52,6 +52,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, TypeIs
 
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl.notation.table import written_member
 from quivers.qiec.checking import (
     ComputationSignature,
     KernelError,
@@ -1394,7 +1395,7 @@ class SignatureOperations:
         """
         images = {target: source for source, target in self.extending.items()}
         copies = {
-            split_module(constructor.copies)[1]: constructor
+            written_member(constructor): constructor
             for constructor in self.signature.constructors_t
             if constructor.copies and constructor.codomain == sort
         }
@@ -1432,7 +1433,7 @@ class SignatureOperations:
                 if self.is_variable(constructor):
                     return Return(value=self.variable(sort, Var(local=fields[0])))
                 declared = self.constructor(constructor)
-                copy = copies[split_module(declared.member)[1]]
+                copy = copies[written_member(declared)]
                 steps: list[tuple[str, TypeExpr, Computation]] = []
                 positions: list[int] = []
                 for position, (field_sort, local) in enumerate(
