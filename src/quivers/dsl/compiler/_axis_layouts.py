@@ -12,7 +12,7 @@ from collections.abc import Iterator
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.compiler._call_lowering import _value_type
 from quivers.qiec._axis_alignment import axis_alignment
 from quivers.qiec.canonical import tensor_shape
@@ -55,7 +55,7 @@ def static_extents(type_: TypeExpr) -> tuple[int, ...] | None:
     return tuple(extents)
 
 
-class LawArgument(dx.Model):
+class LawArgument(ValueModel):
     """One argument of a checked law, or of a law nested in it.
 
     Parameters
