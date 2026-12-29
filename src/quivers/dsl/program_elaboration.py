@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import didactic.api as dx
 
+import itertools
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -725,11 +726,13 @@ class DeclaredTypeName(QiecModel):
     name
         The declaration's name in the flat program.
     arguments
-        The static arguments that give the type, in order.
+        The static arguments that give the type, in order. An argument that
+        reaches a record type is given by name, since a record type written
+        out is no argument of a type in a program's header.
     """
 
     name: str
-    arguments: tuple[StaticArgument, ...] = dx.field(
+    arguments: tuple[StaticArgument | DeclaredTypeName, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -12681,15 +12684,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         tuple[DeclaredTypeName, ...]
             The type at its arguments; for a record type, each ``record``
-            declaration that names it, at the arguments that give the type;
-            empty for a type with no name.
+            declaration that names it, at the arguments that give the type.
+            Empty for a type with no name, or with an argument that has none.
         """
         if isinstance(type_, TypeApplication):
-            return (
-                DeclaredTypeName(
-                    name=type_.constructor.name, arguments=type_.arguments
-                ),
-            )
+            return self._names_at(type_.constructor.name, type_.arguments)
         if not isinstance(type_, RecordType):
             return ()
         found: list[DeclaredTypeName] = []
@@ -12704,12 +12703,58 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 binder not in solved for binder in binders
             ):
                 continue
-            found.append(
-                DeclaredTypeName(
-                    name=name, arguments=tuple(solved[binder] for binder in binders)
-                )
+            found.extend(
+                self._names_at(name, tuple(solved[binder] for binder in binders))
             )
         return tuple(found)
+
+    def _names_at(
+        self: _Elaborator, name: str, arguments: tuple[StaticArgument, ...]
+    ) -> tuple[DeclaredTypeName, ...]:
+        """A declaration at arguments, each record type among them by name.
+
+        Parameters
+        ----------
+        name : str
+            The declaration's name in the flat program.
+        arguments : tuple[StaticArgument, ...]
+            Its arguments.
+
+        Returns
+        -------
+        tuple[DeclaredTypeName, ...]
+            One name per choice among the declarations that name the record
+            types; empty when one has none.
+        """
+        choices = [self._argument_names(argument) for argument in arguments]
+        return tuple(
+            DeclaredTypeName(name=name, arguments=chosen)
+            for chosen in itertools.product(*choices)
+        )
+
+    def _argument_names(
+        self: _Elaborator, argument: StaticArgument
+    ) -> tuple[StaticArgument | DeclaredTypeName, ...]:
+        """How a source may write one static argument of a type.
+
+        Parameters
+        ----------
+        argument : StaticArgument
+            The argument.
+
+        Returns
+        -------
+        tuple[StaticArgument | DeclaredTypeName, ...]
+            The argument itself when it reaches no record type; else its
+            names (`_type_names`), empty for a builtin type at a record type.
+        """
+        if isinstance(argument, RecordType):
+            return self._type_names(argument)
+        if not isinstance(argument, TypeApplication) or all(
+            self._argument_names(item) == (item,) for item in argument.arguments
+        ):
+            return (argument,)
+        return () if _is_builtin_type(argument) else self._type_names(argument)
 
     def _written_type(self: _Elaborator, type_: TypeExpr) -> str | None:
         """A declared type as the root module writes it.

@@ -37,7 +37,11 @@ the unit otherwise.
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from quivers.cli.migrations._common import MigrationError, SchemaView
+from quivers.cli.migrations._common import (
+    MigrationError,
+    SchemaView,
+    parse_validated_source,
+)
 from quivers.cli.migrations._features import (
     declaration_line,
     Edit,
@@ -68,7 +72,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.codomain_sized_draws import (
     _numbers,
     _stated,
 )
-from quivers.dsl.program_elaboration import CodomainElement
+from quivers.dsl.program_elaboration import CodomainElement, DeclaredTypeName
 from quivers.qiec.types import render_static
 
 __all__: list[str] = []
@@ -191,6 +195,40 @@ def _after(elements: Sequence[CodomainElement], index: int) -> int:
     for _ in range(elements[index].parts):
         after = _after(elements, after)
     return after
+
+
+def _flat_name(named: DeclaredTypeName) -> str:
+    """A declared type at its arguments, over the flat program's names."""
+    if not named.arguments:
+        return named.name
+    arguments = ", ".join(
+        _flat_name(item) if isinstance(item, DeclaredTypeName) else render_static(item)
+        for item in named.arguments
+    )
+    return f"{named.name}[{arguments}]"
+
+
+def _is_codomain(text: str) -> bool:
+    """Whether a program's arrow can hold a type as it is written.
+
+    Parameters
+    ----------
+    text : str
+        The type.
+
+    Returns
+    -------
+    bool
+        Whether the target's grammar reads it as a codomain; it has no
+        spelling there of a function type or of a type of tables, say.
+    """
+    try:
+        parse_validated_source(
+            "HEAD", f"program p(x : Real) : A -> {text}\n    return x\n".encode()
+        )
+    except MigrationError:
+        return False
+    return True
 
 
 class _Spaces:
@@ -334,12 +372,10 @@ class _Spaces:
                 return f"FinSet {node.written}", f"Positions{node.written}", True
             return node.written, node.written, False
         for named in node.names:
-            arguments = ", ".join(render_static(item) for item in named.arguments)
-            flat = f"{named.name}[{arguments}]" if arguments else named.name
             written = self.context.unit.spelled(
-                self.context.path, factor.program_line, flat
+                self.context.path, factor.program_line, _flat_name(named)
             )
-            if written is not None:
+            if written is not None and _is_codomain(written):
                 name = written.split("[")[0].split(".")[-1]
                 return written, name, False
         raise MigrationError(

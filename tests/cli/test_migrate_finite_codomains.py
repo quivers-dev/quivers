@@ -579,3 +579,50 @@ def test_the_command_leaves_a_refused_file_as_it_was(
     assert migrate_cli.main(_command(path)) != 0
     assert path.read_text() == fence.format(source)
     assert "`ValuesAndFlags` already names" in capsys.readouterr().err
+
+
+_JUMPS = f"""{_ROW}
+family Found[A : Type] : Type
+    constructor Hit : A -> Found[A]
+    constructor Miss : Found[A]
+
+record Jump {{elapsed : Real, event : Int}}
+
+"""
+
+
+def test_a_record_inside_a_type_is_written_by_its_declaration() -> None:
+    """The compiler knows a record type by its fields, which no arrow holds."""
+    source = f"""{_JUMPS}define hit(x : Real) : Found[Found[Jump]] !{{}} =
+    let jump : Jump = {{elapsed = x, event = 1}}
+    return Hit(Hit(jump))
+program next(x : Real) : Row -> Row
+    let k <- hit(x)
+    return k
+"""
+    assert _migrated(source) == source.replace(
+        "Row -> Row", "Row -> Found[Found[Jump]]"
+    )
+
+
+@pytest.mark.parametrize(
+    ("type_", "value"),
+    [
+        pytest.param("{a : Real}", "{a = x}", id="record-no-declaration-names"),
+        pytest.param("Jump[Fin 2]", "[jump, jump]", id="table-of-records"),
+        pytest.param("Real -> Real", "y -> y + x", id="function"),
+    ],
+)
+def test_a_type_no_arrow_holds_is_refused_with_the_remedy(
+    type_: str, value: str
+) -> None:
+    _refused(
+        f"""{_JUMPS}define hit(x : Real) : Found[{type_}] !{{}} =
+    let jump : Jump = {{elapsed = x, event = 1}}
+    return Hit({value})
+program next(x : Real) : Row -> Row
+    let k <- hit(x)
+    return k
+""",
+        r"line \d+, column \d+: .* writes no space of them; declare the object",
+    )
