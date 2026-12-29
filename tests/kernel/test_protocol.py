@@ -99,7 +99,7 @@ def test_kernel_protocol_executes_qiec_and_preserves_silent_errors(tmp_path) -> 
         assert "probability" in reply["evalue"]
         reply = client.execute(
             "object CountRows : FinSet 2\n"
-            "program count_model : CountRows -> CountRows\n"
+            "program count_model : CountRows -> Int\n"
             "    observe count_y : CountRows <- COMPoisson(rate=2.0, dispersion=1.3)\n"
             "    return count_y\nexport count_model\n"
             ":run count_model --data count_y=[1,2]",
