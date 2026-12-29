@@ -7035,6 +7035,13 @@ class _Elaborator(
             )
             return TupleValue(items=items, result_type=product_type(*types))
         if isinstance(authored, surface.LetExprIndex):
+            applied = self._constructor_at_statics(
+                authored, scope, context, static_bindings
+            )
+            if applied is not None:
+                return self._lower_value(
+                    applied, scope, context, static_bindings, path, expected
+                )
             source = self._lower_value(
                 authored.array, scope, context, static_bindings, (*path, "array")
             )

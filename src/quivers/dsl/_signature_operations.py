@@ -57,7 +57,7 @@ from quivers.qiec.checking import (
     ComputationSignature,
     KernelError,
     KernelRegistry,
-    validate_outcome_key,
+    outcome_key_types,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import EffectRow
@@ -149,13 +149,35 @@ def exact_key_type(type_: TypeExpr, registry: KernelRegistry) -> bool:
     -------
     bool
         True for a closed regular algebraic data type over exact scalars
-        (`quivers.qiec.checking.validate_outcome_key`).
+        (`quivers.qiec.checking.outcome_key_types`).
     """
     try:
-        validate_outcome_key(type_, registry)
+        outcome_key_types(type_, registry)
     except KernelError:
         return False
     return True
+
+
+def applies_parameters(type_: TypeExpr, registry: KernelRegistry) -> bool:
+    """Whether a value of an exact type holds a family applied to arguments.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A type that `exact_key_type` admits.
+    registry : KernelRegistry
+        The module's declarations.
+
+    Returns
+    -------
+    bool
+        True when the type, or the type of a part of its values, is a family
+        applied to static arguments.
+    """
+    return any(
+        isinstance(part, TypeApplication) and bool(part.arguments)
+        for part in outcome_key_types(type_, registry)
+    )
 
 
 HASH_MODULUS = 2_147_483_647
@@ -384,11 +406,13 @@ class SignatureOperations:
     def _constant_equal(
         self, type_: TypeExpr, left: Value, right: Value
     ) -> Computation:
-        """Equality of two values of a constant's type, as ``==`` compares them.
+        """Equality of two values of a constant's type.
 
         A value of a closed exact family compares by `structural_equal`,
         the primitive ``==`` lowers to, which the kernel admits on such a
-        type; any other family by its ``eq`` instance.
+        type; any other family by its ``eq`` instance. A type whose values
+        hold a family applied to arguments compares by its instance when it
+        has one, since that instance states how the arguments compare.
 
         Parameters
         ----------
@@ -405,8 +429,13 @@ class SignatureOperations:
         primitive = self._primitive_method(type_, "eq", (left, right))
         if primitive is not None:
             return primitive
-        if isinstance(type_, TypeApplication) and exact_key_type(
-            type_, self.elaborator.registry
+        registry = self.elaborator.registry
+        if (
+            isinstance(type_, TypeApplication)
+            and exact_key_type(type_, registry)
+            and not (
+                applies_parameters(type_, registry) and self.has_instance(type_, "eq")
+            )
         ):
             return Return(value=self.prim("structural_equal", left, right))
         return self._constant_method(type_, "eq", BOOL, (left, right))

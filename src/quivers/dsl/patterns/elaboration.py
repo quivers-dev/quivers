@@ -33,6 +33,7 @@ from quivers.dsl._symbol_families import (
     symbol_family,
 )
 from quivers.dsl.pure_builtins import HOST_ONLY_BUILTINS, PURE_BUILTINS
+from quivers.dsl.static_arguments import value_as_static
 from quivers.dsl.patterns.coverage import Clause, Redundancy, check_coverage
 from quivers.dsl.patterns.decision import (
     DecisionTree,
@@ -960,11 +961,18 @@ class _PatternElaboration:
         for binder, meta in zip(binders, metas, strict=True):
             solved = apply(meta, solution)
             if unsolved(solved):
+                written = f"{constructor.name}[...]({'...' if fields else ''})"
+                bare = (
+                    ""
+                    if fields
+                    else "; the parentheses can be left out when each argument "
+                    "also reads as a value, as a type's name does"
+                )
                 self._fail(
                     authored,
                     f"cannot infer static argument {binder.name!r} of constructor "
-                    f"{constructor.name!r}; annotate the value as (e : T) or give "
-                    f"{constructor.name}[...] explicitly",
+                    f"{constructor.name!r}; annotate the value as (e : T) or write "
+                    f"{written} with its static arguments between the brackets{bare}",
                     code="qiec-index",
                 )
             arguments.append(solved)
@@ -1409,6 +1417,74 @@ class _PatternElaboration:
             return f"the local lambda {name}"
         return None
 
+    def _constructor_at_statics(
+        self: _Elaborator,
+        authored: surface.LetExprNode,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> surface.QiecConstructorValue | None:
+        """The constructor a selection applies to static arguments.
+
+        ``None[Int]`` has the form of a selection from ``None``. Where the name
+        is a constructor's, the brackets hold its static arguments, since no
+        constructor's value has entries to select.
+
+        Parameters
+        ----------
+        authored : surface.LetExprNode
+            The expression written.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope, whose names hide a constructor's.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case.
+
+        Returns
+        -------
+        surface.QiecConstructorValue or None
+            The constructor at its static arguments, with no fields, or
+            ``None`` when the expression is another form or its name is not a
+            constructor's.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an argument between the brackets spells no type and no size.
+        """
+        if not (
+            isinstance(authored, surface.LetExprIndex)
+            and isinstance(authored.array, surface.LetExprVar)
+        ):
+            return None
+        name = authored.array.name
+        if (
+            context.local_type(name) is not None
+            or self._static_element_sort(name, scope, static_bindings) is not None
+            or not self._names_constructor(name)
+        ):
+            return None
+        statics: list[surface.QiecStaticArgument] = []
+        for position, index in enumerate(authored.indices):
+            argument = value_as_static(index)
+            if argument is None:
+                self._fail(
+                    index,
+                    f"static argument {position + 1} of constructor {name!r} is "
+                    "neither a type nor a size here; a product or sum of more than "
+                    "two types is read when parentheses follow the brackets, as in "
+                    f"{name}[...]()",
+                    code="qiec-index",
+                )
+            statics.append(argument)
+        return surface.QiecConstructorValue(
+            constructor=name,
+            static_arguments=tuple(statics),
+            line=authored.line,
+            col=authored.col,
+        )
+
     def _constructor_lambda(
         self: _Elaborator,
         argument: surface.LetExprNode,
@@ -1433,10 +1509,22 @@ class _PatternElaboration:
             ``x1 -> ... -> c(args..., x1, ...)``, or ``None`` when the
             argument is not a constructor name or partial application.
         """
+        statics: tuple[surface.QiecStaticArgument, ...] = ()
         if isinstance(argument, surface.LetExprVar):
             name, given = argument.name, ()
         elif isinstance(argument, surface.LetExprCall) and not argument.arg_names:
             name, given = argument.func, argument.args
+        elif isinstance(argument, surface.QiecConstructorValue):
+            name, given = argument.constructor, argument.fields
+            statics = argument.static_arguments
+        elif isinstance(argument, surface.LetExprIndex) and isinstance(
+            argument.array, surface.LetExprVar
+        ):
+            name, given = argument.array.name, ()
+            read = tuple(value_as_static(index) for index in argument.indices)
+            statics = tuple(item for item in read if item is not None)
+            if len(statics) != len(read):
+                return None
         else:
             return None
         candidates = self._constructor_candidates(name)
@@ -1448,17 +1536,25 @@ class _PatternElaboration:
         names = tuple(
             f"__constructor_argument_{position}" for position in range(parameters)
         )
-        body: surface.LetExprNode = surface.LetExprCall(
-            func=name,
-            args=(
-                *given,
-                *(
-                    surface.LetExprVar(name=item, line=argument.line, col=argument.col)
-                    for item in names
-                ),
+        fields = (
+            *given,
+            *(
+                surface.LetExprVar(name=item, line=argument.line, col=argument.col)
+                for item in names
             ),
-            line=argument.line,
-            col=argument.col,
+        )
+        body: surface.LetExprNode = (
+            surface.QiecConstructorValue(
+                constructor=name,
+                static_arguments=statics,
+                fields=fields,
+                line=argument.line,
+                col=argument.col,
+            )
+            if statics
+            else surface.LetExprCall(
+                func=name, args=fields, line=argument.line, col=argument.col
+            )
         )
         for item in reversed(names):
             body = surface.LetExprLambda(

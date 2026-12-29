@@ -186,10 +186,12 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
+from quivers.qiec._regular_families import RegularFamilies
 from quivers.qiec.axes import (
     FiniteAxisError,
     axis_size,
     check_axes,
+    constructor_field_types,
     dimension_size,
     permuted_axes_note,
 )
@@ -4628,12 +4630,7 @@ def validate_outcome_key(
     *,
     requirement: str = "deduction outcome keys require exact structural equality",
 ) -> None:
-    """Require a discrete scalar or a closed regular algebraic data type.
-
-    On this domain constructor values compare their nominal identities and
-    their ordered fields recursively. Each admitted scalar representation
-    has exact value equality, so the resulting equality is structural by
-    induction on finite values. The visited set handles recursive families.
+    """Require a type whose values `structural_equal` compares.
 
     Parameters
     ----------
@@ -4647,24 +4644,71 @@ def validate_outcome_key(
     Raises
     ------
     KernelError
-        The type or one of its fields lacks the supported structural equality.
+        The type is outside those `outcome_key_types` admits.
+    """
+    outcome_key_types(type_, registry, requirement=requirement)
+
+
+def outcome_key_types(
+    type_: TypeExpr,
+    registry: KernelRegistry,
+    *,
+    requirement: str = "deduction outcome keys require exact structural equality",
+) -> tuple[TypeExpr, ...]:
+    """The types equality visits in a discrete scalar or closed regular family.
+
+    On this domain constructor values compare their nominal identities and
+    their ordered fields recursively. Each admitted scalar representation
+    has exact value equality, so the resulting equality is structural by
+    induction on finite values. A family with parameters is read at its
+    arguments: ``Option[Int]`` compares and ``Option[Real]`` does not. The
+    visited set handles recursive families, and a family whose recursion
+    applies it at ever new arguments has no finite set of field types to
+    check, so it is refused.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The checked result type of the key computation.
+    registry : KernelRegistry
+        The closed families and constructor declarations used by the type.
+    requirement : str
+        The exact equality requirement, used in diagnostics.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...]
+        The type and those of its values' parts, builtin scalars left out,
+        each once.
+
+    Raises
+    ------
+    KernelError
+        The type or one of its fields lacks the supported structural equality,
+        or a family's recursion never repeats a type.
     """
     families = {
         family.type_constructor: family for family in registry.families.values()
     }
     pending = [type_]
-    visited: set[TypeExpr] = set()
+    visited: dict[TypeExpr, None] = {}
+    regular = False
     while pending:
         current = pending.pop()
         if current in visited or current in (BOOL, INT, STRING, UNIT):
             continue
-        visited.add(current)
+        visited[current] = None
         family = (
             families.get(current.constructor)
             if isinstance(current, TypeApplication)
             else None
         )
-        if family is None or not family.closed or family.parameters or family.indices:
+        if (
+            family is None
+            or not isinstance(current, TypeApplication)
+            or not family.closed
+            or family.indices
+        ):
             raise KernelError(
                 phrase(
                     f"{requirement}; ",
@@ -4673,6 +4717,18 @@ def validate_outcome_key(
                 ),
                 "qiec-type",
             )
+        if family.parameters and not regular:
+            irregular = RegularFamilies(
+                registry.families, registry.constructors
+            ).irregular(type_)
+            if irregular is not None:
+                raise KernelError(
+                    f"{requirement}; the recursion of {irregular.name!r} applies "
+                    "the family at arguments that never repeat, so its fields "
+                    "have no finite set of types to compare",
+                    "qiec-type",
+                )
+            regular = True
         for identity in family.constructors:
             constructor = registry.constructors.get(identity)
             if constructor is None or constructor.telescope:
@@ -4681,7 +4737,8 @@ def validate_outcome_key(
                     f"{family.name!r} must have ordinary closed constructors",
                     "qiec-type",
                 )
-            pending.extend(field.type for field in constructor.fields)
+            pending.extend(constructor_field_types(family, constructor, current))
+    return tuple(visited)
 
 
 def _infer_primitive_application(

@@ -1167,7 +1167,8 @@ constructors are `D.classify.outcome_end` and
 `D.classify.outcome_entry(key, weight, tail)`, where `key : K`.
 
 The key type may be `Bool`, `Int`, `String`, `Unit`, or a closed algebraic
-family without parameters or indices whose fields have these key types.
+family without indices whose fields have these key types. A family with parameters is read at
+its arguments: `std.data.Option[Int]` can be a key, and `std.data.Option[Real]` cannot.
 Constructor identity and ordered field
 values determine equality, recursively. The query refuses key types whose
 equality it has not established, including `Real`, functions, and indexed

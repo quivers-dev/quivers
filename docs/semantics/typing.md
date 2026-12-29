@@ -488,7 +488,14 @@ first-order unification over static terms [@pottier2014hindley]. A field is chec
 type once that type is solved, and synthesized otherwise. The solution instantiates the core
 constructor value, which states every static argument, so the core and every target see what an
 explicit application would have produced. An equation that fails is reported with both sides; a
-metavariable left unsolved is reported with a request for an annotation.
+metavariable left unsolved is reported with a request for an annotation or for the static arguments.
+A constructor with no fields states them as `c[T]()` or `c[T]`: brackets after a name that resolves to
+a constructor, and that no local hides, hold static arguments.
+
+On values of a closed family, `==` and `!=` compare constructors and fields. The fields are read at
+the family's arguments and must be exact: `Bool`, `Int`, `String`, `Unit`, or another such family. A
+family whose recursion applies it at arguments that never repeat, such as a constructor of `Nest[A]`
+with a field `Nest[Option[A]]`, has no finite set of field types to compare and is refused.
 
 A name that several families declare is resolved by the expected type when it is one of those
 families, and is otherwise refused with every candidate listed. Qualification `F.c` and annotation

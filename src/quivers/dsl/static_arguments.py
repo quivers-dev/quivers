@@ -8,6 +8,8 @@ binder. These helpers work on the written form, before that resolution:
 
 * `static_as_index` reads it as an index term, a sum as ``nat_add`` and a
   product as ``nat_mul``, for a position known to be an index binder;
+* `value_as_static` reads a value expression as the static argument with the
+  same spelling, as the ``Int`` of ``None[Int]`` is written;
 * `rename_static_argument` substitutes static arguments for the names
   inside one, as applying a template to its static arguments does;
 * `rename_template_statics` renames the statics a template's body writes
@@ -20,7 +22,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from quivers.dsl.ast_nodes.axes import QiecFinType, QiecTensorType
+from quivers.dsl.ast_nodes.let_expressions import (
+    LetExprBinOp,
+    LetExprCall,
+    LetExprIndex,
+    LetExprLiteral,
+    LetExprNode,
+    LetExprVar,
+)
 from quivers.dsl.ast_nodes.qiec import (
+    QiecConstructorValue,
     QiecFunctionType,
     QiecIndexApplication,
     QiecIndexExpr,
@@ -101,6 +112,75 @@ def static_as_index(argument: QiecStaticArgument) -> QiecIndexExpr:
         f"line {argument.line}, col {argument.col}: {written} is a type, but a "
         "size is expected here"
     )
+
+
+def value_as_static(value: LetExprNode) -> QiecStaticArgument | None:
+    """Read a value expression as the static argument spelled the same way.
+
+    ``None[Int]`` has the form of a selection, so ``Int`` arrives as a value
+    expression. A name is a type name, a literal an index literal, a selection
+    or a call a type application, and a sum or a product the type of its
+    operands. A chain ``A * B * C`` is no longer told from ``(A * B) * C``,
+    which is another type, so a chain has no reading.
+
+    Parameters
+    ----------
+    value : LetExprNode
+        The expression between the brackets.
+
+    Returns
+    -------
+    QiecStaticArgument or None
+        The argument, or ``None`` when the expression spells no type and no
+        size, or spells more than one.
+    """
+    line, col = getattr(value, "line", 0), getattr(value, "col", 0)
+    if isinstance(value, LetExprVar):
+        return QiecTypeName(name=value.name, line=line, col=col)
+    if isinstance(value, LetExprLiteral):
+        if not value.integral or value.value < 0:
+            return None
+        return QiecIndexLiteral(value=int(value.value), line=line, col=col)
+    if isinstance(value, LetExprBinOp):
+        if value.op not in ("+", "*") or (
+            isinstance(value.left, LetExprBinOp) and value.left.op == value.op
+        ):
+            return None
+        left, right = value_as_static(value.left), value_as_static(value.right)
+        if left is None or right is None:
+            return None
+        if value.op == "+":
+            return QiecSumType(summands=(left, right), line=line, col=col)
+        return QiecProductType(components=(left, right), line=line, col=col)
+    if isinstance(value, LetExprIndex) and isinstance(value.array, LetExprVar):
+        name, statics, sizes = value.array.name, value.indices, ()
+    elif isinstance(value, LetExprCall) and not value.arg_names:
+        name, statics, sizes = value.func, (), value.args
+    elif isinstance(value, QiecConstructorValue) and not value.field_names:
+        name, statics, sizes = value.constructor, (), value.fields
+    else:
+        return None
+    arguments = tuple(value_as_static(item) for item in statics)
+    indices = tuple(value_as_static(item) for item in sizes)
+    if None in arguments or None in indices:
+        return None
+    given = (
+        value.static_arguments
+        if isinstance(value, QiecConstructorValue)
+        else tuple(item for item in arguments if item is not None)
+    )
+    try:
+        return QiecTypeApplication(
+            constructor=name,
+            static_arguments=given,
+            indices=tuple(
+                static_as_index(item) for item in indices if item is not None
+            ),
+            line=line,
+            col=col,
+        )
+    except StaticIndexError:
+        return None
 
 
 def rename_static_argument(
