@@ -31,6 +31,7 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.simplex_literals import (
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads, parse
 from quivers.qiec import sample_program
+from quivers.qiec.entries import HostValue
 
 _F64 = torch.float64
 _AT_HEAD = compose_unit_migration("v0.97.0", "HEAD")
@@ -577,6 +578,128 @@ def test_a_program_keeps_the_joint_v0_97_0_gave_it(name: str) -> None:
     assert machine == pytest.approx(case.expected, abs=1e-12)
     assert compiled == pytest.approx(case.expected, abs=1e-12)
     assert case.expected == pytest.approx(case.released, abs=5e-7)
+
+
+RETURNED = {
+    "gathered-table": (
+        """object Row : FinSet 5
+object Kind : FinSet 3
+object Class : FinSet 4
+object Out : Real 4
+program p : Row -> Out
+    let e : Kind <- sample Normal(loc=0.0, scale=1.0)
+    let table = factor k : Kind, c : Class in sigmoid(e[k] + real(c))
+    let probs = table[idx]
+    observe y : Row <- Categorical(probs={probs})
+    return table
+export p
+""",
+        "probs",
+    ),
+    "drawn-weights": (
+        """object Row : FinSet 3
+object Class : FinSet 2
+object Out : Real 1
+program p : Row -> Out
+    let pa : Class <- sample HalfNormal(scale=1.0)
+    marginalize a : Class <- Categorical(probs={probs})
+        observe y : Row <- Normal(loc=pa[a], scale=1.0)
+    return pa
+export p
+""",
+        "pa",
+    ),
+}
+
+
+def _returned(
+    name: str, data: dict[str, torch.Tensor], drawn: str, at: torch.Tensor
+) -> tuple[HostValue, float, float]:
+    """The value and the two joints of a migrated program that returns its weights."""
+    source, argument = RETURNED[name]
+    migrated = _migrated(source.replace("{probs}", argument))
+    assert f"Categorical(probs=normalize({argument}))" in migrated
+    program = loads(migrated)
+    core = program.qiec
+    assert core is not None
+    machine = sample_program(core, "p", data=data, sites={drawn: at})
+    compiled = program.morphism
+    assert isinstance(compiled, MonadicProgram)
+    given = {**data, drawn: at}
+    scored = compiled.log_joint(torch.zeros(1, 1, dtype=_F64), given)
+    return machine.value, float(machine.log_joint), float(scored.reshape(-1)[0])
+
+
+def test_a_gathered_table_is_returned_as_it_was_computed() -> None:
+    """Each observed row is divided by its sum, and the table is not."""
+    effects, rows, seen = (-1.0, 0.25, 2.0), (0, 1, 2, 1, 0), (1, 2, 3, 0, 3)
+    value, *joints = _returned(
+        "gathered-table",
+        {"idx": torch.tensor(rows), "y": torch.tensor(seen)},
+        "e",
+        _vector(*effects),
+    )
+    table = [
+        [1.0 / (1.0 + math.exp(-effect - place)) for place in range(4)]
+        for effect in effects
+    ]
+    assert isinstance(value, torch.Tensor)
+    torch.testing.assert_close(value, torch.tensor(table), rtol=0.0, atol=1e-12)
+    expected = math.fsum(_normal(effect) for effect in effects) + math.fsum(
+        _share(table[row], entry) for row, entry in zip(rows, seen, strict=True)
+    )
+    assert joints == pytest.approx([expected, expected], abs=1e-12)
+
+
+def test_drawn_weights_are_returned_as_they_were_drawn() -> None:
+    """The class law reads the shares, and the locations read the weights."""
+    weights, seen = (1.0, 2.0), (0.1, 0.2, 0.3)
+    value, *joints = _returned(
+        "drawn-weights", {"y": _vector(*seen)}, "pa", _vector(*weights)
+    )
+    assert isinstance(value, torch.Tensor)
+    assert value.tolist() == list(weights)
+    expected = _half(*weights) + math.log(
+        math.fsum(
+            weight / 3.0 * math.exp(math.fsum(_normal(y, weight) for y in seen))
+            for weight in weights
+        )
+    )
+    assert joints == pytest.approx([expected, expected], abs=1e-12)
+
+
+FORWARDED = """import std.weights as Weights
+
+object Trial : FinSet 1
+
+program respond(cells : Real[Fin 2], bin : Fin 2) : Trial -> Trial
+    let position = int(bin)
+    observe bin <- Categorical(probs=cells)
+    return position
+
+define weighed(cells : Real[Fin 2], bin : Int) : Int * LogWeight !{} =
+    handle score with Weights.weigh[Int] in
+        respond(cells, from_int[Fin 2](bin))
+
+define weight(i : Int) : Real !{} =
+    return real(i) * 0.25
+
+define mass(bin : Int) : Real !{} =
+    let cells <- traverse([1, 2], i -> weight(i))
+    let run <- weighed(cells, bin)
+    return exp(weight_value(run[1])) * sum(cells)
+"""
+
+
+@pytest.mark.parametrize(("position", "expected"), [(0, 0.25), (1, 0.5)])
+def test_forwarded_weights_are_normalized_only_in_the_law(
+    position: int, expected: float
+) -> None:
+    """The law scores a share, and its product with the total is the weight."""
+    migrated = _migrated(FORWARDED)
+    assert migrated.count("normalize(") == 1
+    value = loads(migrated).run("mass", position).value
+    assert float(value) == pytest.approx(expected, abs=1e-12)
 
 
 def test_weights_of_a_thousand_orders_keep_their_logarithms() -> None:
