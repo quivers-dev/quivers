@@ -134,6 +134,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
 
 ### Added
 
+- `qvr ci provenance-check FILE...` checks provenance declarations before their release exists, with the checks of `qvr ci plan` and without a tag or credentials. It computes the relation and the change that a pair omits, prints the completed declaration, and refuses a stated value that differs. The files need not be listed in `[provenance].claims`.
 - A parameter may range over any of its draw's axes, in any order. With `|N| = 2` and `|C| = 4`, `observe y : N <- Normal(loc=u, scale=0.5) [over=C]` accepts `u : Real[Fin N]` and `u : Real[Fin C, Fin N]`. No transpile target writes such a parameter yet, and each refuses the program.
 - `quivers.qiec.finite_refutation` provides the certificate `FiniteRefutation` and its checker `refutation_defect`.
 - `quivers.incremental.engine_parts`, `dependency_identities` and `required_distributions` give the parts of the engine identity.
