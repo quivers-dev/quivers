@@ -10,7 +10,7 @@ from quivers.inference.svi import _prepare_optimizer
 from quivers.modeling import Model, VariationalMethod
 
 SOURCE = """object Row : FinSet _
-program model(y:Real[Fin Row]) : Row -> Row
+program model(y:Real[Fin Row]) : Row -> Real 1
     observe y : Row <- Normal(loc=0.25,scale=0.7)
     return y
 export model

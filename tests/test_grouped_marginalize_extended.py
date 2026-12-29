@@ -429,7 +429,7 @@ class TestSurfaceCompileErrors:
         object Resp : FinSet 6
         object Class : FinSet 2
 
-        program demo : Resp -> Resp
+        program demo : Resp -> Real 1
             let probs : Class <- sample HalfNormal(scale=1.0)
             marginalize cls : Class <- Categorical(probs=probs) [over=Item]
                 let other : Resp <- sample HalfNormal(scale=1.0)

@@ -145,7 +145,7 @@ def test_rejects_zero_cutpoints() -> None:
 def test_dsl_inline_observe_with_per_row_cutpoints() -> None:
     program = loads("""
 object Resp : FinSet 6
-program ord : Resp -> Resp
+program ord : Resp -> Int
     let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=row_cuts)
     return y
@@ -179,7 +179,7 @@ def test_dsl_inline_observe_with_participant_indexed_cutpoints() -> None:
     """
     program = loads("""
 object Resp : FinSet 6
-program ord : Resp -> Resp
+program ord : Resp -> Int
     let eta <- sample Normal(loc=0.0, scale=1.0)
     let row_cuts = cutpoints[participant_idx]
     observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=row_cuts)
@@ -226,7 +226,7 @@ def test_dsl_inline_observe_with_shared_cutpoints_vector() -> None:
     program = loads("""
 object Cut  : FinSet 4
 object Resp : FinSet 100
-program ordinal : Resp -> Resp
+program ordinal : Resp -> Int
     let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=base)
     return y
@@ -273,7 +273,7 @@ def test_dsl_inline_observe_with_sampled_cutpoints_vector() -> None:
     program = loads("""
 object Cut  : FinSet 4
 object Resp : FinSet 100
-program ordinal : Resp -> Resp
+program ordinal : Resp -> Int
     let eta <- sample Normal(loc=0.0, scale=1.0)
     let base <- sample Normal(loc=0.0, scale=2.0) [over=Cut]
     observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=base)
