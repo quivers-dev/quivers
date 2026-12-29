@@ -8,10 +8,12 @@ earlier release's environment is the command
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
 import tomllib
+from itertools import chain
 from pathlib import Path
 
 import pytest
@@ -105,6 +107,13 @@ from tests.cli.release_values.records import (
     encode,
 )
 from tests.cli.release_values.rounding import machine_name
+from tests.cli.release_values.seconds import (
+    Measured,
+    Side,
+    divide,
+    measured,
+    with_records,
+)
 
 PREVIOUS, WORKING = previous_release(sys.executable), working_release()
 
@@ -1255,6 +1264,47 @@ def test_a_refusal_carries_the_row_that_gives_it(tmp_path: Path) -> None:
     assert refused.row == "simplex_literals", refused.reason
 
 
+def test_the_slow_files_go_to_parts_of_their_own() -> None:
+    """The longer of a part's two sides is what a job has to finish."""
+    seconds = Measured(
+        before=Side(rest=1.0, files={"a": 90.0, "b": 80.0}),
+        after=Side(rest=1.0, files={"c": 70.0}),
+    )
+    units = [(name,) for name in "abcdefgh"]
+    parts = divide(units, 3, seconds)
+    assert sorted(chain(*parts)) == units
+    assert [part[0] for part in parts] == [("a",), ("b",), ("c",)]
+    loads = [
+        max(map(sum, zip(*(seconds.of(unit) for unit in part), strict=True)))
+        for part in parts
+    ]
+    assert max(loads) == 90.0
+    assert parts == divide(units, 3, seconds)
+
+
+def test_no_part_of_the_comparison_nears_its_time_limit() -> None:
+    """A part has 26 minutes, and a runner may take a third longer than another."""
+    workflow = (REPOSITORY / ".github" / "workflows" / "ci.yml").read_text()
+    found = re.search(r"RELEASE_PARTS: (\d+)", workflow)
+    assert found is not None
+    kept = measured()
+    assert kept.before.files
+    assert kept.before.rest > 0
+    named = sorted({*kept.before.files, *kept.after.files})
+    # A release has about 3000 files, most of them texts of the tests.
+    units = [(name,) for name in named] + [(f"other {n}",) for n in range(3000)]
+    for part in divide(units, int(found[1]), kept):
+        before, after = map(sum, zip(*(kept.of(unit) for unit in part), strict=True))
+        assert max(before, after) <= 26 * 60 * 3 / 4, part[:3]
+
+
+def test_a_run_replaces_the_seconds_of_the_files_it_read() -> None:
+    kept = Side(rest=0.5, files={"gone": 5.0, "slow": 9.0, "other": 7.0})
+    new = with_records(kept, {"slow": 1.0, "gone": 30.04, "short": 0.5})
+    assert new == Side(rest=0.75, files={"gone": 30.0, "other": 7.0})
+    assert with_records(kept, {}) == kept
+
+
 def test_files_that_import_each_other_stay_in_one_shard(tmp_path: Path) -> None:
     (tmp_path / "lib").mkdir()
     (tmp_path / "pack" / "src").mkdir(parents=True)
@@ -1275,7 +1325,8 @@ def test_files_that_import_each_other_stay_in_one_shard(tmp_path: Path) -> None:
         ("pack/src/a.qvr", "pack/src/b.qvr"),
     ]
     parts = [shard(units, f"{index}/2") for index in (1, 2)]
-    assert parts == [[units[0], units[2]], [units[1]]]
+    assert sorted(chain(*parts)) == units
+    assert all(parts)
     assert shard(units, "1/1") == units
     for part in ("0/2", "3/2", "2", "a/b"):
         with pytest.raises(ValueError, match="is no part"):

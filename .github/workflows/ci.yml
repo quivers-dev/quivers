@@ -61,7 +61,8 @@ jobs:
         id: gallery
         run: echo "groups=$(python tools/fetch_gallery_packages.py --groups)" >> "$GITHUB_OUTPUT"
       # How many jobs the release comparison is divided among at each release.
-      # Raise it when one nears its time limit; nothing else counts the parts.
+      # `tests/cli/release_values/seconds.json` balances them, and a test
+      # refuses a number of parts that leaves one of them near its time limit.
       - name: Divide the release comparison
         id: release
         env:
@@ -505,6 +506,68 @@ jobs:
       - name: Check the assembled transpilation support page
         run: python -m tests.transpile.support_matrix --reports reports-of-this-run --check
 
+  # The previous release reads the gallery's published packages at its own
+  # surface, and migrating them takes it as long as it takes this commit. These
+  # jobs do that once, as "Read gallery packages" does for this commit, so that
+  # no part of the comparison spends its time on it.
+  release-packages:
+    name: Read gallery packages at the previous release (${{ join(matrix.group, ', ') }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.gallery-groups) }}
+    env:
+      EXAMPLES: ${{ join(matrix.group, ' ') }}
+      ARCHIVE: ${{ strategy.job-index }}.tar.gz
+      UV_TORCH_BACKEND: cpu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-environment
+        with:
+          extras: arcweight,data,formulas,layers
+          dependencies: ${{ env.DEPENDENCIES }}
+      - uses: ./.github/actions/previous-release
+      - name: Restore the copies
+        id: copies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ strategy.job-index }}.tar.gz
+          key: >-
+            release-packages-${{ env.PREVIOUS }}-${{ join(matrix.group, '-') }}-${{
+            hashFiles('uv.lock') }}
+      # An example that the previous release lacks has no program to compare.
+      - name: Fetch the packages of these examples at the previous release
+        if: steps.copies.outputs.cache-hit != 'true'
+        run: |
+          read -ra examples <<< "$EXAMPLES"
+          mkdir -p "$RUNNER_TEMP/gallery" ~/.cache/quivers/surfaces
+          for example in "${examples[@]}"; do
+            source="docs/examples/source/$example"
+            git cat-file -e "$PREVIOUS:$source/qvr.toml" || continue
+            git archive "$PREVIOUS" "$source" | tar -x -C "$RUNNER_TEMP/gallery"
+            for verb in lock fetch; do
+              (cd "$RUNNER_TEMP/gallery/$source" \
+                && "$RUNNER_TEMP/previous/bin/python" -m quivers.cli "$verb")
+            done
+          done
+          tar -czf "$ARCHIVE" -C ~/.cache/quivers surfaces
+      - name: Keep the copies
+        if: github.ref == 'refs/heads/main' && steps.copies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ strategy.job-index }}.tar.gz
+          key: ${{ steps.copies.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-packages-${{ strategy.job-index }}
+          path: ${{ strategy.job-index }}.tar.gz
+          retention-days: 7
+
   # What each program of the previous release returned and scored there: the
   # programs of this repository, those its tests hold as text, and those of the
   # published packages the gallery pins. The records depend on the previous
@@ -512,7 +575,7 @@ jobs:
   # and the tool makes them again when one of these changed.
   release-records:
     name: Record the previous release (${{ matrix.part }})
-    needs: [plan, gallery-packages]
+    needs: [plan, release-packages]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -537,27 +600,21 @@ jobs:
         with:
           extras: arcweight,data,formulas,layers
           dependencies: ${{ env.DEPENDENCIES }}
-      - name: Restore the gallery packages read at this surface
-        uses: ./.github/actions/gallery-packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          groups: ${{ needs.plan.outputs.gallery-groups }}
-      - name: Install the previous release separately
+          pattern: release-packages-*
+          path: ${{ runner.temp }}/release-packages
+          merge-multiple: true
+      - name: Restore the gallery packages read at the previous release
+        env:
+          GROUPS_WANTED: ${{ needs.plan.outputs.gallery-groups }}
         run: |
-          release=$(python -m tests.cli.release_values.previous_release)
-          git fetch --no-tags --depth=1 origin "refs/tags/$release:refs/tags/$release"
-          uv venv --python 3.14 "$RUNNER_TEMP/previous"
-          # The packages of this environment at the same versions, so that
-          # Quivers alone differs between the releases.
-          uv pip freeze --exclude-editable | grep -iv '^quivers\b' \
-            > "$RUNNER_TEMP/same.txt"
-          uv pip install --python "$RUNNER_TEMP/previous/bin/python" \
-            --constraint "$RUNNER_TEMP/same.txt" \
-            "quivers[arcweight,data,formulas,layers]==${release#v}"
-          uv pip freeze --python "$RUNNER_TEMP/previous/bin/python" \
-            | grep -iv '^quivers\b' > "$RUNNER_TEMP/previous.txt"
-          test -z "$(comm -13 <(sort "$RUNNER_TEMP/same.txt") \
-            <(sort "$RUNNER_TEMP/previous.txt"))"
-          echo "PREVIOUS=$release" >> "$GITHUB_ENV"
+          mkdir -p ~/.cache/quivers
+          wanted=$(jq length <<< "$GROUPS_WANTED")
+          for ((group = 0; group < wanted; group++)); do
+            tar -xzf "$RUNNER_TEMP/release-packages/$group.tar.gz" -C ~/.cache/quivers
+          done
+      - uses: ./.github/actions/previous-release
       - name: Restore the records
         id: records
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -567,6 +624,7 @@ jobs:
             release-records-${{ env.PREVIOUS }}-${{ matrix.part }}-of-${{
             strategy.job-total }}-${{
             hashFiles('tests/cli/release_values/*.py',
+            'tests/cli/release_values/seconds.json',
             'src/quivers/qiec/families.py', 'uv.lock') }}
       - name: Run the programs at the previous release
         run: |
@@ -574,6 +632,8 @@ jobs:
             --previous "$RUNNER_TEMP/previous/bin/python" \
             --from "$PREVIOUS" --ref "$PREVIOUS" --commit "$GITHUB_SHA" \
             --seconds 1500 --shard "$PART" --record "$RUNNER_TEMP/records"
+        # The job goes on past this limit, so what was read is still uploaded.
+        timeout-minutes: 26
       - name: Keep the records
         if: github.ref == 'refs/heads/main' && steps.records.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -581,6 +641,7 @@ jobs:
           path: ${{ runner.temp }}/records
           key: ${{ steps.records.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: release-records-${{ matrix.part }}
           path: ${{ runner.temp }}/records
@@ -594,6 +655,11 @@ jobs:
   release-values:
     name: Compare release values (${{ matrix.part }})
     needs: [plan, gallery-packages, release-records]
+    # A part whose records failed fails here for want of them, and the other
+    # parts are compared.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success'
+      && needs.gallery-packages.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -622,23 +688,7 @@ jobs:
         uses: ./.github/actions/gallery-packages
         with:
           groups: ${{ needs.plan.outputs.gallery-groups }}
-      - name: Install the previous release separately
-        run: |
-          release=$(python -m tests.cli.release_values.previous_release)
-          git fetch --no-tags --depth=1 origin "refs/tags/$release:refs/tags/$release"
-          uv venv --python 3.14 "$RUNNER_TEMP/previous"
-          # The packages of this environment at the same versions, so that
-          # Quivers alone differs between the releases.
-          uv pip freeze --exclude-editable | grep -iv '^quivers\b' \
-            > "$RUNNER_TEMP/same.txt"
-          uv pip install --python "$RUNNER_TEMP/previous/bin/python" \
-            --constraint "$RUNNER_TEMP/same.txt" \
-            "quivers[arcweight,data,formulas,layers]==${release#v}"
-          uv pip freeze --python "$RUNNER_TEMP/previous/bin/python" \
-            | grep -iv '^quivers\b' > "$RUNNER_TEMP/previous.txt"
-          test -z "$(comm -13 <(sort "$RUNNER_TEMP/same.txt") \
-            <(sort "$RUNNER_TEMP/previous.txt"))"
-          echo "PREVIOUS=$release" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/previous-release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-records-${{ matrix.part }}
@@ -653,6 +703,7 @@ jobs:
             --seconds 1500 --shard "$PART" --require-pins \
             --recorded "$RUNNER_TEMP/records" --work "$RUNNER_TEMP/results" \
             2>&1 | tee "$RUNNER_TEMP/results/report.txt"
+        timeout-minutes: 26
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -681,6 +732,7 @@ jobs:
       - probe
       - timing
       - coverage
+      - release-packages
       - release-records
       - release-values
     runs-on: ubuntu-latest

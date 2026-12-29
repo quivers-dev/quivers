@@ -94,6 +94,7 @@ from tests.cli.release_values.compiled_densities import (
     OUTSIDE_LAW,
 )
 from tests.cli.release_values.fixtures import assemble_fragments, migration_units
+from tests.cli.release_values.seconds import SECONDS, divide, measured
 from tests.cli.release_values.migrate_programs import (
     MigratedUnit,
     MigrationJob,
@@ -779,7 +780,8 @@ def shard(units: Sequence[tuple[str, ...]], part: str) -> list[tuple[str, ...]]:
     Returns
     -------
     list[tuple[str, ...]]
-        The units of the part. Each unit is in one part.
+        The units of the part. Each unit is in one part, and the parts need
+        about the same time by the seconds of an earlier run.
 
     Raises
     ------
@@ -789,7 +791,7 @@ def shard(units: Sequence[tuple[str, ...]], part: str) -> list[tuple[str, ...]]:
     index, _, count = part.partition("/")
     if not (index.isdecimal() and count.isdecimal() and 0 < int(index) <= int(count)):
         raise ValueError(f"{part!r} is no part, such as 2/8")
-    return list(units[int(index) - 1 :: int(count)])
+    return divide(units, int(count), measured())[int(index) - 1]
 
 
 def migrate(
@@ -996,6 +998,13 @@ def read_programs(
             with log.open("a") as output:
                 output.write(record.model_dump_json() + "\n")
             found[record.path] = record
+        read = [found[file.path] for file in batch if file.path in found]
+        slowest = max(read, key=lambda record: record.seconds)
+        print(
+            f"{log.stem}: {sum(file.path in found for file in files)} of "
+            f"{len(files)} files; {slowest.path} took {slowest.seconds:.0f} s",
+            flush=True,
+        )
     job.unlink(missing_ok=True)
     return found
 
@@ -1419,16 +1428,16 @@ def record_key(python: str, revision: str, part: str, laws: str) -> str:
     Returns
     -------
     str
-        A digest of these, of this package's modules, and of the packages
-        installed in the environment. Records with the same key are the ones
-        that another run would make.
+        A digest of these, of this package's modules, of the seconds that
+        divide the files, and of the packages installed in the environment.
+        Records with the same key are the ones that another run would make.
     """
     listed = "from importlib.metadata import distributions as d; print(sorted({(i.name, i.version) for i in d()}))"
     installed = subprocess.run(
         [python, "-c", listed], capture_output=True, text=True, check=True
     ).stdout
     modules = [path.read_text() for path in sorted(Path(__file__).parent.glob("*.py"))]
-    parts = (revision, part, laws, installed, *modules)
+    parts = (revision, part, laws, installed, SECONDS.read_text(), *modules)
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 

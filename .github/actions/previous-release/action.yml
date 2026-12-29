@@ -1,0 +1,26 @@
+name: Install the previous release
+description: >-
+  Install the release that the comparison of values starts from in an environment
+  of its own, `$RUNNER_TEMP/previous`, with the packages of this environment at
+  the same versions, and name it in `$PREVIOUS`. The step fails unless Quivers
+  alone differs between the two environments.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the previous release separately
+      shell: bash
+      run: |
+        release=$(python -m tests.cli.release_values.previous_release)
+        git fetch --no-tags --depth=1 origin "refs/tags/$release:refs/tags/$release"
+        uv venv --python 3.14 "$RUNNER_TEMP/previous"
+        uv pip freeze --exclude-editable | grep -iv '^quivers\b' \
+          > "$RUNNER_TEMP/same.txt"
+        uv pip install --python "$RUNNER_TEMP/previous/bin/python" \
+          --constraint "$RUNNER_TEMP/same.txt" \
+          "quivers[arcweight,data,formulas,layers]==${release#v}"
+        uv pip freeze --python "$RUNNER_TEMP/previous/bin/python" \
+          | grep -iv '^quivers\b' > "$RUNNER_TEMP/previous.txt"
+        test -z "$(comm -13 <(sort "$RUNNER_TEMP/same.txt") \
+          <(sort "$RUNNER_TEMP/previous.txt"))"
+        echo "PREVIOUS=$release" >> "$GITHUB_ENV"
