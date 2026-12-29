@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 import torch
 import torch.distributions as distributions
+from torch.distributions import constraints
 
 from quivers.continuous.family_spec import ParamSpec
 from quivers.continuous import inline, param_transforms
+from quivers.continuous.tensor_backend import TensorBackend
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
+from quivers.effects.interpreter import REFERENCE_EVALUATOR
+from quivers.effects.joint_plan import COMPILED_EVALUATOR
+from quivers.qiec import QiecModule, run_named
+from quivers.qiec.execution import parse_static_arguments
+from quivers.qiec.numbers import NumberDomain
 
 
 @pytest.mark.parametrize(
@@ -207,3 +215,115 @@ export score_normal
         match="at site 'y', Normal scale must be a finite positive real number",
     ):
         program.log_joint(run, values)
+
+
+_CHOICE = """
+object One : FinSet 1
+program choice(weights : Real[Fin 4]) : One -> Int
+    observe z : One <- Categorical(probs=weights)
+    let point = 0
+    return point
+export choice
+"""
+
+_CHOICES = """
+define given[n : Nat, v : Nat](p : Real[Fin n, Fin v], id : Int[Fin n]) : Real[Fin n] !{} =
+    return for i : Fin n. weight_value(log_prob(Categorical(probs=p[i]), id[i]))
+define level[n : Nat](p : Real[Fin n], id : Int[Fin n]) : Real[Fin n] !{} =
+    return for i : Fin n. weight_value(log_prob(Categorical(probs=for j : Fin 4. p[i]), id[i]))
+define shared[n : Nat, v : Nat](p : Real[Fin v], id : Int[Fin n]) : Real[Fin n] !{} =
+    return for i : Fin n. weight_value(log_prob(Categorical(probs=p), id[i]))
+"""
+
+
+@pytest.mark.parametrize(
+    "log_joint",
+    [COMPILED_EVALUATOR.log_joint, REFERENCE_EVALUATOR.log_joint],
+    ids=["compiled", "reference"],
+)
+def test_equal_probabilities_held_as_one_entry_are_a_law(
+    log_joint: Callable[
+        [MonadicProgram, torch.Tensor, dict[str, torch.Tensor]], torch.Tensor
+    ],
+) -> None:
+    """A vector that repeats one entry is checked as the vector it is."""
+    program = loads(_CHOICE).morphism
+    assert isinstance(program, MonadicProgram)
+    run = torch.zeros(1, 1)
+    given = {"weights": torch.tensor(0.25).expand(4), "z": torch.tensor([2])}
+    score = log_joint(program, run, given)
+    assert float(score) == pytest.approx(-math.log(4), rel=1e-6)
+    given["weights"] = torch.tensor(1.0).expand(4)
+    with pytest.raises(ValueError, match="its entries sum to 4"):
+        log_joint(program, run, given)
+
+
+@pytest.mark.parametrize(
+    ("name", "static", "probabilities"),
+    [
+        ("given", ("n=3", "v=4"), torch.tensor(0.25, dtype=torch.float64).expand(3, 4)),
+        ("level", ("n=3",), torch.full((3,), 0.25, dtype=torch.float64)),
+        (
+            "shared",
+            ("n=3", "v=4"),
+            torch.tensor([0.1, 0.2, 0.3, 0.4], dtype=torch.float64),
+        ),
+    ],
+    ids=["given", "constant-by-category", "constant-by-row"],
+)
+def test_a_tensor_computation_scores_probabilities_repeated_along_an_axis(
+    name: str, static: tuple[str, ...], probabilities: torch.Tensor
+) -> None:
+    program = loads(_CHOICES)
+    module = program.qiec
+    assert isinstance(module, QiecModule)
+    chosen = torch.tensor([0, 2, 3])
+    whole = (
+        probabilities[:, None].expand(3, 4)
+        if name == "level"
+        else probabilities.expand(3, 4)
+    )
+    expected = whole.clone()[torch.arange(3), chosen].log()
+    compiled = program.compile_tensor(name, static_arguments=static)
+    torch.testing.assert_close(compiled(probabilities, chosen), expected)
+    reference = run_named(
+        module,
+        name,
+        (probabilities, chosen),
+        static_arguments=parse_static_arguments(module, name, static),
+        distributions=TensorBackend(),
+        numbers=NumberDomain.of(probabilities),
+    ).value
+    assert isinstance(reference, torch.Tensor)
+    torch.testing.assert_close(reference, expected)
+
+
+def test_a_matrix_of_one_repeated_entry_is_checked_as_a_matrix() -> None:
+    """The matrix of ones is singular, and its one entry is positive."""
+    with pytest.raises(ValueError, match="must satisfy"):
+        param_transforms._validate_parameter(
+            torch.tensor(1.0).expand(2, 2),
+            constraints.positive_definite,
+        )
+
+
+def test_a_check_reads_a_repeated_point_once_and_whole() -> None:
+    simplex = constraints.simplex
+    row = torch.tensor([0.1, 0.2, 0.3, 0.4])
+    repeated = param_transforms.distinct_entries(row.expand(50, 4), simplex.event_dim)
+    assert repeated.shape == (1, 4)
+    level = torch.full((3, 1), 0.25).expand(50, 3, 4)
+    assert param_transforms.distinct_entries(level, simplex.event_dim).shape == (
+        1,
+        3,
+        4,
+    )
+    assert param_transforms.distinct_entries(level, 0).shape == (1, 3, 1)
+
+
+def test_a_check_of_a_point_does_not_cover_a_longer_point_of_its_entry() -> None:
+    simplex = constraints.simplex
+    one = torch.ones(1)
+    checked: list[tuple[torch.Tensor, constraints.Constraint]] = [(one, simplex)]
+    assert param_transforms.covered(one.expand(5, 1), simplex, checked)
+    assert not param_transforms.covered(one.expand(4), simplex, checked)

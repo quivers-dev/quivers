@@ -49,6 +49,7 @@ from quivers._parameter_domains import (
     CONDITION_PARAMETERS,
     IMPLIED_CONSTRAINTS,
     ParameterDomain,
+    constraint_event_dim,
     demand_condition,
     demand_parameter,
     is_numeric,
@@ -1422,7 +1423,9 @@ class MixedInlineDistribution(ContinuousMorphism):
                 if domain is None or position not in positions:
                     continue
                 demand_parameter(
-                    parameter_domains.distinct_entries(value),
+                    parameter_domains.distinct_entries(
+                        value, constraint_event_dim(domain.constraint)
+                    ),
                     domain.family,
                     domain.parameter,
                     domain.constraint,
@@ -2655,7 +2658,7 @@ def _check_argument(
             f"{constraint!r}, but found invalid values"
         )
 
-    entries = parameter_domains.distinct_entries(value)
+    entries = parameter_domains.distinct_entries(value, constraint.event_dim)
     if (
         type(dist) is D.Normal
         and constraint is _constraints.real

@@ -345,6 +345,29 @@ def _positive_finite(entries: torch.Tensor) -> bool:
 _CERTIFICATES = {"real": _finite, "positive": _positive_finite}
 
 
+def constraint_event_dim(constraint: str) -> int:
+    """The number of trailing axes that hold one point of a set.
+
+    Parameters
+    ----------
+    constraint : str
+        The set, as `demand_parameter` takes it.
+
+    Returns
+    -------
+    int
+        Two for a set of matrices, one for a set of vectors, zero for a set
+        of numbers.
+    """
+    if constraint in STRUCTURED_SETS:
+        return STRUCTURED_SETS[constraint].event_dim
+    if constraint in SIMPLEX_SETS:
+        return constraints.simplex.event_dim
+    if constraint == "category_logits":
+        return category_logits.event_dim
+    return 0
+
+
 def demand_parameter(
     value: torch.Tensor,
     family: str,
