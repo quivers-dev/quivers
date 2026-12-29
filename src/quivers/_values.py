@@ -162,7 +162,7 @@ def _is_settled(value: HeldValue) -> bool:
     """
     if type(value) in _PLAIN_TYPES or isinstance(value, (bytes, Enum, dx.Model)):
         return True
-    if type(value) in {tuple, frozenset}:
+    if type(value) in _TUPLE_TYPES or type(value) is frozenset:
         return all(_is_settled(item) for item in cast("tuple[HeldValue, ...]", value))
     return False
 
@@ -290,6 +290,100 @@ def _buffer(value: HeldValue) -> memoryview | None:
         return None
 
 
+class HashedTuple(tuple[HeldValue, ...]):
+    """A tuple of plain values and such tuples that keeps its hash.
+
+    It equals, and hashes as, the plain tuple of the same items. Both
+    operations keep their own stack, so tuples nested to any depth are
+    dictionary keys. Every tuple inside one is itself a `HashedTuple`.
+    """
+
+    _hash: int | None = None
+
+    def __hash__(self) -> int:
+        """The hash of the plain tuple of the same items.
+
+        Returns
+        -------
+        int
+            The hash, computed for the innermost tuples first and kept on
+            each.
+        """
+        if self._hash is None:
+            pending: list[HashedTuple] = [self]
+            while pending:
+                inner = [
+                    item
+                    for item in pending[-1]
+                    if isinstance(item, HashedTuple) and item._hash is None
+                ]
+                if inner:
+                    pending.extend(inner)
+                else:
+                    ready = pending.pop()
+                    ready._hash = tuple.__hash__(ready)
+        assert self._hash is not None
+        return self._hash
+
+    def __eq__(self, other: HeldValue) -> bool:
+        """Compare two tuples item by item.
+
+        Parameters
+        ----------
+        other : HeldValue
+            The value to compare with.
+
+        Returns
+        -------
+        bool
+            Whether it is a tuple of equal items, nested alike.
+        """
+        if not isinstance(other, tuple):
+            return NotImplemented
+        pending: list[tuple[HeldValue, HeldValue]] = [(self, other)]
+        while pending:
+            left, right = pending.pop()
+            if left is right:
+                continue
+            if isinstance(left, tuple) and isinstance(right, tuple):
+                if len(left) != len(right) or (
+                    isinstance(left, HashedTuple)
+                    and isinstance(right, HashedTuple)
+                    and hash(left) != hash(right)
+                ):
+                    return False
+                pending.extend(zip(left, right, strict=True))
+            elif left != right:
+                return False
+        return True
+
+    def __ne__(self, other: HeldValue) -> bool:
+        """Whether `__eq__` tells two tuples apart.
+
+        Parameters
+        ----------
+        other : HeldValue
+            The value to compare with.
+
+        Returns
+        -------
+        bool
+            The negation of `__eq__`.
+        """
+        equal = self.__eq__(other)
+        return equal if equal is NotImplemented else not equal
+
+    def __reduce__(self) -> tuple[type[HashedTuple], tuple[tuple[HeldValue, ...]]]:
+        """Pickle the items without the hash, which differs between processes.
+
+        Returns
+        -------
+        tuple
+            The class and the plain tuple of its items.
+        """
+        return HashedTuple, (tuple(self),)
+
+
 def _value_key(value: HeldValue, children: list[ValueModel]) -> Hashable:
     """Build the content key of one value.
 
@@ -327,8 +421,18 @@ def _value_key(value: HeldValue, children: list[ValueModel]) -> Hashable:
     if view is not None:
         return _BufferKey(view)
     if isinstance(value, tuple):
-        items = cast("tuple[HeldValue, ...]", value)
-        return (tuple, tuple(_value_key(v, children) for v in items))
+        # The items in order, each nested tuple's preceded by their number.
+        # No item's key is an integer, so two keys agree only for equal nestings.
+        keys: list[Hashable] = []
+        pending: list[HeldValue] = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, tuple):
+                keys.append(len(item))
+                pending.extend(reversed(item))
+            else:
+                keys.append(_value_key(item, children))
+        return (tuple, tuple(keys))
     if isinstance(value, frozenset):
         members = cast("frozenset[HeldValue]", value)
         inner: list[ValueModel] = []
@@ -349,6 +453,37 @@ def _value_key(value: HeldValue, children: list[ValueModel]) -> Hashable:
         f"a value of type {type(value).__name__} has no content key; declare "
         "the field with identity semantics or hold an immutable value"
     )
+
+
+#: The types of tuple that are their own frozen form when their items are.
+_TUPLE_TYPES = frozenset({tuple, HashedTuple})
+
+
+def _holds_only_plain(items: tuple[HeldValue, ...]) -> bool:
+    """Whether a tuple holds plain values and tuples of them, however nested.
+
+    The walk keeps its own stack, so a deeply nested term is read without
+    recursion.
+
+    Parameters
+    ----------
+    items : tuple of HeldValue
+        The tuple.
+
+    Returns
+    -------
+    bool
+        Whether every leaf has a type in `_PLAIN_TYPES`, so that the tuple
+        is its own frozen form.
+    """
+    pending = [items]
+    while pending:
+        for item in pending.pop():
+            if type(item) in _TUPLE_TYPES:
+                pending.append(cast("tuple[HeldValue, ...]", item))
+            elif type(item) not in _PLAIN_TYPES:
+                return False
+    return True
 
 
 def _freeze(value: HeldValue) -> HeldValue:
@@ -388,8 +523,8 @@ def _freeze(value: HeldValue) -> HeldValue:
         return value
     if isinstance(value, tuple):
         items = cast("tuple[HeldValue, ...]", value)
-        plain = type(value) is tuple
-        if plain and _PLAIN_TYPES.issuperset(map(type, items)):
+        plain = type(value) in _TUPLE_TYPES
+        if plain and _holds_only_plain(items):
             return value
         frozen = tuple(_freeze(v) for v in items)
         if plain and all(map(operator.is_, frozen, items)):

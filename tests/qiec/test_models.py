@@ -1,6 +1,7 @@
 """Recursive model identity, canonical normalization, and closed wire graphs."""
 
 import copy
+import sys
 from typing import Literal
 
 import didactic.api as dx
@@ -289,3 +290,35 @@ def test_the_records_in_a_records_fields(
 ) -> None:
     """Every leaf is left out, in a field and in a tuple at any depth."""
     assert list(child_models(_Leafy(value=value))) == expected
+
+
+type _Nested = int | str | tuple[_Nested, ...]
+
+
+def _nested(leaf: HeldValue, depth: int) -> tuple[HeldValue, ...]:
+    """A leaf under a number of applications of one label.
+
+    Parameters
+    ----------
+    leaf : HeldValue
+        The innermost value.
+    depth : int
+        The number of applications.
+
+    Returns
+    -------
+    tuple of HeldValue
+        The term.
+    """
+    term: tuple[HeldValue, ...] = ("s", leaf)
+    for _ in range(depth - 1):
+        term = ("s", term)
+    return term
+
+
+def test_a_term_nested_deeper_than_the_call_stack_is_validated() -> None:
+    """Every leaf of a deep term is checked against the alias's leaf types."""
+    validate_shape(_nested(0, 48 * sys.getrecursionlimit()), _Nested, path="term")
+    for leaf in (True, 1.5, None, [0]):
+        with pytest.raises(TypeError, match="term"):
+            validate_shape(_nested(leaf, 5), _Nested, path="term")

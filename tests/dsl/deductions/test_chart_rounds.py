@@ -1,7 +1,7 @@
 """The weighted chart against the iteration that recomputes every round.
 
 `_naive` is the reference: each round it recomputes the facts and every rule
-instance over the whole previous chart. The generated chart adds in a round
+instance over the whole previous chart. The chart adds in a round
 only the derivations of that round's height, so the two have to agree on the
 settled weights, on which items are listed, and on the round in which each
 item enters. A listing is ordered by that round and, within one, by the
@@ -149,9 +149,11 @@ define listed() : D.WeightedItems !{{}} =
     return module
 
 
-def _entries(module: QiecModule, name: str) -> list[tuple[RuntimeConstructor, float]]:
+def _entries(
+    module: QiecModule, name: str, given: tuple[RuntimeConstructor, ...] = ()
+) -> list[tuple[RuntimeConstructor, float]]:
     """The items and weights of a listing, in order."""
-    rows = invoke_entry(module, name, (), record_trace=False).value
+    rows = invoke_entry(module, name, given, record_trace=False).value
     entries: list[tuple[RuntimeConstructor, float]] = []
     while isinstance(rows, RuntimeConstructor) and rows.fields:
         item, weight, rows = rows.fields
@@ -260,12 +262,12 @@ ITEMS = (
 )
 
 
-def _ordered(items: Sequence[str]) -> QiecModule:
+def _ordered(items: Sequence[str], more: str = "") -> QiecModule:
     """The closure of the items as facts, given in one order."""
     facts = "D.weighted_nil"
     for item in reversed(items):
         facts = f"D.weighted_cons({item}, true, {facts})"
-    module = loads(ORDERED.replace("FACTS", facts)).qiec
+    module = loads(ORDERED.replace("FACTS", facts) + more).qiec
     assert module is not None
     return module
 
@@ -280,17 +282,22 @@ def test_the_items_of_one_round_are_listed_in_their_structural_order() -> None:
     assert mixed == straight
 
 
+PAIRED = """
+define paired(left : D.Item, right : D.Item) : D.WeightedItems !{} =
+    D.closure(D.weighted_cons(left, true, D.weighted_cons(right, true, D.weighted_nil)))
+"""
+
+
 def test_the_order_is_total_and_ties_exactly_the_equal_items() -> None:
-    module = _ordered(ITEMS)
+    """Two facts are listed in one order however they are given, and are one
+    item exactly when the deduction's equality says so."""
+    module = _ordered(ITEMS, PAIRED)
     items = [item for item, _ in _entries(module, "listed")]
     for (i, left), (j, right) in product(enumerate(items), repeat=2):
-        order = invoke_entry(
-            module, "D.$order", (left, right), record_trace=False
-        ).value
+        listed = [item for item, _ in _entries(module, "paired", (left, right))]
         equal = invoke_entry(module, "D.$eq", (left, right), record_trace=False).value
-        assert isinstance(order, torch.Tensor)
-        assert int(order) == (i > j) - (i < j)
         assert bool(equal) == (i == j)
+        assert listed == ([left] if equal else [items[min(i, j)], items[max(i, j)]])
 
 
 LEXICAL = """import std.semiring
@@ -322,9 +329,8 @@ define closed() : D.WeightedItems !{} =
 
 
 def test_the_indexed_goals_and_the_closure_list_items_in_one_order() -> None:
-    """With no start pattern every item over the sentence is a goal, so the
-    indexed chart that answers ``goals`` and the generated one that answers
-    ``closure`` list the same items."""
+    """With no start pattern every item over the sentence is a goal, so
+    ``goals`` and ``closure`` list the same items."""
     facts = "D.weighted_cons(D.word, true, D.weighted_cons(D.S, true, D.weighted_nil))"
     module = loads(LEXICAL.replace("FACTS", facts)).qiec
     assert module is not None

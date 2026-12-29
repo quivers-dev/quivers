@@ -82,7 +82,7 @@ from quivers.qiec.types import (
     product_type,
     render_static,
 )
-from quivers.qiec.names import hidden_member_name, member_name
+from quivers.qiec.names import deduction_of, member_name
 
 #: The names of the wrapper's handlers, which no source may declare.
 REPLAY_HANDLER = "__program_replay"
@@ -1412,21 +1412,29 @@ def run_deduction(
     Raises
     ------
     KeyError
-        If the module has no such deduction.
+        If the module declares no such deduction.
     ValueError
-        If the input does not fit the deduction: tokens for one that
-        takes axioms, or the reverse.
+        If only certificate queries run the deduction, or the input does
+        not fit it: tokens for one that takes axioms, or the reverse.
     ContractNotMet
         If an iteration stopped by a control and the policy refuses.
     ExecutionFailure
         If the run fails.
     """
-    entry_name = hidden_member_name(name, "derive")
-    if not any(item.name == entry_name for item in module.computations):
+    if not any(
+        deduction_of(item.origin.structural_path) == name
+        for item in module.computations
+    ):
         raise KeyError(f"module {module.module!r} has no deduction {name!r}")
+    entry_name = member_name(name, "run")
     computation = next(
-        item for item in module.computations if item.name == member_name(name, "run")
+        (item for item in module.computations if item.name == entry_name), None
     )
+    if computation is None:
+        raise ValueError(
+            f"deduction {name!r} has no goal weight to run; only its certificate "
+            "queries run it"
+        )
     takes_tokens = len(computation.parameters) == 1
     if takes_tokens and (tokens is None or axioms is not None):
         raise ValueError(f"deduction {name!r} takes a sentence of tokens")

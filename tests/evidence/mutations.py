@@ -225,7 +225,7 @@ CHART_FIFO = "deduction/value/fifo"
 BUILTINS = "quivers.qiec.builtins"
 EXECUTION = "quivers.qiec.execution"
 PRESENTATION = "quivers.dsl.compiler._deduction_presentation"
-CHART = "quivers.dsl._deduction_chart"
+CHART = "quivers.qiec._weighted_chart"
 
 MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
@@ -618,8 +618,10 @@ MUTATIONS: tuple[Mutation, ...] = (
             "a chart over a sentence accepts a goal span over part of it, so "
             "derivations of a fragment count as parses"
         ),
-        target=f"{CHART}:_Chart.covers",
-        rewrites=(Rewrite(old="if not self.lexical:", new="if True:"),),
+        target=f"{CHART}:_Settling.is_goal",
+        rewrites=(
+            Rewrite(old="self.adapter.lexicon is not None", new="self.adapter is None"),
+        ),
         rejected_by=("machine/judgments/compiled",),
         min_effect=0.5,
     ),
@@ -630,13 +632,8 @@ MUTATIONS: tuple[Mutation, ...] = (
             "a chart in rounded arithmetic stops when its weights agree, before "
             "its counts settle, although no cycle is shown"
         ),
-        target=f"{CHART}:_Chart.derive",
-        rewrites=(
-            Rewrite(
-                old='c.primitive("gt_int", round_, Var(local=size))',
-                new="self.boolean(True)",
-            ),
-        ),
+        target=f"{CHART}:_Settling.settle",
+        rewrites=(Rewrite(old="height > len(self.items)", new="height > 0"),),
         rejected_by=("machine/judgments/compiled",),
         min_effect=1.0,
     ),
@@ -1023,11 +1020,25 @@ MUTATIONS: tuple[Mutation, ...] = (
                 ),
             ),
         ),
-        rejected_by=(
-            "machine/gradient/lexical/logprob",
-            "machine/gradient/nonlexical/logprob",
-        ),
+        rejected_by=("machine/gradient/lexical/logprob",),
         min_effect=1.0,
+    ),
+    Mutation(
+        name="chart-product-read-as-numbers",
+        defect_class="scalar coercion",
+        provenance="a chart's product reads its left factors as Python numbers",
+        target=f"{CHART}:_Settling.following",
+        rewrites=(
+            Rewrite(
+                old="self.semiring.times(product, column, self.numbers)",
+                new=(
+                    "self.semiring.times(torch.tensor(product.tolist(), "
+                    "dtype=product.dtype), column, self.numbers)"
+                ),
+            ),
+        ),
+        rejected_by=("machine/gradient/nonlexical/logprob",),
+        min_effect=0.44,
     ),
     Mutation(
         name="machine-shot-weight-detached",
@@ -1044,9 +1055,22 @@ MUTATIONS: tuple[Mutation, ...] = (
         rejected_by=(
             "machine/gradient/lexical/logprob",
             "partition/machine-lexical",
-            "machine/gradient/nonlexical/logprob",
         ),
         min_effect=1.0,
+    ),
+    Mutation(
+        name="chart-sum-detached",
+        defect_class="gradient path",
+        provenance="a chart sums the contributions to an item without their gradients",
+        target=f"{CHART}:_Settling.summed",
+        rewrites=(
+            Rewrite(
+                old="chosen = values[torch.tensor(",
+                new="chosen = values.detach()[torch.tensor(",
+            ),
+        ),
+        rejected_by=("machine/gradient/nonlexical/logprob",),
+        min_effect=0.44,
     ),
     Mutation(
         name="machine-occurrences-share-one-draw",

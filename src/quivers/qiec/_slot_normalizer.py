@@ -59,7 +59,8 @@ class TermNormalizer:
             }
         )
         self.term_form = next(
-            (form.id for form in presentation.judgments if form.name == TERM_FORM), None
+            (form.id for form in presentation.judgments if form.name == TERM_FORM),
+            FamilyId.derive(presentation.id, TERM_FORM),
         )
         self.normalizers = MappingProxyType(dict(self.normal_forms.normalizers))
         self.normalizing = frozenset(self.normal_forms.normalized)

@@ -3342,7 +3342,10 @@ def project_for_target(
     """
     supported = capabilities or capabilities_for_target(target)
     scoped = first_order_module(outcome_target_scope(module))
-    refusals = outcome_capability_diagnostics(scoped, target)
+    refusals = (
+        *outcome_capability_diagnostics(scoped, target),
+        *_charted_entry_diagnostics(scoped, target),
+    )
     if refusals:
         raise UnsupportedConstruct(
             f"qvr-{target.removeprefix('qvr-')}", [item.kind for item in refusals]
@@ -4493,8 +4496,27 @@ def _outcome_dependents(
     module: QiecModule,
     semantics: type | UnionType | None,
     computations: tuple[StableId, ...] = (),
+    *,
+    beyond: frozenset[StableId] = frozenset(),
 ) -> frozenset[StableId]:
-    """Find computations and handlers depending on a native deduction path."""
+    """Find computations and handlers depending on a native deduction path.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    semantics : type, UnionType, or None
+        The foreign semantics whose handlers start a path.
+    computations : tuple of StableId
+        Further declarations that start one.
+    beyond : frozenset of StableId
+        Declarations a path does not pass through.
+
+    Returns
+    -------
+    frozenset of StableId
+        The starting declarations and every declaration a path reaches.
+    """
     pending: list[StableId] = [
         handler.id
         for handler in module.handlers
@@ -4509,10 +4531,67 @@ def _outcome_dependents(
             dependents[dependency].add(owner)
     found = set(pending)
     while pending:
-        for dependent in dependents[pending.pop()] - found:
+        for dependent in dependents[pending.pop()] - found - beyond:
             found.add(dependent)
             pending.append(dependent)
     return frozenset(found)
+
+
+def _charted_entries(module: QiecModule) -> tuple[m.NamedComputation, ...]:
+    """The search entries of deductions an indexed chart evaluates.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+
+    Returns
+    -------
+    tuple of NamedComputation
+        Each deduction's ``run`` that depends on a chart handler, in the
+        module's order.
+    """
+    dependents = _outcome_dependents(module, fo.DeductionChart)
+    return tuple(
+        computation
+        for computation in module.computations
+        if computation.id in dependents
+        and _is_search_entry(computation.name, computation.origin)
+    )
+
+
+def _charted_entry_diagnostics(
+    module: QiecModule, target: str
+) -> tuple[QiecCapabilityDiagnostic, ...]:
+    """Refuse each search entry an indexed chart evaluates and a root reaches.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module, in the target's scope.
+    target : str
+        The target's name.
+
+    Returns
+    -------
+    tuple of QiecCapabilityDiagnostic
+        One refusal per entry, at the entry.
+    """
+    charted = _charted_entries(module)
+    if not charted:
+        return ()
+    reached = _core_host_runtime_root_ids(module)
+    return tuple(
+        QiecCapabilityDiagnostic(
+            target=target,
+            feature="search",
+            computation=computation.name,
+            origin=cast(IRQiecSourceOrigin, _convert(computation.origin)),
+            detail="has no search runtime to enumerate its derivations",
+        )
+        for computation in charted
+        if computation.id in reached
+    )
 
 
 def _contains_rule_weight_guard(body: tm.Computation) -> bool:
@@ -4672,13 +4751,13 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         if selected is not None
         else ()
     )
+    charted = roots & {item.id for item in _charted_entries(module)}
     affected = _outcome_dependents(
         module,
         _OUTCOME_SEMANTICS
         | fo.DeductionLinearGoal
-        | fo.DeductionBooleanChart
+        | fo.DeductionChart
         | fo.DeductionWitness
-        | fo.DeductionQuotient
         | fo.TextRelationQuery
         | fo.JudgmentQuery
         | fo.TapeSymbols
@@ -4691,7 +4770,10 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
             *_dpp_bodies(module),
             *_directed_tree_bodies(module),
         ),
+        beyond=charted,
     )
+    if charted:
+        affected -= dependency_closure(core_dependencies(module), charted)
     if not affected or not roots.isdisjoint(affected):
         return module
     return omit_declarations(module, affected)
@@ -4777,14 +4859,13 @@ def outcome_capability_diagnostics(
             "has no checked runtime for finite deduction certificates",
         ),
         (
-            _outcome_dependents(module, fo.DeductionBooleanChart),
+            _outcome_dependents(
+                module,
+                fo.DeductionChart,
+                beyond=frozenset(item.id for item in _charted_entries(module)),
+            ),
             "deduction-outcomes",
-            "has no checked runtime for indexed Boolean charts",
-        ),
-        (
-            _outcome_dependents(module, fo.DeductionQuotient),
-            "deduction-outcomes",
-            "has no checked runtime for deductions taken modulo structural laws",
+            "has no checked runtime for indexed deduction charts",
         ),
         (
             _outcome_dependents(module, None, tuple(guards)),

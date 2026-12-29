@@ -42,7 +42,7 @@ from quivers.qiec.evaluator import (
     TailResume,
 )
 from quivers.qiec.finite_refutation import refutation_defect
-from quivers.qiec.foreign import DeductionQuotient, DeductionWitness
+from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
 from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
@@ -772,7 +772,7 @@ class _ItemBridge:
 
     Parameters
     ----------
-    adapter : DeductionWitness or DeductionQuotient
+    adapter : DeductionWitness
         The presentation and its nominal item and data mapping.
     constructors : Mapping[ConstructorId, ConstructorDecl]
         The checked constructors of the containing module.
@@ -782,16 +782,12 @@ class _ItemBridge:
 
     def __init__(
         self,
-        adapter: DeductionWitness | DeductionQuotient,
+        adapter: DeductionWitness,
         constructors: Mapping[ConstructorId, ConstructorDecl],
         families: Mapping[FamilyId, FamilyDecl],
     ):
         self.type = adapter.item_type
-        self.presentation = (
-            _presentation(adapter)
-            if isinstance(adapter, DeductionWitness)
-            else cast(RulePresentation, adapter.presentation)
-        )
+        self.presentation = _presentation(adapter)
         self.terms = DeductionTerms(
             adapter.item_type,
             adapter.item_constructors,

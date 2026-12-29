@@ -326,8 +326,7 @@ if TYPE_CHECKING:
     from quivers.qiec.foreign import (
         TapeSymbols,
         TextRelationQuery,
-        DeductionBooleanChart,
-        DeductionQuotient,
+        DeductionChart,
         DeductionWitness,
         DeductionBooleanOutcomes,
         DeductionLinearGoal,
@@ -2384,8 +2383,7 @@ __all__ += [
 __all__ += [
     "TapeSymbols",
     "TextRelationQuery",
-    "DeductionBooleanChart",
-    "DeductionQuotient",
+    "DeductionChart",
     "DeductionWitness",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",

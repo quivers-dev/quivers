@@ -26,11 +26,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
+from quivers.qiec._ground_values import Ground, Walk, walked
 from quivers.qiec.kinds import BinderDepths, UserIndexSort
-
-type Ground = int | str | tuple["Ground", ...]
-"""A ground index value: a number, a nullary constructor's label or a string
-head, or a constructor applied to its arguments."""
 
 
 @lru_cache(maxsize=4096)
@@ -158,7 +155,7 @@ def _map_free(
     """
     binders, variables, references = _layout(sort)
 
-    def walk(node: Ground, crossed: BinderDepths) -> Ground | None:
+    def walk(node: Ground, crossed: BinderDepths) -> Walk[Ground | None]:
         """Rebuild one subterm, replacing its free variables.
 
         Parameters
@@ -167,6 +164,11 @@ def _map_free(
             The subterm.
         crossed : BinderDepths
             The variables bound between the root and the subterm.
+
+        Yields
+        ------
+        Walk of Ground or None
+            The walk of each argument, in order.
 
         Returns
         -------
@@ -192,7 +194,7 @@ def _map_free(
             own = named[position] if named else None
             rebuilt: Ground | None
             if own is None or not isinstance(argument, int):
-                rebuilt = walk(argument, inner)
+                rebuilt = yield walk(argument, inner)
             elif argument < inner[own]:
                 rebuilt = argument
             else:
@@ -203,7 +205,7 @@ def _map_free(
             parts.append(rebuilt)
         return tuple(parts)
 
-    return walk(term, sort.empty_scope)
+    return walked(walk(term, sort.empty_scope))
 
 
 def shift(term: Ground, amount: BinderDepths, sort: UserIndexSort) -> Ground:

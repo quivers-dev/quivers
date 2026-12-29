@@ -85,6 +85,7 @@ from quivers.qiec.effects import (
     RowVariable,
 )
 from quivers.qiec.families import DistributionFamily
+from quivers.qiec.foreign import DeductionChart
 from quivers.qiec.identifiers import (
     QIEC_ABI,
     AttachmentId,
@@ -478,6 +479,8 @@ _FIELD_ROLES: dict[type[dx.Model], dict[str, _FieldRole]] = {
     TermBinder: {"spelling": "name"},
     TermName: {"spelling": "name"},
     TermNode: {"metadata": "metadata"},
+    # A weight names the variables its rule binds, as the rule's terms do.
+    DeductionChart: {"rule_weights": "name"},
 }
 """The fields of each record class that are not plain content. A field not
 listed is content and enters the core form as itself, which is always sound:

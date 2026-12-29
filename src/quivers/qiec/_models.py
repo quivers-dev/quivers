@@ -114,6 +114,73 @@ def _exact_types(annotation: HeldValue) -> frozenset[type] | None:
 
 
 @cache
+def _nested_tuple_leaves(alias: TypeAliasType) -> frozenset[type] | None:
+    """The leaf types of an alias for tuples nested to any depth.
+
+    Parameters
+    ----------
+    alias : TypeAliasType
+        A type alias.
+
+    Returns
+    -------
+    frozenset[type] or None
+        The primitive types ``P`` when the alias ``A`` is declared as
+        ``P | tuple[A, ...]``, and ``None`` for any other alias.
+    """
+    declared = alias.__value__
+    if get_origin(declared) is not Union:
+        return None
+    nested = tuple[alias, ...]
+    members = get_args(declared)
+    leaves = frozenset(item for item in members if item != nested)
+    if nested not in members or not leaves <= _PRIMITIVES:
+        return None
+    return leaves
+
+
+def _nested_tuple_predicate(
+    leaves: frozenset[type],
+) -> Callable[[HeldValue], bool]:
+    """Compile the check of tuples nested to any depth, without recursion.
+
+    Parameters
+    ----------
+    leaves : frozenset[type]
+        The exact types a leaf may have.
+
+    Returns
+    -------
+    Callable[[HeldValue], bool]
+        A predicate that walks a value with its own stack.
+    """
+
+    def matches(value: HeldValue) -> bool:
+        """Check one value.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The candidate.
+
+        Returns
+        -------
+        bool
+            Whether it is a leaf, or a tuple all of whose leaves are.
+        """
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, tuple):
+                pending.extend(item)
+            elif type(item) not in leaves:
+                return False
+        return True
+
+    return matches
+
+
+@cache
 def _items_predicate(
     annotation: HeldValue,
 ) -> Callable[[Iterable[HeldValue]], bool]:
@@ -165,6 +232,9 @@ def _shape_predicate(annotation: HeldValue) -> Callable[[HeldValue], bool]:
     if classes is not None:
         return lambda value: isinstance(value, classes)
     if isinstance(annotation, TypeAliasType):
+        leaves = _nested_tuple_leaves(annotation)
+        if leaves is not None:
+            return _nested_tuple_predicate(leaves)
         return lambda value: _shape_predicate(annotation.__value__)(value)
     origin = get_origin(annotation)
     arguments = get_args(annotation)

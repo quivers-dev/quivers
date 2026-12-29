@@ -22,6 +22,7 @@ from quivers.dsl.qiec_lowering import _Elaborator, lower_qvr_to_qiec
 from quivers.qiec import QiecModule
 from quivers.qiec.elimination import first_order_module
 from quivers.qiec.entries import HostValue, invoke_entry
+from quivers.qiec.foreign import DeductionChart
 from quivers.qiec.program_runtime import DeductionRun, run_deduction
 from tests.dsl._semiring_sources import with_semiring
 from tests.dsl.test_deduction_elaboration import _EXAMPLES, AMBIGUOUS
@@ -299,12 +300,13 @@ def test_the_demand_is_the_recorded_reason_and_one_route_runs(
     (system,) = systems
     reason = system.unsearchable_cell[0]
     names = {item.name for item in module.computations}
+    charted = any(isinstance(item.foreign, DeductionChart) for item in module.handlers)
     if named is None:
         assert reason is None
-        assert "G.$axiom" in names and "G.$chart_first" not in names
+        assert "G.$axiom" in names and not charted
     else:
         assert reason is not None and reason.startswith(named)
-        assert "G.$axiom" not in names and "G.$chart_first" in names
+        assert "G.$axiom" not in names and charted
 
 
 @pytest.mark.parametrize("query", ["goals", "closure"])

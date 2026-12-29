@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from quivers.dsl import QiecDiagnosticError, loads
+from quivers.dsl import QiecDiagnosticError, deduction_elaboration, loads
 from quivers.qiec import (
     RuntimeConstructor,
     deduction_certificate_value,
@@ -13,6 +13,7 @@ from quivers.qiec import (
 )
 from quivers.qiec._deduction_witness import witness_refusal
 from quivers.qiec.checking import CheckContext, KernelError, infer_value
+from quivers.qiec.discharge import discharge_module
 from quivers.qiec.evaluator import Evaluator
 from quivers.qiec.execution import (
     ExecutionFailure,
@@ -32,10 +33,13 @@ from quivers.qiec.program_runtime import foreign_handler_configuration
 from quivers.qiec.serialization import dumps, fingerprint
 from quivers.qiec.serialization import loads as load_core
 from quivers.qiec.terms import ConstructorValue, Return
-from quivers.qiec.foreign import DeductionWitness
+from quivers.qiec.foreign import DeductionChart, DeductionWitness
+from quivers.transpile import UnsupportedConstruct
 from quivers.transpile.qiec_ir import (
+    host_runtime_capability_diagnostics,
     outcome_capability_diagnostics,
     outcome_target_scope,
+    project_for_target,
 )
 
 
@@ -495,22 +499,24 @@ define chart(tokens : String[Fin 2]) : D.WeightedItems !{} =
 @pytest.mark.parametrize(
     ("source", "expected"),
     (
-        (PLAIN, "dc151b4de60160a09c4b6b21f1b1c59513c808824c85de238a27389595cc876b"),
-        (CHART, "fa49738648db741d2a6f3100c9c3f3537f7cb4ddfa15c19962de36922499bda3"),
+        (PLAIN, "faa9e2562cba1139c2e824bbeb5a1415e0e204fb471261b1f9ccb4fd8bbd5b37"),
+        (CHART, "265f14961e04251ed1954d4df11298bfcf65079f28aa0eb7b44a3d147053767d"),
     ),
+    ids=("facts", "lexical"),
 )
 def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
-    source, expected
-):
-    """A deduction whose witness surface no one names elaborates as before.
+    source: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deduction whose witness surface no one names elaborates without it.
 
-    The expansion of each core is, up to local names and branch scopes, the
-    core of the same source elaborated by a kernel without finite witnesses,
-    with the deduction's helpers under their hidden names. Mutation caught: generating the surface for
-    every eligible Boolean deduction.
+    Its core is the core of the same source when no deduction has a
+    certificate query. Mutation caught: generating the surface for every
+    eligible Boolean deduction.
     """
     module = _load(source)
     assert fingerprint(module) == expected
+    monkeypatch.setattr(deduction_elaboration, "witness_queries", lambda *_, **__: ())
+    assert fingerprint(module) == fingerprint(_load(source))
     assert not any(
         isinstance(handler.foreign, DeductionWitness) for handler in module.handlers
     )
@@ -588,6 +594,31 @@ def test_target_scope_removes_unreached_witnesses_and_reports_reached_queries(co
         isinstance(handler.foreign, DeductionWitness) for handler in staged.handlers
     )
     assert not outcome_capability_diagnostics(staged, "pyro")
+
+
+def test_a_target_scope_keeps_a_charted_entry_and_drops_an_unreached_query() -> None:
+    """Without a program the deduction's `run` is a root, and its chart stays.
+
+    Mutations caught: dropping what the chart of a root depends on, keeping
+    every native query once a root calls the entry, and projecting the entry
+    without a refusal.
+    """
+    module = _load(
+        SOURCE.split("\ndefine query", 1)[0]
+        + SOURCE[SOURCE.index("define evidence") : SOURCE.index("define forged")]
+        + "define reached() : Bool !{} =\n    D.run[1]([D.need(D.b)], [true])\n"
+    )
+    kinds = {type(handler.foreign) for handler in module.handlers}
+    assert {DeductionChart, DeductionWitness} <= kinds
+    staged = outcome_target_scope(module)
+    validate_module(staged)
+    assert "D.run" in {computation.name for computation in staged.computations}
+    kinds = {type(handler.foreign) for handler in staged.handlers}
+    assert DeductionChart in kinds and DeductionWitness not in kinds
+    (refusal,) = host_runtime_capability_diagnostics(staged, "pyro")
+    assert refusal.kind == "qiec:capability:search:D.run"
+    with pytest.raises(UnsupportedConstruct, match="`D.run` is a deduction.s entry"):
+        project_for_target(module, discharge_module(module), "pyro")
 
 
 def test_generated_names_cannot_coincide_with_source_names():

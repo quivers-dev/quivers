@@ -86,7 +86,7 @@ from quivers.qiec.effects import (
     ResumptionGrade,
     render_row,
 )
-from quivers.qiec._boolean_chart import boolean_chart_handler
+from quivers.qiec._weighted_chart import chart_handler
 from quivers.qiec._boolean_deduction_outcomes import deduction_boolean_outcomes_handler
 from quivers.qiec.deduction_outcomes import (
     deduction_outcomes_handler,
@@ -109,8 +109,7 @@ from quivers.qiec.foreign import (
     StringGraphBeliefQuery,
     StringGraphQuery,
     DeductionLinearGoal,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
     JudgmentQuery,
     TapeSymbols,
@@ -209,7 +208,6 @@ if TYPE_CHECKING:
     from quivers.qiec import (
         _deduction_witness,
         _string_graph_queries,
-        _structural_quotient,
         _tape_symbols,
         _tensor_compile,
         _text_relation,
@@ -219,7 +217,6 @@ else:
     # fingerprint, and serialization imports this module
     _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
     # the structural quotient answers through the witness bridge
-    _structural_quotient = lazy_module("quivers.qiec._structural_quotient")
     # the query runtimes of relations and string graphs load the relation
     # engine, and with it NumPy, when a handler is installed for a run;
     # importing and checking a module reads only their contracts
@@ -952,15 +949,8 @@ class CoreRuntimeProvider(QiecModel):
             return _tape_symbols.tape_symbols_handler(definition, semantics)
         if isinstance(semantics, StringGraphQuery | StringGraphBeliefQuery):
             return _string_graph_queries.string_graph_handler(definition, semantics)
-        if isinstance(semantics, DeductionBooleanChart):
-            return boolean_chart_handler(
-                definition,
-                self._single_clause(definition, ResumptionGrade.LINEAR),
-                semantics,
-                module.constructors,
-            )
-        if isinstance(semantics, DeductionQuotient):
-            return _structural_quotient.quotient_handler(
+        if isinstance(semantics, DeductionChart):
+            return chart_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,

@@ -22,7 +22,11 @@ import torch
 from quivers._values import (
     OPAQUE_BY_IDENTITY,
     OPAQUE_BY_VALUE,
+    HashedTuple,
     ValueModel,
+    _Marker,
+    _is_settled,
+    _value_key,
     opaque_by_value,
 )
 
@@ -432,3 +436,96 @@ def test_tagged_union_variants_copy_and_pickle():
     restored = pickle.loads(pickle.dumps(step))
     assert isinstance(restored, _Bind)
     assert restored.name == "a"
+
+
+def _hashed(leaf: int, depth: int) -> HashedTuple:
+    """A leaf under a number of applications of one label.
+
+    Parameters
+    ----------
+    leaf : int
+        The innermost item.
+    depth : int
+        The number of applications.
+
+    Returns
+    -------
+    HashedTuple
+        The nested tuple.
+    """
+    term = HashedTuple(("s", leaf))
+    for _ in range(depth - 1):
+        term = HashedTuple(("s", term))
+    return term
+
+
+def test_a_hashed_tuple_equals_and_hashes_as_its_plain_tuple() -> None:
+    term, plain = _hashed(0, 3), ("s", ("s", ("s", 0)))
+    assert term == plain and plain == term and not term != plain
+    assert hash(term) == hash(plain)
+    assert term in {plain} and plain in {term}
+    for other in (("s", ("s", ("s", 1))), ("s", ("s", 0)), ("s", 0, 0), "s"):
+        assert term != other and other != term
+    copied = pickle.loads(pickle.dumps(term))
+    assert type(copied) is HashedTuple and copied == term
+
+
+def test_hashes_agree_for_flat_nested_and_shared_items() -> None:
+    shared = HashedTuple(("f", 1, "x"))
+    for term, plain in (
+        (HashedTuple(()), ()),
+        (HashedTuple(("f", 1, "x")), ("f", 1, "x")),
+        (HashedTuple(("g", shared, 2)), ("g", ("f", 1, "x"), 2)),
+        (HashedTuple(("g", 2, shared)), ("g", 2, ("f", 1, "x"))),
+        (
+            HashedTuple(("h", shared, HashedTuple(("g", shared, 2)))),
+            ("h", ("f", 1, "x"), ("g", ("f", 1, "x"), 2)),
+        ),
+    ):
+        assert hash(term) == hash(plain)
+        assert term == plain
+
+
+def test_a_tuple_is_keyed_by_its_items_in_the_order_they_are_written() -> None:
+    children: list[ValueModel] = []
+    first, second = _Node(label="a"), _Node(label="b")
+    key = _value_key((1, ("x", first), second), children)
+    assert key == (
+        tuple,
+        (3, (int, 1), 2, (str, "x"), _Marker.CHILD, _Marker.CHILD),
+    )
+    assert children == [first, second]
+
+
+def test_a_hashed_tuple_is_settled_when_its_items_are() -> None:
+    assert _is_settled(HashedTuple(("f", HashedTuple(("g", 1)), 2)))
+    assert not _is_settled(HashedTuple(("f", [1])))
+    assert not _is_settled(HashedTuple(("f", HashedTuple(("g", [1])))))
+
+
+def test_equal_hashes_do_not_make_hashed_tuples_equal() -> None:
+    left, right = _hashed(0, 3), _hashed(2**61 - 1, 3)
+    assert hash(left) == hash(right)
+    assert left != right
+    assert len({left, right}) == 2
+
+
+def test_a_tuple_nested_beyond_the_call_stack_is_a_key() -> None:
+    """Hashing, comparing, freezing and keying a deep tuple do not recurse."""
+    depth = 200_000
+    left, right, other = _hashed(0, depth), _hashed(0, depth), _hashed(1, depth)
+    assert left == right and hash(left) == hash(right) and left != other
+    assert (
+        _Node(label="n", children=left)
+        == _Node(label="n", children=right)
+        != _Node(label="n", children=other)
+    )
+    assert _Node(label="n", children=left).children is left
+
+
+def test_differently_nested_tuples_have_different_keys() -> None:
+    nestings = ((1, 2, 3), ((1, 2), 3), (1, (2, 3)), ((1, 2, 3),), (1, 2, 3, ()))
+    assert len({_Node(label="n", children=nesting) for nesting in nestings}) == len(
+        nestings
+    )
+    assert _Node(label="n", children=(1,)) != _Node(label="n", children=(True,))

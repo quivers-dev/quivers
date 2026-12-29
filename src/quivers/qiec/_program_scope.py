@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Set
 
 from quivers.qiec.foreign import (
+    DeductionChart,
     DeductionOutcomes,
     DeductionProofs,
     DeductionWitness,
@@ -39,7 +40,8 @@ def core_dependencies(module: QiecModule) -> dict[StableId, set[StableId]]:
     dict[StableId, set[StableId]]
         By the identity of each computation and handler, the computations
         its bodies call and the handlers they install, with the side
-        conditions of the rules a deduction's handler searches.
+        conditions, the weights and the slot normalizers of the rules a
+        deduction's handler searches.
     """
 
     def references(body: Computation) -> set[StableId]:
@@ -70,10 +72,16 @@ def core_dependencies(module: QiecModule) -> dict[StableId, set[StableId]]:
         foreign = handler.foreign
         if isinstance(foreign, DeductionProofs):
             foreign = foreign.chart
-        if isinstance(foreign, DeductionOutcomes | DeductionWitness) and isinstance(
-            foreign.presentation, RulePresentation
-        ):
+        if isinstance(foreign, DeductionChart):
+            dependencies.update(foreign.weight_computations)
+        if isinstance(
+            foreign, DeductionOutcomes | DeductionWitness | DeductionChart
+        ) and isinstance(foreign.presentation, RulePresentation):
             dependencies.update(guard.id for guard in foreign.presentation.conditions)
+            dependencies.update(
+                normalizer
+                for _, normalizer in foreign.presentation.normal_forms.normalizers
+            )
         graph[handler.id] = dependencies
     return graph
 

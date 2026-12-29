@@ -1,24 +1,27 @@
-"""A rule's match states the constructors it does not name once."""
+"""A charted deduction's entry does not grow with constructors no rule names."""
 
 import pytest
 
 from quivers.dsl import loads
-from quivers.qiec import CaseBranch, QiecModule
+from quivers.qiec import QiecModule
 from quivers.qiec.elimination import nodes
+from quivers.qiec.foreign import DeductionChart
+from quivers.qiec.rules import RulePresentation
 
 
-def _rule_branches(extra: int) -> dict[str, int]:
-    """How many branches the body of each rule instance has.
+def _sizes(extra: int) -> tuple[int, int, int]:
+    """The size of what a run of the deduction evaluates.
 
     Parameters
     ----------
-    extra
+    extra : int
         How many atoms the deduction declares that no rule mentions.
 
     Returns
     -------
-    dict[str, int]
-        The number of branches by the rule instance's computation.
+    tuple of int, int and int
+        The nodes of the entry's body, and the chart's rules and judgment
+        forms.
     """
     unused = "".join(f", unused{position}" for position in range(extra))
     module = loads(
@@ -29,14 +32,21 @@ def _rule_branches(extra: int) -> dict[str, int]:
         "    rule two : need(a), done(X) |- done(a)\n"
     ).qiec
     assert isinstance(module, QiecModule)
-    return {
-        item.name: sum(isinstance(node, CaseBranch) for node in nodes(item.body))
-        for item in module.computations
-        if "$chart_rule" in item.name
-    }
+    (chart,) = (
+        handler.foreign
+        for handler in module.handlers
+        if isinstance(handler.foreign, DeductionChart)
+    )
+    assert isinstance(chart.presentation, RulePresentation)
+    (entry,) = (item for item in module.computations if item.name == "D.run")
+    return (
+        sum(1 for _ in nodes(entry.body)),
+        len(chart.presentation.rules),
+        len(chart.presentation.judgments),
+    )
 
 
 @pytest.mark.parametrize("extra", (1, 24))
-def test_a_rule_does_not_grow_with_the_constructors_it_does_not_name(extra) -> None:
-    alone = _rule_branches(0)
-    assert alone and _rule_branches(extra) == alone
+def test_a_run_does_not_grow_with_the_constructors_no_rule_names(extra: int) -> None:
+    alone = _sizes(0)
+    assert alone[1] == 2 and _sizes(extra) == alone

@@ -2022,13 +2022,13 @@ rules) and the members a program names share the names below it, in three namesp
 
 | Namespace | Members a program names | Beside a vocabulary symbol of the same name |
 | --- | --- | --- |
-| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `SearchOrder`, `WitnessResult`, `StructuralPosition`, `StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
+| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `SearchOrder`, `WitnessResult`, `StructuralPosition`, `StructuralSubstitution`, `SpanProof`, `Term`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
 | handlers | `search`, `collect`, `settle` | both stand: a handler is named only after `with` |
-| values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, `chart_nil`, `chart_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
+| values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
 
 Every other family, constructor and computation a deduction generates is a helper of its search,
-its chart or its equality, such as the derivation, the goal test and the structural equality
-that `==` calls. A helper is named `D.$derive`, with a member that begins with `$`, which no
+its chart or its equality, such as the search, the goal test and the structural equality
+that `==` calls. A helper is named `D.$goal`, with a member that begins with `$`, which no
 identifier holds, so no source names a helper and a vocabulary symbol of any other name is only
 that symbol: an atom `goal`, `derive`, `eq` or `Chain` is the atom, and the search, the check, the
 chart and `==` work as they do without it. A diagnostic that concerns a helper names it as "the

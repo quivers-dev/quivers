@@ -252,17 +252,18 @@ A deduction's atoms, binders and item constructors share the names below it with
 generates. A program reads a name there by its position. A type position, or a path below a
 family such as `D.Certificate.search`, reads the families `Item`, `W`, `WeightedItems`,
 `Certificate`, `CertificatePath`, `SearchOrder`, `WitnessResult`, `StructuralPosition`,
-`StructuralSubstitution`, `SpanProof`, `Term`, `Chart`, `Outcomes`,
+`StructuralSubstitution`, `SpanProof`, `Term`, `Outcomes`,
 `Proofs` and `BooleanOutcomes`. A handler position reads `search`, `collect` and `settle`. A value
 position reads a local binder first, then a constructor, then a computation, so `D.need` is the
 atom's constructor. The values a program names, `closure`, `goals`, `run`, `show`, the
-constructors of the fact list (`weighted_nil`, `weighted_cons`) and of the chart (`chart_nil`,
-`chart_cons`), and the row constructors (`outcome_end`, `outcome_entry`, `proof_end`,
-`proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry`), are reserved: an atom of one of
-these names is refused where it is declared. An atom named as a family, such as `W`, stands beside
-it, the atom where a value is read and the family in a type. Every other computation the
-deduction generates, such as its derivation, its goal test and the equality `==` calls, has a
-hidden name that no source can write, so an atom `goal`, `derive` or `eq` is only the atom.
+constructors of the fact list (`weighted_nil`, `weighted_cons`), and the row
+constructors (`outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`,
+`boolean_outcome_end`, `boolean_outcome_entry`), are reserved: an atom of one of these
+names is refused where it is declared. An atom named as a family, such as `W`, stands
+beside it, the atom where a value is read and the family in a type. Every other
+computation the deduction generates, such as its derivation, its goal test and the
+equality `==` calls, has a hidden name that no source can write, so an atom `goal`,
+`derive` or `eq` is only the atom.
 
 A rule, a view's template and the image of an equation read a label in the module that writes
 them, in this order: a variable of the view's operation, a symbol of the deduction's vocabulary

@@ -933,8 +933,34 @@ def _register_query_handler(
     instance_name: str,
     handler_name: str,
     semantics: ForeignSemantics,
+    introduced: EffectRow = EffectRow(),
 ) -> tuple[NamedEffectInstance, HandlerDef]:
-    """Register a closed linear query with one private effect instance."""
+    """Register a closed linear query with one private effect instance.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder and declaration registry.
+    node : object
+        The source node the instance is located at.
+    ref : EffectRef
+        The query's effect.
+    operation : OperationDef
+        Its one operation.
+    instance_name : str
+        The instance's name.
+    handler_name : str
+        The handler's name.
+    semantics : ForeignSemantics
+        What the handler computes.
+    introduced : EffectRow
+        What answering the query performs in the handler's outer context.
+
+    Returns
+    -------
+    tuple of NamedEffectInstance and HandlerDef
+        The registered instance and the handler.
+    """
     module = elaborator.source.module_name
     effect = EffectDef(ref=ref, telescope=(), operations=(operation,))
     elaborator.effects[ref.name] = effect
@@ -959,7 +985,7 @@ def _register_query_handler(
         ),
         input_type=operation.result_type,
         output_type=operation.result_type,
-        introduced=EffectRow(),
+        introduced=introduced,
         foreign=semantics,
     )
     elaborator.handlers[handler_name] = handler

@@ -677,13 +677,6 @@ PROGRAM_MEMBERS: Mapping[str, ProgramMember] = MappingProxyType(
             ProgramMember(
                 name="show", namespace="value", description="rendering of an item"
             ),
-            ProgramMember(name="Chart", namespace="type", description="chart"),
-            *(
-                ProgramMember(
-                    name=f"chart_{tag}", namespace="value", description=f"chart {role}"
-                )
-                for tag, role in (("nil", "end"), ("cons", "cell"))
-            ),
             *(
                 ProgramMember(
                     name=family, namespace="type", description=f"family of {rows}"

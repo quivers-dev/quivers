@@ -295,8 +295,7 @@ from quivers.structural import signature as _signature, patterns as _patterns
 from quivers.structural.theories import judgments as _judgments
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
     TextRelationQuery,
     JudgmentQuery,
@@ -708,8 +707,7 @@ _NODE_CLASSES = (
     _NodeBoundedDeductionProofs,
     IndexMap,
     IndexMapClause,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
     TextRelationQuery,
     JudgmentQuery,

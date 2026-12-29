@@ -39,8 +39,7 @@ from quivers.qiec.erasure import ErasedForm, erased_layout
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
-    DeductionBooleanChart,
-    DeductionQuotient,
+    DeductionChart,
     DeductionWitness,
     StringGraphBeliefQuery,
     StringGraphQuery,
@@ -155,7 +154,6 @@ if TYPE_CHECKING:
     from quivers.qiec import (
         _deduction_guards,
         _deduction_witness,
-        _structural_quotient,
         _text_relation_contract,
     )
 else:
@@ -166,7 +164,6 @@ else:
     # module imports this one; they are read only for deduction handlers
     _deduction_guards = lazy_module("quivers.qiec._deduction_guards")
     _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
-    _structural_quotient = lazy_module("quivers.qiec._structural_quotient")
 
 
 type _BinderMaps = tuple[
@@ -1440,14 +1437,14 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 )
             elif isinstance(handler.foreign, StringGraphQuery | StringGraphBeliefQuery):
                 validate_string_graph(handler, handler.foreign, registry)
-            elif isinstance(handler.foreign, DeductionBooleanChart):
-                from quivers.qiec._boolean_chart import validate_boolean_chart
+            elif isinstance(handler.foreign, DeductionChart):
+                from quivers.qiec._weighted_chart import validate_chart
 
-                validate_boolean_chart(handler, handler.foreign, registry)
-            elif isinstance(handler.foreign, DeductionQuotient):
-                _structural_quotient.validate_quotient(
-                    handler, handler.foreign, registry
-                )
+                presentation = validate_chart(handler, handler.foreign, registry)
+                if presentation.conditions:
+                    guard_bodies = _check_deduction_guard_scope(
+                        module, registry, presentation, guard_bodies
+                    )
             elif isinstance(handler.foreign, DeductionWitness):
                 presentation = _deduction_witness.validate_witness(
                     handler, handler.foreign, registry, module.module
@@ -2276,10 +2273,7 @@ def _validate_index_sorts(module: QiecModule) -> None:
             continue
         if isinstance(
             node,
-            DeductionOutcomes
-            | DeductionBooleanChart
-            | DeductionWitness
-            | DeductionQuotient,
+            DeductionOutcomes | DeductionChart | DeductionWitness,
         ):
             # Its rule presentation validates a separate module of index
             # sorts and can have nominal sorts named by another scope.

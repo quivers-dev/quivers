@@ -24,7 +24,7 @@ from quivers.testing.runner import check_module
 from tests._qvr_outcomes import qvr_outcomes
 
 #: Names of hidden helpers, from fixed ones to members of the open-ended
-#: families (``lhs<i>``, ``chart_rule<i>_<j>``, ``chain_<symbol>``), and
+#: families (``lhs<i>``, ``chart_weight<i>``, ``chain_<symbol>``), and
 #: names the examples' vocabularies use.
 HELPERS = (
     "goal",
@@ -39,7 +39,7 @@ HELPERS = (
     "depth",
     "lhs0",
     "weighted_run",
-    "chart_rule0_0",
+    "chart_weight0",
     "settlement",
 )
 
@@ -199,7 +199,7 @@ IMPORTED = (
     "lexical",
     "Chain",
     "closure",
-    "chart_cons",
+    "weighted_cons",
 )
 
 CASES = [
@@ -243,8 +243,6 @@ def test_the_values_a_program_names_are_reserved():
         "show",
         "weighted_nil",
         "weighted_cons",
-        "chart_nil",
-        "chart_cons",
         "outcome_end",
         "outcome_entry",
         "proof_end",
@@ -265,7 +263,7 @@ def test_a_helper_is_hidden_and_source_cannot_name_it():
     expansion = expand_meta(flat.module, module_name="main", file_path="main.qvr")
     checked = check_module(expansion.module, "main.qvr").checked
     names = {computation.name for computation in checked.computations}
-    assert {"D.$derive", "D.$eq", "D.run", "D.closure"} <= names
+    assert {"D.$eq", "D.run", "D.closure"} <= names
     assert not {"D.derive", "D.eq", "D.goal"} & names
     written = (
         HEAD

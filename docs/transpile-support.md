@@ -521,7 +521,7 @@ qiec:capability:search:AB.run
 Each backend words it differently; this is bugs's. `bugs` on `custom_rules` reports:
 
 ```text
-QIEC computation `AB.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `AB.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:CCG.run`
@@ -537,7 +537,7 @@ qiec:capability:search:CCG.run
 Each backend words it differently; this is bugs's. `bugs` on `ccg` reports:
 
 ```text
-QIEC computation `CCG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `CCG.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:Lambek.run`
@@ -553,7 +553,7 @@ qiec:capability:search:Lambek.run
 Each backend words it differently; this is bugs's. `bugs` on `type_logical` reports:
 
 ```text
-QIEC computation `Lambek.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `Lambek.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:MMTLG.run`
@@ -569,7 +569,7 @@ qiec:capability:search:MMTLG.run
 Each backend words it differently; this is bugs's. `bugs` on `multimodal_tlg` reports:
 
 ```text
-QIEC computation `MMTLG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `MMTLG.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:Montague.run`
@@ -585,7 +585,7 @@ qiec:capability:search:Montague.run
 Each backend words it differently; this is bugs's. `bugs` on `montague_nli` reports:
 
 ```text
-QIEC computation `Montague.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `Montague.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:PCFG.run`
@@ -601,7 +601,7 @@ qiec:capability:search:PCFG.run
 Each backend words it differently; this is bugs's. `bugs` on `let_expressions/let_expr_method_call` reports:
 
 ```text
-QIEC computation `PCFG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `PCFG.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:QScope.run`
@@ -617,7 +617,7 @@ qiec:capability:search:QScope.run
 Each backend words it differently; this is bugs's. `bugs` on `quantifier_scope` reports:
 
 ```text
-QIEC computation `QScope.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `QScope.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:WMCFG.run`
@@ -633,7 +633,7 @@ qiec:capability:search:WMCFG.run
 Each backend words it differently; this is bugs's. `bugs` on `wmcfg` reports:
 
 ```text
-QIEC computation `WMCFG.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `WMCFG.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:capability:search:lp_parser.run`
@@ -649,7 +649,7 @@ qiec:capability:search:lp_parser.run
 Each backend words it differently; this is bugs's. `bugs` on `schema_chart_parser` reports:
 
 ```text
-QIEC computation `lp_parser.run` is a deduction's entry, which enumerates its derivations through a search handler that resumes once per alternative, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
+QIEC computation `lp_parser.run` is a deduction's entry, which searches for the derivations of its goal, and BUGS has no runtime for that search. Run the deduction on the reference machine with `run_deduction`, or keep the program's chart out of the transpiled model.
 ```
 
 ### `qiec:weighted-observe:weighted`

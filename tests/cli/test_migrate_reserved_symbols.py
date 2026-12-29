@@ -7,6 +7,7 @@ from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._features import Cut, IdentityProbe, tree_signature
 from quivers.cli.migrations.v0_96_0_to_v0_97_0._deductions import RESERVED_MEMBERS
 from quivers.cli.migrations.v0_96_0_to_v0_97_0.reserved_symbols import FEATURE
+from quivers.cli.migrations.v0_98_0_to_v0_99_0.deduction_charts import RETIRED_MEMBERS
 from quivers.dsl.deduction_interface import PROGRAM_MEMBERS
 from tests.cli._migration_support import parse_at
 
@@ -51,8 +52,12 @@ def test_a_symbol_named_as_a_provided_value_is_refused_where_declared(
 
 def test_the_reserved_names_are_the_values_a_program_names() -> None:
     """Pin the snapshot to the compiler's table, so a newly reserved name
-    comes with a migration."""
-    assert RESERVED_MEMBERS == {
+    comes with a migration, and so does a retired one."""
+    assert {
+        name: description
+        for name, description in RESERVED_MEMBERS.items()
+        if name not in RETIRED_MEMBERS
+    } == {
         name: member.description
         for name, member in PROGRAM_MEMBERS.items()
         if member.reserved
