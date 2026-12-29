@@ -165,9 +165,8 @@ def boolean_discoveries[T](
             seen.add(item)
             agenda.append(item)
             yield item, source
-    for rule in chart.presentation.rules:
-        if not rule.premises and chart.holds(rule, {}):
-            yield from conclude(BooleanInference(rule=rule, binding={}, premises=()))
+    for rule, constant in chart.constants():
+        yield from conclude(BooleanInference(rule=rule, binding=constant, premises=()))
     by_premise = chart.presentation.rules_by_premise
     while agenda:
         spend_step()

@@ -134,6 +134,7 @@ from quivers.qiec.kinds import IndexBinder, NatSort
 from quivers.qiec.rules import (
     AxiomOccurrence,
     AxiomSlot,
+    Binding,
     ComputedRuleWeight,
     Derivation,
     Ground,
@@ -2754,11 +2755,11 @@ def _complexity(
     return claim
 
 
-def _constants(plan: Plan, chart: IndexedChart) -> list[tuple[Rule, Item]]:
+def _constants(plan: Plan, chart: IndexedChart) -> list[tuple[Rule, Binding, Item]]:
     """The instances of rules without premises, and their conclusions.
 
-    Validation makes the conclusion of such a rule ground, so each has at
-    most one instance, used when its side condition holds.
+    Each has at most one instance (`IndexedChart.constants`), used when its side
+    condition holds.
 
     Parameters
     ----------
@@ -2769,15 +2770,18 @@ def _constants(plan: Plan, chart: IndexedChart) -> list[tuple[Rule, Item]]:
 
     Returns
     -------
-    list of tuple of Rule and Item
-        Each rule without premises whose condition holds, with its item.
+    list of tuple of Rule, Binding and Item
+        Each rule without premises whose condition holds, with the binding
+        of the values it computes and its item.
     """
-    found: list[tuple[Rule, Item]] = []
-    for rule in plan.presentation.rules:
-        if rule.premises or not chart.holds(rule, {}):
-            continue
-        arguments = tuple(evaluate_index(a, {}) for a in rule.conclusion.arguments)
-        found.append((rule, chart.items.intern(rule.conclusion.family, arguments)))
+    found: list[tuple[Rule, Binding, Item]] = []
+    for rule, constant in chart.constants():
+        arguments = tuple(
+            evaluate_index(a, constant) for a in rule.conclusion.arguments
+        )
+        found.append(
+            (rule, constant, chart.items.intern(rule.conclusion.family, arguments))
+        )
     return found
 
 
@@ -3050,10 +3054,16 @@ def _discover(
             discovered.append(item)
             counts[item] = 0
             queue.append(item)
-    for rule, item in _constants(plan, chart):
+    for rule, constant, item in _constants(plan, chart):
         counts[item] = counts.get(item, 0) + 1
         if item.family in requested:
-            _keep(kept, item, ForestEdge(constructor=rule.id))
+            _keep(
+                kept,
+                item,
+                ForestEdge(
+                    constructor=rule.id, binding=tuple(sorted(constant.items()))
+                ),
+            )
         if item not in seen:
             seen.add(item)
             discovered.append(item)
@@ -3968,7 +3978,7 @@ def _evaluate(
     for item, occurrences in leaves.items():
         for occurrence in occurrences:
             add(item, _occurrence_weight(plan, occurrence, inputs, like))
-    for rule, item in _constants(plan, chart):
+    for rule, _, item in _constants(plan, chart):
         add(item, _weight(plan, rule.weight, inputs, like))
         remaining[item] -= 1
     ready: deque[Item] = deque(item for item in discovered if remaining[item] == 0)

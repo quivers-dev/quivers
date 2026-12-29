@@ -260,13 +260,12 @@ class GradedClosure:
         for item, source in inputs:
             if self.offer(item, zero):
                 sources[(item, zero)] = source
-        for rule in self.chart.presentation.rules:
-            if not rule.premises and self.chart.holds(rule, {}):
-                inference = BooleanInference(rule=rule, binding={}, premises=())
-                for conclusion, grade, chosen in self.conclude(rule, {}, ()):
-                    sources[(conclusion, grade)] = GradedInference(
-                        inference=inference, grades=tuple(chosen)
-                    )
+        for rule, constant in self.chart.constants():
+            inference = BooleanInference(rule=rule, binding=constant, premises=())
+            for conclusion, grade, chosen in self.conclude(rule, constant, ()):
+                sources[(conclusion, grade)] = GradedInference(
+                    inference=inference, grades=tuple(chosen)
+                )
         by_premise = self.chart.presentation.rules_by_premise
         while self._queue:
             self.spend_step()

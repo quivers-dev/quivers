@@ -549,14 +549,14 @@ def build_forest(
             ),
         )
         reach(item)
-    for rule in presentation.rules:
-        if rule.premises or not chart.holds(rule, {}):
-            continue
+    for rule, constant in chart.constants():
         item = chart.items.intern(
             rule.conclusion.family,
-            tuple(evaluate_index(a, {}) for a in rule.conclusion.arguments),
+            tuple(evaluate_index(a, constant) for a in rule.conclusion.arguments),
         )
-        edges.setdefault(item, []).append(ForestEdge(constructor=rule.id))
+        edges.setdefault(item, []).append(
+            ForestEdge(constructor=rule.id, binding=tuple(sorted(constant.items())))
+        )
         reach(item)
     admitted: set[Item] = set()
     by_premise = presentation.rules_by_premise
