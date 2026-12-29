@@ -72,7 +72,7 @@ export m
 def test_parse_list_arg() -> None:
     src = """
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=2.0)])
     return y
@@ -180,7 +180,7 @@ export m
 def test_mixture_observe() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- Mixture(weights=[0.3, 0.7], components=[PointMass(value=0.0), Poisson(rate=2.0)])
     return y
@@ -419,7 +419,7 @@ def test_sugar_with_variable_arg_passes_through() -> None:
 def test_zip_via_existing_inline_family() -> None:
     program = loads("""
 object Resp : FinSet 4
-program m : Resp -> Resp
+program m : Resp -> Int
     let foo <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- ZeroInflatedPoisson(zero_prob=pi, rate=rate)
     return y

@@ -29,7 +29,7 @@ def test_joint_signed_source_likelihood_and_all_runtime_parameter_gradients(synt
         else ""
     )
     source = f"""object Row : FinSet 4
-program model{header} : Row -> Row
+program model{header} : Row -> Real 1
     observe y : Row <- Wiener({args})
     return y
 export model

@@ -139,7 +139,7 @@ def _model() -> MonadicProgram:
     program = loads(
         f"object Subj : FinSet {_SUBJECTS}\n"
         "object Resp : FinSet 6\n"
-        "program p : Resp -> Resp\n"
+        "program p : Resp -> Real 1\n"
         "    let theta <- sample Beta(concentration1=2.0, concentration0=3.0)\n"
         "    let w <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])\n"
         "    let tau : Subj <- sample HalfNormal(scale=1.0)\n"
