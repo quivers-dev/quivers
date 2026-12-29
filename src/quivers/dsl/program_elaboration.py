@@ -818,8 +818,8 @@ class CodomainFactor(QiecModel):
         the values together.
     open_axes
         At a space of single numbers, the axis of a returned vector, or the
-        one both axes of a returned square matrix have, by its rendered
-        extent, when only the input data fix it; empty otherwise.
+        one both axes of a returned square matrix have, by the name of
+        its extent, when only the input data fix it; empty otherwise.
     """
 
     program: str
@@ -1071,7 +1071,7 @@ class DataInput(ValueModel):
     extents
         The axes of its value, outermost first.
     open_axes
-        Those of them only the data fix, by their rendered extents.
+        Those of them only the data fix, by the names of their extents.
     """
 
     name: str
@@ -12308,7 +12308,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             typed = substitute_type(root.locals[name].type, substitution)
             element, extents = tensor_shape(typed) or (typed, ())
             open_axes = tuple(
-                render_static(item) for item in extents if self._data_sized(item)
+                size.name
+                for item in extents
+                if (size := self._open_extent_of(item, state)) is not None
             )
             if open_axes:
                 inputs.append(
@@ -12323,8 +12325,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             type_ = substitute_type(draw.type_, substitution)
             element, extents = tensor_shape(type_) or (type_, ())
             event = {
-                render_static(item)
+                item.name
                 for item in extents[len(extents) - draw.event_rank :]
+                if isinstance(item, IndexVariable)
             }
             observer(
                 ReportedDraw(
@@ -12441,7 +12444,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         tuple[str, ...]
-            The extent as rendered, when only the input data fix it and it is
+            The extent's name, when only the input data fix it and it is
             the value's one axis or both of its two; else nothing.
         """
         state = self._program_state
@@ -12452,7 +12455,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if len(sizes) != 1 or len(shape[1]) > 2:
             return ()
         (size,) = sizes
-        return (render_static(size),) if self._data_sized(size) else ()
+        variable = self._open_extent_of(size, state)
+        return () if variable is None else (variable.name,)
 
     def _data_sized(self: _Elaborator, extent: IndexTerm) -> bool:
         """Whether only the program's input data fix an extent.
@@ -12468,10 +12472,29 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             Whether its resolved form is one of the program's open extents.
         """
         state = self._program_state
-        if state is None:
-            return False
+        return state is not None and self._open_extent_of(extent, state) is not None
+
+    def _open_extent_of(
+        self: _Elaborator, extent: IndexTerm, state: _ProgramState
+    ) -> IndexVariable | None:
+        """The index variable of an extent only the program's input data fix.
+
+        Parameters
+        ----------
+        extent : IndexTerm
+            The extent.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        IndexVariable | None
+            The open extent it resolves to, or None when it is fixed.
+        """
         size = self._resolved_extent(extent, state)
-        return isinstance(size, IndexVariable) and size.name in state.open_extents
+        if isinstance(size, IndexVariable) and size.name in state.open_extents:
+            return size
+        return None
 
     def _codomain_element_nodes(
         self: _Elaborator, type_: TypeExpr
