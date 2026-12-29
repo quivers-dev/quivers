@@ -876,7 +876,7 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
     -------
     bool
         True when each scoped variable's value has every free variable of
-        the scope's sort below its bound.
+        the scope's sort below its bound and no negative index of that sort.
 
     Raises
     ------
@@ -891,11 +891,12 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
             )
         bound = binding[scope.bound]
         assert isinstance(bound, int)
-        free = _ground_binding.free_variables(
-            binding[scope.variable], scope_sort(rule, scope)
-        )
-        limit = bound + scope_width(rule, scope)
-        if any(space == scope.space and index >= limit for space, index in free):
+        if not _ground_binding.within_scope(
+            binding[scope.variable],
+            scope_sort(rule, scope),
+            scope.space,
+            bound + scope_width(rule, scope),
+        ):
             return False
     return True
 
