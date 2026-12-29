@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
+from functools import cached_property
 from typing import Literal, TypeAlias
 
 import didactic.api as dx
@@ -940,6 +941,41 @@ class RegionRef(dx.Model):
 
     file: ModuleIdentity
     vid: str = ""
+
+
+class RegionNames:
+    """A region's names, read from its file's names once.
+
+    Parameters
+    ----------
+    file : FileNames
+        The names of the region's file.
+    names : FileNames
+        The names of the region.
+    statements : tuple[str, ...]
+        The region's statement nodes, in order.
+    """
+
+    def __init__(
+        self, file: FileNames, names: FileNames, statements: tuple[str, ...]
+    ) -> None:
+        self.file = file
+        self.names = names
+        self._statements = statements
+
+    @cached_property
+    def declaring(self) -> Mapping[str, str]:
+        """The statement node that declares each name.
+
+        A name declared as a constructor and as something else has the
+        statement of the other declaration; of several, the first.
+        """
+        found: dict[str, str] = {}
+        constructors: dict[str, str] = {}
+        for declared in self.names.declarations:
+            table = constructors if declared.kind in CONSTRUCTOR_KINDS else found
+            table.setdefault(declared.name, self._statements[declared.statement])
+        return {**constructors, **found}
 
 
 class Realization(dx.TaggedUnion, discriminator="kind"):
@@ -1974,6 +2010,7 @@ class ModuleSystem:
         # The signatures written from theories and views into signatures,
         # each by the file its regions are of.
         self._stated: dict[ModuleIdentity, tuple[LoadedModule, StatedSource]] = {}
+        self._region_names: dict[RegionRef, RegionNames] = {}
         self._signatures: dict[ModuleIdentity, SignatureValue] = {}
         self._signature_stack: list[ModuleIdentity] = []
         self._nested_signatures: dict[NestedModule, SignatureValue] = {}
@@ -2089,7 +2126,27 @@ class ModuleSystem:
         FileNames
             Its occurrences and declarations.
         """
-        return self._loaded(region.file).names.region(region.vid)
+        return self._names_of(region).names
+
+    def _names_of(self, region: RegionRef) -> RegionNames:
+        """The names of a region, kept for as long as its file's are the same.
+
+        Parameters
+        ----------
+        region : RegionRef
+            The region.
+
+        Returns
+        -------
+        RegionNames
+            Its names and the statement that declares each.
+        """
+        file = self._loaded(region.file).names
+        found = self._region_names.get(region)
+        if found is None or found.file is not file:
+            found = RegionNames(file, file.region(region.vid), self.statements(region))
+            self._region_names[region] = found
+        return found
 
     def info(self, region: RegionRef) -> Region | None:
         """The record of a region, ``None`` for a file.
@@ -3372,14 +3429,8 @@ class ModuleSystem:
             The declaring statement (inside ``export`` and ``implicit``),
             or ``None``.
         """
-        statements = self.statements(region)
-        for declared in self.names(region).declarations:
-            if declared.name == name and declared.kind not in CONSTRUCTOR_KINDS:
-                return _unwrap(self.tree(region), statements[declared.statement])
-        for declared in self.names(region).declarations:
-            if declared.name == name:
-                return _unwrap(self.tree(region), statements[declared.statement])
-        return None
+        statement = self._names_of(region).declaring.get(name)
+        return None if statement is None else _unwrap(self.tree(region), statement)
 
     # -- signatures ---------------------------------------------------------
 
