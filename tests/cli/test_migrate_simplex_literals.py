@@ -10,6 +10,7 @@ migration or the reading of the released value is wrong.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Iterator, Sequence
 
@@ -23,9 +24,12 @@ from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._features import migrate_unit_with
 from quivers.cli.migrations._unit import MigrationUnit
-from quivers.cli.migrations.v0_97_0_to_v0_98_0.simplex_literals import FEATURE
+from quivers.cli.migrations.v0_97_0_to_v0_98_0.simplex_literals import (
+    FEATURE,
+    _started_labels,
+)
 from quivers.continuous.programs import MonadicProgram
-from quivers.dsl import loads
+from quivers.dsl import loads, parse
 from quivers.qiec import sample_program
 
 _F64 = torch.float64
@@ -767,3 +771,123 @@ experiment graded
         assert migrated == (
             written if kept else written.replace("probs=q", "probs=normalize(q)")
         )
+
+
+STARTED = """program cell[Time : Nat, S : Nat](t, before) : Time * S -> S
+    let row = scores[t]
+    marginalize now : S <- Categorical(probs=normalize(transition[before]))
+        score seen = log(row[now])
+    return now
+
+define chain = scan(cell, init=start)
+
+export program p[S : Nat, Time : Nat](
+    start : Real[Fin S], transition : Real[Fin S, Fin S], scores : Real[Fin Time, Fin S],
+) : Time -> Int
+{steps}    let v = 0
+    return v
+"""
+_APPLY = "    let path <- apply chain [transition, scores, {start}]\n"
+_SHARES = "    let start_shares = normalize(start)\n"
+STARTS = {
+    "by-its-own-name": (
+        _APPLY.format(start="start"),
+        _SHARES + _APPLY.format(start="start = start_shares"),
+        (0.8, 1.2),
+        -3.948355,
+    ),
+    "named": (
+        _APPLY.format(start="start = start"),
+        _SHARES + _APPLY.format(start="start = start_shares"),
+        (0.8, 1.2),
+        -3.948355,
+    ),
+    "bound": (
+        "    let first = start * 2.0\n" + _APPLY.format(start="start = first"),
+        "    let first = start * 2.0\n    let first_shares = normalize(first)\n"
+        + _APPLY.format(start="start = first_shares"),
+        (0.8, 1.2),
+        -3.948355,
+    ),
+    "name-in-use": (
+        "    let start_shares = 1.0\n" + _APPLY.format(start="start"),
+        "    let start_shares = 1.0\n    let start_shares_2 = normalize(start)\n"
+        + _APPLY.format(start="start = start_shares_2"),
+        (0.8, 1.2),
+        -3.948355,
+    ),
+    "applied-twice": (
+        _APPLY.format(start="start")
+        + _APPLY.format(start="start").replace("path", "way"),
+        _SHARES
+        + _APPLY.format(start="start = start_shares")
+        + "    let start_shares_2 = normalize(start)\n"
+        + _APPLY.format(start="start = start_shares_2").replace("path", "way"),
+        (0.8, 1.2),
+        -7.896710,
+    ),
+    "on-the-simplex": (
+        "    let first = normalize(start)\n" + _APPLY.format(start="start = first"),
+        "    let first = normalize(start)\n" + _APPLY.format(start="start = first"),
+        (0.8, 1.2),
+        -3.948355,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", STARTS)
+def test_a_scan_starts_from_the_shares_of_its_weights(name: str) -> None:
+    """The last number of each case is the log joint v0.97.0 gave."""
+    steps, after, start, released = STARTS[name]
+    source = STARTED.replace("{steps}", steps)
+    assert _row(source) == STARTED.replace("{steps}", after)
+    transition, scores = ((0.9, 0.1), (0.2, 0.8)), ((0.2, 0.1), (0.5, 0.8), (0.3, 0.1))
+    total = 0.0
+    for path in itertools.product(range(2), repeat=4):
+        weight = start[path[0]] / math.fsum(start)
+        for time in range(3):
+            weight *= (
+                transition[path[time]][path[time + 1]] * scores[time][path[time + 1]]
+            )
+        total += weight
+    expected = math.log(total) * steps.count("apply")
+    core = loads(_migrated(source)).qiec
+    assert core is not None
+    joint = sample_program(
+        core,
+        "p",
+        data={
+            "time": torch.arange(3),
+            "start": _vector(*start),
+            "transition": torch.tensor(transition, dtype=_F64),
+            "scores": torch.tensor(scores, dtype=_F64),
+        },
+    ).log_joint
+    assert float(joint) == pytest.approx(expected, abs=1e-12)
+    assert expected == pytest.approx(released, abs=5e-7)
+
+
+def test_a_scan_that_keeps_its_state_starts_from_the_value_it_is_given() -> None:
+    """Only a cell that sums its state out reads the value as weights."""
+    source = """object Tick : FinSet 3
+object Level : Real 1
+
+program cell(tick, before) : Tick * Level -> Level
+    let after = before + 1.0
+    return after
+
+define chain = scan(cell, init=start)
+
+program p(start : Real) : Tick -> Level
+    let path <- apply chain [start]
+    return path
+"""
+    assert _row(source) == source
+
+
+@pytest.mark.parametrize("start", ["zeros", "learned"])
+def test_a_start_the_scan_chooses_is_no_label(start: str) -> None:
+    source = STARTED.replace("{steps}", _APPLY.format(start="start"))
+    assert _started_labels(parse(source)) == {"chain": "start"}
+    chosen = source.replace("init=start", f"init={start}")
+    assert _started_labels(parse(chosen)) == {}

@@ -24,6 +24,13 @@ The hop states the division at each such argument, whatever the argument is:
   releases define as the value divided by its sum along the last axis. The
   binding of the value, and every other use of it, keep the weights.
 
+A scan whose cell sums its state out, ``scan(cell, init=start)``, draws the
+state before the first position from the weights the applying step binds to
+``start``, which the source release divided as it did ``probs``. The row binds
+them divided before that step and gives the scan the new name:
+``apply chain [start]`` becomes ``let start_shares = normalize(start)`` and
+``apply chain [start = start_shares]``.
+
 ``MixtureNormal`` at the head of a draw step is kept, since a step divides a
 measure by its mass at either revision. ``Mixture`` is kept everywhere: its
 density carried the sum of its weights at both.
@@ -55,6 +62,14 @@ from quivers.cli.migrations._features import (
     refusal,
     replace_span,
 )
+from quivers.cli.migrations._unit import FileContext
+from quivers.dsl.ast_nodes import (
+    DefineDecl,
+    ExprIdent,
+    ExprScan,
+    Module,
+)
+from quivers.dsl.markov_chains import chain_cells
 
 __all__: list[str] = []
 
@@ -768,6 +783,124 @@ def normalized_arguments(view: SchemaView) -> list[Edit]:
     return [edit for argument in arguments for edit in _argument_edits(file, argument)]
 
 
+def _started_labels(module: Module) -> dict[str, str]:
+    """The label naming the first state's weights in each such scan.
+
+    A scan whose cell sums its state out is a whole ``define``: v0.97.0 gave
+    a composite of one with anything else no density.
+
+    Parameters
+    ----------
+    module : Module
+        The flat program.
+
+    Returns
+    -------
+    dict[str, str]
+        The ``init=`` label of each ``define`` that is such a scan;
+        ``zeros`` and ``learned`` are no label.
+    """
+    cells = chain_cells(module)
+    return {
+        statement.name: statement.expr.init
+        for statement in module.statements
+        if isinstance(statement, DefineDecl)
+        and isinstance(statement.expr, ExprScan)
+        and isinstance(statement.expr.expr, ExprIdent)
+        and statement.expr.expr.name in cells
+        and statement.expr.init not in ("zeros", "learned")
+    }
+
+
+def started_scans(view: SchemaView, context: FileContext) -> list[Edit]:
+    """State the division of the weights a scan's first state is drawn from.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The target revision's parse of the migrated file.
+    context : FileContext
+        The file's place in the unit, whose flat program says which composites
+        scan a cell that sums its state out.
+
+    Returns
+    -------
+    list[Edit]
+        For each step that applies such a composite to weights not on the
+        simplex by their construction: the ``let`` that divides them, before
+        the step, and its name where the step binds the scan's label.
+    """
+    steps = _applied(view)
+    if not steps:
+        return []
+    flat = context.unit.flat_program(context.path)
+    started: dict[str, str] = {}
+    for module in (flat.checking, flat.module):
+        if module is not None:
+            started.update(_started_labels(module))
+    if not started:
+        return []
+    referents = context.unit.referents(context.path)
+    file = _read_file(view)
+    taken = set(file.names)
+    edits: list[Edit] = []
+    for step in steps:
+        composite, options = view.field(step, "morphism"), view.field(step, "options")
+        if composite is None or options is None:
+            continue
+        label = started.get(referents.get(view.span(composite)[0], ""))
+        for entry in view.outgoing_vids(options):
+            key, value = view.field(entry, "key"), view.field(entry, "value")
+            if key is None or view.text(key) != label:
+                continue
+            weights = key if value is None else value
+            if (
+                view.kind(weights) != "identifier"
+                or _simplex_rows(file, weights) is not None
+            ):
+                continue
+            name = view.text(weights)
+            shares, number = f"{name}_shares", 2
+            while shares in taken:
+                shares, number = f"{name}_shares_{number}", number + 1
+            taken.add(shares)
+            start = view.span(step)[0]
+            margin = view.source.rfind(b"\n", 0, start) + 1
+            indent = view.source[margin:start].decode("utf-8")
+            edits.append(
+                insert_at(margin, f"{indent}let {shares} = normalize({name})\n")
+            )
+            edits.append(
+                insert_at(view.span(key)[1], f" = {shares}")
+                if value is None
+                else replace_span(view, value, shares)
+            )
+    return edits
+
+
+def _applied(view: SchemaView) -> list[str]:
+    """The steps of a file that apply a composite, in document order."""
+    return sorted(
+        (
+            vertex.id
+            for vertex in view.schema.vertices
+            if view.kind(vertex.id) == "sample_step"
+            and (operation := view.field(vertex.id, "operation")) is not None
+            and view.text(operation) == "apply"
+        ),
+        key=view.span,
+    )
+
+
+def _bound_labels(view: SchemaView) -> int:
+    """The entries of the applying steps' brackets, each rewritten once."""
+    return sum(
+        len(view.outgoing_vids(options))
+        for step in _applied(view)
+        if (options := view.field(step, "options")) is not None
+    )
+
+
 _MEASURE = """define density(x : Real) : Real !{{}} =
     return weight_value(log_prob(MixtureNormal(weights={weights}, loc=[0.0, 1.0], scale=[1.0, 1.0]), x))
 """
@@ -775,6 +908,8 @@ _MEASURE = """define density(x : Real) : Real !{{}} =
 FEATURE = Feature(
     name="simplex_literals",
     file_collectors=(normalized_arguments,),
+    unit_collectors=(started_scans,),
+    site_bound=_bound_labels,
     emits=("normalize",),
     semantic=(
         "an argument the source release divided by its sum is written divided, "
