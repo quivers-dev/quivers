@@ -327,7 +327,7 @@ class Workspace:
     root : Path
         The root package's directory.
     cache : GitCache | None
-        The git cache; the project's own (``<root>/.qvr/packages``) when
+        The git cache; the project's own (`GitCache.for_package`) when
         omitted.
     standard_library_root : Path
         Where the standard library's modules are.

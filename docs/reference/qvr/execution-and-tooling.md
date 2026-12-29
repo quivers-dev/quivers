@@ -240,7 +240,8 @@ the table and on its bytes. Moving that checkout may trigger another check. Only
 checks enter the store. A failed check reports the error in the current checkout.
 
 For an offline CI build, save and restore `$QVR_CACHE_DIR` and the fetched sources and records
-under `.qvr/packages` alongside the checkout containing `qvr.lock`. Run `qvr build --offline`.
+under `.qvr/packages` alongside the checkout containing `qvr.lock`. The members of a workspace
+share the `.qvr/packages` beside its `qvr-workspace.toml`. Run `qvr build --offline`.
 Use `qvr cache list --namespace checked-pin` to inspect the entries and `qvr cache prune` to
 evict old entries.
 
