@@ -128,7 +128,7 @@ from quivers.inference import AutoNormalGuide, ELBO, SVI
 
 model = loads("""
 object Obs : FinSet 3
-program model : Obs -> Obs
+program model : Obs -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     observe y : Obs <- Normal(loc=mu, scale=sigma)

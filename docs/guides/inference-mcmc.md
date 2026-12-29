@@ -167,7 +167,7 @@ from quivers.inference import HMCKernel, MCMC
 
 model = loads("""
 object Obs : FinSet 3
-program model : Obs -> Obs
+program model : Obs -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let sigma <- sample HalfNormal(scale=1.0)
     let offset : Obs <- sample Normal(loc=0.0, scale=0.3)
@@ -277,7 +277,7 @@ from quivers.inference.mcmc import MCMC, AdaptationSchedule, NUTSKernel
 
 model = loads(
     "object Obs : FinSet 20\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let mu <- sample Normal(loc=0.0, scale=10.0)\n"
     "    let tau <- sample HalfNormal(scale=0.1)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
@@ -378,7 +378,7 @@ from quivers.inference.mcmc import (
 
 model = loads(
     "object Obs : FinSet 6\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let loc <- sample Normal(loc=0.0, scale=3.0)\n"
     "    let side <- sample Categorical(probs=[0.5, 0.5])\n"
     "    let m = loc * sign[side]\n"
@@ -461,7 +461,7 @@ from quivers.inference.mcmc import MCMC, MCMCCheckpoint, NUTSKernel
 
 model = loads(
     "object Obs : FinSet 20\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
     "    let tau <- sample HalfNormal(scale=1.0)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=tau)\n"
@@ -571,7 +571,7 @@ from quivers.inference.mcmc import HMCKernel
 
 model = loads(
     "object Obs : FinSet 10\n"
-    "program p : Obs -> Obs\n"
+    "program p : Obs -> Real 1\n"
     "    let mu <- sample Normal(loc=0.0, scale=1.0)\n"
     "    observe y : Obs <- Normal(loc=mu, scale=1.0)\n"
     "    return mu\n"

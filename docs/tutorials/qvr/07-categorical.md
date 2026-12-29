@@ -31,7 +31,7 @@ Types and composition rules let the compiler reject two kinds of mistake before 
 ```qvr
 object Item : FinSet 3
 
-export program p : Item -> Item [effects=[Pure]]
+export program p : Item -> Real 1 [effects=[Pure]]
     observe y : Item <- Normal(loc=0.0, scale=1.0)
     return y
 ```

@@ -171,7 +171,7 @@ define judged(a : Real) : Real !{} =
 
 object Trial : FinSet 4
 
-program judgments : Trial -> Trial
+program judgments : Trial -> Real 1
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- judged(a)
     observe y : Trial <- Normal(loc=m, scale=1.0)

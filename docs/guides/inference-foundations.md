@@ -282,7 +282,7 @@ model = loads('''
 object Subj : FinSet 4
 object Resp : FinSet 12
 
-program p : Resp -> Resp
+program p : Resp -> Real 1
     let by_subj : Subj <- sample Normal(loc=0.0, scale=1.0)
     let mu = by_subj[subj_idx]
     observe r : Resp <- Normal(loc=mu, scale=1.0)

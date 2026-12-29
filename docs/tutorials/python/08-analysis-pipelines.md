@@ -82,7 +82,7 @@ print(result.qvr_source)
 ```text
 object Resp : FinSet 200
 
-program model : Resp -> Resp
+program model : Resp -> Real 1
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let beta_x <- sample Normal(loc=0.0, scale=4.883378911472473)
     let beta_x_per_row = beta_x * x
@@ -186,7 +186,7 @@ object Resp : FinSet 96
 
 object g : FinSet 8
 
-program model(g_idx : Int[Fin Resp]) : Resp -> Resp
+program model(g_idx : Int[Fin Resp]) : Resp -> Real 1
     let intercept <- sample Normal(loc=0.0, scale=5.0)
     let beta_x <- sample Normal(loc=0.0, scale=5.019989651784464)
     let beta_x_per_row = beta_x * x

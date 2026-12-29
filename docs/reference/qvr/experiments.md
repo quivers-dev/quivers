@@ -463,7 +463,7 @@ value of each `report` step, and the program's returned value.
 ```qvr
 object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+export program regression(scale : Real) : Obs -> Real 1 * Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b

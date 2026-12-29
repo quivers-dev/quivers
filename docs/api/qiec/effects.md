@@ -997,7 +997,7 @@ from quivers.dsl import Compiler, parse
 source = """
 object Row : FinSet 4
 
-program draws : Row -> Row
+program draws : Row -> Real 1
     let x <- sample Normal(loc=0.0, scale=1.0)
     return x
 

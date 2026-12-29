@@ -113,7 +113,7 @@ For instance, save this Bayesian linear regression as `regression.qvr`:
 ```R
 object Item : FinSet 100
 
-program regression(x : Real[Fin Item], y : Real[Fin Item]) : Item -> Item
+program regression(x : Real[Fin Item], y : Real[Fin Item]) : Item -> Real 1
     let sigma  <- sample HalfNormal(scale=1.0)
     let beta_0 <- sample Normal(loc=0.0, scale=5.0)
     let beta_1 <- sample Normal(loc=0.0, scale=2.0)
