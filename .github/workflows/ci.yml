@@ -221,7 +221,7 @@ jobs:
         run: |
           uv pip install \
             "blake3==1.0.11" \
-            "didactic==0.18.3" \
+            "didactic==0.18.4" \
             "panproto==0.79.0" \
             "panproto-grammars-all==0.79.0" \
             dist/*.whl

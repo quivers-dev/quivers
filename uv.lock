@@ -754,15 +754,15 @@ wheels = [
 
 [[package]]
 name = "didactic"
-version = "0.18.3"
+version = "0.18.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-types" },
     { name = "panproto" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/2f/a8e68ff2158d062df536c37bdbe1e52af699f023aba08a11c7fa5c68a53d/didactic-0.18.3.tar.gz", hash = "sha256:33fdb1ebe750f5da4e6f8eb4504574ca44317b54dec3928c481e280bf7579c65", size = 157596, upload-time = "2026-11-25T14:26:39.158Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d0/5c/4a81bf79d7379b40a5225cf28fc52b53df9bea3d11acb6cdfd589f9ef46b/didactic-0.18.4.tar.gz", hash = "sha256:ea4113e35725f5cdb748845174a38e991e10914212381eb372aab6f26e471099", size = 165053, upload-time = "2026-12-29T04:53:18.958Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b1/1d/15a8f60937f21ff4b29606dd9e0c35753fe5ef8fd0f5e93f339c00b8c071/didactic-0.18.3-py3-none-any.whl", hash = "sha256:7bcd09af3d4e7a417271d12141941e80204d3c3ae271d9fb9761b50c90871d4f", size = 190316, upload-time = "2026-11-25T14:26:38.05Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/e8/7df32a28be739fceb0a0b17ebb24a62cac761c9b562173510339c147101f/didactic-0.18.4-py3-none-any.whl", hash = "sha256:d6e192689f86b9b66880feda3f9df1606394c7eadaf9c8453a03da3a6f26dbbf", size = 198510, upload-time = "2026-12-29T04:53:17.509Z" },
 ]
 
 [[package]]
@@ -2897,7 +2897,7 @@ requires-dist = [
     { name = "arviz", marker = "extra == 'diagnostics'", specifier = ">=1.4" },
     { name = "arviz", marker = "extra == 'formulas'", specifier = ">=1.4" },
     { name = "blake3", specifier = ">=1.0.11" },
-    { name = "didactic", specifier = ">=0.18.3" },
+    { name = "didactic", specifier = ">=0.18.4" },
     { name = "formulae", marker = "extra == 'formulas'", specifier = ">=0.6" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.174" },
     { name = "ipykernel", marker = "extra == 'repl'", specifier = ">=6.29" },
