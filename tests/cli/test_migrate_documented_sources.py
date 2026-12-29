@@ -5,7 +5,8 @@ declaration by a place the compiler reports must use the place the docs
 start on. Every example a row of a hop states is migrated twice, once with a
 doc comment on each declaration that can carry one, and the two results are
 compared: the text without the added lines, or the refusal with its places
-read in the plain source.
+read in the plain source. Each is migrated as a block of a page too, whose
+places the compiler reports in the page.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from types import ModuleType
 
 import pytest
 
+from quivers.cli.migrate import _migrate_all, _walk_inputs
 from quivers.cli.migrations import MigrationError
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as to_98
 from quivers.cli.migrations import v0_98_0_to_v0_99_0 as to_99
@@ -160,6 +162,42 @@ def test_a_row_reads_a_documented_source_as_the_plain_one(
 ) -> None:
     documented = _documented(source, hop.SOURCE_REVISION)
     assert _outcome(hop.migrate, documented) == _outcome(hop.migrate, source)
+
+
+_FENCE = "```qvr\n"
+
+
+def _page_outcome(hop: ModuleType, page: Path, source: bytes) -> str:
+    """The migrated text of a page's one block, or the refusal of the page."""
+    page.write_text(f"{_FENCE}{source.decode('utf-8')}```\n", encoding="utf-8")
+    inputs = _walk_inputs([str(page)])
+    try:
+        migrated, _notes = _migrate_all(
+            inputs, {page: page.read_bytes()}, hop.migrate_unit
+        )
+    except MigrationError as error:
+        return "refused: " + str(error).replace(f"{page}#block", "<source>")
+    return migrated[page].decode("utf-8").removeprefix(_FENCE).removesuffix("```\n")
+
+
+@pytest.mark.parametrize(
+    ("hop", "source"),
+    [
+        pytest.param(hop, source, id=f"{hop.TARGET_REVISION} {name}")
+        for hop, name, source in _cases()
+    ],
+)
+def test_a_row_reads_a_block_of_a_page_as_the_plain_source(
+    hop: ModuleType, source: bytes, tmp_path: Path
+) -> None:
+    """The compiler reports a block's places in the page, and a row finds them."""
+    plain = _outcome(hop.migrate, source)
+    page = _page_outcome(hop, tmp_path / "page.md", source)
+    if plain.startswith("refused: "):
+        assert page.startswith("refused: ")
+        assert plain.removeprefix("refused: ") in page
+    else:
+        assert page == plain
 
 
 def test_every_row_is_run_on_documented_declarations() -> None:
