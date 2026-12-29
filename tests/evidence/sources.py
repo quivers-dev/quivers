@@ -378,6 +378,28 @@ def program(name: str, **values: str) -> Program:
 
 
 @contextmanager
+def fresh_programs() -> Iterator[None]:
+    """Compile every source again inside, and keep nothing compiled there.
+
+    A compiled program records the runs it replays. A program shared with a
+    wrong executor would answer the right one from the wrong one's records, or
+    hide the wrong one behind records of the right one.
+
+    Yields
+    ------
+    None
+        Inside, no program compiled outside is returned.
+    """
+    outside = dict(_CACHE)
+    _CACHE.clear()
+    try:
+        yield
+    finally:
+        _CACHE.clear()
+        _CACHE.update(outside)
+
+
+@contextmanager
 def replaced(name: str, text: str) -> Iterator[None]:
     """Use another text for a source.
 

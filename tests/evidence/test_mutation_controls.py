@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.evidence import sources
 from tests.evidence.checks.all import CHECKS
 from tests.evidence.compare import Mismatch
 from tests.evidence.mutations import (
@@ -24,7 +25,7 @@ CASES = [
 
 @pytest.mark.parametrize(("mutation", "check"), CASES)
 def test_mutation_is_rejected(mutation: Mutation, check: str) -> None:
-    """Require a check to pass, and to reject the mutated library.
+    """Require a check to pass, to reject the mutated library, and to pass again.
 
     Parameters
     ----------
@@ -37,10 +38,21 @@ def test_mutation_is_rejected(mutation: Mutation, check: str) -> None:
     with installed(mutation):
         with pytest.raises(Mismatch) as caught:
             CHECKS[check].run()
+    CHECKS[check].run()
     assert caught.value.deviation >= mutation.min_effect, (
         f"{mutation.name} moved {check} by {caught.value.deviation}, recorded "
         f"at least {mutation.min_effect}"
     )
+
+
+def test_a_mutation_shares_no_compiled_program() -> None:
+    """Require the programs of a mutated run to be its own."""
+    outside = sources.program("flips")
+    with installed(MUTATIONS[0]):
+        inside = sources.program("flips")
+        assert inside is not outside
+        assert sources.program("flips") is inside
+    assert sources.program("flips") is outside
 
 
 def test_every_mutation_names_registered_checks() -> None:

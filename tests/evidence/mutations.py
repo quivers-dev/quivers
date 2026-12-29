@@ -160,7 +160,7 @@ def _mutated_function(target: str, rewrites: tuple[Rewrite, ...]) -> FunctionTyp
 
 @contextmanager
 def installed(mutation: Mutation) -> Iterator[None]:
-    """Install a mutation.
+    """Install a mutation, over programs compiled while it is installed.
 
     Parameters
     ----------
@@ -185,6 +185,7 @@ def installed(mutation: Mutation) -> Iterator[None]:
     for part in name.split(".")[:-1]:
         holder = getattr(holder, part)
     with ExitStack() as stack:
+        stack.enter_context(sources.fresh_programs())
         stack.enter_context(patch.object(holder, name.split(".")[-1], mutant))
         for module in mutation.also_in:
             stack.enter_context(
