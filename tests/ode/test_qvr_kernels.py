@@ -520,7 +520,7 @@ def test_a_scalar_field_with_literals_runs_in_the_native_recurrence(
 object One : FinSet 1
 
 define growth(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
-    return x * (1.0 - x) + 0.0 * t
+    return x * (1.0 - x) * (0.5 * 2.0) + 0.0 * t
 
 define final(ts : Real[Fin 5], x0 : Real[Fin 1]) : Real !{} =
     let xs <- O.rk4[1, 5](growth, x0, ts)

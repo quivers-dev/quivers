@@ -632,27 +632,6 @@ def _alike(
     return left.to(dtype), right.to(dtype)
 
 
-def _at_least(value: torch.Tensor | float, dtype: torch.dtype) -> torch.Tensor | float:
-    """An operand in the promotion of its dtype with another.
-
-    Parameters
-    ----------
-    value : torch.Tensor | float
-        The operand.
-    dtype : torch.dtype
-        The other dtype.
-
-    Returns
-    -------
-    torch.Tensor | float
-        The operand itself where its dtype is the promotion, and a Python
-        number unchanged.
-    """
-    if not isinstance(value, torch.Tensor) or value.dtype == dtype:
-        return value
-    return value.to(torch.promote_types(value.dtype, dtype))
-
-
 def _add_product(
     base: torch.Tensor | float,
     left: torch.Tensor | float,
@@ -866,7 +845,6 @@ class _Compiler:
             "_select": _select,
             "_as_entry": _as_entry,
             "_alike": _alike,
-            "_at_least": _at_least,
             "_add_product": _add_product,
             "_add_scaled": _add_scaled,
             "_stack": _stack,
@@ -884,8 +862,6 @@ class _Compiler:
         self.constants: dict[int, str] = {}
         self.pre: list[str] = []
         self.entry: list[str] = []
-        # The local that holds the run's working precision, once read.
-        self.working = ""
         self.free: dict[str, str] = {}
         self.free_order: list[str] = []
         self.slices: list[tuple[str, str]] = []
@@ -1216,29 +1192,6 @@ class _Compiler:
         self.slices.append((name, f"{whole}.unbind(0)"))
         return _Code(name, _INDEXED, rank=code.rank, whole=whole)
 
-    def widened(self, text: str, literal: bool) -> str:
-        """An operand in a dtype no narrower than a literal beside it.
-
-        Parameters
-        ----------
-        text : str
-            The operand's text.
-        literal : bool
-            Whether a real literal is among the other operands.
-
-        Returns
-        -------
-        str
-            The text of the operand, converted to the promotion of its
-            dtype with the run's working precision if a literal is.
-        """
-        if not literal:
-            return text
-        if not self.working:
-            self.working = self.fresh("w")
-            self.entry.append(f"{self.working} = _domain().real_dtype")
-        return f"_at_least({text}, {self.working})"
-
     def aligned(
         self, codes: Sequence[_Code], rank: int, axes: tuple[Local, ...]
     ) -> list[str]:
@@ -1260,12 +1213,10 @@ class _Compiler:
             batch axis or element axes, so that broadcasting aligns it.
             An operation on tables is one on their entries, so the dtype of
             its result is that of the operation on one entry of each, where
-            every operand is a scalar and weighs alike. A real literal
-            has the working precision of the run, and stays a Python
-            number beside operands that have at least that precision.
+            every operand is a scalar and weighs alike. A literal stays a
+            Python number, which takes the dtype of the operand beside it.
         """
         texts: list[str] = []
-        literal = any(isinstance(code.literal, float) for code in codes)
         arrays = any(code.literal is None and code.rank for code in codes)
         for code in codes:
             if code.literal is not None:
@@ -1273,15 +1224,15 @@ class _Compiler:
                 continue
             own = code.rank or 0
             if not own and not code.axes and (axes or arrays):
-                texts.append(self.widened(f"_as_entry({code.text})", literal))
+                texts.append(f"_as_entry({code.text})")
                 continue
             if not code.axes or (code.axes == axes and own == rank):
-                texts.append(self.widened(code.text, literal))
+                texts.append(code.text)
                 continue
             parts = [":" if axis in code.axes else "None" for axis in axes]
             parts += ["None"] * (rank - own)
             parts.append("...")
-            texts.append(self.widened(f"{code.text}[{', '.join(parts)}]", literal))
+            texts.append(f"{code.text}[{', '.join(parts)}]")
         return texts
 
     def primitive(
@@ -1325,6 +1276,13 @@ class _Compiler:
         axes = _union(arguments, ctx)
         if operator is not None:
             left, right = arguments
+            if isinstance(left.literal, float) and isinstance(right.literal, float):
+                # Neither has a value beside it to take a dtype from, so the
+                # result is a number of the run's precision, no literal.
+                name = self.fresh("k")
+                a, b = self.operand(left), self.operand(right)
+                self.entry.append(f"{name} = ({a} {operator} {b})")
+                return _Code(name, _INVARIANT, rank=rank)
             if left.literal is not None and right.literal is not None:
                 try:
                     folded = _FOLD[operator](left.literal, right.literal)
@@ -1345,8 +1303,15 @@ class _Compiler:
             return _Code(self.bind(f"(-{operand.text})", level, ctx), level, axes, rank)
         builtin = PRIMITIVE_BUILTINS.get(name)
         texts = self.aligned(arguments, rank, axes)
+        # A literal argument is a number of the run's precision, one of the
+        # operands of the function at each entry.
+        shared = bool(axes) or any(code.rank for code in arguments)
         texts = [
-            self.operand(code) if code.literal is not None else text
+            text
+            if code.literal is None
+            else f"_as_entry({self.operand(code)})"
+            if shared
+            else self.operand(code)
             for code, text in zip(arguments, texts, strict=True)
         ]
         if builtin in _TORCH_UNARY and len(arguments) == 1:

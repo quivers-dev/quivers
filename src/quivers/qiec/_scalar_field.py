@@ -167,11 +167,8 @@ def scalar_field_program(
             case ast.UnaryOp(op=ast.USub(), operand=value):
                 coordinate = operand(value)
                 return emit(_NEGATE, coordinate, coordinate)
-            case ast.Call(
-                func=ast.Name(id="_at_least" | "_as_entry"), args=[value, *_]
-            ):
-                # Neither changes a value of the one precision and the one
-                # entry the native recurrence computes in.
+            case ast.Call(func=ast.Name(id="_as_entry" | "_real"), args=[value]):
+                # The native recurrence computes at one entry, in binary64.
                 return operand(value)
             case ast.Call(func=ast.Name(id="_add_scaled"), args=[left, scale, right]):
                 multiplier = (
@@ -208,9 +205,6 @@ def scalar_field_program(
     try:
         for statement in function.body[:-1]:
             match statement:
-                case ast.Assign(value=ast.Attribute(attr="real_dtype")):
-                    # The working precision, which `_at_least` reads.
-                    continue
                 case ast.Assign(targets=[ast.Name(id=name)], value=value):
                     names[name] = operand(value)
                 case _:

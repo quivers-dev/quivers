@@ -1,10 +1,11 @@
 """The precision of a number that has none of its own.
 
-A literal, and an integer read as a real, is built at the working precision of
-the run: the promotion of every value the run is given. Each program is scored
-by the compiled plan and by the reference machine, and each is compared with
-the same arithmetic written in torch over numbers of that precision, so that an
-error the two evaluators share is an error here.
+A literal beside a floating value takes that value's dtype. A literal with no
+such value beside it, and an integer read as a real, is built at the working
+precision of the run: the promotion of every value the run is given. Each
+program is scored by the compiled plan and by the reference machine, and each
+is compared with the same arithmetic written in torch, so that an error the two
+evaluators share is an error here.
 """
 
 from __future__ import annotations
@@ -46,6 +47,10 @@ export p
 #: Bodies of `value`, each with the arithmetic it writes.
 _BODIES: dict[str, tuple[str, Closed]] = {
     "literal": ("return 0.1", lambda v, k: k(0.1)),
+    "literal beside a value": (
+        "return 0.1 * x + scale",
+        lambda v, k: 0.1 * v["x"] + v["scale"],
+    ),
     "logarithm": (
         "let n = log(0.3)\n    return n + x",
         lambda v, k: torch.log(k(0.3)) + v["x"],
@@ -73,7 +78,7 @@ _BODIES: dict[str, tuple[str, Closed]] = {
     ),
     "literal in a comprehension": (
         "return sum(for i : Fin 3. u[i] * 0.1)",
-        lambda v, k: torch.stack([entry * k(0.1) for entry in v["u"]]).sum(),
+        lambda v, k: torch.stack([entry * 0.1 for entry in v["u"]]).sum(),
     ),
     "literals alone in a comprehension": (
         "return sum(for i : Fin 3. log(0.3) * 0.1)",
@@ -81,7 +86,19 @@ _BODIES: dict[str, tuple[str, Closed]] = {
     ),
     "literal factor of a term": (
         "return sum(for i : Fin 3. scale - 0.1 * u[i])",
-        lambda v, k: torch.stack([v["scale"] - k(0.1) * w for w in v["u"]]).sum(),
+        lambda v, k: torch.stack([v["scale"] - 0.1 * w for w in v["u"]]).sum(),
+    ),
+    "product of literals": (
+        "return 0.5 * 0.3 * x",
+        lambda v, k: k(0.5) * k(0.3) * v["x"],
+    ),
+    "product of literals in a comprehension": (
+        "return sum(for i : Fin 3. 0.5 * 0.3 * u[i])",
+        lambda v, k: torch.stack([k(0.5) * k(0.3) * w for w in v["u"]]).sum(),
+    ),
+    "negated literal in a comprehension": (
+        "return sum(for i : Fin 3. -0.3 * u[i])",
+        lambda v, k: torch.stack([-0.3 * w for w in v["u"]]).sum(),
     ),
     "literal beside a maximum": (
         "return sum(for i : Fin 3. max(u[i], 0.3) + scale)",
@@ -168,6 +185,46 @@ def test_a_number_is_built_at_the_promotion_of_every_given_value(
         actual = _EVALUATORS[evaluator](program, torch.zeros(1, 1), given)
         assert actual.dtype == torch.promote_types(expected.dtype, torch.float32), mix
         assert torch.equal(actual[0], expected), mix
+
+
+#: Expressions of a value ``E`` and an integer ``a``, each with whether every
+#: number in it stands beside that value, so that the result has its dtype.
+_LITERAL_FORMS: dict[str, bool] = {
+    "-0.3 * E": True,
+    "E * (-0.3)": True,
+    "E + 0.1 - 0.3": True,
+    "E / 3.0": True,
+    "0.1 - E": True,
+    "(0.5 * 0.3) * E": False,
+    "0.5 * 0.3 * E": False,
+    "(-(0.5 * 0.3)) * E": False,
+    "(0.1 + 0.2) / 0.3 * E": False,
+    "E * (1.0 - 0.3)": False,
+    "2 * E": False,
+    "c * E": False,
+    "max(0.1, 0.3) * E": False,
+    "(0.5 * real(a)) * E": False,
+    "max(E, 0.1) - real(a) * 0.3": False,
+}
+
+
+@pytest.mark.parametrize("form", _LITERAL_FORMS)
+def test_a_literal_has_one_precision_in_and_out_of_a_comprehension(form: str) -> None:
+    named = "let c = 0.3\n    " if "c * E" in form else ""
+    outside = _program(f"{named}return {form.replace('E', 'x')}")
+    inside = _program(
+        f"{named}let entries = for i : Fin 3. {form.replace('E', 'u[i]')}\n"
+        "    return entries[1]"
+    )
+    for x, unread in itertools.product((torch.float32, torch.float64), repeat=2):
+        given = _given({"x": x, "u": x, "unread": unread})
+        given["u"] = given["u"].index_fill(0, torch.tensor(1), given["x"])
+        own = x if _LITERAL_FORMS[form] else torch.promote_types(x, unread)
+        for score in _EVALUATORS.values():
+            alone = score(outside, torch.zeros(1, 1), given)
+            entry = score(inside, torch.zeros(1, 1), given)
+            assert (alone.dtype, entry.dtype) == (own, own), (x, unread)
+            assert torch.equal(alone, entry), (x, unread)
 
 
 _LAWS: dict[str, tuple[str, Closed]] = {
