@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import re
+import sys
+import typing
 
+import didactic.api as dx
 import pytest
 
 from quivers.incremental.identity import check_source
@@ -22,6 +25,10 @@ from quivers.qiec.content_hash import (
     canonical_json,
     module_hashes,
 )
+from quivers.qiec.effects import EffectRow
+from quivers.qiec.module import NamedComputation
+from quivers.qiec.terms import Local, Var
+from quivers.qiec.types import EffectRef, FunctionType, IndexVariable
 
 PROGRAM = """\
 object Resp : FinSet 12
@@ -952,3 +959,70 @@ def test_a_walk_enters_a_shared_record_once() -> None:
     assert twice.count(id(shared)) == 1
     # only the two tuples around it are new
     assert len(twice) == len(once) + 1
+
+
+def _held_classes(owner: type[dx.Model], name: str) -> set[type]:
+    """The classes a field's annotation names, each alias opened once."""
+    held: set[type] = set()
+    opened: set[typing.TypeAliasType] = set()
+    pending: list[typing.TypeForm | str] = [owner.__field_specs__[name].annotation]
+    while pending:
+        annotation = pending.pop()
+        if isinstance(annotation, typing.TypeAliasType):
+            if annotation not in opened:
+                opened.add(annotation)
+                pending.append(annotation.__value__)
+        elif isinstance(annotation, typing.ForwardRef):
+            pending.append(annotation.__forward_arg__)
+        elif isinstance(annotation, str):
+            pending.append(eval(annotation, vars(sys.modules[owner.__module__])))
+        elif isinstance(annotation, type) and typing.get_origin(annotation) is None:
+            held.add(annotation)
+        elif typing.get_origin(annotation) is not typing.Literal:
+            pending.extend(typing.get_args(annotation))
+    return held
+
+
+def _reached_classes(owner: type[dx.Model], name: str) -> set[type]:
+    """Every class a value of a field can hold, at any depth."""
+    reached: set[type] = set()
+    pending = _held_classes(owner, name)
+    while pending:
+        class_ = pending.pop()
+        if class_ in reached:
+            continue
+        reached.add(class_)
+        if issubclass(class_, dx.Model):
+            pending.update(class_.__subclasses__())
+            for field in class_.__field_specs__:
+                pending |= _held_classes(class_, field)
+    return reached
+
+
+def test_no_set_field_can_hold_a_local() -> None:
+    """A set is encoded apart from the locals in scope where it stands."""
+    sets = [
+        (class_, name)
+        for class_, roles in content_hash._FIELD_ROLES.items()
+        for name, role in roles.items()
+        if role == "set"
+    ]
+    assert {(class_.__name__, name) for class_, name in sets} == {
+        ("EffectRow", "entries"),
+        ("RowVariable", "lacks"),
+    }
+    for class_, name in sets:
+        assert not {Var, Local} & _reached_classes(class_, name)
+    # the walk does reach what a row's instance is applied to, and finds a
+    # local where a field can hold one
+    assert {EffectRef, FunctionType, IndexVariable} <= _reached_classes(
+        EffectRow, "entries"
+    )
+    assert {Var, Local} <= _reached_classes(NamedComputation, "body")
+
+
+def test_an_effect_refuses_a_local_as_its_argument() -> None:
+    module = check_source(TALLY.encode(), module_name="main", file_path="main.qvr")
+    local = module.computations[0].parameters[0]
+    with pytest.raises(dx.ValidationError, match="expected StaticArgument, got Var"):
+        module.effects[0].ref.with_(arguments=(Var(local=local),))

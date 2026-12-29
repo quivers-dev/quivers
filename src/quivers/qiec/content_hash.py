@@ -1178,10 +1178,10 @@ def _components(edges: tuple[tuple[int, ...], ...]) -> list[list[int]]:
 # ---------------------------------------------------------------------------
 
 
-type _SetField = tuple[tuple[QiecDatum, ...], list[CoreJson], tuple[str, ...], int]
+type _SetField = tuple[tuple[QiecDatum, ...], list[CoreJson], int]
 """A ``set`` field met while its declaration is encoded: its elements, the
-list in the core form that is to hold theirs, the locals in scope at it, and
-how many references into the component come before it."""
+list in the core form that is to hold theirs, and how many references into
+the component come before it."""
 
 
 class _Encoder:
@@ -1297,7 +1297,8 @@ class _Encoder:
         ordered structure; then the open fields are filled in the order they
         were met. ``internal`` lists the references into the component in
         the order they occur in the value, so those of a set go where the set
-        is.
+        is. A set holds effects at static arguments, which mention no local,
+        so the locals in scope at it are not kept.
         """
         internal = self.internal
         outside: list[int] = []
@@ -1306,10 +1307,9 @@ class _Encoder:
         form = self.encode(value)
         self.internal, self._sets = internal, None
         done = 0
-        for elements, encoded, scope, before in fields:
+        for elements, encoded, before in fields:
             internal.extend(outside[done:before])
             done = before
-            self._locals = list(scope)
             encoded.extend(self._set(elements))
         internal.extend(outside[done:])
         self._locals = []
@@ -1641,8 +1641,7 @@ class _Encoder:
             if self._sets is None:
                 return self._set(value)
             encoded: list[CoreJson] = []
-            scope = tuple(self._locals)
-            self._sets.append((value, encoded, scope, len(self.internal)))
+            self._sets.append((value, encoded, len(self.internal)))
             return encoded
         if role == "family-name" and isinstance(value, str):
             declaration = self._distributions.get(value)
