@@ -2164,6 +2164,7 @@ programs = [
     "embedded/tests/dsl/test_codomain_comparison_line_327_5.qvr sub",
     "embedded/tests/dsl/test_codomain_comparison_line_343_7.qvr sub",
     "embedded/tests/dsl/test_program_composite_statics_line_120_4.qvr typed_identity",
+    "embedded/tests/dsl/test_program_composite_statics_line_142_6.qvr typed_identity",
     "embedded/tests/dsl/test_program_composite_statics_line_159_8.qvr typed_identity",
     "embedded/tests/dsl/test_program_runtime_arguments_line_420_33.qvr sub",
     "embedded/tests/dsl/test_program_static_applications_line_312_26.qvr sub",
