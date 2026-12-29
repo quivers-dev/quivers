@@ -2215,7 +2215,7 @@ def prepared_source(
     imported = module.imported
     module = expand_notation(module, file_path=file_path)
     try:
-        module = compose_deductions(module)
+        module = compose_deductions(module, file_path=file_path)
     except CompositionError as error:
         raise QiecDiagnosticError(
             str(error),

@@ -493,6 +493,10 @@ def analyze_module(
                 composition.col,
                 code="qiec-deduction",
             ) from composition
+        except QiecDiagnosticError as refused:
+            raise CompileError(
+                refused.message, refused.line, refused.column, code=refused.code
+            ) from refused
         compiler = Compiler(non_qiec_projection(composed), lower_qiec=False)
     compile_error: CompileError | None = None
     try:

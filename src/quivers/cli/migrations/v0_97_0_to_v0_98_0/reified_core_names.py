@@ -40,6 +40,7 @@ from quivers.cli.migrations._features import (
 )
 from quivers.cli.migrations._unit import FileContext, MigrationUnit
 from quivers.dsl.ast_nodes import DeductionCore, DeductionDecl, ObjectExpr, TypeName
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.deduction_composition import CompositionError, assemble_deductions
 from quivers.dsl.deduction_reification import (
     ReificationError,
@@ -166,7 +167,7 @@ def _families(unit: MigrationUnit, path: str) -> Iterator[tuple[tuple[str, str],
                     (owner.rpartition(".")[2], old.rpartition(".")[2]),
                     "" if new == core.name else new.rpartition(".")[2],
                 )
-    except (CompositionError, ReificationError) as error:
+    except (CompileError, CompositionError, ReificationError) as error:
         raise MigrationError(
             f"{path}: the hop reads the names of reified signatures from the "
             f"composed deductions, and one does not compose: {error}"

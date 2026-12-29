@@ -398,7 +398,7 @@ class Compiler(
         self._theory_layer = TheoryLayer()
         self._semirings: dict[str, CheckedSemiring] = {}
         try:
-            module = compose_deductions(module)
+            module = compose_deductions(module, file_path=file_path)
         except CompositionError as error:
             raise CompileError(
                 str(error), error.line, error.col, code="qiec-deduction"

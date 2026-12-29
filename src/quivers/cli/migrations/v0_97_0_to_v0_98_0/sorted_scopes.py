@@ -22,6 +22,7 @@ from quivers.cli.migrations._features import (
 )
 from quivers.cli.migrations._unit import FileContext
 from quivers.dsl.ast_nodes import QiecTypeName
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.deduction_data import (
     DataFamilies,
     DataTypeError,
@@ -213,7 +214,7 @@ def _fields(
 def _migrate(view: SchemaView, context: FileContext) -> list[Edit]:
     try:
         return _renumber(view, context)
-    except DataTypeError as error:
+    except (CompileError, DataTypeError) as error:
         raise MigrationError(str(error)) from error
 
 

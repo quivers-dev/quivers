@@ -88,7 +88,6 @@ from quivers.dsl.ast_nodes import (
     SyntaxDecl,
     TypeName,
 )
-from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler.structural import (
     _signature_from_declaration,
     constant_type_expressions,
@@ -389,7 +388,7 @@ def data_families(statements: Iterable[Statement]) -> DataFamilies:
 
     Raises
     ------
-    DataTypeError
+    CompileError
         If a term syntax does not build (a duplicate or unknown sort).
     """
     families: list[QiecFamilyDecl] = []
@@ -511,13 +510,10 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
 
     Raises
     ------
-    DataTypeError
-        If the syntax does not build.
+    CompileError
+        If the syntax does not build, as its declaration is refused.
     """
-    try:
-        signature = _signature_from_declaration(syntax)
-    except CompileError as error:
-        raise DataTypeError(error.message, error.line, error.col) from error
+    signature = _signature_from_declaration(syntax)
     # the signature's sorts, which hold a constant's implicit sort beside
     # the declared ones
     kinds = {name: sort.kind for name, sort in signature.sorts.items()}
@@ -1206,6 +1202,8 @@ def describe_data(
     DataTypeError
         If a data slot's type, or a field type reached from it, is not
         first-order data.
+    CompileError
+        If a term syntax of the program does not build.
     """
     return rule_variable_keys(statements, deduction)[0]
 
@@ -1334,6 +1332,8 @@ def rule_variable_keys(
     Raises
     ------
     DataTypeError
+        As `describe_data`.
+    CompileError
         As `describe_data`.
     """
     families = data_families(statements).with_(

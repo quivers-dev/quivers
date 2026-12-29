@@ -408,7 +408,7 @@ def expand_meta(module: Module, *, module_name: str, file_path: str) -> MetaExpa
         (``qiec-splice``, ``qiec-deriving``), or a meta evaluation fails.
     """
     try:
-        module = compose_deductions(module)
+        module = compose_deductions(module, file_path=file_path)
     except CompositionError as error:
         raise QiecDiagnosticError(
             str(error),

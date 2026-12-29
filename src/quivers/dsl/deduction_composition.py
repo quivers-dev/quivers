@@ -50,6 +50,7 @@ generic reader of any extension observes, and the domain of the inclusion
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
+from typing import TypeGuard
 
 
 from quivers.dsl.ast_nodes import (
@@ -136,12 +137,14 @@ from quivers.dsl.ast_nodes.lexical import (
     SemanticClause,
     SemanticsDecl,
 )
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler._deduction_positions import (
     is_pattern_variable,
     pattern_arguments,
     position_slots,
     rule_position_variables,
 )
+from quivers.dsl.compiler.structural import syntax_refusal
 from quivers.dsl.deduction_data import (
     DataFamilies,
     DataTypeError,
@@ -2526,13 +2529,15 @@ def _needs_composition(statement: Statement) -> bool:
     return False
 
 
-def compose_deductions(module: Module) -> Module:
+def compose_deductions(module: Module, *, file_path: str = "<source>") -> Module:
     """Interpret every composed deduction as one monolithic deduction.
 
     Parameters
     ----------
     module : Module
         A flat module.
+    file_path : str
+        The path recorded on the refusal of a syntax.
 
     Returns
     -------
@@ -2549,14 +2554,17 @@ def compose_deductions(module: Module) -> Module:
         name, a lexicon entry's category uses an atom its signature lacks,
         a signature rule applies an atom the signature lacks, or a schema
         or its instantiation is ill-formed.
+    QiecDiagnosticError
+        If a syntax whose terms a deduction may hold does not build, with
+        the code its declaration is refused by.
     """
     try:
         module = compose_syntaxes(module)
     except SyntaxExtensionError as error:
         raise CompositionError(str(error), error.line, error.col) from error
-    if not any(_needs_composition(statement) for statement in module.statements):
-        return _described(module)
     try:
+        if not any(_needs_composition(statement) for statement in module.statements):
+            return _described(module)
         written = written_folds(module)
         if not written:
             return reify_cores(_described(assemble_deductions(module)))
@@ -2575,6 +2583,8 @@ def compose_deductions(module: Module) -> Module:
         return reify_cores(_with_signature_folds(composed, probes, written))
     except ReificationError as error:
         raise CompositionError(str(error), error.line, error.col) from error
+    except CompileError as error:
+        raise syntax_refusal(error, file_path) from error
 
 
 def _with_signature_folds(
@@ -2654,6 +2664,8 @@ def assemble_deductions(module: Module) -> Module:
         name, a lexicon entry's category uses an atom its signature lacks,
         a signature rule applies an atom the signature lacks, or a schema
         or its instantiation is ill-formed.
+    CompileError
+        If a term syntax of the module does not build.
     """
     signatures = {
         statement.name: statement
@@ -2736,6 +2748,26 @@ def assemble_deductions(module: Module) -> Module:
     return module.with_(statements=tuple(statements))
 
 
+def _undescribed(statement: Statement) -> TypeGuard[DeductionDecl]:
+    """Whether a statement is a deduction whose data types are not recorded.
+
+    Parameters
+    ----------
+    statement : Statement
+        A statement of a flat module.
+
+    Returns
+    -------
+    TypeGuard[DeductionDecl]
+        Whether `_described` types it.
+    """
+    return (
+        isinstance(statement, DeductionDecl)
+        and not statement.data
+        and not statement.data_slots
+    )
+
+
 def _described(module: Module) -> Module:
     """Type each deduction's slots and give its computed values computations.
 
@@ -2758,7 +2790,11 @@ def _described(module: Module) -> Module:
     CompositionError
         If a data slot's type is not first-order data, or an expression has
         no value in the slot it fills.
+    CompileError
+        If a deduction is typed and a syntax of the module does not build.
     """
+    if not any(map(_undescribed, module.statements)):
+        return module
     try:
         families = data_families(module.statements)
     except DataTypeError as error:
@@ -2766,11 +2802,7 @@ def _described(module: Module) -> Module:
     computations = _computation_names(module, families)
     statements: list[Statement] = []
     for statement in module.statements:
-        if (
-            isinstance(statement, DeductionDecl)
-            and not statement.data
-            and not statement.data_slots
-        ):
+        if _undescribed(statement):
             try:
                 statement, kinds = rule_variable_keys(module.statements, statement)
             except DataTypeError as error:
