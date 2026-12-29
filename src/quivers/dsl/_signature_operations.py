@@ -326,10 +326,12 @@ class SignatureOperations:
             if isinstance(statement, surface.QiecComputationDecl)
         )
 
-    @cached_property
+    @property
     def comparable(self) -> bool:
         """Whether the signature has an equality: every data sort holds values
-        of one type, and that type's equality is decidable."""
+        of one type, and that type's equality is decidable. The registry
+        decides the equality of a family by its constructors, so the answer
+        is read anew until it holds them."""
         return all(
             sort.kind != "data"
             or sort.value_type is not None
@@ -340,7 +342,7 @@ class SignatureOperations:
             for sort in self.signature.sorts_t
         )
 
-    @cached_property
+    @property
     def orderable(self) -> bool:
         """Whether the signature has an order: it has an equality, and every
         constant's type has an ``ord`` instance."""
@@ -348,7 +350,7 @@ class SignatureOperations:
             self.has_instance(type_, "ord") for type_ in self.constants.values()
         )
 
-    @cached_property
+    @property
     def hashable(self) -> bool:
         """Whether the signature has a hash: it has an equality, and every
         constant's type has a ``hash`` instance."""

@@ -18,6 +18,7 @@ from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.qiec import run_named
 from quivers.testing.runner import check_module, run_test
 
 
@@ -184,19 +185,138 @@ def test_a_deduction_slot_holds_a_term_with_an_applied_constant():
     assert _outcomes(SLOT) == {"a slot holds a term with an applied constant": "passed"}
 
 
-def test_an_applied_type_must_exist_and_admit_equality():
+RULES = (
+    "    equations [strategy=outermost]\n"
+    "        double : Node(Leaf(n), Leaf(n)) ~> Leaf(n)\n"
+    "        open : Wrap(M) ~> M\n"
+    "        assume terminating\n"
+)
+
+COMPARED = """
+test "equality" =
+    expect S.Term.eq(Leaf(Box(3)), Leaf(Box(3)))
+    expect not S.Term.eq(Leaf(Box(3)), Leaf(Box(4)))
+    expect Leaf(Box(3)) == Leaf(Box(3))
+    expect Leaf(Box(3)) != Leaf(Box(4))
+
+test "normalize" =
+    expect S.Term.normalize(Node(Wrap(Leaf(Box(3))), Leaf(Box(3)))) == Leaf(Box(3))
+    expect S.Term.normalize(Node(Leaf(Box(3)), Leaf(Box(4)))) == Node(Leaf(Box(3)), Leaf(Box(4)))
+
+test "equality of normal forms" =
+    expect S.Term.equal_modulo(Node(Leaf(Box(3)), Leaf(Box(3))), Wrap(Leaf(Box(3))))
+    expect not S.Term.equal_modulo(Node(Leaf(Box(3)), Leaf(Box(4))), Leaf(Box(3)))
+"""
+
+ORDERED = """
+test "order and hash" =
+    expect S.Term.ord(Leaf(Box(3)), Leaf(Box(3))) == 0
+    expect S.Term.ord(Leaf(Box(3)), Leaf(Box(4))) == -1
+    expect S.Term.ord(Leaf(Box(4)), Leaf(Box(3))) == 1
+    expect S.Term.hash(Leaf(Box(3))) == S.Term.hash(Leaf(Box(3)))
+    expect S.Term.hash(Leaf(Box(3))) != S.Term.hash(Leaf(Box(4)))
+"""
+
+FIRES = """
+export define fires(a : Int, b : Int) : Bool !{} =
+    let same <- S.Term.equal_modulo(Node(Leaf(Box(a)), Leaf(Box(b))), Leaf(Box(a)))
+    return same
+"""
+
+
+def _boxes(family: str, type_: str) -> str:
+    """A syntax over a family of boxes, whose rule compares two boxes.
+
+    Parameters
+    ----------
+    family : str
+        The family's declaration.
+    type_ : str
+        The type of the ``Tag`` sort's values.
+
+    Returns
+    -------
+    str
+        The two declarations.
+    """
+    return (
+        family
+        + _syntax(
+            f"        Tag : data [type={type_}]\n",
+            "        Leaf : Tag -> Term\n"
+            "        Node : Term, Term -> Term\n"
+            "        Wrap : Term -> Term\n",
+        )
+        + RULES
+    )
+
+
+@pytest.mark.parametrize("derived", ["", " deriving (Eq)", " deriving (Eq, Ord, Hash)"])
+@pytest.mark.parametrize(
+    ("head", "field", "type_"),
+    [("Box[A : Type]", "A -> Box[A]", "Box[Int]"), ("Box", "Int -> Box", "Box")],
+    ids=["applied", "plain"],
+)
+def test_a_syntax_compares_and_rewrites_by_a_constant(
+    head: str, field: str, type_: str, derived: str
+) -> None:
+    """Mutation caught: the equality of a constant's type decided before the
+    family's constructors are declared, which leaves a syntax over a family
+    without an instance with no ``eq``, ``normalize`` or ``equal_modulo``."""
+    family = f"family {head} : Type{derived}\n    constructor Box : {field}\n\n"
+    source = _boxes(family, type_)
+    ordered = "Ord" in derived
+    names = ["equality", "normalize", "equality of normal forms"]
+    if ordered:
+        names.append("order and hash")
+    tests = COMPARED + (ORDERED if ordered else "")
+    assert _outcomes(source + tests) == dict.fromkeys(names, "passed")
+    module = loads(source + FIRES).qiec
+    assert module is not None
+    assert bool(run_named(module, "fires", (3, 3)).value)
+    assert not bool(run_named(module, "fires", (3, 4)).value)
+
+
+BOX = "family Box[A : Type] : Type\n    constructor Box : A -> Box[A]\n\n"
+
+NEST = (
+    "family Nest[A : Type] : Type\n"
+    "    constructor End : Nest[A]\n"
+    "    constructor Deep : A, Nest[Box[A]] -> Nest[A]\n\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("families", "type_", "line"),
+    [
+        (BOX, "Box[Real]", 7),
+        (BOX, "Box[Int -> Int]", 7),
+        (BOX + NEST, "Nest[Int]", 11),
+    ],
+    ids=["real", "function", "never repeating"],
+)
+def test_an_applied_type_without_decidable_equality_is_refused(
+    families: str, type_: str, line: int
+) -> None:
+    """Mutation caught: a sort check that admits every applied family."""
+    message = _refusal(
+        families
+        + _syntax(f"        Tag : data [type={type_}]\n", "        W : Tag -> Term\n")
+    )
+    assert message == (
+        f"<source>:{line}:25: [qiec-type] syntax 'S': sort 'Tag' holds values of "
+        f"{type_}, whose equality is not decidable: it is not a closed family of "
+        f"exact values, and no instance {type_}.eq is declared or derived; derive "
+        f"Eq for {type_}"
+    )
+
+
+def test_an_applied_type_must_exist():
     unknown = _refusal(
         _syntax("        Tag : data [type=Gone[Int]]\n", "        W : Tag -> Term\n")
     )
     assert "<source>:4:25:" in unknown
     assert "and Gone[Int] is none" in unknown
-    message = _refusal(
-        "family Box[A : Type] : Type\n    constructor Box : A -> Box[A]\n\n"
-        + _syntax("        Tag : data [type=Box[Int]]\n", "        W : Tag -> Term\n")
-    )
-    assert "sort 'Tag' holds values of Box[Int], whose equality is not decidable" in (
-        message
-    )
 
 
 def test_only_a_data_sort_states_an_applied_type():

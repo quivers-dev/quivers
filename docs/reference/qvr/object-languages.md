@@ -61,10 +61,11 @@ A `data` sort may also hold the values of any closed type in scope whose equalit
 named, as in `Tag : data [type=Mark]`, or applied to its arguments, as in `Gloss : data
 [type=std.data.Option[Int]]`, and a constructor argument may name such a type directly, another
 syntax's sort among them, as `Given : Types.Type -> Annotation` does. Either is a constant of the
-signature: an opaque leaf that a derived `Fold` or `Quote` passes to its clause whole, and that
-equality compares as `==` compares values of its type, structurally for a closed family of exact
-values and otherwise by the type's `eq` instance, declared or derived. A type with neither is
-refused at the option or argument that names it. A binder binds only the sorts of its own syntax, so
+signature: an opaque leaf that a derived `Fold` or `Quote` passes to its clause whole. Equality
+compares it as `==` compares values of its type, by constructor and fields, when the type is a closed
+family of exact values, whether or not `Eq` is derived for it, and otherwise by the type's `eq`
+instance, declared or derived. A family applied to arguments compares by its `eq` instance when it
+has one. A type with neither equality is refused at the option or argument that names it. A binder binds only the sorts of its own syntax, so
 shifting, substitution and instantiation leave a constant as written, together with every variable
 of its own syntax inside it, and binding a variable of another syntax's sort is refused. A
 deduction's slot may hold a term with a constant inside. A constant states no vocabulary, and an

@@ -492,9 +492,9 @@ metavariable left unsolved is reported with a request for an annotation or for t
 A constructor with no fields states them as `c[T]()` or `c[T]`: brackets after a name that resolves to
 a constructor, and that no local hides, hold static arguments.
 
-On values of a closed family, `==` and `!=` compare constructors and fields. The fields are read at
-the family's arguments and must be exact: `Bool`, `Int`, `String`, `Unit`, or another such family. A
-family whose recursion applies it at arguments that never repeat, such as a constructor of `Nest[A]`
+On values of a closed family, `==` and `!=` compare constructors and fields, whether or not `Eq` is
+derived for the family. The fields are read at the family's arguments and must be exact: `Bool`, `Int`,
+`String`, `Unit`, or another such family. A family whose recursion applies it at arguments that never repeat, such as a constructor of `Nest[A]`
 with a field `Nest[Option[A]]`, has no finite set of field types to compare and is refused.
 
 A name that several families declare is resolved by the expected type when it is one of those

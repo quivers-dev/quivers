@@ -3624,6 +3624,7 @@ class _Elaborator(
             self._validate_indexed_language()
         self._declare_program_instances()
         self._build_registry()
+        self._declare_registered_normalizers()
         term_guards = self._uses_deduction_term_guards()
         if not term_guards:
             self._declare_deduction_guard_operations()
@@ -3642,6 +3643,7 @@ class _Elaborator(
                     self.constructors[key] = constructor
             self._validate_indexed_language()
             self._build_registry()
+            self._declare_registered_normalizers()
         self._check_forward_types()
         self._declare_structural_signatures()
 

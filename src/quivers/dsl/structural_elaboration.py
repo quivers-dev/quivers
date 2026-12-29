@@ -493,10 +493,6 @@ class _StructuralElaboration:
             ),
             spellings={entry.flat: entry.written for entry in self.source.spellings},
         )
-        # The rule normalizer is generated for the rule sets its matching
-        # covers (`SignatureNormalizer`); the host theory decides the rest,
-        # and their syntax declares no `normalize` computation.
-        normalizer: SignatureNormalizer | None = None
         theory: SignatureTheory | None = None
         try:
             theory = compile_theory(declaration, runtime)
@@ -504,23 +500,7 @@ class _StructuralElaboration:
             self._fail(
                 error if error.line else declaration, error.message, code=error.code
             )
-        normalizer_refusal = ""
-        if theory is not None:
-            if not theory.rules.rules:
-                normalizer_refusal = "none of its equations is oriented with `~>`"
-            elif not operations.comparable:
-                normalizer_refusal = "the terms of one of its sorts cannot be compared"
-            else:
-                try:
-                    normalizer = SignatureNormalizer(operations, theory)
-                except NormalizerRefusal as refusal:
-                    normalizer_refusal = str(refusal)
-        if normalizer is not None:
-            for sort in operations.sorts:
-                step = normalizer.step_family(sort)
-                self.families[step.name] = step
-                for constructor in normalizer.step_constructors(sort):
-                    self.constructors[constructor.name] = constructor
+        normalizer, normalizer_refusal = self._rule_normalizer(operations, theory)
         if operations.printable:
             names = operations.names_family
             if names.name in self.families:
@@ -544,6 +524,68 @@ class _StructuralElaboration:
             normalizer_refusal=normalizer_refusal,
             theory=theory,
         )
+
+    def _rule_normalizer(
+        self: _Elaborator,
+        operations: SignatureOperations,
+        theory: SignatureTheory | None,
+    ) -> tuple[SignatureNormalizer | None, str]:
+        """Declare the normalizer of a syntax's rules, where it has one.
+
+        The normalizer is generated for the rule sets its matching covers
+        (`SignatureNormalizer`). The host theory decides the rest, and their
+        syntax declares no ``normalize`` computation.
+
+        Parameters
+        ----------
+        operations : SignatureOperations
+            The syntax's operations.
+        theory : SignatureTheory or None
+            The theory of its equations.
+
+        Returns
+        -------
+        tuple[SignatureNormalizer or None, str]
+            The normalizer with its step families declared, or ``None`` with
+            the reason there is none.
+        """
+        if theory is None:
+            return None, ""
+        if not theory.rules.rules:
+            return None, "none of its equations is oriented with `~>`"
+        if not operations.comparable:
+            return None, "the terms of one of its sorts cannot be compared"
+        try:
+            normalizer = SignatureNormalizer(operations, theory)
+        except NormalizerRefusal as refusal:
+            return None, str(refusal)
+        for sort in operations.sorts:
+            step = normalizer.step_family(sort)
+            self.families[step.name] = step
+            for constructor in normalizer.step_constructors(sort):
+                self.constructors[constructor.name] = constructor
+        return normalizer, ""
+
+    def _declare_registered_normalizers(self: _Elaborator) -> None:
+        """Declare the normalizers that wait for a constant's constructors.
+
+        A syntax is declared before the constructors of the module's families,
+        so a constant compared by its constructors and fields has no equality
+        there. The registry holds the constructors, and the syntax's rules
+        get their normalizer from it.
+        """
+        declared = False
+        for name, structural in self._structural_signatures.items():
+            operations = structural.operations
+            if operations is None or structural.normalizer is not None:
+                continue
+            normalizer, refusal = self._rule_normalizer(operations, structural.theory)
+            declared = declared or normalizer is not None
+            self._structural_signatures[name] = structural.with_(
+                normalizer=normalizer, normalizer_refusal=refusal
+            )
+        if declared:
+            self._build_registry()
 
     def _signature_families(
         self: _Elaborator, declaration: surface.SyntaxDecl
