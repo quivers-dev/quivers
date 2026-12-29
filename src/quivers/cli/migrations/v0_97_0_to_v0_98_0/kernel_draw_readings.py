@@ -1190,6 +1190,10 @@ def _draw_read(view: SchemaView, parents: dict[str, str], vid: str) -> bool:
 
 FEATURE = Feature(
     name="kernel_draw_readings",
+    handles=(
+        "qiec-program",
+        "qiec-chain-entry",
+    ),
     emits=("int", "from_int"),
     unit_collectors=(
         released_values,

@@ -17,6 +17,7 @@ __all__: list[str] = []
 
 FEATURE = Feature(
     name="index_value_names",
+    handles=("qiec-deduction",),
     unit_collectors=(index_value_refusal("v0.97.0 read the value"),),
     site_bound=no_sites,
     cuts=INDEX_VALUE_NAMES,

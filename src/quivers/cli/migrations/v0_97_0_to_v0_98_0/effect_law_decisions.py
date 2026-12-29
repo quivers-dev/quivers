@@ -395,6 +395,10 @@ def _law(right: str, handler: str) -> bytes:
 
 FEATURE = Feature(
     name="effect_law_decisions",
+    handles=(
+        "qiec-effect-law",
+        "qiec-effect-interchange",
+    ),
     unit_collectors=(decided_laws,),
     site_bound=site_bound,
     probes=(

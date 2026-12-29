@@ -75,6 +75,22 @@ def accepts_codomain(revision: str | None, factor: CodomainFactor) -> bool:
     return accepted is not None and accepted(factor)
 
 
+def reads_as_compiler(revision: str | None) -> bool:
+    """Whether a check at a release is the compiler's own check.
+
+    Parameters
+    ----------
+    revision : str | None
+        The release, or None for the compiler's own reading.
+
+    Returns
+    -------
+    bool
+        Whether this module states no difference for the release.
+    """
+    return revision is None or revision not in _ACCEPTED_CODOMAINS
+
+
 def refusal_at(
     revision: str | None, error: Exception, codomains: Sequence[CodomainRefusal]
 ) -> Exception | None:

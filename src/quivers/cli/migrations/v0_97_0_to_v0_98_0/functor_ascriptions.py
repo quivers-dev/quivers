@@ -55,6 +55,10 @@ module Joined(A : Axis, B : Axis) : Indexed
 
 FEATURE = Feature(
     name="functor_ascriptions",
+    handles=(
+        "signature-mismatch",
+        "signature-item",
+    ),
     unit_collectors=(refused_at(_REFUSAL),),
     site_bound=no_sites,
     probes=(

@@ -149,6 +149,7 @@ define pick(t : Real[Dir, Way]) : Real[Way] !{} =
 
 FEATURE = Feature(
     name="index_sort_types",
+    handles=("qiec-ambiguous",),
     unit_collectors=(refuse_shared_constructors,),
     site_bound=no_sites,
     probes=(IdentityProbe(name="axes-over-an-index-sort", source=_RELEASED),),

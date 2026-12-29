@@ -728,6 +728,7 @@ def site_bound(view: SchemaView) -> int:
 
 FEATURE = Feature(
     name="derived_folds",
+    handles=("qiec-deriving",),
     unit_collectors=(answered_requests, released_folds),
     site_bound=site_bound,
     semantic=(

@@ -90,6 +90,7 @@ def _with_rule(premise: bytes) -> bytes:
 
 FEATURE = Feature(
     name="constructor_names",
+    handles=("qiec-deduction",),
     unit_collectors=(refuse_constructor_names,),
     site_bound=no_sites,
     cuts=tuple(

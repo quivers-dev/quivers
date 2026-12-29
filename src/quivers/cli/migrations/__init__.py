@@ -76,6 +76,7 @@ from quivers.cli.migrations import v0_97_0_to_v0_98_0 as _hop_97_98
 from quivers.cli.migrations import v0_98_0_to_v0_99_0 as _hop_98_99
 from quivers.cli.migrations._common import MigrationError, parse_validated_source
 from quivers.cli.migrations._features import Feature
+from quivers.cli.migrations._finished import checking_results, handled_codes
 from quivers.cli.migrations._unit import (
     FileMigrationError,
     MigrationNote,
@@ -744,7 +745,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
         ``to_ref``'s. A hop of `UNIT_MIGRATORS` reads the unit as the
         earlier hops left it; every other hop rewrites each file alone.
         A file that does not parse at ``from_ref`` but parses at
-        ``to_ref`` is already migrated: it is left as written, read with
+        ``to_ref`` is not rewritten: it is left as written, read with
         the unit as context, and noted. The notes of every hop are kept,
         in hop order, after those notes. The migrator raises
         `FileMigrationError` for a file that parses at neither revision,
@@ -784,7 +785,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
                 line=1,
                 column=1,
                 message=(
-                    f"already migrated: the source parses at {to_ref} and not at "
+                    f"not rewritten: the source parses at {to_ref} and not at "
                     f"{from_ref}, so it is left as written"
                 ),
             )
@@ -795,6 +796,7 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
             *((item.path, item.source) for item in unit.context),
             *((item.path, item.source) for item in settled),
         )
+        finished: MigrationUnit | None = None
         if files:
             for step in steps:
                 result = step(
@@ -805,15 +807,55 @@ def compose_unit_migration(from_ref: str, to_ref: str) -> UnitMigrator:
                         build=unit.build,
                     )
                 )
+                if result.finished is not None or result.files != files:
+                    finished = result.finished
                 files = result.files
                 notes.extend(result.notes)
         migrated = {item.path: item for item in (*files, *settled)}
         return UnitMigration(
             files=tuple(migrated[item.path] for item in unit.files),
             notes=tuple(notes),
+            finished=finished,
+            left=tuple(item.path for item in settled),
         )
 
     return _composite
+
+
+def compose_checked_migration(from_ref: str, to_ref: str) -> UnitMigrator:
+    """Compose the hops to the current language and check what they write.
+
+    Parameters
+    ----------
+    from_ref : str
+        The source release, a member of `CHAIN`.
+    to_ref : str
+        The target release, as `compose_unit_migration` takes it.
+
+    Returns
+    -------
+    Callable[[MigrationUnit], UnitMigration]
+        The migrator `compose_unit_migration` gives. When the target is the
+        current language, whose compiler is the one running, it also checks
+        every finished file (`quivers.cli.migrations._finished`); no check
+        of the text of an earlier release is made.
+
+    Raises
+    ------
+    MigrationError
+        As `compose_unit_migration` raises it.
+    """
+    migrate = compose_unit_migration(from_ref, to_ref)
+    if _resolve_ref(to_ref) != CHAIN[-1]:
+        return migrate
+    return checking_results(
+        migrate,
+        handled_codes(
+            feature
+            for pair in _chain_slice(from_ref, to_ref)
+            for feature in FEATURE_HOPS.get(pair, ())
+        ),
+    )
 
 
 def _at_target(item: UnitFile, from_ref: str, to_ref: str) -> bool:

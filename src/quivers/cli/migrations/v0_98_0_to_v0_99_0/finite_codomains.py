@@ -35,6 +35,7 @@ the unit otherwise.
 """
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
@@ -791,7 +792,9 @@ def _still_checked(before: MigrationUnit, after: MigrationUnit) -> list[str]:
     Returns
     -------
     list[str]
-        Empty: a file that no longer checks is refused at its own path.
+        Empty: a file that no longer checks is refused at its own path. One
+        refused for what is in a file it imports is left to the check of the
+        finished files (`quivers.cli.migrations._finished`).
 
     Raises
     ------
@@ -800,14 +803,18 @@ def _still_checked(before: MigrationUnit, after: MigrationUnit) -> list[str]:
     """
     released = before.at(_RELEASE)
     for item in after.files:
-        failure = after.checked(item.path).failure
-        if failure is None or released.checked(item.path).failure is not None:
+        checked = after.checked(item.path)
+        if checked.failure is None or released.checked(item.path).failure is not None:
+            continue
+        if checked.failure_file is not None and Path(checked.failure_file).resolve(
+            strict=False
+        ) != Path(item.path).resolve(strict=False):
             continue
         raise FileMigrationError(
             item.path,
             "a finite codomain holds the elements of its set, and with the "
             "program's codomain written for the values it returns the file does "
-            f"not check: {failure}",
+            f"not check: {checked.failure}",
         )
     return []
 
@@ -821,6 +828,7 @@ program m : Row -> Row
 
 FEATURE = Feature(
     name="finite_codomains",
+    handles=("qiec-program",),
     unit_collectors=(finite_codomains,),
     site_bound=site_bound,
     verifiers=(_still_checked,),

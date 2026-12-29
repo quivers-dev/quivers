@@ -267,6 +267,11 @@ class Feature(ValueModel):
         Released constructs the hop refuses.
     keywords : tuple[Keyword, ...]
         Words the feature makes keywords.
+    handles : tuple[str, ...]
+        The compiler's diagnostic codes for the decisions the feature
+        migrates. Its collectors have read every form of them they know, so
+        a finished file refused with one, at a place in it, is not written
+        (`quivers.cli.migrations._finished`).
     emits : tuple[str, ...]
         Library names the feature's rewrites write (``int``, say). A unit
         in which a written occurrence would name a declaration of the
@@ -305,6 +310,7 @@ class Feature(ValueModel):
     rewrites: tuple[RewriteExample, ...] = ()
     cuts: tuple[Cut, ...] = ()
     keywords: tuple[Keyword, ...] = ()
+    handles: tuple[str, ...] = ()
     emits: tuple[str, ...] = ()
     redraws: str = ""
     semantic: str = ""
@@ -1870,7 +1876,9 @@ def migrate_unit_with(
             )
         except MigrationError as error:
             raise FileMigrationError.located(item.path, error) from error
-    return UnitMigration(files=finished.files, notes=(*dropped, *notes))
+    return UnitMigration(
+        files=finished.files, notes=(*dropped, *notes), finished=finished
+    )
 
 
 def migrate_with(

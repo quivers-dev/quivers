@@ -53,6 +53,7 @@ import argparse
 import os
 import stat
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Iterable
 
@@ -65,6 +66,7 @@ from quivers.cli._markdown_migration import (
 )
 from quivers.cli.migrations import (
     MigrationError,
+    compose_checked_migration,
     compose_unit_migration,
     lift_file_migrator,
     vcs_coverage_report,
@@ -279,14 +281,26 @@ def _migrate_markdown_file(
         If the file is not UTF-8.
     """
 
-    def migrate_block(block: bytes) -> bytes:
+    def noted(found: tuple[MigrationNote, ...]) -> None:
+        """Keep a block's notes, a refused block's file being the document."""
+        notes.extend(
+            note if note.refuses is None else note.with_(refuses=str(path))
+            for note in found
+        )
+
+    def migrate_block(block: bytes, *, fragment: bool = False) -> bytes:
         try:
             result = migrate(
-                MigrationUnit.of(((f"{path}#block", block),), roots=roots, build=build)
+                MigrationUnit.of(
+                    ((f"{path}#block", block),),
+                    roots=roots,
+                    build=build,
+                    fragment=fragment,
+                )
             )
         except FileMigrationError as error:
             raise MigrationError(str(error)) from error
-        notes.extend(result.notes)
+        noted(result.notes)
         return result.files[0].source
 
     def migrate_package(files: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
@@ -301,7 +315,7 @@ def _migrate_markdown_file(
             )
         except FileMigrationError as error:
             raise MigrationError(f"{error.path}: {error}") from error
-        notes.extend(result.notes)
+        noted(result.notes)
         return tuple(item.source.decode("utf-8") for item in result.files)
 
     result = migrate_markdown(
@@ -310,6 +324,7 @@ def _migrate_markdown_file(
         path=path,
         literate=is_literate(path),
         migrate_package=migrate_package,
+        migrate_fragment=partial(migrate_block, fragment=True),
     )
     for outcome in result.outcomes:
         if review is not None and outcome.status == "review":
@@ -791,7 +806,10 @@ def migrate_package(
 def main(args: argparse.Namespace) -> int:
     """Entry point invoked by the top-level ``qvr`` dispatcher.
 
-    Returns 0 when every file migrated cleanly; 2 on invalid input.
+    Returns 0 when every file migrated and the target reads it; 1 when the
+    files are written and the current compiler refuses one of them, each
+    named with the place of the refusal; 2 when nothing is written, on
+    invalid input or a refused migration.
     """
     grammar_packages = getattr(args, "grammar_packages", False)
     if grammar_packages and (
@@ -876,7 +894,7 @@ def main(args: argparse.Namespace) -> int:
             to_ref = "grammar package imports"
         else:
             assert from_ref is not None
-            migrate_units = compose_unit_migration(from_ref, to_ref)
+            migrate_units = compose_checked_migration(from_ref, to_ref)
         inputs = _walk_inputs(
             args.paths,
             excluded_roots=(out_root,) if out_root is not None else (),
@@ -941,7 +959,7 @@ def main(args: argparse.Namespace) -> int:
         print(f"qvr migrate: {exc}", file=sys.stderr)
         return 2
     for note in notes:
-        print(note.format())
+        print(note.format(), file=sys.stdout if note.refuses is None else sys.stderr)
 
     changed = 0
     copied = 0
@@ -967,6 +985,14 @@ def main(args: argparse.Namespace) -> int:
             if not did_change:
                 print(f"copied {src_path}")
 
+    unread = {note.refuses for note in notes if note.refuses is not None}
+    if unread:
+        print(
+            f"qvr migrate: the current compiler refuses {len(unread)} of "
+            f"{len(inputs)} file(s), at the places above",
+            file=sys.stderr,
+        )
+        return 1
     if changed == 0 and copied == 0:
         print(
             f"qvr migrate: {len(inputs)} file(s) already at {to_ref}",

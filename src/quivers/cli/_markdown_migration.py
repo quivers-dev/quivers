@@ -338,6 +338,7 @@ def migrate_markdown(
     path: Path,
     literate: bool,
     migrate_package: PackageMigrator,
+    migrate_fragment: Callable[[bytes], bytes] | None = None,
 ) -> MarkdownMigration:
     """Migrate every fenced QVR block of a Markdown file.
 
@@ -354,6 +355,10 @@ def migrate_markdown(
     migrate_package : PackageMigrator
         The migration of the document's ``compile: file`` blocks as one
         unit; called once, and only when the document has such blocks.
+    migrate_fragment : Callable[[bytes], bytes] | None
+        The composed migration of a source nothing claims checks: a
+        ``compile: false`` or refused block, and an example's steps, whose
+        names the document's other blocks declare. None is ``migrate``.
 
     Returns
     -------
@@ -369,6 +374,7 @@ def migrate_markdown(
         blocks cannot be separated again, or if two file blocks name one
         package path.
     """
+    fragment = migrate if migrate_fragment is None else migrate_fragment
     blocks = scan_blocks(text, literate=literate)
     rewritten: dict[int, str] = {}
     outcomes: list[BlockOutcome] = []
@@ -385,7 +391,7 @@ def migrate_markdown(
             migrated = package[index]
         elif block.mode == "example":
             try:
-                migrated = _migrate_example(migrate, source, block.line)
+                migrated = _migrate_example(fragment, source, block.line)
             except MigrationError as error:
                 # An example is a test of the document, not code: one the hop
                 # cannot read (its source revision predates examples, or a
@@ -404,7 +410,7 @@ def migrate_markdown(
             migrated = tangled[index]
         elif block.mode in ("false", "refused"):
             try:
-                migrated = _run(migrate, source)
+                migrated = _run(fragment, source)
             except (MigrationError, HistoricalGrammarUnavailable) as error:
                 outcomes.append(
                     BlockOutcome(

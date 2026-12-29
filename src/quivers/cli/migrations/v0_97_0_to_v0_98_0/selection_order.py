@@ -42,6 +42,7 @@ _REFUSAL = NewRefusal(
 
 FEATURE = Feature(
     name="selection_order",
+    handles=("qiec-axis",),
     unit_collectors=(refused_at(_REFUSAL),),
     site_bound=no_sites,
 )

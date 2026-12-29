@@ -40,6 +40,7 @@ _REFUSAL = NewRefusal(
 
 FEATURE = Feature(
     name="open_bound_cases",
+    handles=("qiec-coverage",),
     unit_collectors=(refused_at(_REFUSAL),),
     site_bound=no_sites,
     probes=(

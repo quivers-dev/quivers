@@ -197,6 +197,30 @@ def _shared_index_value(error: BaseException) -> str | None:
     return None
 
 
+def _placed(
+    at: tuple[int, int] | None, flat: FlatProgram | None
+) -> tuple[str | None, int, int]:
+    """Where a place of a flat program is in its files.
+
+    Parameters
+    ----------
+    at : tuple[int, int] or None
+        The flat 1-based line and 0-based column, or None.
+    flat : FlatProgram or None
+        The program, or None when it was not built.
+
+    Returns
+    -------
+    tuple[str | None, int, int]
+        The file, 1-based line and 0-based column; ``(None, 0, 0)`` when
+        there is no place in a file.
+    """
+    place = None if at is None or flat is None else flat.source_map.locate(*at)
+    if place is None:
+        return None, 0, 0
+    return place.file, place.line, place.column
+
+
 def _diagnostic(
     error: BaseException, flat: FlatProgram | None = None
 ) -> tuple[str | None, str | None, int, int]:
@@ -216,10 +240,14 @@ def _diagnostic(
     tuple[str | None, str | None, int, int]
         The code, file, 1-based line and 0-based column of the first
         `ModuleError`, `QiecDiagnosticError`, or `CompileError` with a code
-        of its own, in the chain of ``error`` and its causes;
-        ``(None, None, 0, 0)`` when there is none, and a file of None with
-        line 0 when the diagnostic is not located.
+        of its own, in the chain of ``error`` and its causes. When there is
+        none the code is None and the place is that of the innermost
+        `CompileError` or `StepResolutionError` with a line: an error moved to
+        an imported file is raised from the one at the flat line. The file is
+        None, with line 0, when the diagnostic is not located.
     """
+    place: tuple[int, int] | None = None
+    code: str | None = None
     current: BaseException | None = error
     while current is not None:
         if isinstance(current, QiecDiagnosticError):
@@ -227,17 +255,14 @@ def _diagnostic(
         if isinstance(current, ModuleError):
             location = current.diagnostic.location
             return str(current.code), location.file, location.line, location.column
-        if isinstance(current, CompileError) and current.code != "compile":
-            place = (
-                None
-                if flat is None
-                else flat.source_map.locate(current.line, current.col)
-            )
-            if place is None:
-                return current.code, None, 0, 0
-            return current.code, place.file, place.line, place.column
+        if isinstance(current, CompileError):
+            place = current.line, current.col
+            if code is None and current.code != "compile":
+                code = current.code
+        elif isinstance(current, StepResolutionError) and current.line:
+            place = current.line, current.col
         current = current.__cause__
-    return None, None, 0, 0
+    return code, *_placed(place, flat)
 
 
 def _distinct_directories(directories: Iterable[Path]) -> tuple[Path, ...]:
@@ -428,12 +453,16 @@ class MigrationNote(dx.Model):
         The 1-based character column.
     message : str
         What the site is, and why the hop left it.
+    refuses : str or None
+        The migrated file the target refuses for what is at the site, which
+        may be in a file that one imports; None for any other note.
     """
 
     path: str
     line: int
     column: int
     message: str
+    refuses: str | None = None
 
     def format(self) -> str:
         """The note as one line of command output.
@@ -441,9 +470,11 @@ class MigrationNote(dx.Model):
         Returns
         -------
         str
-            ``path:line:column: note: message``.
+            ``path:line:column: note: message``, or ``error`` in place of
+            ``note`` for a file the target refuses.
         """
-        return f"{self.path}:{self.line}:{self.column}: note: {self.message}"
+        kind = "note" if self.refuses is None else "error"
+        return f"{self.path}:{self.line}:{self.column}: {kind}: {self.message}"
 
 
 class Referent(dx.Model):
@@ -941,6 +972,10 @@ class MigrationUnit(ValueModel):
         The release whose language the unit's sources are in, when it is
         not the compiler's own: a check takes a program the release
         accepts as checked (`quivers.cli.migrations._readings`).
+    fragment : bool
+        Whether the files are pieces of source nothing claims checks, as a
+        document's ``compile: false`` block is. What their migration writes
+        is then not checked (`quivers.cli.migrations._finished`).
     """
 
     files: tuple[UnitFile, ...]
@@ -948,6 +983,7 @@ class MigrationUnit(ValueModel):
     context: tuple[UnitFile, ...] = ()
     build: str | None = None
     revision: str | None = None
+    fragment: bool = False
     memo: dict[str, tuple[TensorSite, ...]] = dx.field(
         default={}, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -993,6 +1029,7 @@ class MigrationUnit(ValueModel):
         context: Iterable[tuple[str, bytes]] = (),
         build: str | None = None,
         revision: str | None = None,
+        fragment: bool = False,
     ) -> MigrationUnit:
         """Build a unit from paths and sources.
 
@@ -1011,6 +1048,8 @@ class MigrationUnit(ValueModel):
         revision : str | None
             The release whose language its sources are in, when not the
             compiler's own.
+        fragment : bool
+            Whether nothing claims that the files check.
 
         Returns
         -------
@@ -1025,6 +1064,7 @@ class MigrationUnit(ValueModel):
             ),
             build=build,
             revision=revision,
+            fragment=fragment,
             memo={},
             builds={},
             graphs={},
@@ -2250,7 +2290,7 @@ def single_file_context(source: bytes, *, path: str = "<source>") -> FileContext
     return FileContext(unit=MigrationUnit.of(((path, source),)), path=path, notes=[])
 
 
-class UnitMigration(dx.Model):
+class UnitMigration(ValueModel):
     """The result of migrating a unit through one or more hops.
 
     Parameters
@@ -2260,10 +2300,19 @@ class UnitMigration(dx.Model):
         order.
     notes : tuple[MigrationNote, ...]
         Every note the hops attached, in hop order and then file order.
+    finished : MigrationUnit or None
+        The files as the last hop read them, holding each check of their
+        final text it made, or None when it read none.
+    left : tuple[str, ...]
+        The files no hop read, since they parse only at the target.
     """
 
     files: tuple[UnitFile, ...]
     notes: tuple[MigrationNote, ...] = ()
+    finished: MigrationUnit | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    left: tuple[str, ...] = ()
 
 
 UnitMigrator = Callable[[MigrationUnit], UnitMigration]

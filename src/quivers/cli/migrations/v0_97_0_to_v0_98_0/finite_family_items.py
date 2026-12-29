@@ -258,6 +258,10 @@ module F = Sums(Square)
 
 FEATURE = Feature(
     name="finite_family_items",
+    handles=(
+        "qiec-axis",
+        "signature-mismatch",
+    ),
     unit_collectors=(state_finite_items, refuse_types_not_finite),
     site_bound=_items,
     probes=(
