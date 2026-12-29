@@ -69,6 +69,12 @@ SIMPLEX_SETS = {
 }
 """What each set of probability vectors asks of an entry, by the set's name."""
 
+SIMPLEX_DESCRIPTIONS = {
+    "simplex": "a point of the probability simplex",
+    "simplex_open": "a point of the probability simplex with no zero entry",
+}
+"""What a member of each set is, for a diagnostic."""
+
 _FLOAT64_ROUNDOFF = Fraction(1, 2**53)
 """The unit roundoff of the ``float64`` sum the check computes."""
 
@@ -156,7 +162,11 @@ def simplex_sum_bound(count: int, roundoff: Fraction) -> Fraction:
 
 
 def _off_simplex(
-    family: str, parameter: str, total: Fraction | float | None, bound: str
+    family: str,
+    parameter: str,
+    constraint: str,
+    total: Fraction | float | None,
+    bound: str,
 ) -> ParameterDomainError:
     """The refusal of a vector off the simplex.
 
@@ -166,6 +176,8 @@ def _off_simplex(
         The family.
     parameter : str
         The parameter.
+    constraint : str
+        The set, a name of `SIMPLEX_SETS`.
     total : Fraction or float or None
         The sum of the row furthest from one, or ``None`` for a check made
         once for every position of an evaluation at many, whose rows have
@@ -184,7 +196,7 @@ def _off_simplex(
         else f"its entries sum to {total}, which"
     )
     return ParameterDomainError(
-        f"{family} {parameter} must be a point of the probability simplex: "
+        f"{family} {parameter} must be {SIMPLEX_DESCRIPTIONS[constraint]}: "
         f"{summed} differs from one by more than {bound}; "
         f"pass unnormalized weights as logits, or divide them by their sum"
     )
@@ -263,15 +275,15 @@ def demand_simplex(
                 )
             total = sum(points, Fraction(0))
             if total != 1:
-                raise _off_simplex(family, parameter, total, "zero")
+                raise _off_simplex(family, parameter, constraint, total, "zero")
         return
     with torch.no_grad():
         detached = value.detach()
         demand(
             torch.isfinite(detached) & (detached > 0 if interior else detached >= 0),
             lambda: ParameterDomainError(
-                f"{family} {parameter} must be a point of the probability "
-                f"simplex, and has an entry that is not a finite {sign} number"
+                f"{family} {parameter} must be {SIMPLEX_DESCRIPTIONS[constraint]}, "
+                f"and has an entry that is not a finite {sign} number"
             ),
         )
         bound = simplex_sum_bound(
@@ -287,6 +299,7 @@ def demand_simplex(
             lambda: _off_simplex(
                 family,
                 parameter,
+                constraint,
                 None
                 if depends_on_position(totals)
                 else float(totals.reshape(-1)[int(distance.reshape(-1).argmax())]),

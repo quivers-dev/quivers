@@ -31,7 +31,7 @@ from quivers._positions import (
     mapped_interval,
     reject_unless,
 )
-from quivers._simplex import SIMPLEX_SETS, demand_simplex
+from quivers._simplex import SIMPLEX_DESCRIPTIONS, SIMPLEX_SETS, demand_simplex
 from quivers._values import ValueModel
 from quivers.continuous._complex import (
     ComplexConstraint,
@@ -101,8 +101,7 @@ DESCRIPTIONS: Mapping[str, str] = MappingProxyType(
         "integer": "an integer",
         "nonnegative_integer": "a nonnegative integer",
         "boolean": "a Boolean",
-        "simplex": "a point of the probability simplex",
-        "simplex_open": "a point of the probability simplex with no zero entry",
+        **SIMPLEX_DESCRIPTIONS,
         "category_logits": "a vector with a finite maximum",
         "lower_cholesky": "a lower triangular matrix with a positive diagonal",
         "positive_definite": "a symmetric positive definite matrix",
