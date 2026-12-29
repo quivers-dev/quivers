@@ -1633,8 +1633,10 @@ class _Typing:
         self.conclusion: ObjectExpr | None = None
         self.changed = True
 
-    def fail(self, message: str, node: _Node, at: ObjectExpr | None = None) -> NoReturn:
-        """Refuse the deduction at a rule or at the declaration.
+    def refusal(
+        self, message: str, node: _Node, at: ObjectExpr | None = None
+    ) -> tuple[str, int, int]:
+        """The text and the place of a refusal at a rule or at the declaration.
 
         Parameters
         ----------
@@ -1645,12 +1647,13 @@ class _Typing:
         at : ObjectExpr or None
             The term to blame, when it has a location of its own. A term
             written off the rule's line, as the clause of a former is, is
-            blamed where it is written, and the message names the rule.
+            blamed where it is written, and the text names the rule.
 
-        Raises
-        ------
-        DataTypeError
-            Always.
+        Returns
+        -------
+        tuple[str, int, int]
+            The text, with the deduction and any rule that reads the term
+            named in it, and the line and column to blame.
         """
         place = node if at is None or not at.line else at
         reader = (
@@ -1658,11 +1661,30 @@ class _Typing:
             if isinstance(node, SequentRule) and place.line != node.line
             else ""
         )
-        raise DataTypeError(
+        return (
             f"deduction {self.deduction.name!r}: {message}{reader}",
             place.line,
             place.col,
         )
+
+    def fail(self, message: str, node: _Node, at: ObjectExpr | None = None) -> NoReturn:
+        """Refuse the deduction at a rule or at the declaration.
+
+        Parameters
+        ----------
+        message : str
+            What is wrong.
+        node : _Node
+            Where.
+        at : ObjectExpr or None
+            The term to blame, as in `refusal`.
+
+        Raises
+        ------
+        DataTypeError
+            Always.
+        """
+        raise DataTypeError(*self.refusal(message, node, at))
 
     def module(self, node: _Node) -> str | None:
         """The module whose names a pattern is written in.
@@ -1895,13 +1917,8 @@ class _Typing:
             return expected
         if not denoted:
             self.fail(wrong, node, expr)
-        place = expr if expr.line else node
         raise ConstructorPlaceError(
-            f"deduction {self.deduction.name!r}: {wrong}",
-            place.line,
-            place.col,
-            constructor=name,
-            slot=slot,
+            *self.refusal(wrong, node, expr), constructor=name, slot=slot
         )
 
     def owners_of(self, symbol: str, node: _Node) -> list[str]:
