@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
+import pkgutil
+
 import pytest
 
+from quivers.cli import migrations
 from quivers.cli.migrations import CHAIN, FEATURE_HOPS, MIGRATORS, SEMANTIC_HOPS
 from quivers.cli.migrations import v0_72_0_to_v0_73_0 as release
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as following
@@ -46,6 +50,26 @@ def test_the_release_hop_steps_are_pinned() -> None:
         for pair in pairs
         for item in FEATURE_HOPS.get(pair, ())
     ]
+
+
+def test_every_hop_that_may_change_meaning_is_registered_with_its_reasons() -> None:
+    """A hop package cannot hold a reason that the two tables leave out."""
+    reasons: dict[tuple[str, str], str] = {}
+    for info in pkgutil.iter_modules(migrations.__path__):
+        if not info.ispkg or not info.name.startswith("v"):
+            continue
+        hop = importlib.import_module(f"{migrations.__name__}.{info.name}")
+        stated = [
+            f"{feature.name}: {feature.semantic}"
+            for feature in hop.FEATURES
+            if feature.semantic
+        ]
+        if stated:
+            pair = (hop.SOURCE_REVISION, hop.TARGET_REVISION)
+            assert FEATURE_HOPS[pair] == hop.FEATURES
+            reasons[pair] = "; ".join(stated)
+    assert reasons == SEMANTIC_HOPS
+    assert ("v0.98.0", "v0.99.0") in reasons
 
 
 def test_the_release_composite_applies_its_syntactic_features() -> None:

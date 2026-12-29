@@ -447,40 +447,29 @@ adjacent pair of `CHAIN`. `vcs_coverage_report` checks these against
 the schema diff between the two revisions."""
 
 
-_RELEASE_SEMANTICS = "; ".join(
-    f"{name}: {reason}" for name, reason in _hop_release.SEMANTIC_REASONS.items()
-)
+FEATURE_HOPS: dict[tuple[str, str], tuple[Feature, ...]] = {
+    (hop.SOURCE_REVISION, hop.TARGET_REVISION): hop.FEATURES
+    for hop in (_hop_release, _hop_85_86, _hop_97_98, _hop_98_99)
+}
+"""Every hop built from features of which one may change meaning, by adjacent
+pair of `CHAIN`, with its features in composition order. The hash gate checks
+each such hop through its syntactic features and each feature alone, so a
+feature that may change meaning neither hides an older hop nor escapes the
+gate."""
 
 SEMANTIC_HOPS: dict[tuple[str, str], str] = {
-    **(
-        {
-            (
-                _hop_release.SOURCE_REVISION,
-                _hop_release.TARGET_REVISION,
-            ): _RELEASE_SEMANTICS
-        }
-        if _RELEASE_SEMANTICS
-        else {}
-    ),
-    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): "; ".join(
-        f"{name}: {reason}" for name, reason in _hop_97_98.SEMANTIC_REASONS.items()
-    ),
+    pair: "; ".join(
+        f"{feature.name}: {feature.semantic}"
+        for feature in features
+        if feature.semantic
+    )
+    for pair, features in FEATURE_HOPS.items()
+    if any(feature.semantic for feature in features)
 }
 """The adjacent pairs of `CHAIN` whose hop may change the checked meaning of
-the source, with the reason. A hop absent from this table must preserve the
-content hash of every declaration it rewrites."""
-
-FEATURE_HOPS: dict[tuple[str, str], tuple[Feature, ...]] = {
-    (_hop_release.SOURCE_REVISION, _hop_release.TARGET_REVISION): (
-        _hop_release.FEATURES
-    ),
-    (_hop_97_98.SOURCE_REVISION, _hop_97_98.TARGET_REVISION): _hop_97_98.FEATURES,
-    (_hop_98_99.SOURCE_REVISION, _hop_98_99.TARGET_REVISION): _hop_98_99.FEATURES,
-}
-"""The hops built from features, by adjacent pair of `CHAIN`, with their
-features in composition order. The hash gate checks each such hop through its
-syntactic features and each feature alone, so a feature that may change
-meaning neither hides an older hop nor escapes the gate."""
+the source, with the reason each of its features gives (`Feature.semantic`). A
+hop absent from this table must preserve the content hash of every declaration
+it rewrites. A feature that refuses source and rewrites none gives no reason."""
 
 
 def _declared_identity_pairs() -> frozenset[tuple[str, str]]:

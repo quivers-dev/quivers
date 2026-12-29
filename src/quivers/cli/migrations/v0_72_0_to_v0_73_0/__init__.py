@@ -41,11 +41,6 @@ SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
 )
 """The v0.72.0 rules translated by some feature's collectors."""
 
-SEMANTIC_REASONS: dict[str, str] = {
-    feature.name: feature.semantic for feature in FEATURES if feature.semantic
-}
-"""Each feature whose rewrites change checked meaning, with the reason."""
-
 
 def migrate(source: bytes) -> bytes:
     """Migrate one v0.72.0 file through every feature's rewrites.
@@ -77,7 +72,6 @@ def migrate(source: bytes) -> bytes:
 
 __all__ = [
     "FEATURES",
-    "SEMANTIC_REASONS",
     "SOURCE_REVISION",
     "SOURCE_RULE_COVERAGE",
     "TARGET_REVISION",
