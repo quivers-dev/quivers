@@ -41,7 +41,6 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - The refusal of an abstract family used as a concrete type says what to declare instead. The refusal of an ill-typed body found when a module is rechecked names its computation.
 - `qvr migrate` checks every file of a run with the current compiler, including a file it left as written because it parses only at the target. It exits with status 1 when the compiler refuses one, reports the place and the compiler's diagnostic, and counts the refused files. For a refusal in an imported file that was not part of the run, it names that file and says to migrate the two together. The note for a file left as written reads "not rewritten".
 - Quivers requires `didactic` 0.18.4.
-- The refusal of an ill-typed body found when a module is rechecked names the computation it is in.
 
 ### Fixed
 
