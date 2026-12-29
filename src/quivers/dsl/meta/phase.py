@@ -832,11 +832,9 @@ class _MetaPhase:
                 else:
                     statements.append(item.statement)
         return MetaExpansion(
-            module=Module(
+            module=self.source.with_(
                 statements=tuple(statements),
                 tests=tuple(tests),
-                imported=self.source.imported,
-                checking=self.source.checking,
                 abstract=(
                     *self.source.abstract,
                     *(
@@ -846,8 +844,6 @@ class _MetaPhase:
                         and isinstance(item.statement, QiecComputationDecl)
                     ),
                 ),
-                specialized=self.source.specialized,
-                bounds=self.source.bounds,
             ),
             generated=tuple(generated),
             assertions=outcomes,
@@ -1245,12 +1241,7 @@ class _MetaPhase:
             for statement in (*self.runtime, *spliced)
         )
         declared = lowering.declared_families(
-            Module(
-                statements=statements,
-                checking=self.source.checking,
-                abstract=self.source.abstract,
-                specialized=self.source.specialized,
-            ),
+            self.source.with_(statements=statements),
             module_name=self.module_name,
             file_path=self.file_path,
             derived_instances=frozenset(
