@@ -15,10 +15,12 @@ import time
 import tomllib
 from itertools import chain
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import torch
 
+from quivers.cli import main as qvr
 from quivers._values import HeldValue
 from quivers.dsl import loads
 from quivers.modeling.model import Model
@@ -86,6 +88,7 @@ from tests.cli.release_values.law_domains import (
     outside_domain,
     satisfies,
 )
+from tests.cli.release_values import migrate_programs
 from tests.cli.release_values.migrate_programs import migrate_unit
 from tests.cli.release_values.previous_release import latest_release, release_tags
 from tests.cli.release_values.program_inputs import (
@@ -1254,6 +1257,31 @@ def test_a_refusal_is_of_the_file_its_reason_names(tmp_path: Path) -> None:
     assert refused.row == ""
     assert "does not resolve" in refused.reason
     assert not refused.reason.startswith(str(tmp_path))
+
+
+def test_a_migrated_file_the_working_release_refuses_is_named(tmp_path: Path) -> None:
+    """Its diagnostic is kept, and the files beside it are migrated once."""
+    (tmp_path / "good.qvr").write_text("object A : FinSet 2\n")
+    (tmp_path / "bad.qvr").write_text(
+        "object Trial : FinSet 1\n"
+        "object Value : Real 1\n"
+        "program law(x : String) : Trial -> Value\n"
+        "    let b <- sample Normal(loc=x, scale=1.0)\n"
+        "    return b\n"
+    )
+    calls: list[tuple[str, ...]] = []
+
+    def once(arguments: list[str]) -> int:
+        calls.append(tuple(arguments))
+        return qvr(arguments)
+
+    with mock.patch.object(migrate_programs, "qvr", once):
+        found = migrate_unit(tmp_path, ("good.qvr", "bad.qvr"), "v0.98.0", 60)
+    assert [(item.path, item.unfinished) for item in found] == [("bad.qvr", False)]
+    assert "bad.qvr:4:" in found[0].reason
+    assert "'loc' of 'Normal' has type String" in found[0].reason
+    assert str(tmp_path) not in found[0].reason
+    assert len(calls) == 1
 
 
 def test_a_refusal_carries_the_row_that_gives_it(tmp_path: Path) -> None:

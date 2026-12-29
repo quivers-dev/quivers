@@ -204,6 +204,10 @@ def migrate_unit(
             return (*refused, *unfinished(remaining, str(error)))
         if status == 0:
             break
+        read = refusals_of_the_target(root, remaining, written.getvalue())
+        if status == 1 and read:
+            # Every file was migrated, so none is migrated again.
+            return (*refused, *read)
         named: dict[str, str] = {}
         for file in remaining:
             prefix = f"qvr migrate: {root / file}: "
@@ -225,6 +229,44 @@ def migrate_unit(
         )
         remaining = [file for file in remaining if file not in named]
     return tuple(refused)
+
+
+def refusals_of_the_target(
+    root: Path, files: Sequence[str], written: str
+) -> tuple[FileRecord, ...]:
+    """The migrated files that the working release refuses.
+
+    Parameters
+    ----------
+    root : Path
+        The directory.
+    files : Sequence[str]
+        The files that were migrated, relative to it.
+    written : str
+        What the migration wrote to its error stream.
+
+    Returns
+    -------
+    tuple[FileRecord, ...]
+        A record for each file, with the place and the diagnostic of its first
+        refusal. One at a place in another file names the file that imports
+        that one, and is that file's.
+    """
+    found: dict[str, str] = {}
+    for line in written.splitlines():
+        place, error, message = line.partition(": error: ")
+        if not error:
+            continue
+        importing = [f for f in files if f"`{root / f}` imports" in message]
+        at = [f for f in files if place.startswith(f"{root / f}:")]
+        for file in (importing or at)[:1]:
+            found.setdefault(file, line.replace(f"{root}/", ""))
+    return tuple(
+        FileRecord(
+            path=file, reason=f"the working release refuses it migrated: {reason}"
+        )
+        for file, reason in found.items()
+    )
 
 
 def unfinished(files: Sequence[str], reason: str) -> tuple[FileRecord, ...]:
