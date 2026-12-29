@@ -65,10 +65,13 @@ from quivers.cli._markdown_migration import (
     migrate_markdown,
 )
 from quivers.cli.migrations import (
+    CHAIN,
+    IDENTITY_PAIRS,
     MigrationError,
     compose_checked_migration,
     compose_unit_migration,
     lift_file_migrator,
+    parse_validated_source,
     vcs_coverage_report,
 )
 from quivers.cli.migrations._findings import RunFindings, findings_of_run
@@ -80,9 +83,11 @@ from quivers.cli.migrations._unit import (
 )
 from quivers.packages.manifest import ManifestError, find_package_root
 from quivers.packages.resolve import Resolution
-from quivers.packages.surface import at_running_surface
+from quivers.packages.sources import Package
+from quivers.packages.surface import SurfaceError, at_running_surface, written_surface
 from quivers.packages.workspace import package_module_of, standing_build
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.source_files import recorded_source_reads, source_overrides
 from quivers.cli._derivation_migration import migrate_derivation_main
 from quivers.cli.packages import migrate_dependency_main
@@ -348,6 +353,9 @@ class _RunItem(dx.Model):
     build : Path | None
         For a dependency, the root of the workspace whose build reads it:
         that of the unit that first read it.
+    release : str | None
+        For a dependency, the release its package states it is written at,
+        when that is not the run's own.
     quiet : bool
         Whether the blocks of a Markdown file listed for review are left
         unprinted, as those of a dependency are.
@@ -357,6 +365,7 @@ class _RunItem(dx.Model):
     markdown: bool = False
     dependency: bool = False
     build: Path | None = None
+    release: str | None = None
     quiet: bool = False
 
 
@@ -480,7 +489,62 @@ def _reading_build(item: _RunItem) -> Path | None:
         raise FileMigrationError(str(item.files[0]), str(error)) from error
 
 
-def _dependency_item(path: Path, reader: _RunItem) -> _RunItem | None:
+class _Span(dx.Model):
+    """The releases a run migrates between.
+
+    Parameters
+    ----------
+    source : str
+        The release the run's files are written at, a member of `CHAIN`.
+    target : str
+        The release they are migrated to, a later member of `CHAIN`.
+    """
+
+    source: str
+    target: str
+
+    def written(self, package: Package) -> str:
+        """The release a package outside the run is migrated from.
+
+        A package that names its surface is written there. One that states a
+        ``quivers`` constraint is written at no release earlier than the
+        constraint admits, and otherwise at the run's.
+
+        Parameters
+        ----------
+        package : Package
+            The package.
+
+        Returns
+        -------
+        str
+            A member of `CHAIN`; `target` when no hop of the run changes the
+            package.
+
+        Raises
+        ------
+        SurfaceError
+            If the package names a surface the compiler does not have.
+        """
+        try:
+            stated = written_surface(package)
+        except SurfaceError:
+            if package.language:
+                raise
+            return self.source
+        if stated not in CHAIN:
+            return self.target
+        if not package.language and CHAIN.index(stated) < CHAIN.index(self.source):
+            return self.source
+        hops = CHAIN[CHAIN.index(stated) : CHAIN.index(self.target) + 1]
+        if all(pair in IDENTITY_PAIRS for pair in zip(hops, hops[1:])):
+            return self.target
+        return stated
+
+
+def _dependency_item(
+    path: Path, reader: _RunItem, span: _Span | None
+) -> _RunItem | None:
     """The unit standing for a file outside the run that a unit read.
 
     Parameters
@@ -489,34 +553,60 @@ def _dependency_item(path: Path, reader: _RunItem) -> _RunItem | None:
         The file read, resolved.
     reader : _RunItem
         The unit that read it.
+    span : _Span | None
+        The releases the run migrates between; None for a rewrite of
+        sources at one release.
 
     Returns
     -------
     _RunItem | None
         The file as a dependency unit, read in the reader's build, when it
-        is a module of a package (`package_module_of`); None for any other
-        file, such as a module of the standard library, and for a module of a
-        fetched package, which a build already reads at the running surface
-        (`quivers.packages.surface`).
+        is a module of a package (`package_module_of`) that some hop of the
+        run changes (`_Span.written`); None for a file that is read as it
+        is written: a module of the standard library, of a package that states
+        the target's surface, or of a fetched package, which a build already
+        reads at the running surface (`quivers.packages.surface`).
 
     Raises
     ------
     FileMigrationError
-        If the package's manifest is malformed.
+        If the package's manifest is malformed or names a surface the compiler
+        does not have, or the module does not parse at the target's surface,
+        which its package states.
     """
     if at_running_surface(path):
         return None
     try:
         found = package_module_of(path)
-    except ManifestError as error:
+        if found is None:
+            return None
+        package = found[0].sources.root_package()
+        package = package.with_(language=package.manifest.language)
+        release = None if span is None else span.written(package)
+    except (ManifestError, SurfaceError) as error:
         raise FileMigrationError(str(path), str(error)) from error
-    if found is None:
+    if span is not None and release == span.target:
+        try:
+            parse_validated_source(span.target, read_module_text(path).encode("utf-8"))
+        except MigrationError as error:
+            stated = (
+                f"names the surface {package.language}"
+                if package.language
+                else f"requires quivers = {package.manifest.quivers!r}"
+            )
+            raise FileMigrationError(
+                str(path),
+                f"{package.describe()} {stated}, so its modules are read as they are "
+                f"written, and this one does not parse there: {error}; state the "
+                "release it is written at, or migrate it in this run",
+            ) from error
         return None
     return _RunItem(
         files=(path,),
         markdown=is_markdown(path),
         dependency=True,
         build=_reading_build(reader),
+        release=None if span is None or release == span.source else release,
     )
 
 
@@ -526,6 +616,7 @@ def _migrate_all(
     migrate: UnitMigrator,
     roots: tuple[str, ...] = (),
     *,
+    span: _Span | None = None,
     quiet: bool = False,
 ) -> tuple[dict[Path, bytes], list[MigrationNote]]:
     """Migrate every input before anything is written, in dependency order.
@@ -549,11 +640,14 @@ def _migrate_all(
     under the fact, and the unit that found it is started again. What no
     unit decides is refused once every unit is migrated.
 
-    A module of a package outside the run that a unit reads, such as a
-    path dependency, is migrated in memory over the same chain, in the
-    build of the unit that read it, and its readers are checked against
-    that text. It is never written; a dependency that does not migrate
-    refuses the run, naming its file.
+    A module of a package outside the run that a unit reads, a path
+    dependency's or one below an import root, is migrated in memory from
+    the release its package states it is written at (`_Span.written`), in
+    the build of the unit that read it, and its readers are checked against
+    that text. A package that states the target's surface is read as it is
+    written. A dependency is never written; one that does not migrate, or
+    does not parse where its package says it is written, refuses the run,
+    naming its file.
 
     Parameters
     ----------
@@ -565,6 +659,9 @@ def _migrate_all(
         The composed migration of units.
     roots : tuple[str, ...]
         Further import roots of every unit's loose files.
+    span : _Span | None
+        The releases ``migrate`` runs between; None when it is a rewrite of
+        sources at one release, which every module read is given.
     quiet : bool
         Whether to print nothing.
 
@@ -597,6 +694,7 @@ def _migrate_all(
     active: list[int] = []
     reasons: dict[int, Path] = {}
     refused: dict[int, FileMigrationError] = {}
+    as_written: set[Path] = set()
 
     def reopen(files: frozenset[Path]) -> None:
         """Migrate files again under the facts a unit found about them.
@@ -643,10 +741,13 @@ def _migrate_all(
         """
         waiting: dict[int, Path] = {}
         for path in sorted(reads):
+            if path in as_written:
+                continue
             other = owners.get(path)
             if other is None:
-                dependency = _dependency_item(path, items[index])
+                dependency = _dependency_item(path, items[index], span)
                 if dependency is None:
+                    as_written.add(path)
                     continue
                 other = len(items)
                 items.append(dependency)
@@ -700,8 +801,15 @@ def _migrate_all(
             findings.forget(items[index].files)
             with source_overrides(standing), recorded_source_reads(loaded) as reads:
                 try:
+                    release = items[index].release
                     output, found = _migrate_item(
-                        items[index], sources, migrate, roots, listed
+                        items[index],
+                        sources,
+                        migrate
+                        if release is None or span is None
+                        else compose_checked_migration(release, span.target),
+                        roots,
+                        listed,
                     )
                 except MigrationError as error:
                     failure = error
@@ -799,7 +907,11 @@ def migrate_package(
     ]
     with standing_build(build):
         migrated, _notes = _migrate_all(
-            inputs, sources, compose_unit_migration(from_ref, "HEAD"), quiet=True
+            inputs,
+            sources,
+            compose_unit_migration(from_ref, "HEAD"),
+            span=_Span(source=from_ref, target="HEAD"),
+            quiet=True,
         )
     return migrated
 
@@ -893,9 +1005,11 @@ def main(args: argparse.Namespace) -> int:
 
             migrate_units = lift_file_migrator(migrate_grammar_imports)
             to_ref = "grammar package imports"
+            span = None
         else:
             assert from_ref is not None
             migrate_units = compose_checked_migration(from_ref, to_ref)
+            span = _Span(source=from_ref, target=to_ref)
         inputs = _walk_inputs(
             args.paths,
             excluded_roots=(out_root,) if out_root is not None else (),
@@ -946,7 +1060,7 @@ def main(args: argparse.Namespace) -> int:
         roots = tuple(
             str(Path(root).resolve(strict=False)) for root in args.roots or ()
         )
-        migrated, notes = _migrate_all(inputs, sources, migrate_units, roots)
+        migrated, notes = _migrate_all(inputs, sources, migrate_units, roots, span=span)
     except FileMigrationError as exc:
         for error in exc.each():
             print(f"qvr migrate: {error.path}: {error}", file=sys.stderr)

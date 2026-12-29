@@ -1005,11 +1005,22 @@ def test_a_file_that_parses_at_neither_revision_is_refused_with_both_failures() 
 
 
 def _literate_package(
-    directory: Path, name: str, module: str, text: str, dependencies: str = ""
+    directory: Path,
+    name: str,
+    module: str,
+    text: str,
+    dependencies: str = "",
+    language: str | None = "v0.97.0",
 ) -> Path:
     package = write_package(
         directory,
-        package_manifest(name, "0.1.0", dependencies, modules=(f"{name}.{module}",)),
+        package_manifest(
+            name,
+            "0.1.0",
+            dependencies,
+            modules=(f"{name}.{module}",),
+            language=language,
+        ),
         {},
     )
     (package / name).mkdir()
@@ -1028,6 +1039,26 @@ def test_a_dependency_outside_the_run_is_read_migrated_and_never_written(
         tmp_path / "app", "app", "use", importer, 'dep = { path = "../dep" }'
     )
     assert migrate_cli.main(_args(tmp_path / "app")) == 0
+    assert durations.read_text() == _DURATIONS
+    assert widths.read_text() == importer
+
+
+def test_a_dependency_that_names_the_running_surface_is_read_as_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Text of v0.97.0 there has one field, and its reader's two do not match."""
+    durations = _literate_package(
+        tmp_path / "dep", "dep", "dur", _DURATIONS, language=None
+    )
+    importer = _WIDTHS.replace("import dur as T", "import dep.dur as T")
+    widths = _literate_package(
+        tmp_path / "app", "app", "use", importer, 'dep = { path = "../dep" }'
+    )
+    assert migrate_cli.main(_args(tmp_path / "app")) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"qvr migrate: {widths}: cumulative block at line 3: line ")
+    assert f"{durations.resolve()}:9:8: [qiec-coverage]" in err
+    assert "binds 2 fields; expected 1" in err
     assert durations.read_text() == _DURATIONS
     assert widths.read_text() == importer
 

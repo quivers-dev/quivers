@@ -242,7 +242,8 @@ def test_migrating_a_dependent_leaves_its_fetched_dependency_migrated_once(
     (read,) = copy.glob("tree/pairs/lib.qvr")
     assert "origin : W" in read.read_text(encoding="utf-8")
     reader = migrate_cli._RunItem(files=(workspace.root / "app" / "run.qvr",))
-    assert migrate_cli._dependency_item(read, reader) is None
+    span = migrate_cli._Span(source=RELEASE, target="HEAD")
+    assert migrate_cli._dependency_item(read, reader, span) is None
 
 
 def test_a_reader_reads_the_copy_and_never_the_fetched_files(tmp_path: Path) -> None:
