@@ -30,6 +30,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal
 
@@ -38,7 +39,11 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
-from quivers.cli.migrations._readings import accepts_codomain, refusal_at
+from quivers.cli.migrations._readings import (
+    accepts_codomain,
+    reads_single_number_lengths,
+    refusal_at,
+)
 from quivers.dsl._axis_elaboration import (
     AXIS_OBSERVER,
     TABULATION_OBSERVER,
@@ -77,6 +82,7 @@ from quivers.dsl.program_elaboration import (
     CodomainFactor,
     CodomainRefusal,
     ReportedDraw,
+    single_number_lengths,
 )
 from quivers.dsl.modules.interpret import FlatProgram, interpret, symbol_flat_name
 from quivers.dsl.modules.resolve import Resolution
@@ -542,6 +548,9 @@ class LocatedCodomain(ValueModel):
         The program's name in the flat program.
     returned_type : str
         The type of the returned value.
+    open_axes : tuple[str, ...]
+        At a space of single numbers, the extent of the returned vector or
+        square matrix, when only the input data fix it.
     """
 
     program_line: int
@@ -560,6 +569,7 @@ class LocatedCodomain(ValueModel):
     unpaired: bool = False
     program: str = ""
     returned_type: str = ""
+    open_axes: tuple[str, ...] = ()
 
 
 class LocatedElementParameter(ValueModel):
@@ -628,6 +638,27 @@ class LocatedCodomainDraw(ValueModel):
     extent: int | None
 
 
+class LocatedInput(dx.Model):
+    """A name a program reads from its input data and does not declare.
+
+    Parameters
+    ----------
+    name : str
+        The name.
+    element : str
+        The element type of its value.
+    extents : tuple[str, ...]
+        The axes of its value, outermost first.
+    open_axes : tuple[str, ...]
+        Those of them only the data fix.
+    """
+
+    name: str
+    element: str
+    extents: tuple[str, ...]
+    open_axes: tuple[str, ...]
+
+
 class LocatedDraw(dx.Model):
     """One draw of a program, at the type the compiler gives it.
 
@@ -657,6 +688,12 @@ class LocatedDraw(dx.Model):
         another file, as a program drawn in place has.
     column : int
         Its 0-based character column.
+    fixed_event : bool
+        Whether the compiled runtime builds the law only at an event of known
+        length.
+    inputs : tuple[LocatedInput, ...]
+        The program's undeclared inputs that share an open axis with the
+        draw's event.
     """
 
     program: str
@@ -670,6 +707,8 @@ class LocatedDraw(dx.Model):
     line: int
     column: int
     length_fixed: bool = True
+    fixed_event: bool = False
+    inputs: tuple[LocatedInput, ...] = ()
 
     @property
     def law(self) -> tuple[str, str, str, tuple[str, ...], int]:
@@ -1485,6 +1524,9 @@ class MigrationUnit(ValueModel):
             with (
                 using_checked_verdicts(DirectVerdicts()),
                 keeping_prepared_sources(self.prepared),
+                single_number_lengths()
+                if reads_single_number_lengths(self.revision)
+                else nullcontext(),
             ):
                 check_past_codomains(
                     flat, refusals, module_name=flat.root_name, file_path=path
@@ -1932,6 +1974,7 @@ class MigrationUnit(ValueModel):
                     unpaired=factor.unpaired,
                     program=factor.program,
                     returned_type=factor.returned_type,
+                    open_axes=factor.open_axes,
                 )
             )
         return tuple(found)
@@ -1995,6 +2038,16 @@ def _located_draws(
                 event_rank=draw.event_rank,
                 codomain_length=draw.codomain_length,
                 length_fixed=draw.length_fixed,
+                fixed_event=draw.fixed_event,
+                inputs=tuple(
+                    LocatedInput(
+                        name=item.name,
+                        element=render_static(item.element),
+                        extents=tuple(render_static(extent) for extent in item.extents),
+                        open_axes=item.open_axes,
+                    )
+                    for item in draw.inputs
+                ),
                 line=place.line if place is not None and here else 0,
                 column=draw.step_col,
             )

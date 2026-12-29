@@ -816,6 +816,10 @@ class CodomainFactor(QiecModel):
         Whether the program returns another number of values than its
         codomain has factors, so that ``returned`` and its types are of all
         the values together.
+    open_axes
+        At a space of single numbers, the axis of a returned vector, or the
+        one both axes of a returned square matrix have, by its rendered
+        extent, when only the input data fix it; empty otherwise.
     """
 
     program: str
@@ -838,6 +842,7 @@ class CodomainFactor(QiecModel):
     counted: bool = False
     finite: bool = False
     unpaired: bool = False
+    open_axes: tuple[str, ...] = ()
 
 
 CodomainObserver = Callable[[CodomainFactor], None]
@@ -914,6 +919,32 @@ def codomain_refusals_last(
         refusals[:] = [item.with_(error=locate(item.error)) for item in refusals]
     if refusals:
         raise refusals[0].error
+
+
+_SINGLE_NUMBER_LENGTHS: ContextVar[bool] = ContextVar(
+    "_SINGLE_NUMBER_LENGTHS", default=False
+)
+"""Whether a space of single numbers sizes the vector returned there."""
+
+
+@contextmanager
+def single_number_lengths() -> Iterator[None]:
+    """Read a vector returned at a space of single numbers at one entry.
+
+    A returned table leads with its plates, so ``Real 1`` holds a vector of
+    any length and an axis only the input data size stays open. In the block
+    such an axis has one entry, as one returned at ``Real 3`` has three.
+
+    Yields
+    ------
+    None
+        Control, while the axes are read so.
+    """
+    token = _SINGLE_NUMBER_LENGTHS.set(True)
+    try:
+        yield
+    finally:
+        _SINGLE_NUMBER_LENGTHS.reset(token)
 
 
 class CodomainDraw(ValueModel):
@@ -1028,6 +1059,27 @@ DRAW_BUNDLE_OBSERVER: ContextVar[DrawBundleObserver | None] = ContextVar(
 """The observer of every name bound to a list of named values, if any."""
 
 
+class DataInput(ValueModel):
+    """A name a program reads from its input data and does not declare.
+
+    Parameters
+    ----------
+    name
+        The name.
+    element
+        The element type of its value.
+    extents
+        The axes of its value, outermost first.
+    open_axes
+        Those of them only the data fix, by their rendered extents.
+    """
+
+    name: str
+    element: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extents: tuple[IndexTerm, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    open_axes: tuple[str, ...]
+
+
 class ReportedDraw(ValueModel):
     """One draw, observation or marginalization of an elaborated program.
 
@@ -1057,6 +1109,12 @@ class ReportedDraw(ValueModel):
         step states none, else ``None``.
     length_fixed
         Whether the program returns the draw at a row of that length.
+    fixed_event
+        Whether the compiled runtime builds the law only at an event of known
+        length. It builds a law of points of a simplex at any length.
+    inputs
+        The program's undeclared inputs that share an open axis with the
+        draw's event.
     """
 
     program: str
@@ -1070,6 +1128,10 @@ class ReportedDraw(ValueModel):
     event_rank: int
     codomain_length: int | None
     length_fixed: bool = True
+    fixed_event: bool = False
+    inputs: tuple[DataInput, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 DrawObserver = Callable[[ReportedDraw], None]
@@ -6066,7 +6128,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for site in state.sites
             if site.kind == "sample" and site.name in scope.locals
         }
-        self._report_draws(state)
+        self._report_draws(scope, state)
         self._compare_codomain(declaration, scope, state)
         result, result_type = self._program_return(declaration, scope, state)
         body = self._fold_steps(scope, Return(value=result))
@@ -6126,7 +6188,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     ),
                 )
             ]
-        self._report_draws(state)
+        self._report_draws(scope, state)
         row_entries: list[RowEntry] = []
         if state.uses_random_cell[0]:
             row_entries.append(random.entry)
@@ -12216,14 +12278,21 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 col=step.col,
                 type_=self._sampled_type(distribution),
                 event_rank=0 if record is None else record.event_rank,
+                fixed_event=(
+                    record is not None
+                    and record.event_rank > 0
+                    and record.support != "simplex"
+                ),
             )
         )
 
-    def _report_draws(self: _Elaborator, state: _ProgramState) -> None:
+    def _report_draws(self: _Elaborator, root: _Scope, state: _ProgramState) -> None:
         """Tell the draw observer, if any, each site at its type so far.
 
         Parameters
         ----------
+        root : _Scope
+            The program body's scope, which binds its inputs.
         state : _ProgramState
             The program's accumulating state, whose fixed extents are read
             into the types.
@@ -12232,9 +12301,31 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if observer is None:
             return
         substitution = self._extent_substitution(state)
+        inputs: list[DataInput] = []
+        for name, role in state.parameters:
+            if role != "data":
+                continue
+            typed = substitute_type(root.locals[name].type, substitution)
+            element, extents = tensor_shape(typed) or (typed, ())
+            open_axes = tuple(
+                render_static(item) for item in extents if self._data_sized(item)
+            )
+            if open_axes:
+                inputs.append(
+                    DataInput(
+                        name=name,
+                        element=element,
+                        extents=extents,
+                        open_axes=open_axes,
+                    )
+                )
         for draw in state.draws:
             type_ = substitute_type(draw.type_, substitution)
             element, extents = tensor_shape(type_) or (type_, ())
+            event = {
+                render_static(item)
+                for item in extents[len(extents) - draw.event_rank :]
+            }
             observer(
                 ReportedDraw(
                     program=state.declaration.name,
@@ -12248,6 +12339,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     event_rank=draw.event_rank,
                     codomain_length=state.codomain_lengths.get((draw.line, draw.col)),
                     length_fixed=(draw.line, draw.col) not in state.unfixed_lengths,
+                    fixed_event=draw.fixed_event,
+                    inputs=tuple(
+                        item for item in inputs if not event.isdisjoint(item.open_axes)
+                    ),
                 )
             )
 
@@ -12324,11 +12419,40 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             counted=counted,
             finite=info.finite and info.declared_type is None,
             unpaired=unpaired,
+            open_axes=(
+                self._open_axes(paired.type_)
+                if info.coordinates is not None and width == 1
+                else ()
+            ),
         )
         observer = CODOMAIN_OBSERVER.get()
         if observed and observer is not None:
             observer(record)
         return record
+
+    def _open_axes(self: _Elaborator, returned: TypeExpr) -> tuple[str, ...]:
+        """The open extent of a returned vector or square matrix.
+
+        Parameters
+        ----------
+        returned : TypeExpr
+            The returned value's type.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The extent as rendered, when only the input data fix it and it is
+            the value's one axis or both of its two; else nothing.
+        """
+        state = self._program_state
+        shape = tensor_shape(returned)
+        if state is None or shape is None:
+            return ()
+        sizes = {self._resolved_extent(item, state) for item in shape[1]}
+        if len(sizes) != 1 or len(shape[1]) > 2:
+            return ()
+        (size,) = sizes
+        return (render_static(size),) if self._data_sized(size) else ()
 
     def _data_sized(self: _Elaborator, extent: IndexTerm) -> bool:
         """Whether only the program's input data fix an extent.
@@ -12684,7 +12808,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if element != info.coordinates:
             return False
         width = _extent(info.width)
-        if width == IndexLiteral(value=1, sort=NAT):
+        single = width == IndexLiteral(value=1, sort=NAT)
+        if single and not _SINGLE_NUMBER_LENGTHS.get():
             return True
         own = [self._resolved_extent(item, state) for item in axes]
         if len(own) == 1 or (len(own) == 2 and own[0] == own[1]):
@@ -12701,6 +12826,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state,
             )
             own = [self._resolved_extent(item, state) for item in axes]
+        if single:
+            return True
         trailing = own[-1] if own else None
         if isinstance(trailing, IndexVariable) and trailing.name in state.open_extents:
             self._unify_extents([(trailing, width)], scope, state)
@@ -20209,6 +20336,9 @@ class _RecordedDraw(ValueModel):
         The value's type, whose open extents a later step may fix.
     event_rank
         How many axes one event of the family has.
+    fixed_event
+        Whether the compiled runtime builds the law only at an event of known
+        length.
     """
 
     site: str
@@ -20218,6 +20348,7 @@ class _RecordedDraw(ValueModel):
     col: int
     type_: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     event_rank: int
+    fixed_event: bool
 
 
 class _ProgramState(QiecModel):

@@ -36,6 +36,26 @@ _ACCEPTED_CODOMAINS: Mapping[str, Callable[[CodomainFactor], bool]] = {
 """By release, the codomain factors at which it accepted any returned value."""
 
 
+_SINGLE_NUMBER_LENGTHS: frozenset[str] = frozenset({"v0.98.0"})
+"""The releases at which ``Real 1`` gave a returned vector one entry."""
+
+
+def reads_single_number_lengths(revision: str | None) -> bool:
+    """Whether a release sized a vector returned at a space of single numbers.
+
+    Parameters
+    ----------
+    revision : str | None
+        The release, or None for the compiler's own reading.
+
+    Returns
+    -------
+    bool
+        Whether an axis only the input data size had one entry there.
+    """
+    return revision in _SINGLE_NUMBER_LENGTHS
+
+
 def accepts_codomain(revision: str | None, factor: CodomainFactor) -> bool:
     """Whether a release accepted any returned value at a codomain factor.
 

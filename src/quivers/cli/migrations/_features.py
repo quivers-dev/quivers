@@ -1405,7 +1405,10 @@ def _placed(
 
 
 def _settle(
-    readers: tuple[Feature, ...], unit: MigrationUnit, target_revision: str
+    readers: tuple[Feature, ...],
+    unit: MigrationUnit,
+    source_revision: str,
+    target_revision: str,
 ) -> tuple[MigrationUnit, tuple[MigrationNote, ...]]:
     """Run the unit collectors round by round until none has an edit.
 
@@ -1520,7 +1523,7 @@ def _settle(
             )
             for item in unit.files
         )
-        _require_kept_draws(readers, unit, rewritten, pending)
+        _require_kept_draws(readers, unit, rewritten, pending, source_revision)
         unit = rewritten
 
 
@@ -1529,6 +1532,7 @@ def _require_kept_draws(
     before: MigrationUnit,
     after: MigrationUnit,
     pending: dict[str, tuple[TaggedEdit, ...]],
+    source_revision: str,
 ) -> None:
     """Refuse a round of rewrites that changes what a program draws.
 
@@ -1537,8 +1541,10 @@ def _require_kept_draws(
     A rewrite may move a program's codomain, or an expression, that a draw
     takes its size from, and the rewritten program then checks and runs
     another model, so the difference is read from the compiler and not left
-    to each feature. Every file is compared, since a program may draw one
-    that another file declares.
+    to each feature. A draw the target compiler reads at another type than
+    the source release did is kept when the rewritten program draws it as the
+    release did. Every file is compared, since a program may draw one that
+    another file declares.
 
     Parameters
     ----------
@@ -1550,6 +1556,8 @@ def _require_kept_draws(
         The rewritten unit.
     pending : dict[str, tuple[TaggedEdit, ...]]
         The round's edits by file.
+    source_revision : str
+        The release the sources are in.
 
     Raises
     ------
@@ -1568,6 +1576,14 @@ def _require_kept_draws(
         if not drawn.draws:
             continue
         changed = changed_draws(drawn, after.checked(path))
+        if changed:
+            released = changed_draws(
+                before.at(source_revision).checked(path), after.checked(path)
+            )
+            sites = {(old.program, old.site) for old, _ in released}
+            changed = tuple(
+                item for item in changed if (item[0].program, item[0].site) in sites
+            )
         if not changed:
             continue
         old, new = changed[0]
@@ -1827,7 +1843,9 @@ def migrate_unit_with(
     if readers:
         settled: list[MigrationNote] = []
         with run_findings(settled):
-            finished, notes = _settle(readers, rewritten_unit, target_revision)
+            finished, notes = _settle(
+                readers, rewritten_unit, source_revision, target_revision
+            )
         notes = (*notes, *settled)
     problems = [
         problem
