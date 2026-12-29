@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from collections import defaultdict
 from contextlib import nullcontext
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -689,6 +690,66 @@ def witness_layout(
         path=_type(path),
         verdict=_type(verdict),
     )
+
+
+_MODULE_LAYOUTS: dict[int, list[tuple[DeductionWitness, WitnessLayout]]] = {}
+"""The layouts derived for each live module, by the module's identity.
+
+An entry is dropped when its module is collected, so an identity never names
+another module's layouts. Each layout is beside the adapter it was derived
+from, which keeps the adapter's parts alive while they are compared by identity.
+"""
+
+
+def module_witness_layout(
+    module: QiecModule, adapter: DeductionWitness
+) -> WitnessLayout:
+    """The layout of a deduction's certificates among a module's declarations.
+
+    A module and an adapter are immutable, so the layout is derived once per
+    module and deduction. It is found again by the identity of the module and
+    of the adapter's parts that `witness_layout` reads. The adapters of one
+    deduction's queries differ in their mode, which it does not read, so they
+    share a layout when they share those parts.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module that declares the item and data families.
+    adapter : DeductionWitness
+        The checked presentation and item mapping.
+
+    Returns
+    -------
+    WitnessLayout
+        The generated families and types for queries on this presentation.
+
+    Raises
+    ------
+    KernelError
+        If `witness_layout` refuses the presentation.
+    """
+    known = _MODULE_LAYOUTS.get(id(module), ())
+    for derived_from, layout in known:
+        if (
+            derived_from.presentation is adapter.presentation
+            and derived_from.lexicon is adapter.lexicon
+            and derived_from.item_type is adapter.item_type
+            and derived_from.item_constructors is adapter.item_constructors
+            and derived_from.data_types is adapter.data_types
+        ):
+            return layout
+    layout = witness_layout(
+        adapter,
+        module.module,
+        {declaration.id: declaration for declaration in module.constructors},
+        {family.id: family for family in module.families},
+    )
+    if id(module) not in _MODULE_LAYOUTS:
+        _MODULE_LAYOUTS[id(module)] = []
+        weakref.finalize(module, _MODULE_LAYOUTS.pop, id(module), None)
+    _MODULE_LAYOUTS[id(module)].append((adapter, layout))
+    return layout
 
 
 class _Malformed(ValueError):
@@ -2281,9 +2342,7 @@ def witness_handler(
     definition: HandlerDef,
     operation: OperationId,
     adapter: DeductionWitness,
-    declarations: Sequence[ConstructorDecl],
-    families: Sequence[FamilyDecl],
-    module: str,
+    module: QiecModule,
 ) -> RuntimeHandler:
     """Attach indexed finite search or checked replay to one query.
 
@@ -2295,28 +2354,19 @@ def witness_handler(
         The operation resolved by the handler.
     adapter : DeductionWitness
         The mode, rule presentation and nominal item mapping.
-    declarations : Sequence[ConstructorDecl]
-        The enclosing module's constructors.
-    families : Sequence[FamilyDecl]
-        The enclosing module's families.
-    module : str
-        The enclosing module's name.
+    module : QiecModule
+        The enclosing module.
 
     Returns
     -------
     RuntimeHandler
         The handler for the validated witness or replay request.
     """
-    layout = witness_layout(
-        adapter,
-        module,
-        {declaration.id: declaration for declaration in declarations},
-        {family.id: family for family in families},
-    )
+    layout = module_witness_layout(module, adapter)
     bridge = _ItemBridge(
         adapter,
-        {declaration.id: declaration for declaration in declarations},
-        {family.id: family for family in families},
+        {declaration.id: declaration for declaration in module.constructors},
+        {family.id: family for family in module.families},
     )
 
     def run(
@@ -2470,14 +2520,7 @@ def deduction_certificate_value(
         and certificate.result_type == layout.certificate
         for handler in module.handlers
         if isinstance(handler.foreign, DeductionWitness)
-        for layout in (
-            witness_layout(
-                handler.foreign,
-                module.module,
-                registry.constructors,
-                registry.families,
-            ),
-        )
+        for layout in (module_witness_layout(module, handler.foreign),)
         for constructor in layout.constructors.values()
     ):
         raise RuleError("expected a certificate declared in this QIEC module")

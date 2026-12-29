@@ -972,9 +972,7 @@ class CoreRuntimeProvider(QiecModel):
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
-                module.constructors,
-                module.families,
-                module.module,
+                module,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
             return deduction_boolean_outcomes_handler(
