@@ -92,6 +92,7 @@ def law_arguments(
     value: Value,
     path: tuple[str | int, ...] = (),
     plate: tuple[tuple[Local, IndexTerm], ...] = (),
+    drawn: int = 0,
 ) -> Iterator[tuple[tuple[str | int, ...], LawArgument]]:
     """The arguments of a law and of the laws nested in it, by path.
 
@@ -103,6 +104,8 @@ def law_arguments(
         The path to it, which starts at the measure a ``Normalize`` holds.
     plate : tuple[tuple[Local, IndexTerm], ...]
         The coordinates of the plate the law is read at, with their extents.
+    drawn : int
+        How many of them, the first ones, are the draw's own axes.
 
     Yields
     ------
@@ -114,14 +117,18 @@ def law_arguments(
         while isinstance(value, Comprehension):
             plate = (*plate, (value.binder, value.extent))
             value = value.body
+        if not path:
+            drawn = len(plate)
         assert isinstance(value, DistributionValue)
         for name, item in value.arguments:
             unwritten = not path and value.name == "Normalize"
-            yield from law_arguments(item, path if unwritten else (*path, name), plate)
+            yield from law_arguments(
+                item, path if unwritten else (*path, name), plate, drawn
+            )
         return
     if isinstance(value, TensorValue):
         for position, item in enumerate(value.items):
-            yield from law_arguments(item, (*path, position), plate)
+            yield from law_arguments(item, (*path, position), plate, drawn)
     alignment = axis_alignment(value)
     source = value if alignment is None else alignment.source
     coordinates = tuple(binder for binder, _ in plate)
@@ -135,9 +142,11 @@ def law_arguments(
         read.insert(0, source.index.local)
         source = source.value
     shape = static_extents(_value_type(source))
-    if alignment is None:
+    if alignment is None and (drawn < 2 or not read):
         yield path, LawArgument(shape=shape)
         return
+    # A draw over several axes reads a value at some of them, in any place.
+    own, sizes = ((), ()) if alignment is None else (alignment.layout, alignment.sizes)
     yield (
         path,
         LawArgument(
@@ -147,12 +156,9 @@ def law_arguments(
                     read.index(binder) if binder in read else None
                     for binder in coordinates
                 ),
-                *(
-                    None if axis is None else axis + len(read)
-                    for axis in alignment.layout
-                ),
+                *(None if axis is None else axis + len(read) for axis in own),
             ),
-            sizes=(*(size for _, size in plate), *alignment.sizes),
+            sizes=(*(size for _, size in plate), *sizes),
             outer=len(plate),
         ),
     )

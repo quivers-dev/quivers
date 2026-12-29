@@ -14,6 +14,7 @@ import torch
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from tests.dsl.test_declared_families import FAMILY as SHIFTED
 
 type Nested = float | list["Nested"]
@@ -288,6 +289,299 @@ def test_a_declared_sampler_reads_a_separate_location_per_run() -> None:
         ),
         native=False,
     )
+
+
+PAIR = "object Pair : FinSet 2\nobject Ends : {first, last}\n\n"
+LOC = (0.1, 0.4)
+SCALE = (0.5, 2.0)
+"""Two parameters whose entries differ, so that a transposed reading does too."""
+
+
+def _own_axes(form: str) -> tuple[str, str]:
+    """A program whose parameters are over its own axes, and its call.
+
+    Parameters
+    ----------
+    form : str
+        How the parameters state their axes.
+
+    Returns
+    -------
+    tuple[str, str]
+        The program, and the draw's arguments.
+    """
+    object_ = "2" if form == "unnamed" else "Two"
+    own = "" if form in {"over", "nested", "nested-over"} else " : Two"
+    clause = " [over=Two]" if form in {"over", "nested-over"} else ""
+    law = "Normal(loc=loc, scale=scale)"
+    if form in {"nested", "nested-over"}:
+        law = f"Independent(base={law}, reinterpreted_batch_ndims=1)"
+    return (
+        f"program one(loc : Real[Fin {object_}], scale : Real[Fin {object_}]) "
+        f": Two -> Real 1\n    let v{own} <- sample {law}{clause}\n    return v\n",
+        "one([0.1, 0.4], [0.5, 2.0])",
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair", "Ends"])
+@pytest.mark.parametrize("form", ["named", "unnamed", "over", "nested", "nested-over"])
+def test_the_plate_is_no_axis_of_the_programs_own_parameters(
+    form: str, plate: str
+) -> None:
+    program, call = _own_axes(form)
+    rows = V[: 3 if plate == "Draws" else 2]
+    _agree(
+        PAIR + program + _caller(call, plate),
+        {"r": rows},
+        sum(
+            _normal(value, loc, scale)
+            for row in rows
+            for value, loc, scale in zip(row, LOC, SCALE, strict=True)
+        ),
+        native=False,
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair", "Ends"])
+@pytest.mark.parametrize("shared", [True, False], ids=["shared", "varying"])
+def test_a_parameter_over_the_first_own_axis_is_read_along_it(
+    shared: bool, plate: str
+) -> None:
+    drawn = "" if shared else "    let u : Two <- sample Normal(loc=0.0, scale=1.0)\n"
+    program = (
+        "program one(loc : Real[Fin Two]) : Once -> Real 1\n"
+        + drawn
+        + f"    let v <- sample Normal(loc={'loc' if shared else 'u'}, scale=0.5) "
+        + "[over=[Two, Pair]]\n    return v\n"
+    )
+    runs = 3 if plate == "Draws" else 2
+    locations = [list(LOC)] * runs if shared else V[:runs]
+    values = [
+        [[run + 0.1, run - 0.2], [run + 0.7, 0.3 * run]]
+        for run in map(float, range(runs))
+    ]
+    expected = sum(
+        _normal(value, loc, 0.5)
+        for run, rows in zip(locations, values, strict=True)
+        for loc, row in zip(run, rows, strict=True)
+        for value in row
+    )
+    sites: dict[str, Nested] = {"r": values}
+    if not shared:
+        sites["r$u"] = V[:runs]
+        expected += sum(_normal(u, 0.0) for row in V[:runs] for u in row)
+    _agree(
+        PAIR + program + _caller("one([0.1, 0.4])", plate),
+        sites,
+        expected,
+        native=False,
+    )
+
+
+@pytest.mark.parametrize("plate", ["Two", "Pair", "Ends"])
+def test_a_run_reads_a_law_at_its_own_bound(plate: str) -> None:
+    program = (
+        ONE
+        + "    let v : Two <- sample Truncated(base=Normal(loc=0.0, scale=1.0), "
+        + "low=u, high=9.0)\n    return v\n"
+    )
+    source = PAIR + program + _caller("one(m)", plate)
+    bounds, rows = U[:2], [[0.4, 0.9], [-0.3, 1.5]]
+    _agree(
+        source,
+        {"r$u": bounds, "r": rows},
+        sum(
+            _normal(low, M)
+            + sum(
+                _normal(value, 0.0)
+                - math.log(0.5 * (math.erf(9 / 2**0.5) - math.erf(low / 2**0.5)))
+                for value in row
+            )
+            for low, row in zip(bounds, rows, strict=True)
+        ),
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair"])
+def test_two_plates_are_no_axes_of_a_parameter_either(plate: str) -> None:
+    leaf = _own_axes("named")[0].replace("program one", "program leaf")
+    source = (
+        PAIR
+        + leaf
+        + "program one(loc : Real[Fin Two]) : Once -> Real 1\n"
+        + "    let v : Two <- program leaf(loc, [0.5, 2.0])\n    return v\n"
+        + _caller("one([0.1, 0.4])", plate)
+    )
+    runs = 3 if plate == "Draws" else 2
+    values = [[[run, 0.2], [0.3 - run, 1.0]] for run in map(float, range(runs))]
+    _agree(
+        source,
+        {"r": values},
+        sum(
+            _normal(value, loc, scale)
+            for run in values
+            for row in run
+            for value, loc, scale in zip(row, LOC, SCALE, strict=True)
+        ),
+        native=False,
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair"])
+def test_a_law_is_read_along_the_programs_own_annotation(plate: str) -> None:
+    source = (
+        PAIR
+        + "program one(loc : Real[Fin Two], k : Real) : Two -> Real 1\n"
+        + "    let v : Two <- sample Normalize(base=Normal(loc=loc, scale=k))\n"
+        + "    return v\n"
+        + _caller("one([0.1, 0.4], 0.5)", plate)
+    )
+    runs = 3 if plate == "Draws" else 2
+    values = [[run - 0.5, 0.4 * run + 1.0] for run in map(float, range(runs))]
+    _agree(
+        source,
+        {"r": values},
+        sum(
+            _normal(value, loc, 0.5)
+            for row in values
+            for value, loc in zip(row, LOC, strict=True)
+        ),
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair"])
+def test_a_laws_own_parameter_is_read_along_the_annotation(plate: str) -> None:
+    source = (
+        PAIR
+        + "program one(bound : Real[Fin Two]) : Two -> Real 1\n"
+        + "    let v : Two <- sample Truncated(base=Normal(loc=0.0, scale=1.0), "
+        + "low=bound, high=9.0)\n    return v\n"
+        + _caller("one([0.1, 0.4])", plate)
+    )
+    runs = 3 if plate == "Draws" else 2
+    values = [[run + 0.5, 0.4 * run + 1.0] for run in map(float, range(runs))]
+    _agree(
+        source,
+        {"r": values},
+        sum(
+            _normal(value, 0.0)
+            - math.log(0.5 * (math.erf(9 / 2**0.5) - math.erf(low / 2**0.5)))
+            for row in values
+            for value, low in zip(row, LOC, strict=True)
+        ),
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair"])
+def test_two_plates_leave_a_law_the_axis_it_has(plate: str) -> None:
+    source = (
+        PAIR
+        + "program leaf(loc : Real[Fin Two]) : Two -> Real 1\n"
+        + "    let w <- sample Independent(base=Normal(loc=loc, scale=0.5), "
+        + "reinterpreted_batch_ndims=1) [over=Two]\n    return w\n\n"
+        + "program one() : Pair -> Real 1\n"
+        + "    let v : Pair <- program leaf([0.1, 0.4])\n    return v\n"
+        + _caller("one()", plate)
+    )
+    runs = 3 if plate == "Draws" else 2
+    values = [
+        [[run + 0.1, 0.5 * run], [0.3 - run, 0.2 * run]]
+        for run in map(float, range(runs))
+    ]
+    _agree(
+        source,
+        {"r": values},
+        sum(
+            _normal(value, loc, 0.5)
+            for grid in values
+            for row in grid
+            for value, loc in zip(row, LOC, strict=True)
+        ),
+        native=False,
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair"])
+def test_a_law_is_read_at_the_run_and_the_annotation(plate: str) -> None:
+    source = (
+        PAIR
+        + "program one(k : Real) : Two -> Real 1\n"
+        + "    let u : Two <- sample Normal(loc=k, scale=1.0)\n"
+        + "    let v : Two <- sample Normalize(base=Normal(loc=u, scale=0.5))\n"
+        + "    return v\n"
+        + _caller("one(m)", plate)
+    )
+    runs = 3 if plate == "Draws" else 2
+    values = [[run - 0.5, 0.4 * run + 1.0] for run in map(float, range(runs))]
+    _agree(
+        source,
+        {"r$u": V[:runs], "r": values},
+        sum(
+            _normal(mean, M) + _normal(value, mean, 0.5)
+            for means, row in zip(V[:runs], values, strict=True)
+            for mean, value in zip(means, row, strict=True)
+        ),
+    )
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair"])
+def test_a_value_of_both_runs_is_read_at_both(plate: str) -> None:
+    source = (
+        PAIR
+        + "program leaf(c : Real) : Once -> Real 1\n"
+        + "    let z <- sample Normal(loc=c, scale=1.0)\n"
+        + "    let w <- sample Normal(loc=z, scale=2.0)\n    return w\n\n"
+        + "program one(k : Real) : Once -> Real 1\n"
+        + "    let v : Two <- program leaf(k)\n    return v\n"
+        + _caller("one(m)", plate)
+    )
+    runs = 3 if plate == "Draws" else 2
+    values = [[run - 0.5, 0.4 * run + 1.0] for run in map(float, range(runs))]
+    _agree(
+        source,
+        {"r$z": V[:runs], "r": values},
+        sum(
+            _normal(z, M) + _normal(value, z, 2.0)
+            for means, row in zip(V[:runs], values, strict=True)
+            for z, value in zip(means, row, strict=True)
+        ),
+        native=False,
+    )
+
+
+UNNAMED = {
+    "family": ("Normal(loc=loc, scale=0.5)", "names no axis of its own"),
+    "inner-law": (
+        "Truncated(base=Normal(loc=loc, scale=0.5), low=0.0, high=9.0)",
+        "'loc' of 'Normal' has type .*; it takes a Real",
+    ),
+    "law-parameter": (
+        "Truncated(base=Normal(loc=0.0, scale=0.5), low=loc, high=9.0)",
+        "'low' of 'Truncated' has type .*; it takes a Real",
+    ),
+}
+"""Draws that name no axis for a vector parameter, and how each is refused."""
+
+
+@pytest.mark.parametrize("plate", ["Draws", "Two", "Pair", "Ends"])
+@pytest.mark.parametrize("extent", ["2", "Two"])
+@pytest.mark.parametrize("law", UNNAMED)
+def test_an_axis_only_the_plate_could_be_is_refused(
+    law: str, extent: str, plate: str
+) -> None:
+    drawn, message = UNNAMED[law]
+    line = f"    let v <- sample {drawn}"
+    text = (
+        HEAD
+        + PAIR
+        + f"program one(loc : Real[Fin {extent}]) : Once -> Real 1\n{line}\n"
+        + "    return v\n"
+        + _caller("one([0.1, 0.4])", plate)
+    )
+    with pytest.raises(QiecDiagnosticError, match=message) as error:
+        loads(text)
+    expected = text.splitlines().index(line) + 1
+    assert (error.value.line, error.value.column) == (expected, 4)
 
 
 def test_a_plated_argument_keeps_its_own_axis() -> None:

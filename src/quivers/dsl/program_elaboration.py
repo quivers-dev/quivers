@@ -127,6 +127,7 @@ from quivers.dsl.ast_nodes import (
     ProgramStep,
     ReportStep,
     ReturnStep,
+    RunAxes,
     QiecAnnotatedValue,
     QiecCallComputation,
     QiecConstructorValue,
@@ -14315,7 +14316,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             # clause's axes are the law's own or independent copies of it, so
             # the construction is read at the other axes alone.
             named = self._clause_axes(step, plate)
-            outer = plate.batch[: len(plate.batch) - len(named) + len(plate.event)]
+            axes = (*plate.batch, *plate.event)
+            outer = axes[: len(axes) - len(named)]
+            if not named:
+                plate = PlateShape(batch=outer)
             positions = tuple(
                 (axis, Local(name=f"__measure_coordinate_{i}", type=INT))
                 for i, axis in enumerate(outer)
@@ -14333,6 +14337,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state,
                 step,
                 positions=positions,
+                runs=None if isinstance(step, MarginalizeStep) else step.runs,
             )
             inner: Value = built
             if built.family == self.distribution_families["Normalize"].id:
@@ -14358,16 +14363,47 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 inner = copies
                 inner_type = copies.result_type
                 plate = PlateShape(batch=outer)
+            # A normalization takes one law or a vector of them, so the laws
+            # along each axis after the first are drawn together at every
+            # element of the ones before it.
+            for depth in reversed(range(1, len(positions))):
+                axis, local = positions[depth]
+                before = _Scope(
+                    outer=scope,
+                    locals={local.name: local for _, local in positions[:depth]},
+                )
+                together = self._normalized_law(
+                    Comprehension(
+                        binder=local,
+                        extent=axis.size,
+                        body=inner,
+                        result_type=tensor_type(inner_type, (axis.size,)),
+                    ),
+                    PlateShape(batch=(axis,)),
+                    before,
+                    (
+                        "programs",
+                        state.declaration.name,
+                        "sites",
+                        site,
+                        "axes",
+                        str(depth),
+                    ),
+                    step,
+                )
+                inner = together
+                inner_type = together.result_type
+                inner_scope.referenced.update(before.referenced)
+            if len(positions) > 1:
+                plate = PlateShape(batch=outer[:1])
             if positions:
                 scope.referenced.update(inner_scope.referenced - scope.locals.keys())
-            dimensions = ()
-            for axis, local in reversed(positions):
-                dimensions = (axis.size, *dimensions)
+                axis, local = positions[0]
                 inner = Comprehension(
                     binder=local,
                     extent=axis.size,
                     body=inner,
-                    result_type=tensor_type(inner_type, dimensions),
+                    result_type=tensor_type(inner_type, (axis.size,)),
                 )
             path = ("programs", state.declaration.name, "sites", site, "distribution")
             value = self._normalized_law(inner, plate, scope, path, step)
@@ -14410,8 +14446,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 # not the grouping object is refused before a parameter is
                 # matched to it.
                 self._refuse_other_plate(step, plate.batch, block)
+            runs = None if isinstance(step, MarginalizeStep) else step.runs
             arguments = align_arguments(
-                self, record, arguments, plate, scope, state.axis_objects, step
+                self,
+                record,
+                arguments,
+                plate,
+                scope,
+                state.axis_objects,
+                step,
+                0 if runs is None else runs.count,
+                _run_arguments(record, step.morphism, runs),
             )
         axes, _ = draw_axes(record, plate)
         batch = (
@@ -14513,11 +14558,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         tuple[PlateAxis, ...]
-            The axes, empty for a step with no clause.
+            The axes, empty for a step with no clause. The runs of a drawn
+            program and the site's own annotation are none of them.
         """
         if isinstance(step, MarginalizeStep) or not (over := _step_over(step)):
             return plate.event
-        return (*plate.batch, *plate.event)[-len(over) :]
+        axes = (*plate.batch, *plate.event)
+        ahead = 0 if step.runs is None else step.runs.count + step.runs.index
+        return axes[max(len(axes) - len(over), ahead) :]
 
     def _named_law_axes(
         self: _Elaborator,
@@ -17892,17 +17940,43 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self, label, objects[:consumed], shape[1][:consumed], outer, node
         )
         for place in places:
-            _, position = positions[place]
-            assert shape is not None
-            value = Gather(
-                value=value,
-                index=Var(local=position),
-                result_type=tensor_type(shape[0], shape[1][1:])
-                if len(shape[1]) > 1
-                else shape[0],
-            )
-            shape = tensor_shape(self._value_type(value, context, node))
+            value = self._read_first(value, positions[place][1], context, node)
         return value
+
+    def _read_first(
+        self: _Elaborator,
+        value: Value,
+        position: Local,
+        context: CheckContext,
+        node: object,
+    ) -> Value:
+        """A tensor read at one position of its first axis.
+
+        Parameters
+        ----------
+        value : Value
+            The tensor.
+        position : Local
+            The position.
+        context : CheckContext
+            The values in scope.
+        node : object
+            The source node.
+
+        Returns
+        -------
+        Value
+            The entry, a tensor over the axes left.
+        """
+        shape = tensor_shape(self._value_type(value, context, node))
+        assert shape is not None
+        return Gather(
+            value=value,
+            index=Var(local=position),
+            result_type=tensor_type(shape[0], shape[1][1:])
+            if len(shape[1]) > 1
+            else shape[0],
+        )
 
     def _pushed_law(
         self: _Elaborator,
@@ -18174,6 +18248,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         element: TypeApplication | None = None,
         positions: tuple[tuple[PlateAxis, Local], ...] = (),
         reserved_batch_ndims: int | None = None,
+        runs: RunAxes | None = None,
     ) -> DistributionValue:
         """Lower a nested family application in argument position.
 
@@ -18197,6 +18272,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         reserved_batch_ndims : int or None
             Minimum number of trailing base batch dimensions reserved by an
             enclosing Independent. None preserves ordinary scalar-call rules.
+        runs : RunAxes or None
+            Which of the coordinates are runs of the program the step is in,
+            and the runs each argument varies with.
 
         Returns
         -------
@@ -18246,6 +18324,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         numeric: dict[int, FamilyParameter] = {}
         spread: list[tuple[int, FamilyParameter, int | float]] = []
         for parameter_name, parameter_argument in bound:
+            # A law that is the same at every run is read at the coordinates
+            # the program itself gives the step.
+            shared = runs is not None and runs.of(parameter_name) == ()
+            read_at = positions[runs.count :] if runs and shared else positions
             try:
                 parameter = _semantic_family_parameter(
                     record, parameter_name, argument.family
@@ -18269,7 +18351,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     scope,
                     state,
                     node,
-                    positions=positions,
+                    positions=read_at,
                     reserved_batch_ndims=reserve,
                 )
             elif (
@@ -18281,7 +18363,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     scope,
                     state,
                     node,
-                    positions=positions,
+                    positions=read_at,
                     reserved_batch_ndims=reserve,
                 )
             elif spreads:
@@ -18295,11 +18377,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 lowered = self._bijection(
                     parameter_argument,
                     self._pushed_law(record, arguments, scope, node),
-                    PlateShape(batch=tuple(axis for axis, _ in positions)),
+                    PlateShape(batch=tuple(axis for axis, _ in read_at)),
                     scope,
                     state,
                     node,
-                    positions=positions,
+                    positions=read_at,
                     reserved_batch_ndims=reserve,
                 )
             else:
@@ -18308,7 +18390,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     _ScalarParameter(element)
                     if element is not None and record.name == "PointMass"
                     else parameter,
-                    PlateShape(batch=tuple(axis for axis, _ in positions)),
+                    PlateShape(batch=tuple(axis for axis, _ in read_at)),
                     scope,
                     state,
                     node,
@@ -18316,7 +18398,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 numeric[len(arguments)] = parameter
             arguments.append((parameter.name, lowered))
         gathered = self._read_at_plate(
-            record, arguments, numeric, positions, reserve, scope, state, node
+            record,
+            arguments,
+            numeric,
+            positions,
+            reserve,
+            scope,
+            state,
+            node,
+            0 if runs is None else runs.count,
+            _run_arguments(record, argument.family, runs),
         )
         if spread:
             arguments = self._nested_spread(
@@ -18372,6 +18463,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         scope: _Scope,
         state: _ProgramState,
         node: object,
+        runs: int = 0,
+        varying: Mapping[str, tuple[int, ...]] = MappingProxyType({}),
     ) -> set[str]:
         """Read a nested law's numerical parameters at the enclosing plate.
 
@@ -18398,6 +18491,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The program's accumulating state.
         node : object
             The nested application, for diagnostics.
+        runs : int
+            How many of the coordinates are runs of the program the step is
+            in.
+        varying : Mapping[str, tuple[int, ...]]
+            The runs each parameter varies with, which are its first axes.
+            The axes of one it leaves out are read among all the coordinates.
 
         Returns
         -------
@@ -18411,13 +18510,27 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If a parameter's one axis over an object may be the step's or one
             the law has itself.
         """
-        plate = plate_objects(self, tuple(axis for axis, _ in positions))
+        read_at = dict.fromkeys(numeric, positions)
+        for place, parameter in numeric.items():
+            name, value = arguments[place]
+            along = varying.get(name)
+            if along is None:
+                continue
+            read_at[place] = positions[runs:]
+            for run in along:
+                value = self._read_first(
+                    value, positions[run][1], scope.context(), node
+                )
+            arguments[place] = (name, value)
         batches: dict[int, AxisObjects] = {}
         for place, parameter in numeric.items():
             held = read_objects(self, arguments[place][1], state.axis_objects, node)
             batches[place] = held[: max(len(held) - parameter.rank, 0)]
         leading = {
-            place: _leading_axes_over(batch, plate) for place, batch in batches.items()
+            place: _leading_axes_over(
+                batch, plate_objects(self, tuple(axis for axis, _ in read_at[place]))
+            )
+            for place, batch in batches.items()
         }
         if reserve is not None and reserve > max(
             (len(batch) - leading[place] for place, batch in batches.items()),
@@ -18432,7 +18545,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             value = self._at_positions(
                 value,
                 parameter.rank,
-                positions,
+                read_at[place],
                 reserve,
                 scope.context(),
                 node,
@@ -20252,6 +20365,35 @@ def _semantic_family_parameter(
     """
     aliases = PARAMETER_ALIASES.get(surface_family or record.name, {})
     return record.parameter(aliases.get(surface_name, surface_name))
+
+
+def _run_arguments(
+    record: DistributionFamily, family: str, runs: RunAxes | None
+) -> dict[str, tuple[int, ...]]:
+    """The runs each parameter of a site varies with, by the registry's names.
+
+    Parameters
+    ----------
+    record : DistributionFamily
+        The family's registry record.
+    family : str
+        The family's name at the site.
+    runs : RunAxes | None
+        The site's run axes; ``None`` for a site with none.
+
+    Returns
+    -------
+    dict[str, tuple[int, ...]]
+        The runs of each parameter the site states them for, none when the
+        site draws through a declared kernel, whose arguments fill no
+        parameter of the family.
+    """
+    if runs is None or OPERATOR_ALIASES.get(family, family) != record.name:
+        return {}
+    return {
+        _semantic_family_parameter(record, entry.parameter, family).name: entry.axes
+        for entry in runs.arguments
+    }
 
 
 class _ScalarParameter:

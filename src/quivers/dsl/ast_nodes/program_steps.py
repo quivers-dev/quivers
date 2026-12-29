@@ -30,7 +30,7 @@ from typing import Literal
 import didactic.api as dx
 from quivers._observation import ObservationEvent
 
-from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry
+from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry, RunAxes
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode, LetExprVar
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.qiec import QiecCallComputation, QiecStaticArgument
@@ -305,6 +305,9 @@ class SampleStep(ProgramStep):
     bracket block of an ``apply`` step and of a draw from a program
     holds `ApplyBinding` entries, which supply the input labels of the
     applied definition or of the program, in place of options.
+
+    The ``runs`` of a site of a program drawn over a plate are the axes the
+    caller's plate gives it, which no source writes.
     """
 
     vars: tuple[str, ...]
@@ -317,6 +320,7 @@ class SampleStep(ProgramStep):
     options: tuple[OptionEntry, ...] = ()
     bindings: tuple[ApplyBinding, ...] = ()
     morphism_is_module_bound: bool = False
+    runs: RunAxes | None = None
     line: int = 0
     col: int = 0
     kind: Literal["sample_step"] = "sample_step"
@@ -331,7 +335,8 @@ class ObserveStep(ProgramStep):
     `SampleStep` (a bare name or a parenthesized tuple); the compiler
     validates arity against the morphism's codomain.
     A leaf resolved by the recipe expander names a module binding and
-    is independent of the enclosing program's morphism formals.
+    is independent of the enclosing program's morphism formals. ``runs`` is
+    as on a `SampleStep`.
     """
 
     vars: tuple[str, ...]
@@ -344,6 +349,7 @@ class ObserveStep(ProgramStep):
     via_axes: tuple[str, ...] | None = None
     options: tuple[OptionEntry, ...] = ()
     morphism_is_module_bound: bool = False
+    runs: RunAxes | None = None
     line: int = 0
     col: int = 0
     kind: Literal["observe_step"] = "observe_step"

@@ -10,6 +10,7 @@ every transpile target reads.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from quivers.dsl._axis_objects import (
@@ -428,8 +429,14 @@ def align_arguments(
     scope: _Scope,
     bound: dict[str, AxisObjects],
     node: object,
+    runs: int = 0,
+    varying: Mapping[str, tuple[int, ...]] = MappingProxyType({}),
 ) -> list[tuple[str, Value]]:
     """Lay each argument of a draw out over the draw's axes, by object.
+
+    The first axes of a site of a program drawn over a plate are the runs of
+    the program. An argument has the ones it varies with in front, and its
+    other axes are read among the axes the program itself gives the site.
 
     Parameters
     ----------
@@ -448,6 +455,11 @@ def align_arguments(
         a match gives an axis nothing named before.
     node : object
         The source node.
+    runs : int
+        How many of the draw's first axes are runs of the program it is in.
+    varying : Mapping[str, tuple[int, ...]]
+        The runs each argument varies with, by parameter. The axes of one it
+        leaves out are read among all the draw's.
 
     Returns
     -------
@@ -460,10 +472,12 @@ def align_arguments(
     ------
     QiecDiagnosticError
         If an axis of an argument is over an object the draw does not name,
-        or its object is unknown and its size is that of several.
+        or its object is unknown and its size is that of several, or if a
+        site of a drawn program names none of the axes an argument has.
     """
     axes, _ = draw_axes(record, plate)
     sizes = tuple(axis.size for axis in axes)
+    named = plate_objects(elaborator, axes)
     ranks = {parameter.name: parameter.rank for parameter in record.parameters}
     aligned: list[tuple[str, Value]] = []
     for name, value in arguments:
@@ -473,23 +487,44 @@ def align_arguments(
         if shape is None or not 0 < leading <= len(axes):
             aligned.append((name, value))
             continue
-        held = tuple(shape[1][:leading])
+        front = varying.get(name)
+        skipped = 0 if front is None else runs
+        front = front or ()
+        own = axes[skipped:]
+        held = tuple(shape[1][len(front) : leading])
         objects = read_objects(elaborator, value, bound, node)[:leading]
-        named = plate_objects(elaborator, axes)
-        if not set(objects) - {None} & set(named) and any(
-            size not in sizes for size in held
+        if held and not own:
+            elaborator._fail(
+                node,
+                phrase(
+                    f"parameter {name!r} of {record.name!r} has axes of ",
+                    *elaborator._extents(held),
+                    " entries at each run of the program, and the draw names no axis "
+                    "of its own; name them with ",
+                    *elaborator._clause_over(held, before_event=record.event_rank > 0),
+                ),
+                code="qiec-distribution",
+            )
+        if not set(objects[len(front) :]) - {None} & set(named[skipped:]) and any(
+            size not in sizes[skipped:] for size in held
         ):
             # No axis is over an object of the draw, and one has a size none
             # of the draw's has: the shapes themselves disagree.
             aligned.append((name, value))
             continue
-        places = match_positions(
-            elaborator,
-            f"parameter {name!r} of {record.name!r}",
-            objects,
-            held,
-            axes,
-            node,
+        places = (
+            *front,
+            *(
+                skipped + place
+                for place in match_positions(
+                    elaborator,
+                    f"parameter {name!r} of {record.name!r}",
+                    objects[len(front) :],
+                    held,
+                    own,
+                    node,
+                )
+            ),
         )
         if isinstance(value, Var):
             # An axis nothing named before is the draw's from here on.

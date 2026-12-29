@@ -11673,7 +11673,10 @@ class _ProgramsMixin:
                 if self._alignment_stack
                 else ()
             )
-            if len(path) > 1 and layout.layout is not None
+            if layout.layout is not None
+            # A written normalization is not on a path, so its measure's
+            # parameters are at the paths of a draw's own.
+            and (len(path) > 1 or draw.morphism == "Normalize")
         }
         if not layouts or not self._value_extents_stack or draw.args is None:
             return draw
@@ -11720,7 +11723,9 @@ class _ProgramsMixin:
                 )
             source, shape = read
             own = shape[len(order) :]
-            target = (*sizes, *own)
+            # The draw has one row for each element of its plate.
+            rows = math.prod(sizes[: layout.outer]) if layout.outer else sizes[0]
+            entry = (*sizes[max(layout.outer, 1) :], *own)
             name = f"{site}$law${where}"
             steps.append(
                 Let(
@@ -11737,9 +11742,9 @@ class _ProgramsMixin:
                             ),
                             shape,
                             order,
-                            target,
-                            target[0],
-                            target[1:],
+                            (*sizes, *own),
+                            rows,
+                            entry,
                         ),
                         (source,)
                         if isinstance(source, str)
@@ -11747,11 +11752,11 @@ class _ProgramsMixin:
                     ),
                 )
             )
-            extents[name] = target
+            extents[name] = (rows, *entry)
             bound_vars[name] = Euclidean(
                 name=f"_{name}",
-                dim=math.prod(target),
-                plate_rows=target[0] if layout.outer else None,
+                dim=rows * math.prod(entry),
+                plate_rows=rows if layout.outer else None,
             )
             return DrawArgName(text=name, line=draw.line, col=draw.col)
 

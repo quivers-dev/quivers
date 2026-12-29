@@ -41,6 +41,66 @@ class AxisSpec(dx.Model):
     col: int = 0
 
 
+class RunArgument(dx.Model):
+    """The runs one parameter of a site varies with.
+
+    Parameters
+    ----------
+    parameter
+        The parameter's name, as the site writes it.
+    axes
+        The positions of those runs among the site's run axes. They are the
+        argument's leading axes, in this order.
+    """
+
+    parameter: str
+    axes: tuple[int, ...] = ()
+
+
+class RunAxes(dx.Model):
+    """The leading axes of a site that are the runs of the program it is in.
+
+    A program drawn over a plate runs at each of the plate's positions, and
+    each of its sites holds every run's draw. The runs are the caller's, so
+    they are no axes the program's own parameters can be over.
+
+    Parameters
+    ----------
+    count
+        How many leading axes of the site are runs.
+    index
+        How many axes after the runs are the program's own annotation of the
+        site. A law is read at each of their elements, as it is at each run;
+        an axis of the site's ``over`` clause is one the law has itself.
+    arguments
+        The runs each parameter varies with. A parameter it leaves out holds
+        a law that varies with the run.
+    """
+
+    count: int
+    index: int = 0
+    arguments: tuple[RunArgument, ...] = ()
+
+    def of(self, parameter: str) -> tuple[int, ...] | None:
+        """The runs a parameter varies with.
+
+        Parameters
+        ----------
+        parameter : str
+            The parameter's name, as the site writes it.
+
+        Returns
+        -------
+        tuple[int, ...] | None
+            Their positions among the run axes, or ``None`` when the site
+            does not state them.
+        """
+        return next(
+            (entry.axes for entry in self.arguments if entry.parameter == parameter),
+            None,
+        )
+
+
 # ---------------------------------------------------------------------------
 # composition-level type alias used by CompositionDecl
 # ---------------------------------------------------------------------------

@@ -321,6 +321,12 @@ the code `qiec-axis`:
 [`reindex_axis[Fin A](v)`](finite-axes.md#sum-axes) reads `v` over the axis of `A`, position by
 position, where that is what the program means.
 
+A program drawn over a plate, `let r : A <- program one(m)`, reads each parameter along the axes
+`one` itself gives its draws. The plate is the caller's and is none of them, so `one` means the same
+over a plate of any object, including one it uses. A draw in `one` whose parameter has axes and that
+names none of its own, as in `let v <- sample Normal(loc=u, scale=1.0)` with `u : Real[Fin B]`, needs
+an `over` clause to be drawn over a plate.
+
 ### A draw's shape
 
 A sampled value holds its batch axes, then its event axes. The event axes are the variate's own:

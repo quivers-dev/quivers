@@ -27,6 +27,8 @@ from typing import cast
 from quivers.dsl.ast_nodes import (
     CallStep,
     AxisSpec,
+    RunArgument,
+    RunAxes,
     DefineDecl,
     DrawArg,
     DrawArgDist,
@@ -89,7 +91,7 @@ from quivers.dsl.program_templates import (
     runtime_program_parameters,
     static_program_parameters,
 )
-from quivers.dsl.step_resolution import StepResolutionError
+from quivers.dsl.step_resolution import StepResolutionError, _draw_arg_value_names
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.names import member_name
 
@@ -325,17 +327,13 @@ class _Plating:
             return False
         return self.rank(expression) in ranks
 
-    def lifted(
-        self, expression: LetExprNode, extra: tuple[ObjectExpr, ...] = ()
-    ) -> LetExprNode:
+    def lifted(self, expression: LetExprNode) -> LetExprNode:
         """An expression's value at every run.
 
         Parameters
         ----------
         expression : LetExprNode
             The expression at one run.
-        extra : tuple[ObjectExpr, ...]
-            Further axes the value is repeated over, after the plate's.
 
         Returns
         -------
@@ -343,12 +341,10 @@ class _Plating:
             The expression over the plate.
         """
         if isinstance(expression, LetExprVar) and expression.name in self.varying:
-            if not extra:
-                return expression
-        elif not extra and self.reads_run(expression) and self.entrywise(expression):
+            return expression
+        if self.reads_run(expression) and self.entrywise(expression):
             return expression
         reads = tuple(LetExprVar(name=run) for run in self.runs)
-        names = (*self.runs, *(f"run$own{n}" for n in range(len(extra))))
         return LetExprTabulation(
             binders=tuple(
                 LetAxisBinder(
@@ -357,8 +353,7 @@ class _Plating:
                     line=expression.line,
                     col=expression.col,
                 )
-                for name, axis in zip(names, (*self.plate, *extra), strict=True)
-                if isinstance(axis, TypeName)
+                for name, axis in zip(self.runs, self.plate, strict=True)
             ),
             body=substitute_let_expr(
                 expression,
@@ -407,12 +402,8 @@ class _Plating:
                 )
 
     def argument(
-        self,
-        step: SampleStep | ObserveStep,
-        position: int,
-        argument: DrawArg,
-        own: tuple[ObjectExpr, ...],
-    ) -> DrawArg:
+        self, step: SampleStep | ObserveStep, position: int, argument: DrawArg
+    ) -> tuple[DrawArg, tuple[int, ...] | None]:
         """A family argument over the plate.
 
         Parameters
@@ -423,22 +414,27 @@ class _Plating:
             The argument's position.
         argument : DrawArg
             The argument at one run.
-        own : tuple[ObjectExpr, ...]
-            The site's own axes.
 
         Returns
         -------
-        DrawArg
-            The argument, or the name of a step computing it at every run.
+        tuple[DrawArg, tuple[int, ...] | None]
+            The argument, or the name of a step computing it at every run,
+            and the site's run axes it has in front: ``None`` for a law that
+            reads a value of the run.
 
         Raises
         ------
         PlatedDrawError
-            If the argument varies and is no value, or its axes beside the
-            site's own cannot be read off the source.
+            If the argument varies and is no value.
         """
         name = step.vars[0]
         written = argument.value if isinstance(argument, DrawArgNamed) else argument
+        varies = bool(_draw_arg_value_names(written) & self.varying.keys())
+        # The runs of a plate inside this one follow this plate's.
+        held: tuple[int, ...] | None = ()
+        if step.runs is not None and isinstance(argument, DrawArgNamed):
+            held = step.runs.of(argument.parameter)
+        shared = None if held is None else tuple(axis + 1 for axis in held)
         if isinstance(written, DrawArgDist):
             names = {
                 read
@@ -450,41 +446,16 @@ class _Plating:
                 raise self.refuse(
                     step, name, "its distribution argument varies with the run"
                 )
-            return argument
+            return argument, None if varies else shared
         try:
             expression = draw_argument_expression(written)
         except TemplateError:
-            return argument
-        shared = not self.reads_run(expression)
-        if shared:
-            if not own or step.morphism not in self.copies.scalar_laws:
-                return argument
-            # A declared law may receive a vector of scalar parameters,
-            # one per inner position. Show the repeated outer axis to the
-            # native parameter packer, even when the two sizes coincide.
-            rank = self.rank(expression)
-            natural = self._natural(step, position, argument)
-            if rank is None or natural is None or rank <= natural:
-                return argument
-        extra: tuple[ObjectExpr, ...] = ()
-        if own and not shared:
-            rank, natural = (
-                self.rank(expression),
-                self._natural(step, position, argument),
-            )
-            if rank is None or natural is None:
-                raise self.refuse(
-                    step,
-                    name,
-                    "an argument varies with the run, and whether it is one value "
-                    "or one for each position of the site's own axes is not stated; "
-                    "write it as a step that tabulates it over those axes",
-                )
-            missing = len(own) + natural - rank
-            if rank >= natural and missing > 0:
-                extra = own[:missing]
-        if isinstance(written, DrawArgName) and not extra and not shared:
-            return argument
+            return argument, None if varies else shared
+        if not self.reads_run(expression):
+            return argument, shared
+        front = None if shared is None else (0, *shared)
+        if isinstance(written, DrawArgName):
+            return argument, front
         self.pure(step, name, expression)
         label = (
             argument.parameter if isinstance(argument, DrawArgNamed) else str(position)
@@ -493,53 +464,49 @@ class _Plating:
         self.steps.append(
             LetStep(
                 name=bound,
-                value=self.lifted(expression, extra),
+                value=self.lifted(expression),
                 line=step.line,
                 col=step.col,
             )
         )
         value = DrawArgName(text=bound)
         if isinstance(argument, DrawArgNamed):
-            return argument.with_(value=value)
-        return value
+            return argument.with_(value=value), front
+        return value, front
 
-    def _natural(
-        self, step: SampleStep | ObserveStep, position: int, argument: DrawArg
-    ) -> int | None:
-        """The rank of one draw's value of a family parameter.
+    @staticmethod
+    def _runs(
+        step: SampleStep | ObserveStep,
+        arguments: tuple[tuple[DrawArg, tuple[int, ...] | None], ...],
+        index: int,
+    ) -> RunAxes:
+        """The run axes of a site's copy.
 
         Parameters
         ----------
         step : SampleStep | ObserveStep
-            The site.
-        position : int
-            The argument's position.
-        argument : DrawArg
-            The argument.
+            The site, whose own run axes, of a plate inside this one, follow
+            this plate's.
+        arguments : tuple[tuple[DrawArg, tuple[int, ...] | None], ...]
+            Its arguments over the plate, each with the run axes it has.
+        index : int
+            How many of the site's axes in one run its annotation adds to
+            its clause's.
 
         Returns
         -------
-        int | None
-            The rank, or ``None`` for a kernel that is no registered family.
+        RunAxes
+            The axes, and those each argument varies along.
         """
-        record = FAMILIES.get(step.morphism)
-        law = self.copies.scalar_laws.get(step.morphism)
-        if record is not None:
-            parameters = record.parameters
-        elif law is not None:
-            parameters = law.parameters
-        else:
-            return None
-        for index, parameter in enumerate(parameters):
-            if (
-                parameter.name == argument.parameter
-                if isinstance(argument, DrawArgNamed)
-                else index == position
-            ):
-                if isinstance(parameter, QiecValueParameter):
-                    return _rank(parameter.type_expr)
-                return parameter.rank
-        return None
+        return RunAxes(
+            count=1 if step.runs is None else step.runs.count + 1,
+            index=index if step.runs is None else step.runs.index,
+            arguments=tuple(
+                RunArgument(parameter=argument.parameter, axes=axes)
+                for argument, axes in arguments
+                if isinstance(argument, DrawArgNamed) and axes is not None
+            ),
+        )
 
     def site(self, step: SampleStep | ObserveStep) -> None:
         """Give one site the plate's axes.
@@ -579,14 +546,12 @@ class _Plating:
             raise self.refuse(
                 step, name, "it observes a parameter, one value every run shares"
             )
+        clause = 0 if step.axes is None else len(step.axes.over)
         own, axes = self._axes(step, own)
-        arguments = (
-            None
-            if step.args is None
-            else tuple(
-                self.argument(step, position, argument, own)
-                for position, argument in enumerate(step.args)
-            )
+        annotated = 0 if axes is None else len(axes.over) - clause
+        arguments = tuple(
+            self.argument(step, position, argument)
+            for position, argument in enumerate(step.args or ())
         )
         index: ObjectExpr | None = _product(self.plate)
         if isinstance(index, TypeName) and axes is not None and index.name in axes.over:
@@ -594,7 +559,16 @@ class _Plating:
             # that axis. Here the two positions vary independently.
             axes = axes.with_(over=(index.name, *axes.over))
             index = None
-        self.steps.append(step.with_(args=arguments, index=index, axes=axes))
+        self.steps.append(
+            step.with_(
+                args=None
+                if step.args is None
+                else tuple(argument for argument, _ in arguments),
+                index=index,
+                axes=axes,
+                runs=self._runs(step, arguments, annotated),
+            )
+        )
         rank = self.copies.event_rank(step.morphism)
         self.varying[name] = None if rank is None else len(own) + rank
 

@@ -26,7 +26,13 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
-    from quivers.dsl.ast_nodes._shared import AxisSpec, CompositionLevel, OpenedName
+    from quivers.dsl.ast_nodes._shared import (
+        AxisSpec,
+        CompositionLevel,
+        OpenedName,
+        RunArgument,
+        RunAxes,
+    )
     from quivers.dsl.ast_nodes.declarations import (
         BundleDecl,
         CategoryDecl,
@@ -848,6 +854,8 @@ __all__ = [
     "QiecValueParameter",
     "ReturnStep",
     "RuleDecl",
+    "RunArgument",
+    "RunAxes",
     "SampleStep",
     "ScalarParam",
     "SchemaDecl",
