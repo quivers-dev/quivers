@@ -116,6 +116,8 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - An observation in a grouped marginalization over an object that is not the grouping object is refused for its plate, before its parameters are matched to the plate's axes.
 - A refusal writes an effect row with the instance names the source uses (`!{random : Random}`), for `random`, `score` and `params` as for a declared instance, and also in the row of a function type. An instance the source gives no name is written as its interface alone. Internal identifiers no longer appear there.
 - `:effects` in the REPL and the hover of the language server write an inferred row's names as the source at the computation does (`!{L.world : L.World}` under `import worlds as L`).
+- `G.goals` and `G.closure` list what every lexical deduction derives. They were unknown computations on a deduction whose derivations a search bounds. Naming one has the chart run the deduction, `G.run` included, with the same values. A unary rule that grows its own premise without end is refused there unless the deduction states a `depth`.
+- A judgment over an extended syntax uses judgments over the syntax it extends. A premise whose sorts all come from the base was refused as a judgment that is not declared. A premise over an unrelated syntax is refused with the sorts that no one syntax has.
 
 ### Added
 
