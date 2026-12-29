@@ -114,6 +114,8 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - A notation with eight or more infix productions loads. The generated printer nested deeper with each production and exceeded the parser's nesting limit; its nesting no longer depends on their number.
 - A program drawn over a plate (`let r : P <- program one(...)`) reads its parameters along its own axes. The plate was a candidate for them, so a program that checks by itself was refused over a plate of an object it also uses, and a draw that names no axis, such as `let v <- sample Normal(loc=loc, scale=0.5)` with a vector `loc`, was read along the caller's plate when the sizes agreed, which gave one value for each run where the program has two. Such a draw is refused with a diagnostic that asks for an `over` clause. A nested law of such a program, as in `let v : Two <- sample Normalize(base=Normal(loc=loc, scale=0.5))`, is read along the program's own annotation; it was refused over every plate of another size.
 - An observation in a grouped marginalization over an object that is not the grouping object is refused for its plate, before its parameters are matched to the plate's axes.
+- A refusal writes an effect row with the instance names the source uses (`!{random : Random}`), for `random`, `score` and `params` as for a declared instance, and also in the row of a function type. An instance the source gives no name is written as its interface alone. Internal identifiers no longer appear there.
+- `:effects` in the REPL and the hover of the language server write an inferred row's names as the source at the computation does (`!{L.world : L.World}` under `import worlds as L`).
 
 ### Added
 
