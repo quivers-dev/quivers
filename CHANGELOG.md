@@ -39,6 +39,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - `Program.compile_tensor` accepts nested record arguments for tensor results, statically known function arguments and local functions. It can compile real comparisons and reductions over static vectors, and integer counts over Boolean and integer CPU metadata.
 - Pattern compilation reuses each decision tree's decoded nodes and each family's constructor descriptions when checking and lowering matches. A module's first-order forms are derived once per load.
 - The refusal of an abstract family used as a concrete type says what to declare instead. The refusal of an ill-typed body found when a module is rechecked names its computation.
+- `qvr migrate` checks every file of a run with the current compiler, including a file it left as written because it parses only at the target. It exits with status 1 when the compiler refuses one, reports the place and the compiler's diagnostic, and counts the refused files. For a refusal in an imported file that was not part of the run, it names that file and says to migrate the two together. The note for a file left as written reads "not rewritten".
 
 ### Fixed
 
