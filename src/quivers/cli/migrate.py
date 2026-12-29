@@ -720,7 +720,8 @@ def _migrate_all(
                         "argument",
                     )
                 reasons[index] = path
-                if other not in refused:
+                # Finishing an earlier unit of these can finish this one.
+                if other not in outputs and other not in refused:
                     finish(other)
                 if other in refused:
                     active.pop()
