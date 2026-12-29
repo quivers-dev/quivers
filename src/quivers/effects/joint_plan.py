@@ -864,7 +864,7 @@ class _Compiler:
         self.slots: dict[Local, int] = {}
         self.instructions: list[_Instruction] = []
         self.labels: list[str] = []
-        self.steps = {step.instance: step for step in kernel.steps}
+        self.steps = {step.address: step for step in kernel.steps}
 
     def slot(self, local: Local) -> int:
         """A fresh slot for a local.
@@ -945,8 +945,9 @@ class _Compiler:
         if not isinstance(first, Perform):
             return f"the program performs a {type(first).__name__}"
         request = first.request
-        if request.operation == COMPUTE_APPLY and request.instance in self.steps:
-            step = self.steps[request.instance]
+        address = str(request.origin.static_site)
+        if request.operation == COMPUTE_APPLY and address in self.steps:
+            step = self.steps[address]
             (environment,) = request.arguments
             if not isinstance(environment, TupleValue):
                 return f"host step {step.position} reads no environment tuple"

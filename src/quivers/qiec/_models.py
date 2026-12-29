@@ -20,6 +20,7 @@ from typing import (
 import didactic.api as dx
 
 from quivers._values import HeldValue, ValueModel, _value_key
+from quivers.qiec.scope import Scope
 
 
 @cache
@@ -192,10 +193,18 @@ def _shape_predicate(annotation: HeldValue) -> Callable[[HeldValue], bool]:
         )
     if origin in {dict, Mapping}:
         keys_check, values_check = (_items_predicate(item) for item in arguments)
+        exact = _exact_types(arguments[0])
         return lambda value: (
             isinstance(value, Mapping)
             and (origin is Mapping or isinstance(value, dict))
-            and keys_check(value.keys())
+            and (
+                (
+                    exact is not None
+                    and isinstance(value, Scope)
+                    and exact.issuperset(value.key_types)
+                )
+                or keys_check(value.keys())
+            )
             and values_check(value.values())
         )
     if origin is Callable or annotation is Callable:

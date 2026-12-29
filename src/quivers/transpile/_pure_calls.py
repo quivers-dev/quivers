@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 
 import torch
-from collections.abc import Collection, Hashable, Iterator, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping
 from math import prod
 from functools import cached_property
 from typing import Literal, cast
@@ -2006,7 +2006,9 @@ def inline_call(
                     f"`{callee.name}` rebinds"
                 )
             replaced[parameter] = argument
-        elif (held := _held_data(argument, parameter.name, fields, taken)) is not None:
+        elif (
+            held := _held_data(argument, parameter.name, fields, lambda: taken)
+        ) is not None:
             # A data value is known by its tag where the body takes it
             # apart; what its fields compute is bound before the parameters.
             replaced[parameter] = held
@@ -2093,7 +2095,7 @@ def computation_value(
                 value,
                 node.binder.name,
                 bindings,
-                _bound_names(node.then) | _read_names(scope),
+                lambda rest=node.then: _bound_names(rest) | _read_names(scope),
             )
             if known is None
             else None
@@ -2279,7 +2281,10 @@ def _is_closure(value: Value) -> bool:
 
 
 def _held_data(
-    value: Value, name: str, bindings: list[LetBinding], taken: Collection[str]
+    value: Value,
+    name: str,
+    bindings: list[LetBinding],
+    taken: Callable[[], Collection[str]],
 ) -> Value | None:
     """A data value held by its tag, what its fields compute bound before it.
 
@@ -2296,8 +2301,9 @@ def _held_data(
         The name it is bound to, which the names made here extend.
     bindings : list[LetBinding]
         The bindings made so far, to which those of the fields are added.
-    taken : Collection[str]
-        The names the reading scope uses.
+    taken : Callable[[], Collection[str]]
+        The names the reading scope uses, asked for only when the value is
+        a data value, since finding them reads the whole scope.
 
     Returns
     -------
@@ -2318,7 +2324,7 @@ def _held_data(
         inner = projected
     if any(annotated_type(field) is None for field in _data_fields(inner)):
         return None
-    used = set(taken) | free_local_names(inner)
+    used = set(taken()) | free_local_names(inner)
     used.update(binding.binder.name for binding in bindings)
     renames: dict[Local, Value] = {}
     for binding in prefix:
@@ -2787,7 +2793,9 @@ def _read_fields(
     for local, field in fields:
         if _is_static(field) and not (free_local_names(field) & captured):
             scope[local] = field
-        elif (held := _held_data(field, local.name, bindings, taken)) is not None:
+        elif (
+            held := _held_data(field, local.name, bindings, lambda: taken)
+        ) is not None:
             scope[local] = held
         else:
             stated.append(LetBinding(binder=local, value=field))

@@ -5595,81 +5595,7 @@ def _infer_computation(
             context,
         )
     if isinstance(computation, Handle):
-        handler = registry.handler(computation.handler)
-        if computation.instance in registry.elaborated:
-            raise KernelError(
-                phrase(
-                    "instance ",
-                    mention_entry(
-                        RowEntry(instance=computation.instance, effect=handler.effect),
-                        interface=False,
-                    ),
-                    " is elaborated by its higher-order elaborator, so it is not "
-                    "handled",
-                ).naming(registry.instance_names),
-                "qiec-elaboration",
-            )
-        for argument in computation.static_arguments:
-            registry.validate_static(argument)
-            _check_static_variable_scope(
-                argument,
-                context,
-                subject="handler static argument",
-            )
-        substitution = instantiate_telescope(
-            handler.telescope,
-            computation.static_arguments,
-        )
-        handled_effect = substitute_effect(handler.effect, substitution)
-        input_type = substitute_type(handler.input_type, substitution)
-        output_type = substitute_type(handler.output_type, substitution)
-        introduced = substitute_row(handler.introduced, substitution)
-        _check_handler_arguments(
-            tuple(
-                infer_value(argument, registry, context)
-                for argument in computation.arguments
-            ),
-            tuple(
-                substitute_type(parameter.type, substitution)
-                for parameter in handler.parameters
-            ),
-            context,
-            subject=f"handler {handler.name!r} is installed",
-            code="qiec-handler",
-        )
-        inner = _infer_computation(computation.computation, registry, context)
-        if not context.converts(inner.result, input_type):
-            raise type_mismatch(
-                phrase(
-                    f"handler {handler.name!r} expects ",
-                    mention_static(input_type),
-                    ", got ",
-                    mention_static(inner.result),
-                ),
-                "qiec-type",
-                expected=input_type,
-                actual=inner.result,
-            )
-        interface = inner.effects.lookup(computation.instance)
-        if interface is None or not context.converts(interface, handled_effect):
-            raise KernelError(
-                f"handler {handler.name!r} does not match the lexical effect instance",
-                "qiec-row",
-            )
-        residual = restore_tunneled(
-            (
-                inner.effects.without(computation.instance)
-                if handler.total
-                else inner.effects
-            ),
-            computation.instance,
-        )
-        return _checked_computation_type(
-            residual.union(introduced),
-            output_type,
-            registry,
-            context,
-        )
+        return _infer_handled(computation, registry, context)
     if isinstance(computation, Call):
         return _infer_call(computation, registry, context)
     if isinstance(computation, ApplyPure):
@@ -5689,6 +5615,127 @@ def _infer_computation(
     if isinstance(computation, Loop):
         return _infer_loop(computation, registry, context)
     raise InternalInvariantError(f"unknown computation term {computation!r}")
+
+
+def _infer_handled(
+    computation: Handle, registry: KernelRegistry, context: CheckContext
+) -> ComputationType:
+    """Infer the type of handlers installed one directly inside another.
+
+    The installations are followed in a loop, so how many there are is not
+    bounded by the host's call depth.
+
+    Parameters
+    ----------
+    computation : Handle
+        The outermost installation.
+    registry : KernelRegistry
+        The registry the handlers are declared in.
+    context : CheckContext
+        The scope of the installations.
+
+    Returns
+    -------
+    ComputationType
+        What the outermost installation answers and performs.
+
+    Raises
+    ------
+    KernelError
+        If a handler does not fit its arguments, the computation it
+        handles, or the instance it is installed at.
+    """
+    installed: list[
+        tuple[Handle, HandlerDef, EffectRef, TypeExpr, TypeExpr, EffectRow]
+    ] = []
+    current: Computation = computation
+    while isinstance(current, Handle):
+        handle = current
+        handler = registry.handler(handle.handler)
+        if handle.instance in registry.elaborated:
+            raise KernelError(
+                phrase(
+                    "instance ",
+                    mention_entry(
+                        RowEntry(instance=handle.instance, effect=handler.effect),
+                        interface=False,
+                    ),
+                    " is elaborated by its higher-order elaborator, so it is not "
+                    "handled",
+                ).naming(registry.instance_names),
+                "qiec-elaboration",
+            )
+        for argument in handle.static_arguments:
+            registry.validate_static(argument)
+            _check_static_variable_scope(
+                argument,
+                context,
+                subject="handler static argument",
+            )
+        substitution = instantiate_telescope(
+            handler.telescope,
+            handle.static_arguments,
+        )
+        handled_effect = substitute_effect(handler.effect, substitution)
+        input_type = substitute_type(handler.input_type, substitution)
+        output_type = substitute_type(handler.output_type, substitution)
+        introduced = substitute_row(handler.introduced, substitution)
+        _check_handler_arguments(
+            tuple(
+                infer_value(argument, registry, context)
+                for argument in handle.arguments
+            ),
+            tuple(
+                substitute_type(parameter.type, substitution)
+                for parameter in handler.parameters
+            ),
+            context,
+            subject=f"handler {handler.name!r} is installed",
+            code="qiec-handler",
+        )
+        installed.append(
+            (handle, handler, handled_effect, input_type, output_type, introduced)
+        )
+        current = handle.computation
+    inner = _infer_computation(current, registry, context)
+    for (
+        handle,
+        handler,
+        handled_effect,
+        input_type,
+        output_type,
+        introduced,
+    ) in reversed(installed):
+        if not context.converts(inner.result, input_type):
+            raise type_mismatch(
+                phrase(
+                    f"handler {handler.name!r} expects ",
+                    mention_static(input_type),
+                    ", got ",
+                    mention_static(inner.result),
+                ),
+                "qiec-type",
+                expected=input_type,
+                actual=inner.result,
+            )
+        interface = inner.effects.lookup(handle.instance)
+        if interface is None or not context.converts(interface, handled_effect):
+            raise KernelError(
+                f"handler {handler.name!r} does not match the lexical effect instance",
+                "qiec-row",
+            )
+        residual = restore_tunneled(
+            (
+                inner.effects.without(handle.instance)
+                if handler.total
+                else inner.effects
+            ),
+            handle.instance,
+        )
+        inner = _checked_computation_type(
+            residual.union(introduced), output_type, registry, context
+        )
+    return inner
 
 
 def _stacked_type(element: TypeExpr, extent: IndexTerm) -> TypeExpr:

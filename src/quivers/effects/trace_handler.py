@@ -189,7 +189,7 @@ class TraceHandler(EffectHandler):
         self._occurrence_values = {} if occurrence_values is None else occurrence_values
         self._retain_occurrences = retain_occurrences
         self._recorder = TraceRecorder()
-        self._steps: dict[object, HostStep] = {}
+        self._steps: dict[str, HostStep] = {}
         self._run_sites: list[dict[str, SampleSite]] = []
         self._run_axes: dict[str, bool] = {}
         # The runs a mapped call made at once, whose sites the trace holds
@@ -212,7 +212,7 @@ class TraceHandler(EffectHandler):
         -------
         tuple[Installation, ...]
             One forwarding observer of the ``random`` instance and one of
-            each let and score step's ``Compute`` instance.
+            each ``Compute`` instance the let and score steps perform on.
         """
         kernel = run.kernel
         self._recorder = TraceRecorder()
@@ -249,15 +249,13 @@ class TraceHandler(EffectHandler):
                     ),
                 ),
             )
-        for step in kernel.steps:
-            if step.kind not in ("let", "score"):
+        bindings = [step for step in kernel.steps if step.role == "binding"]
+        self._steps = {step.address: step for step in bindings}
+        observed = {step.instance: step for step in bindings}
+        for instance in kernel.module.instances:
+            step = observed.get(instance.entry.instance)
+            if step is None:
                 continue
-            instance = next(
-                item
-                for item in kernel.module.instances
-                if item.entry.instance == step.instance
-            )
-            self._steps[step.instance] = step
             installations.append(
                 Installation(
                     instance=instance,
@@ -744,7 +742,7 @@ class TraceHandler(EffectHandler):
         pending : dict[str, list[tuple[tuple[int, ...], SampleSite]]]
             The occurrences of each binding made in a loop, by name.
         """
-        step = self._steps[event.instance]
+        step = self._steps[event.address[0]]
         assert isinstance(step.spec, Let | Score)
         name = step.spec.name
         index: tuple[int, ...] = ()

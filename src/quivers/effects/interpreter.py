@@ -153,7 +153,7 @@ from quivers.qiec.types import (
     index_variables,
     render_static,
 )
-from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.identifiers import ComputationId, EffectInstanceId
 from quivers.qiec.effects import ComputationType
 from quivers.qiec.module import KernelRegistry, validate_module
 from quivers.effects.program_module import SOURCE_PROTOCOL
@@ -1494,6 +1494,43 @@ class _HostSteps:
             else:
                 stripped[name] = value
         return stripped, carried
+
+    def serving(
+        self, group: Mapping[str, HostStep]
+    ) -> Callable[[object, ClauseContext], object]:
+        """The host function of the steps that share one instance.
+
+        Parameters
+        ----------
+        group : Mapping[str, HostStep]
+            The steps, by the static site of their request.
+
+        Returns
+        -------
+        Callable[[object, ClauseContext], object]
+            The function of the step whose request is answered.
+        """
+        functions = {address: self.function(step) for address, step in group.items()}
+
+        def serve(argument: object, context: ClauseContext) -> object:
+            """Answer the request of one of the steps.
+
+            Parameters
+            ----------
+            argument : object
+                The environment tuple of the step.
+            context : ClauseContext
+                The services of the clause, which name the request.
+
+            Returns
+            -------
+            object
+                The step's result.
+            """
+            assert context.request is not None, "a clause answers a request"
+            return functions[context.request.address[0]](argument, context)
+
+        return serve
 
     def function(self, step: HostStep) -> Callable[[object, ClauseContext], object]:
         """The host function of a step.
@@ -3780,27 +3817,29 @@ def _run_once(
         ),
     )
     step_installations: list[Installation] = []
+    served: dict[EffectInstanceId, dict[str, HostStep]] = {}
     for step in kernel.steps:
-        instance = next(
-            item
-            for item in kernel.module.instances
-            if item.entry.instance == step.instance
-        )
-        introduced = (
-            EffectRow(entries=(kernel.param.entry,))
-            if step.kind == "draw"
-            else EffectRow()
-        )
+        served.setdefault(step.instance, {})[step.address] = step
+    for instance in kernel.module.instances:
+        group = served.get(instance.entry.instance)
+        if group is None:
+            continue
+        # The steps of an instance have one interface and one role.
+        shared = next(iter(group.values()))
         step_installations.append(
             Installation(
                 instance=instance,
                 runtime=compute_handler(
-                    steps.function(step),
-                    effect=step.effect,
+                    steps.serving(group),
+                    effect=shared.effect,
                     result_validator=host_value,
-                    introduced=introduced,
+                    introduced=(
+                        EffectRow(entries=(kernel.param.entry,))
+                        if shared.role == "draw"
+                        else EffectRow()
+                    ),
                     answer_type=result_type,
-                    key=f"run-step-{instance.name}",
+                    key=f"run-{instance.name}",
                 ),
             )
         )

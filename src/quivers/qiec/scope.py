@@ -207,6 +207,24 @@ def _leaves(node: _Node) -> Iterator[_Leaf]:
             pending.extend(reversed(current.children))
 
 
+def _with_type(types: frozenset[type], key: Hashable) -> frozenset[type]:
+    """The types of some keys and of one more.
+
+    Parameters
+    ----------
+    types : frozenset[type]
+        The types so far.
+    key : Hashable
+        The key.
+
+    Returns
+    -------
+    frozenset[type]
+        ``types`` itself when the key's type is among them.
+    """
+    return types if type(key) in types else types | {type(key)}
+
+
 class Scope[K: Hashable, V](Mapping[K, V]):
     """A persistent map from locals to the values they are bound to.
 
@@ -222,18 +240,26 @@ class Scope[K: Hashable, V](Mapping[K, V]):
         The bindings to start from; none for the empty scope.
     """
 
-    __slots__ = ("_root", "_size")
+    __slots__ = ("_root", "_size", "key_types")
 
     _root: _Node
     _size: int
+    key_types: frozenset[type]
+    """The types of the keys bound so far, a rebound key's included.
+
+    Every key's type is among them, so a reader that asks only what the
+    keys are need not visit them, which would cost the size of the scope.
+    """
 
     def __init__(self, entries: Mapping[K, V] | Iterable[tuple[K, V]] = ()) -> None:
         self._root = _EMPTY
         self._size = 0
+        self.key_types = frozenset()
         pairs = entries.items() if isinstance(entries, Mapping) else entries
         for key, value in pairs:
             self._root, added = _bound(self._root, 0, _Leaf(_code(key), key, value))
             self._size += added
+            self.key_types = _with_type(self.key_types, key)
 
     @classmethod
     def of(cls, entries: Mapping[K, V] | Iterable[tuple[K, V]]) -> Scope[K, V]:
@@ -253,7 +279,7 @@ class Scope[K: Hashable, V](Mapping[K, V]):
             return cast("Scope[K, V]", entries)
         return cls(entries)
 
-    def _with(self, root: _Node, size: int) -> Scope[K, V]:
+    def _with(self, root: _Node, size: int, key_types: frozenset[type]) -> Scope[K, V]:
         """A scope over another root.
 
         Parameters
@@ -262,6 +288,8 @@ class Scope[K: Hashable, V](Mapping[K, V]):
             The root.
         size : int
             Its number of bindings.
+        key_types : frozenset[type]
+            The types of its keys.
 
         Returns
         -------
@@ -271,6 +299,7 @@ class Scope[K: Hashable, V](Mapping[K, V]):
         made = object.__new__(type(self))
         made._root = root
         made._size = size
+        made.key_types = key_types
         return made
 
     def bind(self, key: K, value: V) -> Scope[K, V]:
@@ -289,7 +318,7 @@ class Scope[K: Hashable, V](Mapping[K, V]):
             The new scope; this one is unchanged.
         """
         root, added = _bound(self._root, 0, _Leaf(_code(key), key, value))
-        return self._with(root, self._size + added)
+        return self._with(root, self._size + added, _with_type(self.key_types, key))
 
     def extend(self, pairs: Iterable[tuple[K, V]]) -> Scope[K, V]:
         """This scope with several locals bound in order.
@@ -306,10 +335,12 @@ class Scope[K: Hashable, V](Mapping[K, V]):
         """
         root = self._root
         size = self._size
+        key_types = self.key_types
         for key, value in pairs:
             root, added = _bound(root, 0, _Leaf(_code(key), key, value))
             size += added
-        return self._with(root, size)
+            key_types = _with_type(key_types, key)
+        return self._with(root, size, key_types)
 
     def __getitem__(self, key: K) -> V:
         """The value a local is bound to.

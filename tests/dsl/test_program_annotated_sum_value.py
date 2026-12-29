@@ -111,3 +111,30 @@ def test_the_compiled_runtime_holds_the_sum_element_as_the_checked_machine(
     assert isinstance(held, RuntimeInjection), held
     assert held.position == position
     assert float(torch.as_tensor(held.payload)) == pytest.approx(payload, rel=1e-12)
+
+
+def test_a_name_made_for_a_field_is_not_one_the_scope_binds() -> None:
+    """The field of ``s`` is bound to a new name, and ``s_0`` stays the let's."""
+    program = loads(
+        "family Held : Type\n"
+        "    constructor Kept : Real -> Held\n"
+        "    constructor Gone : Held\n\n"
+        "object One : FinSet 1\n\n"
+        "define pick(x : Real) : Real !{} =\n"
+        "    let s = Kept(x + 1.0)\n"
+        "    let s_0 = 5.0 * x\n"
+        "    case s\n"
+        "        Gone =>\n"
+        "            return s_0\n"
+        "        Kept(y) =>\n"
+        "            return y + s_0\n\n"
+        "program scored(x : Real) : One -> Int\n"
+        "    let v <- pick(x)\n"
+        "    score t = v\n"
+        "    let point = 0\n"
+        "    return point\n\n"
+        "export scored\n"
+    ).morphism
+    assert isinstance(program, MonadicProgram)
+    joint = program.log_joint(torch.zeros(1, 1), {"x": torch.tensor(2.0)})
+    assert joint.item() == pytest.approx((2.0 + 1.0) + 5.0 * 2.0)
