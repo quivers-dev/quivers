@@ -40,6 +40,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - Pattern compilation reuses each decision tree's decoded nodes and each family's constructor descriptions when checking and lowering matches. A module's first-order forms are derived once per load.
 - The refusal of an abstract family used as a concrete type says what to declare instead. The refusal of an ill-typed body found when a module is rechecked names its computation.
 - `qvr migrate` checks every file of a run with the current compiler, including a file it left as written because it parses only at the target. It exits with status 1 when the compiler refuses one, reports the place and the compiler's diagnostic, and counts the refused files. For a refusal in an imported file that was not part of the run, it names that file and says to migrate the two together. The note for a file left as written reads "not rewritten".
+- Quivers requires `didactic` 0.18.4.
+- The refusal of an ill-typed body found when a module is rechecked names the computation it is in.
 
 ### Fixed
 
@@ -109,6 +111,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - Package interface checks follow an inherited item back to the signature that declares it.
 - A deduction can quote a lexical span even when no rule mentions that span. Quoted constructor names resolve through arguments captured by local functions.
 - Deduction closure rejects negative variable indices in scoped rule inputs, including inputs that do not occur in the conclusion.
+- A notation nested deep no longer exhausts memory. The parser's memory grew about fourfold with each level of a notation's template, so one nine calls deep ran out of memory. A pattern of depth 13 took 3.7 seconds and 4.5 GiB, and now takes 0.0001 seconds and 1,629 stored characters. Relation operands, equality witnesses and typeclass theories that hold their own kind had the same fault.
 
 ### Added
 
