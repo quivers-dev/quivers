@@ -142,6 +142,8 @@ if TYPE_CHECKING:
         metavariables,
         parse_pattern,
         pattern,
+        rename_metavariables,
+        replace_metavariables,
         resolve,
         render_pattern,
     )
@@ -306,6 +308,8 @@ __all__ = [
     "metavariables",
     "parse_pattern",
     "pattern",
+    "rename_metavariables",
+    "replace_metavariables",
     "resolve",
     "render_pattern",
     "CONFLUENCE",

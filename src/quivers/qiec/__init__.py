@@ -22,7 +22,10 @@ if TYPE_CHECKING:
         number,
     )
     from quivers.qiec.totality import (
+        Edge,
+        SizeChange,
         TotalityError,
+        loops_without_descent,
         prove_total,
     )
     from quivers.qiec.index_sort_types import (
@@ -1652,7 +1655,10 @@ __all__ = [
     "apply",
     "every",
     "number",
+    "Edge",
+    "SizeChange",
     "TotalityError",
+    "loops_without_descent",
     "prove_total",
     "index_sort_type",
     "static_element",

@@ -54,7 +54,7 @@ from quivers.structural.signature import Signature, Term, TermArg, bound_var
 from quivers.structural.theories.theory import SignatureTheory
 
 _EQUATION_OPTIONS = frozenset({"strategy", "cost", "typing", "extension"})
-_JUDGMENT_OPTIONS = frozenset({"lexicon"})
+_JUDGMENT_OPTIONS = frozenset({"budget", "lexicon"})
 _RULE_OPTIONS = frozenset({"weight"})
 
 
@@ -451,7 +451,49 @@ def _form(declaration: surface.JudgmentDecl) -> JudgmentForm:
         arguments.append(
             JudgmentArgument(name=argument.name, sort=argument.sort, mode=argument.mode)
         )
-    return JudgmentForm(name=declaration.name, arguments=tuple(arguments))
+    return JudgmentForm(
+        name=declaration.name,
+        arguments=tuple(arguments),
+        budget=_budget(declaration),
+    )
+
+
+def _budget(declaration: surface.JudgmentDecl) -> int | None:
+    """The greatest height of derivations a judgment states.
+
+    Parameters
+    ----------
+    declaration : JudgmentDecl
+        The judgment.
+
+    Returns
+    -------
+    int or None
+        The value of its option ``budget``, ``None`` without one.
+
+    Raises
+    ------
+    CompileError
+        If the option is stated twice or is not a positive integer.
+    """
+    stated = [option for option in declaration.options if option.key == "budget"]
+    if not stated:
+        return None
+    option = stated[-1]
+    value = option.value
+    if (
+        len(stated) > 1
+        or not isinstance(value, surface.OptionNumber)
+        or not float(value.value).is_integer()
+        or value.value < 1
+    ):
+        raise CompileError(
+            f"judgment {declaration.name!r}: budget is one positive integer, the "
+            "greatest height of a derivation",
+            option.line,
+            option.col,
+        )
+    return int(value.value)
 
 
 def compile_judgments(
@@ -736,7 +778,7 @@ def discharge_lexicon(
                     arguments.append(term)
                 else:
                     arguments.append(None)
-            system.infer(judgment, *arguments)
+            system.derivations(system.goal(judgment, *arguments), limit=1)
         except JudgmentFailure as error:
             raise CompileError(
                 f"deduction {deduction.name!r}: lexicon entry for {words} has no "
@@ -744,6 +786,33 @@ def discharge_lexicon(
                 entry.line,
                 entry.col,
             ) from error
+
+
+def searched_judgments(statements: Sequence[object]) -> frozenset[str]:
+    """The judgments a module's compilation searches derivations of.
+
+    Parameters
+    ----------
+    statements : Sequence[object]
+        The module's statements.
+
+    Returns
+    -------
+    frozenset of str
+        Those that check a deduction's lexicon, by their own
+        ``[lexicon=G]`` or by the deduction's ``semantics``.
+    """
+    return frozenset(
+        statement.name
+        for statement in statements
+        if isinstance(statement, surface.JudgmentDecl)
+        and any(option.key == "lexicon" for option in statement.options)
+    ) | frozenset(
+        statement.semantics.judgment
+        for statement in statements
+        if isinstance(statement, surface.DeductionDecl)
+        and statement.semantics is not None
+    )
 
 
 def check_object_languages(
@@ -780,7 +849,8 @@ def check_object_languages(
     ------
     CompileError
         If a judgment is ill-formed or ill-moded, a theory's typing
-        judgment is missing, or a checked lexical entry has no typing.
+        judgment is missing, a judgment that checks a lexicon neither
+        descends nor states a budget, or a checked entry has no typing.
     """
     systems = compile_judgments(declarations, signatures)
     for theory in theories.values():
@@ -812,7 +882,14 @@ def check_object_languages(
                     option.col,
                     code="qiec-unbound",
                 )
-            discharge_lexicon(declaration.name, systems[declaration.name], deduction)
+            system = systems[declaration.name]
+            try:
+                system.require_bounded(declaration.name)
+            except JudgmentError as error:
+                raise CompileError(
+                    str(error), declaration.line, declaration.col, code="qiec-kind"
+                ) from error
+            discharge_lexicon(declaration.name, system, deduction)
     return systems
 
 
@@ -823,4 +900,5 @@ __all__ = [
     "discharge_lexicon",
     "judgment_signature",
     "logical_form",
+    "searched_judgments",
 ]

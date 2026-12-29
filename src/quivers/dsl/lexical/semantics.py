@@ -31,6 +31,7 @@ from quivers.dsl.lexical.terms import (
 )
 from quivers.structural.theories.judgments import (
     ContextValue,
+    JudgmentError,
     JudgmentFailure,
     JudgmentSystem,
 )
@@ -90,7 +91,8 @@ class SemanticTypes:
     Raises
     ------
     LexicalError
-        If the judgment is undeclared or is not ``Ty(ctx, term, type)``.
+        If the judgment is undeclared, is not ``Ty(ctx, term, type)``, or
+        neither descends nor states a budget.
     """
 
     def __init__(
@@ -119,6 +121,12 @@ class SemanticTypes:
                 declaration.line,
                 declaration.col,
             )
+        try:
+            system.require_bounded(declaration.judgment)
+        except JudgmentError as error:
+            raise LexicalError(
+                f"{owner}: {error}", declaration.line, declaration.col
+            ) from error
         self.system = system
         self.clauses: list[tuple[Term, Term, surface.ObjectExpr]] = []
         for clause in declaration.clauses:

@@ -414,8 +414,20 @@ judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
 | `rule r[a, b] : ...` | a rule whose names `a`, `b` are schematic, renamed apart at each use |
 | `#[weight=w]` | the rule's weight on the chart |
 
-The option `[lexicon=G]` after the argument list types every lexical entry of the deduction `G` in the empty context at
-compile time, and an entry without a typing fails `qvr check` at the entry. The words `judgment` and
+Two options can follow the argument list, separated by a comma.
+
+| Option | Meaning |
+| --- | --- |
+| `lexicon=G` | every lexical entry of the deduction `G` is typed in the empty context at compile time, and an entry without a typing fails `qvr check` at the entry |
+| `budget=n` | the greatest height of a derivation, a positive integer, where an axiom or a `lookup` fact has height 1 |
+
+A judgment needs a `budget` only if some cycle of its premises makes no input smaller
+([the criterion](../../semantics/judgments.md#6-guarantees-and-limits)). Without one, a call of the
+judgment, or a lexicon it checks, is refused with the cycle. A search that ends at the budget makes
+`J.infer` return an error value. A Bool could not say so, and thus `J.check` is refused for a judgment
+that states a budget or has a premise that does.
+
+The words `judgment` and
 `out` are keywords only where a judgment declaration or a mode can start, and `syntax` only where a
 declaration can start, so each can still name a program, a parameter, or an atom.
 

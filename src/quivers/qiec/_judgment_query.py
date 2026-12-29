@@ -129,7 +129,10 @@ def validate_judgment(
         declaration.
     """
     try:
-        JudgmentSystem(query.signature, query.forms, query.rules)
+        system = JudgmentSystem(query.signature, query.forms, query.rules)
+        system.require_bounded(query.name)
+        if query.operation == "check" and system.exhaustible(query.name):
+            raise ValueError("a check cannot report an exhausted budget")
         families = signature_families(query.signature, module)
         for constructor in families.constructors.values():
             if registry.constructor(constructor.id) != constructor:

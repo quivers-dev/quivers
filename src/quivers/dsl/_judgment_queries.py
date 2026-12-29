@@ -12,7 +12,7 @@ from quivers.qiec.foreign import JudgmentQuery
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import member_name
 from quivers.qiec.types import RecordType, TypeRow
-from quivers.structural.theories.judgments import JudgmentSystem
+from quivers.structural.theories.judgments import JudgmentError, JudgmentSystem
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -50,6 +50,18 @@ def judgment_queries(
             if qualified not in calls and qualified not in elaborator.source.members:
                 continue
             require_compute(elaborator, declaration, "judgment queries", "qiec-route")
+            try:
+                system.require_bounded(name)
+            except JudgmentError as error:
+                elaborator._fail(declaration, str(error), code="qiec-route")
+            if operation == "check" and system.exhaustible(name):
+                elaborator._fail(
+                    declaration,
+                    f"{qualified} answers with a Bool, which cannot say that a search "
+                    f"ended at its budget; {name} can, so ask "
+                    f"{member_name(name, 'infer')}",
+                    code="qiec-route",
+                )
             requested = calls.get(qualified, set())
             infer = operation == "infer"
             outputs = [a for a in form.arguments if a.mode == "out"]

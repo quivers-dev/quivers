@@ -178,15 +178,19 @@ type _Abstract = _Unrelated | _Related | _Built | _Tuple | _Injected
 _UNRELATED = _Unrelated()
 
 
+type Caller = ComputationId | str
+"""What a size-change graph relates: a computation, or a judgment by name."""
+
+
 class SizeChange(ValueModel):
     """The size-change graph of a sequence of calls.
 
     Parameters
     ----------
-    source : ComputationId
-        The computation the sequence starts in.
-    target : ComputationId
-        The computation it calls last.
+    source : ComputationId or str
+        The computation or judgment the sequence starts in.
+    target : ComputationId or str
+        The one it calls last.
     edges : frozenset of Edge
         The edges; at most one relates a pair of positions, the strict one
         when both hold.
@@ -195,8 +199,8 @@ class SizeChange(ValueModel):
         target last, for the refusal.
     """
 
-    source: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    target: ComputationId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    source: Caller = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    target: Caller = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     edges: frozenset[Edge]
     path: tuple[str, ...]
 
@@ -252,7 +256,50 @@ class SizeChange(ValueModel):
         return any(edge.strict and edge.source == edge.target for edge in self.edges)
 
 
-type _GraphKey = tuple[ComputationId, ComputationId, frozenset[Edge]]
+type _GraphKey = tuple[Caller, Caller, frozenset[Edge]]
+
+
+def loops_without_descent(calls: Iterable[SizeChange]) -> tuple[SizeChange, ...]:
+    """The idempotent loops of a call graph along which nothing decreases.
+
+    By the size-change principle every sequence of calls is finite when
+    there is none.
+
+    Parameters
+    ----------
+    calls : iterable of SizeChange
+        The graph of every call.
+
+    Returns
+    -------
+    tuple of SizeChange
+        Each graph of the composition closure from a node to itself that is
+        idempotent and has no strict edge from a position to itself, the
+        shortest path first.
+    """
+    steps = tuple({graph.key: graph for graph in calls}.values())
+    closure: dict[_GraphKey, SizeChange] = {graph.key: graph for graph in steps}
+    frontier = list(closure.values())
+    while frontier:
+        newer: list[SizeChange] = []
+        for first in frontier:
+            for second in steps:
+                if second.source != first.target:
+                    continue
+                composed = first.then(second)
+                if composed.key not in closure:
+                    closure[composed.key] = composed
+                    newer.append(composed)
+        frontier = newer
+    return tuple(
+        graph
+        for graph in sorted(
+            closure.values(), key=lambda item: (len(item.path), item.path)
+        )
+        if graph.source == graph.target
+        and graph.then(graph).key == graph.key
+        and not graph.descends
+    )
 
 
 def _edges(relation: Mapping[tuple[int, int], bool]) -> frozenset[Edge]:
@@ -827,29 +874,18 @@ def _prove_decreasing(
     interpreter = _Interpreter(computations, cyclic, abstract, component)
     for identity in sorted(component, key=str):
         interpreter.interpret(computations[identity])
-    calls = interpreter.calls
-    closure: dict[_GraphKey, SizeChange] = {graph.key: graph for graph in calls}
-    frontier = list(closure.values())
-    while frontier:
-        newer: list[SizeChange] = []
-        for first in frontier:
-            for second in calls:
-                if second.source != first.target:
-                    continue
-                composed = first.then(second)
-                if composed.key not in closure:
-                    closure[composed.key] = composed
-                    newer.append(composed)
-        frontier = newer
-    for graph in sorted(closure.values(), key=lambda item: (len(item.path), item.path)):
-        if graph.source != graph.target or graph.then(graph).key != graph.key:
-            continue
-        if not graph.descends:
-            raise TotalityError(
-                f"calls {graph.path[1]!r} in a cycle with no decrease "
-                f"({' -> '.join(graph.path)}): no argument along it is a part of "
-                "the value its caller was given"
-            )
+    for graph in loops_without_descent(interpreter.calls):
+        raise TotalityError(
+            f"calls {graph.path[1]!r} in a cycle with no decrease "
+            f"({' -> '.join(graph.path)}): no argument along it is a part of "
+            "the value its caller was given"
+        )
 
 
-__all__ = ["TotalityError", "prove_total"]
+__all__ = [
+    "Edge",
+    "SizeChange",
+    "TotalityError",
+    "loops_without_descent",
+    "prove_total",
+]

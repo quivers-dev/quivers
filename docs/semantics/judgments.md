@@ -91,9 +91,24 @@ of a goal, and [`JudgmentSystem.infer`][quivers.structural.theories.judgments.Ju
 of each. The [generated QVR member](../reference/qvr/object-languages.md#judgments) `J.infer`
 returns the output of the first derivation in rule order, provided that the derivation
 determines the output. The member `J.check` succeeds if any derivation yields the stated
-output. When no derivation exists, inference reports the failure that got furthest.
-The search ranks failed attempts by the kind of constraint that failed and by depth, and reports the
-unsolvable constraint, such as `cannot unify Base('o') with Base('nat')`, with the goal it arose in.
+output.
+
+When no derivation exists, the failure reported is that of the first failing premise, left to right,
+of the first rule in declaration order whose conclusion matches the goal's inputs. If the premise is
+itself a judgment, the failure is that premise's own, and so on, so a failure is a path of rules and
+premises to one of the following reasons.
+
+- A `lookup` fails because the index names no entry, or because the entry does not unify with the
+  one required.
+- The inputs match a rule and an output does not unify with the conclusion's, such as
+  `cannot unify Base('o') with Base('nat')`, or would have to contain itself. This is a failure of
+  that rule.
+- The inputs match no rule's conclusion. A conclusion that repeats a variable over its inputs
+  matches only inputs that agree there.
+- A derivation would exceed a stated budget (§6).
+
+A premise after the first is tried under the derivations of those before it, in order, and the
+failure is that of the first try.
 
 For the simply typed fragment shown above, inference agrees with [algorithm W](https://en.wikipedia.org/wiki/Hindley%E2%80%93Milner_type_system#Algorithm_W) on every closed
 well-typed term, which the test suite checks differentially on seeded random terms.
@@ -122,9 +137,22 @@ builds its meaning separately.
 
 ## 6. Guarantees and limits
 
-The search is sound: every derivation it returns is a derivation of the declared rules. It is complete
-for well-moded rules whose search terminates, which holds when each premise's scoped input is a proper
-subterm of the conclusion's, as in the syntax-directed rules above. A rule set that is not syntax
-directed in this sense may search without end; the search bounds its depth and reports the bound.
+The search is sound: every derivation it returns is a derivation of the declared rules.
+
+A judgment *descends* when every cycle of premises that returns to it makes some input smaller, as in
+the syntax-directed rules above, where each premise types a proper subterm. The size of a term is its
+number of constructors and variables, and that of a context its number of entries; only an input that
+holds no unknown when its premise is posed has a size. The compiler decides descent by the
+[size-change principle](https://doi.org/10.1145/360204.360210) on these sizes. The search of a
+judgment that descends ends on every goal, without a limit on its depth, so it decides derivability.
+
+The rules of a judgment that does not descend, a rule of symmetry or one that contracts a redex say,
+may be searched without end. Such a judgment states the greatest height of its derivations as
+`[budget=n]`. An axiom or a `lookup` fact has height 1, and a rule instance is one higher than its
+highest premise. Within the derivations of that height the search is complete, and one that finds none
+after leaving out a higher derivation reports the exhausted budget rather than a failure of the goal.
+A judgment that needs a budget and states none can be declared, and used as the premise of another,
+but running either is refused with the cycle.
+
 Higher-order unification outside the pattern fragment is undecidable in general, and a constraint
 outside the fragment is refused rather than approximated.

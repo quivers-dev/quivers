@@ -34,7 +34,7 @@ import ast
 import itertools
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Literal
 
 import didactic.api as dx
@@ -43,7 +43,7 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.structural.binding import (
     Binding,
     free_variables,
-    instantiate,
+    sort_of,
 )
 from quivers.structural.signature import (
     BOUND_VAR,
@@ -203,13 +203,140 @@ def from_term(term: Term) -> Pattern:
     Pattern
         The same tree.
     """
-    if term.op == BOUND_VAR:
-        sort, index = variable_of(term)
-        return PatternVariable(sort=sort, index=index)
-    return PatternApplication(
-        op=term.op,
-        args=tuple(from_term(a) if isinstance(a, Term) else a for a in term.args),
-    )
+    frames: list[tuple[Term, list[PatternArgument]]] = []
+    current: TermArg = term
+    while True:
+        done: Pattern | DataLeaf
+        if not isinstance(current, Term):
+            done = current
+        elif current.op == BOUND_VAR:
+            sort, index = variable_of(current)
+            done = PatternVariable(sort=sort, index=index)
+        elif current.args:
+            frames.append((current, []))
+            current = current.args[0]
+            continue
+        else:
+            done = PatternApplication(op=current.op)
+        while frames:
+            node, built = frames[-1]
+            built.append(done)
+            if len(built) < len(node.args):
+                current = node.args[len(built)]
+                break
+            frames.pop()
+            done = PatternApplication(op=node.op, args=tuple(built))
+        else:
+            assert isinstance(done, PatternVariable | PatternApplication)
+            return done
+
+
+class _Finished[V]:
+    """What a node contributes to a fold without its arguments.
+
+    Parameters
+    ----------
+    value : V
+        The node's value.
+    """
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: V) -> None:
+        self.value = value
+
+
+type _Node = Metavariable | PatternApplication
+"""A pattern with arguments to visit."""
+
+
+def _fold[V](
+    root: PatternArgument,
+    enter: Callable[[PatternArgument, tuple[str, ...]], _Finished[V] | _Node],
+    build: Callable[[_Node, tuple[str, ...], tuple[V, ...]], V],
+    signature: Signature | None,
+    around: tuple[str, ...] = (),
+) -> V:
+    """Compute a value of a pattern from the values of its arguments.
+
+    The traversal keeps its own stack, so the depth of a pattern is not
+    bounded by the interpreter's.
+
+    Parameters
+    ----------
+    root : PatternArgument
+        The pattern.
+    enter : Callable
+        ``(node, passed) -> value or node``: the finished value of a node,
+        or the node whose arguments are visited in its place.
+    build : Callable
+        ``(node, passed, values) -> value``: the value of a visited node.
+    signature : Signature or None
+        The signature that says what each argument binds, or ``None`` when
+        the fold does not ask which variables it passed.
+    around : tuple of str
+        The sorts of the variables bound around ``root``, outermost first.
+
+    Returns
+    -------
+    V
+        The value of ``root``.
+    """
+    frames: list[tuple[_Node, tuple[str, ...], list[V]]] = []
+    current, passed = root, around
+    while True:
+        found = enter(current, passed)
+        if not isinstance(found, _Finished) and found.args:
+            frames.append((found, passed, []))
+        else:
+            value = (
+                found.value
+                if isinstance(found, _Finished)
+                else build(found, passed, ())
+            )
+            while frames:
+                node, scope, built = frames[-1]
+                built.append(value)
+                if len(built) < len(node.args):
+                    break
+                frames.pop()
+                value = build(node, scope, tuple(built))
+            else:
+                return value
+        node, scope, built = frames[-1]
+        position = len(built)
+        current = node.args[position]
+        passed = (
+            scope + _under(signature, node.op, position)
+            if signature is not None and isinstance(node, PatternApplication)
+            else scope
+        )
+
+
+def _rebuilt(
+    node: _Node, passed: tuple[str, ...], values: tuple[PatternArgument, ...]
+) -> PatternArgument:
+    """A node with new arguments, the node itself when none changed.
+
+    Parameters
+    ----------
+    node : Metavariable or PatternApplication
+        The node.
+    passed : tuple of str
+        The sorts of the variables bound around it, unused.
+    values : tuple of PatternArgument
+        Its arguments.
+
+    Returns
+    -------
+    PatternArgument
+        The node.
+    """
+    if all(new is old for new, old in zip(values, node.args, strict=True)):
+        return node
+    if isinstance(node, Metavariable):
+        return Metavariable(name=node.name, args=values)
+    return PatternApplication(op=node.op, args=values)
 
 
 def metavariables(pattern: PatternArgument) -> Iterator[Metavariable]:
@@ -253,27 +380,62 @@ def render_pattern(pattern: PatternArgument, signature: Signature) -> str:
     str
         The text.
     """
-    if isinstance(pattern, PatternVariable):
-        several = len(signature.variable_sorts) > 1
-        return f"{pattern.sort if several else ''}#{pattern.index}"
-    if isinstance(pattern, FreeVariable):
-        return f"_{pattern.name}"
-    if isinstance(pattern, Metavariable):
-        inner = ", ".join(render_pattern(a, signature) for a in pattern.args)
-        return f"{pattern.name}[{inner}]" if pattern.args else pattern.name
-    if isinstance(pattern, PatternApplication):
-        if not pattern.args:
-            return pattern.op
+    several = len(signature.variable_sorts) > 1
+
+    def enter(node: PatternArgument, passed: tuple[str, ...]) -> _Finished[str] | _Node:
+        """The text of a leaf, or the node to visit.
+
+        Parameters
+        ----------
+        node : PatternArgument
+            The node.
+        passed : tuple of str
+            The variables bound around it, unused.
+
+        Returns
+        -------
+        _Finished or _Node
+            The text or the node.
+        """
+        if isinstance(node, Metavariable | PatternApplication):
+            return node
+        if isinstance(node, PatternVariable):
+            return _Finished(f"{node.sort if several else ''}#{node.index}")
+        if isinstance(node, FreeVariable):
+            return _Finished(f"_{node.name}")
+        return _Finished(repr(node))
+
+    def build(node: _Node, passed: tuple[str, ...], texts: tuple[str, ...]) -> str:
+        """The text of a node from its arguments' texts.
+
+        Parameters
+        ----------
+        node : _Node
+            The node.
+        passed : tuple of str
+            The variables bound around it, unused.
+        texts : tuple of str
+            The texts of its arguments.
+
+        Returns
+        -------
+        str
+            The text.
+        """
+        if isinstance(node, Metavariable):
+            return f"{node.name}[{', '.join(texts)}]" if texts else node.name
+        if not texts:
+            return node.op
+        constructor = signature.constructors.get(node.op)
         parts: list[str] = []
-        constructor = signature.constructors.get(pattern.op)
-        for position, argument in enumerate(pattern.args):
+        for position, text in enumerate(texts):
             bound = constructor.bound_at(position) if constructor is not None else ()
-            text = render_pattern(argument, signature)
             if bound:
                 text = f"{' '.join(v.name for v in bound)}. {text}"
             parts.append(text)
-        return f"{pattern.op}({', '.join(parts)})"
-    return repr(pattern)
+        return f"{node.op}({', '.join(parts)})"
+
+    return _fold(pattern, enter, build, None)
 
 
 # ---------------------------------------------------------------------------
@@ -672,9 +834,11 @@ def _abstract(
         (argument.sort, argument.index): argument_index(binders, position)
         for position, argument in enumerate(arguments)
     }
-    for sort, index in free_variables(term, signature):
-        if index < around.count(sort) and (sort, index) not in images:
-            return None
+    hidden = {
+        (sort, index) for sort in set(around) for index in range(around.count(sort))
+    } - images.keys()
+    if hidden and not hidden.isdisjoint(free_variables(term, signature)):
+        return None
     renaming = Substitution.renaming(
         {
             sort: tuple(images.get((sort, i), 0) for i in range(around.count(sort)))
@@ -714,50 +878,93 @@ def instantiate_pattern(
     PatternError
         If a metavariable has no solution or the wrong number of arguments.
     """
-    if isinstance(pattern, PatternVariable):
-        return bound_var(pattern.sort, pattern.index)
-    if isinstance(pattern, Metavariable):
-        solution = solutions.get(pattern.name)
-        if solution is None:
-            raise PatternError(f"metavariable {pattern.name!r} has no solution")
-        if solution.arity != len(pattern.args):
-            raise PatternError(
-                f"metavariable {pattern.name!r} binds {solution.arity} variables, "
-                f"applied to {len(pattern.args)}"
+
+    def enter(
+        node: PatternArgument, passed: tuple[str, ...]
+    ) -> _Finished[TermArg] | _Node:
+        """The term of a leaf, or the node to visit.
+
+        Parameters
+        ----------
+        node : PatternArgument
+            The node.
+        passed : tuple of str
+            The sorts of the binders around it.
+
+        Returns
+        -------
+        _Finished or _Node
+            The term or the node.
+
+        Raises
+        ------
+        PatternError
+            If a metavariable has no solution or the wrong number of
+            arguments, or the node is a free variable.
+        """
+        if isinstance(node, PatternVariable):
+            return _Finished(bound_var(node.sort, node.index))
+        if isinstance(node, FreeVariable):
+            raise PatternError("a free variable has no term without a context")
+        if isinstance(node, Metavariable):
+            solution = solutions.get(node.name)
+            if solution is None:
+                raise PatternError(f"metavariable {node.name!r} has no solution")
+            if solution.arity != len(node.args):
+                raise PatternError(
+                    f"metavariable {node.name!r} binds {solution.arity} variables, "
+                    f"applied to {len(node.args)}"
+                )
+            return node
+        if isinstance(node, PatternApplication):
+            signature.constructor(node.op)
+            return node
+        return _Finished(node)
+
+    def build(
+        node: _Node, passed: tuple[str, ...], values: tuple[TermArg, ...]
+    ) -> TermArg:
+        """The term of a node from its arguments' terms.
+
+        Parameters
+        ----------
+        node : _Node
+            The node.
+        passed : tuple of str
+            The sorts of the binders around it.
+        values : tuple of TermArg
+            Its arguments.
+
+        Returns
+        -------
+        TermArg
+            The term.
+        """
+        if isinstance(node, PatternApplication):
+            constructor = signature.constructor(node.op)
+            return Term(
+                op=node.op,
+                args=tuple(
+                    index_or_term(value, sort, signature)
+                    for value, sort in zip(values, constructor.domain, strict=True)
+                ),
             )
+        solution = solutions[node.name]
         if not isinstance(solution.body, Term):
             return solution.body
-        values = []
-        for argument in pattern.args:
-            value = instantiate_pattern(argument, solutions, signature, around)
+        images: list[Term] = []
+        for value in values:
             assert isinstance(value, Term)
-            values.append(value)
-        moved = substitute(
+            images.append(value)
+        moving = Substitution.weakening(passed).lift(solution.binders, signature)
+        sorts = tuple(sort_of(image, signature) for image in images)
+        return substitute(
             solution.body,
-            Substitution.weakening(around).lift(solution.binders, signature),
+            moving.then(Substitution.instantiating(sorts, images), signature),
             signature,
         )
-        return instantiate(moved, values, signature)
-    if isinstance(pattern, PatternApplication):
-        constructor = signature.constructor(pattern.op)
-        arguments: list[TermArg] = []
-        for position, argument in enumerate(pattern.args):
-            inner = around + tuple(v.sort for v in constructor.bound_at(position))
-            arguments.append(
-                index_or_term(
-                    instantiate_pattern(argument, solutions, signature, inner),
-                    constructor.domain[position],
-                    signature,
-                )
-                if isinstance(
-                    argument, PatternApplication | Metavariable | PatternVariable
-                )
-                else argument
-            )
-        return Term(op=pattern.op, args=tuple(arguments))
-    if isinstance(pattern, FreeVariable):
-        raise PatternError("a free variable has no term without a context")
-    return pattern
+
+    return _fold(pattern, enter, build, signature, around)
 
 
 def index_or_term(argument: TermArg, sort: str, signature: Signature) -> TermArg:
@@ -813,6 +1020,9 @@ class UnificationProblem:
         self.sorts: dict[str, MetaSort] = dict(sorts)
         self.solved: dict[str, _SolvedBody] = {}
         self.free_sorts: dict[int, str] = {}
+        self.cycle: tuple[str, PatternArgument] | None = None
+        """The metavariable, and the term that contains it, that the last
+        `unify` equated; ``None`` when it succeeded or failed otherwise."""
         self._fresh_free = itertools.count(1_000_000)
         self._fresh_meta = itertools.count()
 
@@ -879,13 +1089,20 @@ class UnificationProblem:
 
     # -- solutions -------------------------------------------------------
 
-    def resolve(self, pattern: PatternArgument) -> PatternArgument:
+    def resolve(
+        self, pattern: PatternArgument, passed: tuple[str, ...] = ()
+    ) -> PatternArgument:
         """Instantiate a solved metavariable at the head, repeatedly.
+
+        A solution is in the context of the problem, so under binders that
+        are not opened its variables of that context are moved past them.
 
         Parameters
         ----------
         pattern : PatternArgument
             The pattern.
+        passed : tuple of str
+            The sorts of the unopened binders around it, outermost first.
 
         Returns
         -------
@@ -894,6 +1111,7 @@ class UnificationProblem:
         """
         while isinstance(pattern, Metavariable) and pattern.name in self.solved:
             sorts, body = self.solved[pattern.name]
+            body = _shift(body, passed, sorts, self.signature)
             pattern = _replace_indices(body, sorts, pattern.args, (), self.signature)
         return pattern
 
@@ -910,16 +1128,30 @@ class UnificationProblem:
         PatternArgument
             The pattern with only unsolved metavariables.
         """
-        pattern = self.resolve(pattern)
-        if isinstance(pattern, Metavariable):
-            return Metavariable(
-                name=pattern.name, args=tuple(self.full(a) for a in pattern.args)
-            )
-        if isinstance(pattern, PatternApplication):
-            return PatternApplication(
-                op=pattern.op, args=tuple(self.full(a) for a in pattern.args)
-            )
-        return pattern
+
+        def enter(
+            node: PatternArgument, passed: tuple[str, ...]
+        ) -> _Finished[PatternArgument] | _Node:
+            """A leaf, or the node with its head resolved.
+
+            Parameters
+            ----------
+            node : PatternArgument
+                The node.
+            passed : tuple of str
+                The sorts of the variables bound around it.
+
+            Returns
+            -------
+            _Finished or _Node
+                The leaf or the node to visit.
+            """
+            node = self.resolve(node, passed)
+            if isinstance(node, Metavariable | PatternApplication):
+                return node
+            return _Finished(node)
+
+        return _fold(pattern, enter, _rebuilt, self.signature)
 
     def fresh_meta(self, arguments: tuple[str, ...], result: str) -> str:
         """A new metavariable.
@@ -940,6 +1172,21 @@ class UnificationProblem:
         self.sorts[name] = MetaSort(arguments=arguments, result=result)
         return name
 
+    def snapshot(self) -> UnificationProblem:
+        """An independent copy of the problem as it stands.
+
+        Returns
+        -------
+        UnificationProblem
+            The copy, which later solutions of this one do not reach.
+        """
+        copy = UnificationProblem(self.signature, self.sorts)
+        copy.solved = dict(self.solved)
+        copy.free_sorts = dict(self.free_sorts)
+        copy._fresh_meta = self._fresh_meta
+        copy._fresh_free = self._fresh_free
+        return copy
+
     # -- the algorithm ---------------------------------------------------
 
     def unify(self, left: PatternArgument, right: PatternArgument) -> bool:
@@ -955,45 +1202,98 @@ class UnificationProblem:
         bool
             Whether a unifier exists.
         """
-        left = self.resolve(left)
-        right = self.resolve(right)
-        if isinstance(left, Metavariable) and isinstance(right, Metavariable):
-            if left.name == right.name:
-                return self._flex_same(left, right)
-            return self._flex(left, right)
-        if isinstance(left, Metavariable):
-            return self._flex(left, right)
-        if isinstance(right, Metavariable):
-            return self._flex(right, left)
-        if isinstance(left, FreeVariable) or isinstance(right, FreeVariable):
-            return left == right
-        if isinstance(left, PatternVariable) or isinstance(right, PatternVariable):
-            return left == right
-        if isinstance(left, PatternApplication) and isinstance(
-            right, PatternApplication
-        ):
-            if left.op != right.op or len(left.args) != len(right.args):
-                return False
-            constructor = self.signature.constructor(left.op)
-            for position, (one, two) in enumerate(
-                zip(left.args, right.args, strict=True)
-            ):
-                bound = constructor.bound_at(position)
-                nodes = (
-                    PatternApplication | Metavariable | PatternVariable | FreeVariable
-                )
-                if not isinstance(one, nodes) and not isinstance(two, nodes):
-                    if not _equal_leaf(one, two):
-                        return False
-                    continue
-                if bound:
-                    frees = [self.fresh_free(v.sort) for v in bound]
-                    one = self.open(one, frees)
-                    two = self.open(two, frees)
-                if not self.unify(one, two):
+        self.cycle = None
+        nodes = PatternApplication | Metavariable | PatternVariable | FreeVariable
+        stack: list[tuple[PatternArgument, PatternArgument, tuple[int, ...]]] = [
+            (left, right, ())
+        ]
+        while stack:
+            left, right, opened = stack.pop()
+            left = self.resolve(left)
+            right = self.resolve(right)
+            if isinstance(left, Metavariable) or isinstance(right, Metavariable):
+                if not self._flexible(left, right, opened):
                     return False
+                continue
+            if isinstance(left, PatternApplication) and isinstance(
+                right, PatternApplication
+            ):
+                if left.op != right.op or len(left.args) != len(right.args):
+                    return False
+                constructor = self.signature.constructor(left.op)
+                pairs: list[
+                    tuple[PatternArgument, PatternArgument, tuple[int, ...]]
+                ] = []
+                for position, (one, two) in enumerate(
+                    zip(left.args, right.args, strict=True)
+                ):
+                    if not isinstance(one, nodes) and not isinstance(two, nodes):
+                        if not _equal_leaf(one, two):
+                            return False
+                        continue
+                    frees = [
+                        self.fresh_free(v.sort) for v in constructor.bound_at(position)
+                    ]
+                    pairs.append(
+                        (
+                            self.open(one, frees) if frees else one,
+                            self.open(two, frees) if frees else two,
+                            (*opened, *(free.name for free in frees)),
+                        )
+                    )
+                stack.extend(reversed(pairs))
+                continue
+            if isinstance(left, FreeVariable | PatternVariable) or isinstance(
+                right, FreeVariable | PatternVariable
+            ):
+                if left != right:
+                    return False
+                continue
+            if not _equal_leaf(left, right):
+                return False
+        return True
+
+    def _flexible(
+        self, left: PatternArgument, right: PatternArgument, opened: tuple[int, ...]
+    ) -> bool:
+        """Unify two resolved patterns of which one is a metavariable's occurrence.
+
+        Parameters
+        ----------
+        left, right : PatternArgument
+            The patterns.
+        opened : tuple of int
+            The free variables of the binders opened around them, outermost
+            first.
+
+        Returns
+        -------
+        bool
+            Whether a solution exists; when an occurs check refuses it, the
+            metavariable and the term are left in `cycle`.
+
+        Raises
+        ------
+        PatternError
+            If neither side is an occurrence in the pattern fragment.
+        """
+        if (
+            isinstance(left, Metavariable)
+            and isinstance(right, Metavariable)
+            and left.name == right.name
+        ):
+            return self._flex_same(left, right)
+        if not isinstance(left, Metavariable) or (
+            isinstance(right, Metavariable) and self._arguments(left) is None
+        ):
+            left, right = right, left
+        assert isinstance(left, Metavariable)
+        if self._flex(left, right):
             return True
-        return _equal_leaf(left, right)
+        if self.cycle is not None:
+            name, part = self.cycle
+            self.cycle = (name, self.close(self.full(part), opened))
+        return False
 
     def _arguments(self, occurrence: Metavariable) -> tuple[int, ...] | None:
         """The free-variable names a flexible occurrence is applied to.
@@ -1109,58 +1409,38 @@ class UnificationProblem:
         PatternArgument or None
             The pruned pattern, or ``None`` when no solution exists.
         """
-        pattern = self.resolve(pattern)
-        if isinstance(pattern, FreeVariable):
-            return pattern if pattern.name in allowed else None
-        if isinstance(pattern, PatternVariable):
-            return pattern
-        if isinstance(pattern, Metavariable):
-            if pattern.name == owner:
-                return None
-            names: list[int | None] = []
-            for argument in pattern.args:
-                argument = self.resolve(argument)
-                names.append(
-                    argument.name if isinstance(argument, FreeVariable) else None
+        stack: list[PatternArgument] = [pattern]
+        while stack:
+            node = self.resolve(stack.pop())
+            if isinstance(node, FreeVariable):
+                if node.name not in allowed:
+                    return None
+            elif isinstance(node, Metavariable):
+                if node.name == owner:
+                    self.cycle = (owner, pattern)
+                    return None
+                arguments = [self.resolve(argument) for argument in node.args]
+                keep = [
+                    i
+                    for i, argument in enumerate(arguments)
+                    if not isinstance(argument, FreeVariable)
+                    or argument.name in allowed
+                ]
+                if len(keep) == len(arguments):
+                    stack.extend(reversed(arguments))
+                    continue
+                sort = self.sorts[node.name]
+                fresh = self.fresh_meta(
+                    tuple(sort.arguments[i] for i in keep), sort.result
                 )
-            keep = [
-                i
-                for i, (name, argument) in enumerate(zip(names, pattern.args))
-                if name is None or name in allowed
-            ]
-            if len(keep) == len(pattern.args):
-                pruned_args = []
-                for argument in pattern.args:
-                    pruned = self._prune(argument, owner, allowed)
-                    if pruned is None:
-                        return None
-                    pruned_args.append(pruned)
-                return Metavariable(name=pattern.name, args=tuple(pruned_args))
-            sort = self.sorts[pattern.name]
-            fresh = self.fresh_meta(tuple(sort.arguments[i] for i in keep), sort.result)
-            self.solved[pattern.name] = (
-                sort.arguments,
-                Metavariable(name=fresh, args=_arguments_at(sort.arguments, keep)),
-            )
-            return self._prune(pattern, owner, allowed)
-        if isinstance(pattern, PatternApplication):
-            arguments = []
-            for argument in pattern.args:
-                if isinstance(
-                    argument, PatternApplication | Metavariable | PatternVariable
-                ):
-                    pruned = self._prune(argument, owner, allowed)
-                    if pruned is None:
-                        return None
-                    arguments.append(pruned)
-                elif isinstance(argument, FreeVariable):
-                    if argument.name not in allowed:
-                        return None
-                    arguments.append(argument)
-                else:
-                    arguments.append(argument)
-            return PatternApplication(op=pattern.op, args=tuple(arguments))
-        return pattern
+                self.solved[node.name] = (
+                    sort.arguments,
+                    Metavariable(name=fresh, args=_arguments_at(sort.arguments, keep)),
+                )
+                stack.append(node)
+            elif isinstance(node, PatternApplication):
+                stack.extend(reversed(node.args))
+        return self.full(pattern)
 
 
 def _arguments_at(
@@ -1233,43 +1513,41 @@ def _replace_indices(
     PatternArgument
         The result.
     """
-    if isinstance(pattern, PatternVariable):
-        offset = pattern.index - passed.count(pattern.sort)
+
+    def enter(
+        node: PatternArgument, inside: tuple[str, ...]
+    ) -> _Finished[PatternArgument] | _Node:
+        """The image of a variable, or the node to visit.
+
+        Parameters
+        ----------
+        node : PatternArgument
+            The node.
+        inside : tuple of str
+            The sorts of the variables bound around it inside the body.
+
+        Returns
+        -------
+        _Finished or _Node
+            The image or the node.
+        """
+        if isinstance(node, Metavariable | PatternApplication):
+            return node
+        if not isinstance(node, PatternVariable):
+            return _Finished(node)
+        offset = node.index - inside.count(node.sort)
         if offset < 0:
-            return pattern
+            return _Finished(node)
         own = [
             value
             for sort, value in zip(sorts, values, strict=True)
-            if sort == pattern.sort
+            if sort == node.sort
         ]
         if offset < len(own):
-            return _shift(own[-1 - offset], passed, (), signature)
-        return PatternVariable(sort=pattern.sort, index=pattern.index - len(own))
-    if isinstance(pattern, Metavariable):
-        return Metavariable(
-            name=pattern.name,
-            args=tuple(
-                _replace_indices(a, sorts, values, passed, signature)
-                for a in pattern.args
-            ),
-        )
-    if isinstance(pattern, PatternApplication):
-        return PatternApplication(
-            op=pattern.op,
-            args=tuple(
-                _replace_indices(
-                    a,
-                    sorts,
-                    values,
-                    passed + _under(signature, pattern.op, i),
-                    signature,
-                )
-                if isinstance(a, PatternApplication | Metavariable | PatternVariable)
-                else a
-                for i, a in enumerate(pattern.args)
-            ),
-        )
-    return pattern
+            return _Finished(_shift(own[-1 - offset], inside, (), signature))
+        return _Finished(PatternVariable(sort=node.sort, index=node.index - len(own)))
+
+    return _fold(pattern, enter, _rebuilt, signature, passed)
 
 
 def _shift(
@@ -1299,28 +1577,35 @@ def _shift(
     """
     if not added:
         return pattern
-    if isinstance(pattern, PatternVariable):
-        if pattern.index < passed.count(pattern.sort):
-            return pattern
-        return PatternVariable(
-            sort=pattern.sort, index=pattern.index + added.count(pattern.sort)
+
+    def enter(
+        node: PatternArgument, inside: tuple[str, ...]
+    ) -> _Finished[PatternArgument] | _Node:
+        """The moved variable, or the node to visit.
+
+        Parameters
+        ----------
+        node : PatternArgument
+            The node.
+        inside : tuple of str
+            The sorts of the variables bound around it that stay in place.
+
+        Returns
+        -------
+        _Finished or _Node
+            The variable or the node.
+        """
+        if isinstance(node, Metavariable | PatternApplication):
+            return node
+        if not isinstance(node, PatternVariable) or node.index < inside.count(
+            node.sort
+        ):
+            return _Finished(node)
+        return _Finished(
+            PatternVariable(sort=node.sort, index=node.index + added.count(node.sort))
         )
-    if isinstance(pattern, Metavariable):
-        return Metavariable(
-            name=pattern.name,
-            args=tuple(_shift(a, added, passed, signature) for a in pattern.args),
-        )
-    if isinstance(pattern, PatternApplication):
-        return PatternApplication(
-            op=pattern.op,
-            args=tuple(
-                _shift(a, added, passed + _under(signature, pattern.op, i), signature)
-                if isinstance(a, PatternApplication | Metavariable | PatternVariable)
-                else a
-                for i, a in enumerate(pattern.args)
-            ),
-        )
-    return pattern
+
+    return _fold(pattern, enter, _rebuilt, signature, passed)
 
 
 def _bind_frees(
@@ -1351,45 +1636,163 @@ def _bind_frees(
     PatternArgument
         The body.
     """
-    if isinstance(pattern, FreeVariable) and pattern.name in names:
-        position = names.index(pattern.name)
-        sort = sorts[position]
-        return PatternVariable(
-            sort=sort, index=passed.count(sort) + argument_index(sorts, position)
-        )
-    if isinstance(pattern, PatternVariable):
-        if pattern.index < passed.count(pattern.sort):
-            return pattern
-        return PatternVariable(
-            sort=pattern.sort, index=pattern.index + sorts.count(pattern.sort)
-        )
-    if isinstance(pattern, Metavariable):
-        return Metavariable(
-            name=pattern.name,
-            args=tuple(
-                _bind_frees(a, names, sorts, passed, signature) for a in pattern.args
-            ),
-        )
-    if isinstance(pattern, PatternApplication):
-        return PatternApplication(
-            op=pattern.op,
-            args=tuple(
-                _bind_frees(
-                    a,
-                    names,
-                    sorts,
-                    passed + _under(signature, pattern.op, i),
-                    signature,
+
+    def enter(
+        node: PatternArgument, inside: tuple[str, ...]
+    ) -> _Finished[PatternArgument] | _Node:
+        """The bound or moved variable, or the node to visit.
+
+        Parameters
+        ----------
+        node : PatternArgument
+            The node.
+        inside : tuple of str
+            The sorts of the variables bound around it inside the body.
+
+        Returns
+        -------
+        _Finished or _Node
+            The variable or the node.
+        """
+        if isinstance(node, Metavariable | PatternApplication):
+            return node
+        if isinstance(node, FreeVariable) and node.name in names:
+            position = names.index(node.name)
+            sort = sorts[position]
+            return _Finished(
+                PatternVariable(
+                    sort=sort,
+                    index=inside.count(sort) + argument_index(sorts, position),
                 )
-                if isinstance(
-                    a,
-                    PatternApplication | Metavariable | PatternVariable | FreeVariable,
+            )
+        if isinstance(node, PatternVariable) and node.index >= inside.count(node.sort):
+            return _Finished(
+                PatternVariable(
+                    sort=node.sort, index=node.index + sorts.count(node.sort)
                 )
-                else a
-                for i, a in enumerate(pattern.args)
-            ),
-        )
-    return pattern
+            )
+        return _Finished(node)
+
+    return _fold(pattern, enter, _rebuilt, signature, passed)
+
+
+def rename_metavariables(
+    pattern: PatternArgument, names: Mapping[str, str]
+) -> PatternArgument:
+    """Rename metavariables.
+
+    Parameters
+    ----------
+    pattern : PatternArgument
+        The pattern.
+    names : Mapping of str to str
+        The new name of each metavariable to rename.
+
+    Returns
+    -------
+    PatternArgument
+        The pattern.
+    """
+
+    def build(
+        node: _Node, passed: tuple[str, ...], values: tuple[PatternArgument, ...]
+    ) -> PatternArgument:
+        """A node with its new name and arguments.
+
+        Parameters
+        ----------
+        node : _Node
+            The node.
+        passed : tuple of str
+            The variables bound around it, unused.
+        values : tuple of PatternArgument
+            Its arguments.
+
+        Returns
+        -------
+        PatternArgument
+            The node.
+        """
+        if isinstance(node, Metavariable):
+            return Metavariable(name=names.get(node.name, node.name), args=values)
+        return _rebuilt(node, passed, values)
+
+    return _fold(pattern, _visited, build, None)
+
+
+def replace_metavariables(
+    pattern: PatternArgument, solutions: Mapping[str, Solution], signature: Signature
+) -> PatternArgument:
+    """Replace solved metavariables by their values, leaving the others.
+
+    Parameters
+    ----------
+    pattern : PatternArgument
+        The pattern.
+    solutions : Mapping of str to Solution
+        Values in the context of ``pattern``; one under a binder of the
+        pattern is moved past the binder's variables.
+    signature : Signature
+        The signature.
+
+    Returns
+    -------
+    PatternArgument
+        The pattern.
+    """
+
+    def build(
+        node: _Node, passed: tuple[str, ...], values: tuple[PatternArgument, ...]
+    ) -> PatternArgument:
+        """A node with its arguments replaced, or the value it stands for.
+
+        Parameters
+        ----------
+        node : _Node
+            The node.
+        passed : tuple of str
+            The sorts of the variables bound around it.
+        values : tuple of PatternArgument
+            Its arguments.
+
+        Returns
+        -------
+        PatternArgument
+            The node or the value.
+        """
+        solution = solutions.get(node.name) if isinstance(node, Metavariable) else None
+        if solution is None:
+            return _rebuilt(node, passed, values)
+        if not isinstance(solution.body, Term):
+            return solution.body
+        body = _shift(from_term(solution.body), passed, solution.binders, signature)
+        if not values:
+            return body
+        return _replace_indices(body, solution.binders, values, (), signature)
+
+    return _fold(pattern, _visited, build, signature)
+
+
+def _visited(
+    node: PatternArgument, passed: tuple[str, ...]
+) -> _Finished[PatternArgument] | _Node:
+    """A leaf as it is, or the node to visit.
+
+    Parameters
+    ----------
+    node : PatternArgument
+        The node.
+    passed : tuple of str
+        The variables bound around it, unused.
+
+    Returns
+    -------
+    _Finished or _Node
+        The leaf or the node.
+    """
+    if isinstance(node, Metavariable | PatternApplication):
+        return node
+    return _Finished(node)
 
 
 # ---------------------------------------------------------------------------
@@ -1764,6 +2167,8 @@ __all__ = [
     "metavariables",
     "parse_pattern",
     "pattern",
+    "rename_metavariables",
+    "replace_metavariables",
     "resolve",
     "render_pattern",
 ]
