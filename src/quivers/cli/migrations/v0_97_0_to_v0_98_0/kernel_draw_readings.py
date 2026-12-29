@@ -30,9 +30,10 @@ the hop removes the inconsistent annotation and reports the change.
 
 Where the ``let`` stands follows what binds the name. It follows a sampled
 step, opens the block of a marginalized one, and is the first step of a
-program for a domain parameter or an observed datum the header declares. An
-observed name the header does not declare is a datum at each read, so its
-``let`` follows its step unless a read precedes that step.
+program for a domain parameter. An observed name is a datum at each read when
+the caller supplies it, and is drawn by its step when a composite runs the
+program without data, so its ``let`` follows its step unless a read precedes
+that step.
 
 A header that declares an observed class ``v : Int`` declares it at the
 class's type, ``v : Fin 3``, and ``v : Int[Fin n]`` a table of them.
@@ -58,6 +59,12 @@ writes the same ``let`` after that step, in whichever file it is. A returned
 datum or domain parameter reads the ``let``, unless the codomain takes the
 element itself.
 
+A program whose codomain holds a returned class keeps returning the element,
+which is what a kernel composed after it takes. Its callers took an ``Int``,
+so each reads the result through ``int(...)``: a program that draws or calls it
+binds the position after that step, and a computation binds the result, at a
+tail call too, and reads the position from there on.
+
 A returned count or truth value is therefore a value of the program's
 codomain at the target, ``2.0`` or ``1``, where v0.97.0 gave the integer
 ``2`` or the truth value ``true``. The row notes each such ``return``, with
@@ -78,6 +85,8 @@ check of the migrated file
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Mapping
 from pathlib import Path
 
 from typing import Literal
@@ -100,11 +109,14 @@ from quivers.cli.migrations._unit import (
     FileContext,
     LocatedCodomainDraw,
     LocatedElementParameter,
+    MigrationUnit,
+    _same_file,
 )
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._axis_reads import selections
 from quivers.cli.migrations.v0_97_0_to_v0_98_0._refusals import NewRefusal, refused_at
 from quivers.dsl._axis_elaboration import SelectionObservation
-from quivers.dsl.ast_nodes import ProgramDecl
+from quivers.dsl.ast_nodes import CallStep, LetStep, ProgramDecl, SampleStep
+from quivers.dsl.modules.interpret import FlatProgram
 from quivers.qiec.types import (
     BOOL,
     COMPLEX,
@@ -221,13 +233,13 @@ def site_bound(view: SchemaView) -> int:
         The names the drawing steps bind, each converted once and declared
         at most once in a header, the arguments of those steps, each bound
         at an element once, the arguments of calls in computations,
-        and the parameters of the programs.
+        the results of those calls, and the parameters of the programs.
     """
     return (
         sum(
             2 * len(step_bindings(view, step)) + len(view.fields(step, "args"))
             for step in _steps(view)
-            if view.kind(step) in _ROLES
+            if view.kind(step) in _ROLES or view.kind(step) == "call_step"
         )
         + sum(
             len(view.fields(vertex.id, "params"))
@@ -235,7 +247,7 @@ def site_bound(view: SchemaView) -> int:
             if view.kind(vertex.id) == "program_decl"
         )
         + sum(
-            len(view.fields(vertex.id, "arguments"))
+            1 + len(view.fields(vertex.id, "arguments"))
             for vertex in view.schema.vertices
             if view.kind(vertex.id) == "qiec_call_computation"
         )
@@ -469,17 +481,19 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
         return changes
     observed = selections(view, checked)
     parents = {edge.tgt: edge.src for edge in view.schema.edges}
-    bindings = _bindings(view, checked, parents)
+    returns = _class_returns(context, checked)
+    runs = _runs(view, context) if returns else {}
+    bindings = _bindings(view, checked, parents, runs, returns)
     entered = _entered(view, context, checked)
-    if not bindings and not entered:
-        return []
     taken = {
         view.text(vertex.id)
         for vertex in view.schema.vertices
         if view.kind(vertex.id) == "identifier"
     }
     written: dict[int, list[str]] = {}
-    edits: list[Edit] = []
+    edits = _converted_calls(view, parents, runs, returns, taken, written)
+    if not bindings and not entered and not edits:
+        return []
     renamed: set[str] = set()
     for binding in bindings:
         held = _refused_let(view, parents, checked, binding)
@@ -558,7 +572,11 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
 
 
 def _bindings(
-    view: SchemaView, checked: CheckedFile, parents: dict[str, str]
+    view: SchemaView,
+    checked: CheckedFile,
+    parents: dict[str, str],
+    runs: dict[str, str],
+    returns: dict[str, tuple[TypeExpr | None, ...]],
 ) -> list[_Binding]:
     """The names of a file whose values have another type at the target.
 
@@ -570,6 +588,10 @@ def _bindings(
         The target compiler's report.
     parents : dict[str, str]
         Each vertex's parent.
+    runs : dict[str, str]
+        What each step runs (`_runs`).
+    returns : dict[str, tuple[TypeExpr | None, ...]]
+        The classes programs return (`_class_returns`).
 
     Returns
     -------
@@ -662,10 +684,335 @@ def _bindings(
                     read=draw.read,
                 ),
             )
+    for step in _steps(view):
+        for name, element in zip(
+            _bound_names(view, step), returns.get(runs.get(step, ""), ()), strict=False
+        ):
+            if element is not None:
+                found.setdefault(
+                    (step, name),
+                    _Binding(
+                        program=_program(view, parents, step),
+                        name=name,
+                        step=step,
+                        role="draw",
+                        element=INT,
+                        read=element,
+                    ),
+                )
     return sorted(
         found.values(),
         key=lambda item: (view.span(item.step or item.program), item.name),
     )
+
+
+def _bound_names(view: SchemaView, step: str) -> tuple[str, ...]:
+    """The names a step binds, in the order it writes them."""
+    names = step_bindings(view, step)
+    written = [
+        view.text(vid)
+        for field in _BINDING_FIELDS.get(view.kind(step), ())
+        for item in view.fields(step, field)
+        for vid in sorted(_subtree(view, item), key=view.span)
+        if view.kind(vid) == "identifier" and view.text(vid) in names
+    ]
+    return tuple(dict.fromkeys(written))
+
+
+def _runs(view: SchemaView, context: FileContext) -> dict[str, str]:
+    """The program or computation each step and call of a file runs.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    context : FileContext
+        The file's place in the unit.
+
+    Returns
+    -------
+    dict[str, str]
+        By the vertex of a drawing step, a calling step or a call, the flat
+        name of what it runs.
+    """
+    referents = context.unit.referents(context.path)
+    found: dict[str, str] = {}
+    for vertex in view.schema.vertices:
+        kind = view.kind(vertex.id)
+        if kind == "sample_step":
+            named = view.field(vertex.id, "morphism")
+        elif kind == "qiec_call_computation":
+            named = view.field(vertex.id, "callee")
+        elif kind == "call_step":
+            call = view.field(vertex.id, "call")
+            named = None if call is None else view.field(call, "callee")
+        else:
+            continue
+        if named is not None and view.span(named)[0] in referents:
+            found[vertex.id] = referents[view.span(named)[0]]
+    return found
+
+
+def _undecided(
+    unit: MigrationUnit, flat: FlatProgram, programs: Mapping[str, ProgramDecl]
+) -> set[str]:
+    """The programs whose return a later round may still write as an integer.
+
+    The check of the file that declares a program compares its return with its
+    codomain, so that file's report decides, whichever file calls the program.
+    A refused codomain is reported in place of any error met after it, so
+    while one is refused the report decides no later program of the file.
+    An earlier one it does decide, since the check went on past it.
+
+    Parameters
+    ----------
+    unit : MigrationUnit
+        The files migrated together.
+    flat : FlatProgram
+        The program of the calling file.
+    programs : Mapping[str, ProgramDecl]
+        Programs of it that return a class, by flat name.
+
+    Returns
+    -------
+    set[str]
+        Those whose codomain, or that of a program before them in their file,
+        does not hold what is returned there, and those the check of their
+        file is refused inside, whose return it has not compared. A program
+        of a file outside the unit is never one.
+    """
+    starts: dict[str, set[int]] = defaultdict(set)
+    for module in (flat.checking, flat.module):
+        for item in () if module is None else module.statements:
+            place = flat.source_map.locate(item.line, item.col)
+            if place is not None:
+                starts[place.file].add(place.line)
+    found: set[str] = set()
+    for name, program in programs.items():
+        place = flat.source_map.locate(program.line, program.col)
+        path = (
+            None
+            if place is None
+            else next(
+                (item.path for item in unit.files if _same_file(place.file, item.path)),
+                None,
+            )
+        )
+        if place is None or path is None:
+            continue
+        checked = unit.checked(path)
+        refused_in = max(
+            (line for line in starts[place.file] if line <= checked.failure_line),
+            default=0,
+        )
+        if any(
+            not factor.fits and factor.program_line <= place.line
+            for factor in checked.codomains
+        ) or (checked.failure_file == path and refused_in == place.line):
+            found.add(name)
+    return found
+
+
+def _class_returns(
+    context: FileContext, checked: CheckedFile
+) -> dict[str, tuple[TypeExpr | None, ...]]:
+    """The class each value a program returns is an element of.
+
+    A returned name is an element when the compiler reports the draw or the
+    domain parameter it names as one, or when it holds the result of a
+    program that returns one.
+
+    Parameters
+    ----------
+    context : FileContext
+        The file's place in the unit.
+    checked : CheckedFile
+        The target compiler's report.
+
+    Returns
+    -------
+    dict[str, tuple[TypeExpr | None, ...]]
+        For each program that returns a class, by its flat name, the type of
+        each value it returns, ``None`` for one that is no class. A program
+        whose return may still be written as an integer is left out
+        (`_undecided`).
+    """
+    elements: dict[tuple[str, str], TypeExpr] = {
+        (item.program, item.name): item.type for item in checked.element_parameters
+    }
+    elements.update(
+        ((draw.program, draw.binder), draw.read)
+        for draw in checked.codomain_draws
+        if _is_class(draw.element, draw.read)
+    )
+    if not elements:
+        return {}
+    flat = context.unit.flat_program(context.path)
+    programs = {
+        item.name: item
+        for module in (flat.checking, flat.module)
+        if module is not None
+        for item in module.statements
+        if isinstance(item, ProgramDecl)
+    }
+    found: dict[str, tuple[TypeExpr | None, ...]] = {}
+
+    def held(program: ProgramDecl, name: str) -> TypeExpr | None:
+        """The class a returned name of a program holds an element of."""
+        for step in reversed(program.draws):
+            if isinstance(step, LetStep) and step.name == name:
+                return None
+            if isinstance(step, SampleStep) and name in step.vars:
+                values = returned(step.morphism)
+                place = step.vars.index(name)
+            elif isinstance(step, CallStep) and step.name == name:
+                values, place = returned(step.call.callee), 0
+            else:
+                continue
+            if len(values) > place:
+                return values[place]
+            break
+        return elements.get((program.name, name))
+
+    def returned(name: str) -> tuple[TypeExpr | None, ...]:
+        """The classes of a program's values, empty for anything else."""
+        if name not in found:
+            found[name] = ()
+            program = programs.get(name)
+            if program is not None:
+                found[name] = tuple(held(program, item) for item in program.return_vars)
+        return found[name]
+
+    for name in programs:
+        returned(name)
+    returning = {
+        name: programs[name]
+        for name, values in found.items()
+        if any(item is not None for item in values)
+    }
+    undecided = _undecided(context.unit, flat, returning)
+    return {
+        name: values
+        for name, values in found.items()
+        if name in returning and name not in undecided
+    }
+
+
+def _converted_calls(
+    view: SchemaView,
+    parents: dict[str, str],
+    runs: dict[str, str],
+    returns: dict[str, tuple[TypeExpr | None, ...]],
+    taken: set[str],
+    written: dict[int, list[str]],
+) -> list[Edit]:
+    """Read the class a computation's call returns as its position.
+
+    A call stands where a computation binds its result, where the result is
+    dropped, or last, where its result is the computation's.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    parents : dict[str, str]
+        Each vertex's parent.
+    runs : dict[str, str]
+        What each call runs (`_runs`).
+    returns : dict[str, tuple[TypeExpr | None, ...]]
+        The classes programs return (`_class_returns`).
+    taken : set[str]
+        The names the file uses, extended here.
+    written : dict[int, list[str]]
+        The text to insert at each byte, extended here.
+
+    Returns
+    -------
+    list[Edit]
+        The names the results are bound to.
+    """
+    edits: list[Edit] = []
+    for call in sorted(runs, key=view.span):
+        values = returns.get(runs[call], ())
+        parent = parents[call]
+        if (
+            view.kind(call) != "qiec_call_computation"
+            or not values
+            or view.kind(parent) == "call_step"
+        ):
+            continue
+        callee = view.field(call, "callee")
+        assert callee is not None
+        stem = view.text(callee).rpartition(".")[2]
+        if view.field(parent, "first") != call:
+            name = _fresh(f"{stem}_class", taken)
+            edits.append(insert_at(view.span(call)[0], f"let {name} <- "))
+            _write(view, written, call, False, f"return {_positions(name, values)}")
+            continue
+        if view.kind(parent) != "qiec_bind_computation":
+            continue
+        binder, rest = view.field(parent, "binder"), view.field(parent, "then")
+        assert binder is not None and rest is not None
+        if _reads_positions(view, binder, rest, values):
+            continue
+        name = _fresh(f"{stem}_class", taken)
+        edits.append(replace_span(view, binder, name))
+        _write(
+            view,
+            written,
+            rest,
+            True,
+            f"let {view.text(binder)} = {_positions(name, values)}",
+        )
+    return edits
+
+
+def _positions(name: str, values: tuple[TypeExpr | None, ...]) -> str:
+    """The value v0.97.0 gave a call, read from the name of its result."""
+    if len(values) == 1:
+        return f"int({name})"
+    parts = (
+        f"{name}[{place}]" if element is None else f"int({name}[{place}])"
+        for place, element in enumerate(values)
+    )
+    return f"({', '.join(parts)})"
+
+
+def _reads_positions(
+    view: SchemaView, binder: str, rest: str, values: tuple[TypeExpr | None, ...]
+) -> bool:
+    """Whether the step after a call is the only one that reads its result.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    binder : str
+        What the call's result is bound to.
+    rest : str
+        The computation after the call.
+    values : tuple[TypeExpr | None, ...]
+        The classes the call returns.
+
+    Returns
+    -------
+    bool
+        Whether that step reads the positions, and nothing else reads the
+        elements.
+    """
+    name = view.text(binder)
+    value = view.field(rest, "value")
+    if value is None or view.text(value) != _positions(name, values):
+        return False
+
+    def reads(vid: str) -> int:
+        """The identifiers below a vertex that are the name."""
+        return sum(
+            view.kind(item) == "identifier" and view.text(item) == name
+            for item in _subtree(view, vid)
+        )
+
+    return reads(rest) == reads(value)
 
 
 def _declared_name(view: SchemaView, program: str) -> str:
@@ -1168,9 +1515,11 @@ def _placed(
     if step is not None and binding.role == "draw":
         return step, False
     first = _first_step(view, binding.program), True
-    if step is None or _parameter(view, binding) is not None:
+    if step is None:
         return first
-    # A datum observed in a block and read after it is bound after the block.
+    # A composite supplies no data, and the step draws the value there, so the
+    # `let` follows the step unless a read precedes it. A datum observed in a
+    # block and read after it is bound after the block.
     while True:
         start, end = view.span(step)
         holder = parents[step]
