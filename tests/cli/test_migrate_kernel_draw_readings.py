@@ -867,3 +867,27 @@ define read(symbols : Int[Fin 3]) : Real !{score} =
     assert b"law(from_int[Fin 2](symbols)," in migrated
     assert hop.migrate(migrated) == migrated
     assert loads(migrated.decode()).qiec is not None
+
+
+def test_a_documented_scan_cell_is_read_as_an_undocumented_one() -> None:
+    """The compiler places a documented program at the first line of its docs."""
+    source = """object Tick : FinSet 1
+object Tally : Real 3
+
+program cell(tick, previous) : Tick * Tally -> Tally
+    let tally = previous + gain
+    return tally
+
+define chain = scan(cell, init=start)
+
+program total(gain : Real) : Tick -> Tally
+    let start = [0.0, 0.0, 0.0]
+    let tallies <- apply chain [gain, start]
+    return tallies
+"""
+    documented = source.replace(
+        "program cell",
+        "#! Adds the gain to each count.\n#! One tick at a time.\nprogram cell",
+    )
+    assert hop.migrate(source.encode()).decode() == source
+    assert hop.migrate(documented.encode()).decode() == documented

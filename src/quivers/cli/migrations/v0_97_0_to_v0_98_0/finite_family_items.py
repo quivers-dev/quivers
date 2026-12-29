@@ -57,7 +57,7 @@ def _same(left: str, right: str) -> bool:
 
 
 def _specifications(view: SchemaView) -> dict[int, str]:
-    """The abstract family items of a file, by the line that names them.
+    """The abstract family items of a file, by the line each starts on.
 
     Parameters
     ----------
@@ -67,8 +67,8 @@ def _specifications(view: SchemaView) -> dict[int, str]:
     Returns
     -------
     dict[int, str]
-        Each item without a definition: its name's 1-based line and its
-        vertex.
+        Each item without a definition: its vertex, by the 1-based line of
+        its docs, or of the item when it has none.
     """
     found: dict[int, str] = {}
     for vertex in view.schema.vertices:
@@ -77,7 +77,7 @@ def _specifications(view: SchemaView) -> dict[int, str]:
         name = view.field(vertex.id, "name")
         if name is None or view.field(vertex.id, "definition") is not None:
             continue
-        found[line_column(view.source, view.span(name)[0])[0]] = vertex.id
+        found[line_column(view.source, view.span(vertex.id)[0])[0]] = vertex.id
     return found
 
 

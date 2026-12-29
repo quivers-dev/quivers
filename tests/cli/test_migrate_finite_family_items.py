@@ -150,3 +150,13 @@ def test_one_check_finds_every_axis_and_reads_past_it() -> None:
         ("main.Twice#T:Rows", 2),
         ("main.Twice#T:Cols", 3),
     }
+
+
+def test_a_documented_item_is_stated_finite(tmp_path: Path) -> None:
+    """The compiler places a documented item at the first line of its docs."""
+    library = _LIBRARY.replace(
+        b"    family Rows",
+        b"    #! The rows summed.\n    #! Each once.\n    family Rows",
+    )
+    result = _migrate(tmp_path, {"library.qvr": library, "client.qvr": _CLIENT})
+    assert result.files[0].source == library.replace(b"Rows : Type", b"Rows : FinSet")

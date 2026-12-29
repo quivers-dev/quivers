@@ -680,7 +680,8 @@ def _declared_at(view: SchemaView, item: LocatedElementParameter) -> str:
         # binding at the program's own declaration.
         if (
             header is not None
-            and line_column(view.source, view.span(header)[0])[0] == item.line
+            # A documented declaration starts, for the compiler too, at its docs.
+            and line_column(view.source, view.span(vertex.id)[0])[0] == item.line
             and (
                 item.name in names or (not names and view.text(header) == item.program)
             )
