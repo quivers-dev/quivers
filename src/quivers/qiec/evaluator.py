@@ -24,7 +24,6 @@ from __future__ import annotations
 from contextvars import ContextVar
 from functools import cached_property, lru_cache
 from types import MappingProxyType
-import weakref
 from collections import ChainMap, OrderedDict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
@@ -32,6 +31,7 @@ from typing import TYPE_CHECKING, cast
 import didactic.api as dx
 import torch
 
+from quivers._instances import InstanceTable
 from quivers._lazy import lazy_module
 from quivers._domain_errors import ParameterDomainError
 from quivers._parameter_domains import demand_parameters
@@ -829,7 +829,7 @@ class _HoleNeededInHost(BaseException):
         self.closure = closure
 
 
-_HOLE_PRESENCE: weakref.WeakKeyDictionary[QiecModel, bool] = weakref.WeakKeyDictionary()
+_HOLE_PRESENCE: InstanceTable[QiecModel, bool] = InstanceTable()
 """Whether each module or term a run was given contains a typed hole."""
 
 
@@ -4034,14 +4034,14 @@ def _unpacked_table(
     )
 
 
-_TABLES: weakref.WeakKeyDictionary[
+_TABLES: InstanceTable[
     QiecModule,
     tuple[
         Mapping[ComputationId, NamedComputation],
         Mapping[HandlerId, HandlerDef],
         frozenset[str],
     ],
-] = weakref.WeakKeyDictionary()
+] = InstanceTable()
 """The lookup tables of each module an evaluator has run."""
 
 

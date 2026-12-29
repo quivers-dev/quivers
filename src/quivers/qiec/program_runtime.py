@@ -14,11 +14,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from numbers import Integral
-import weakref
 
 import didactic.api as dx
 import torch
 
+from quivers._instances import InstanceTable
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY
 from quivers.qiec._models import QiecModel
 
@@ -221,15 +221,13 @@ def sample_module(module: QiecModule, name: str) -> tuple[QiecModule, str]:
     return _wrapped_module(module, name, sampling=True)
 
 
-_WRAPPERS: weakref.WeakKeyDictionary[
-    QiecModule, dict[tuple[str, str], tuple[QiecModule, str]]
-] = weakref.WeakKeyDictionary()
+_WRAPPERS: InstanceTable[QiecModule, dict[tuple[str, str], tuple[QiecModule, str]]] = (
+    InstanceTable()
+)
 """The wrapped modules built from each module, by entry and role."""
 
 
-_REACHED: weakref.WeakKeyDictionary[QiecModule, dict[str, frozenset[HandlerId]]] = (
-    weakref.WeakKeyDictionary()
-)
+_REACHED: InstanceTable[QiecModule, dict[str, frozenset[HandlerId]]] = InstanceTable()
 """The handlers a run of each computation of a module may install."""
 
 
@@ -1288,9 +1286,7 @@ def foreign_handler_configuration(
     return configured
 
 
-_RUNTIMES: weakref.WeakKeyDictionary[QiecModule, dict[str, RuntimeConfiguration]] = (
-    weakref.WeakKeyDictionary()
-)
+_RUNTIMES: InstanceTable[QiecModule, dict[str, RuntimeConfiguration]] = InstanceTable()
 """The default runtime of each computation of each module seen, by name."""
 
 

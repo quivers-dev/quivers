@@ -7,6 +7,7 @@ but never parser nodes, compiler objects, callbacks, or backend-specific data.
 
 from __future__ import annotations
 
+from quivers._instances import InstanceTable
 from quivers._values import HeldValue, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec._string_graph_contract import validate_string_graph
@@ -17,7 +18,6 @@ from collections.abc import Iterable, Mapping
 from functools import cached_property, lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, get_args
-import weakref
 
 from quivers.qiec._recheck_reads import (
     RecordingRegistry,
@@ -886,9 +886,9 @@ def reached_handlers(module: QiecModule, root: ComputationId) -> frozenset[Handl
     return found
 
 
-_REACHED_HANDLERS: weakref.WeakKeyDictionary[
+_REACHED_HANDLERS: InstanceTable[
     QiecModule, dict[ComputationId, frozenset[HandlerId]]
-] = weakref.WeakKeyDictionary()
+] = InstanceTable()
 """The handlers each computation of each module seen may install.
 
 A module is an immutable value, so the walk of one root never changes; a

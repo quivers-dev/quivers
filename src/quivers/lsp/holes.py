@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
-import weakref
 
 import didactic.api as dx
 
+from quivers._instances import InstanceTable
 from quivers.cli.repl_session import Diagnostic
 from quivers.dsl import ParseError
 from quivers.dsl.parser.core import parse_tree
@@ -35,9 +35,7 @@ from quivers.qiec.types import (
     TypeApplication,
 )
 
-_GOALS: weakref.WeakKeyDictionary[QiecModule, tuple[HoleGoal, ...]] = (
-    weakref.WeakKeyDictionary()
-)
+_GOALS: InstanceTable[QiecModule, tuple[HoleGoal, ...]] = InstanceTable()
 """The goals of each checked module an editor has asked about."""
 
 _LITERALS: tuple[tuple[TypeApplication, tuple[str, ...]], ...] = (

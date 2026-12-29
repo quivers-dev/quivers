@@ -24,13 +24,13 @@ from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
 import json
 from pathlib import Path
-import weakref
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, Protocol, cast
 
 import didactic.api as dx
 import torch
 
+from quivers._instances import InstanceReference, InstanceTable
 from quivers._lazy import lazy_module
 from quivers._positions import evaluating, everywhere
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
@@ -2165,9 +2165,7 @@ class _TensorEntry:
     order: Callable[[tuple[object, ...]], tuple[torch.Tensor, ...]]
 
 
-_TENSOR_ENTRIES: weakref.WeakKeyDictionary[QiecModule, dict[str, _TensorEntry]] = (
-    weakref.WeakKeyDictionary()
-)
+_TENSOR_ENTRIES: InstanceTable[QiecModule, dict[str, _TensorEntry]] = InstanceTable()
 _DEFAULT_NUMBERS = NumberDomain()
 
 
@@ -2219,7 +2217,7 @@ def _remember_tensor_entry(
         return
     # The compiler checks all free tensors. Never bypass validation of an
     # unused parameter, or a binder whose type is outside this fragment.
-    region = _tensor_compile._region(weakref.ref(module), body, fused)
+    region = _tensor_compile._region(InstanceReference(module), body, fused)
     if region is None or set(region[0]) != set(params):
         return
     validate = _core_validator(result.result_type)
@@ -2909,9 +2907,7 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
     )
 
 
-_REGISTRIES: weakref.WeakKeyDictionary[QiecModule, KernelRegistry] = (
-    weakref.WeakKeyDictionary()
-)
+_REGISTRIES: InstanceTable[QiecModule, KernelRegistry] = InstanceTable()
 """The validated registry of each module a run has been given."""
 
 

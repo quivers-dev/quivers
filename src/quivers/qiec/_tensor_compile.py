@@ -16,13 +16,13 @@ from dataclasses import dataclass
 import math
 import operator
 from typing import TYPE_CHECKING
-import weakref
 
 import torch
 from torch import fx
 from torch.nn import functional as F
 from torch.utils._python_dispatch import is_in_torch_dispatch_mode
 
+from quivers._instances import InstanceReference
 from quivers._lazy import lazy_module
 from quivers._parameter_domains import demand_parameters
 from quivers._positions import demand
@@ -2314,14 +2314,15 @@ def _guarded(
 
 @lru_cache(maxsize=256)
 def _region(
-    owner: weakref.ReferenceType[QiecModule], body: Computation, fused: bool = False
+    owner: InstanceReference[QiecModule], body: Computation, fused: bool = False
 ) -> tuple[tuple[Local, ...], Callable[..., torch.Tensor]] | None:
     """Plan a checked subtree once, including negative decisions.
 
     Parameters
     ----------
     owner
-        Weak reference to the module defining the named computations.
+        Weak reference to the module defining the named computations,
+        compared by the module object.
         Caching a region must not keep all declarations and the module's
         validation and evaluation tables alive.
     body
@@ -2435,7 +2436,7 @@ def try_region(
     """
     if not _eligible(numbers):
         return None
-    plan = _region(weakref.ref(module), body, numbers.fused)
+    plan = _region(InstanceReference(module), body, numbers.fused)
     if plan is None:
         return None
     ps, kernel = plan
