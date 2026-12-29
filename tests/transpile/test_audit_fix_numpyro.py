@@ -54,7 +54,7 @@ def test_negative_binomial_scalar_reparameterization() -> None:
     dispersion conversion."""
     out = _numpyro(
         "object O : FinSet 8\n"
-        "program g : O -> O\n"
+        "program g : O -> Int\n"
         "    let t <- sample NegativeBinomial(total_count=10.0, probs=0.3)\n"
         "    return t\n"
         "export g"
@@ -99,7 +99,7 @@ def test_literal_concentration_uses_the_factor_density() -> None:
     """A factor is scored with respect to its free entries."""
     out = _numpyro(
         "object Dim : FinSet 5\n"
-        "program p : Dim -> Dim\n"
+        "program p : Dim -> Real 1\n"
         "    let corr : Dim <- sample LKJCholesky(concentration=2.0)\n"
         "    return corr\n"
         "export p"
@@ -173,7 +173,7 @@ def test_one_hot_categorical_grafts_full_distribution_helper() -> None:
     grafted and called by bare name."""
     out = _numpyro(
         "object Cat : FinSet 3\n"
-        "program p : Cat -> Cat\n"
+        "program p : Cat -> Int\n"
         "    let x : Cat <- sample OneHotCategorical(probs=probs)\n"
         "    return x\n"
         "export p"
@@ -188,7 +188,7 @@ def test_ordered_probit_grafts_categorical_probs_helper() -> None:
     subclass is grafted."""
     out = _numpyro(
         "object Cat : FinSet 4\n"
-        "program p : Cat -> Cat\n"
+        "program p : Cat -> Int\n"
         "    let x <- sample OrderedProbit(eta=eta, cutpoints=cutpoints)\n"
         "    return x\n"
         "export p"

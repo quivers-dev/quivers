@@ -246,7 +246,7 @@ export logisticnormal_fixture
     "OneHotCategorical": """# The class axis is a vector event, not an observation plate.
 object Obs : FinSet 3
 object Dim : FinSet 3
-program onehotcategorical_fixture : Obs -> Obs
+program onehotcategorical_fixture : Obs -> Int
     observe y : Obs <- OneHotCategorical(probs=[0.2, 0.3, 0.5]) [over=Dim]
     return y
 export onehotcategorical_fixture
@@ -535,7 +535,7 @@ _VECTOR_SOURCES: dict[str, str] = {
         "object Col : FinSet 4\n"
         "program matrixnormal_fixture(m_loc : Real[Fin Row, Fin Col], "
         "m_row_covariance : Real[Fin Row, Fin Row], "
-        "m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Row * Col\n"
+        "m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Real 1\n"
         "    let m <- sample MatrixNormal(loc=m_loc, row_covariance=m_row_covariance, "
         "col_covariance=m_col_covariance) [over=[Row, Col]]\n"
         "    return m\n"

@@ -109,7 +109,7 @@ def test_geometric_latent_shifted_off_by_one() -> None:
     `Deterministic`."""
     src = (
         "object O : FinSet 4\n"
-        "program g : O -> O\n"
+        "program g : O -> Int\n"
         "    let t : O <- sample Geometric(probs=0.3)\n"
         "    return t\n"
         "export g"
@@ -127,7 +127,7 @@ def test_geometric_observed_shifted_off_by_one() -> None:
     data land in PyMC's `{1, 2, ...}` support."""
     src = (
         "object O : FinSet 4\n"
-        "program g : O -> O\n"
+        "program g : O -> Int\n"
         "    observe t : O <- Geometric(probs=0.3)\n"
         "    return t\n"
         "export g"

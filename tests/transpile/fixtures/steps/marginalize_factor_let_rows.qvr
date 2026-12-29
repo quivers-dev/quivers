@@ -3,9 +3,7 @@
 # range over `Step`, not `Tau`, so the observe reads `rate` at its row.
 object Step : FinSet 4
 object Tau : FinSet 4
-object Integers : Int
-
-program change : Step -> Integers
+program change : Step -> Int
     let rate_before <- sample Gamma(concentration=2.0, rate=1.0)
     let rate_after <- sample Gamma(concentration=2.0, rate=1.0)
     let tau_prior = factor k : Tau in 1.0 / 4.0

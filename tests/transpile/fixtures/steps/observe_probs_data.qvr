@@ -2,9 +2,7 @@
 # observe: `weights` holds one probability vector per `Trial` row, and a
 # datum without the row axis is one vector every row shares.
 object Trial : FinSet 5
-object Integers : Int
-
-program pick : Trial -> Integers
+program pick : Trial -> Int
     let bias <- sample Normal(loc=0.0, scale=1.0)
     observe choice : Trial <- Categorical(probs=weights)
     return int(choice)
