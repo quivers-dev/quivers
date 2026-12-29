@@ -102,7 +102,10 @@ from quivers.packages.ci_provenance import (
     ClaimResolution,
     Declaration,
     ResolvedClaim,
+    active_declarations,
+    completed_declaration,
     matches_approval,
+    read_declaration_file,
     read_declarations,
 )
 from quivers.packages.atnames import (
@@ -3066,6 +3069,66 @@ def draft_provenance(
             [f"{target}@{local[target]}" for target in targets],
             packages,
         )
+
+
+def check_provenance(
+    root: Path, config: CiConfig, files: Sequence[Path]
+) -> tuple[JsonObject, ...]:
+    """Check declarations against published sources and working-tree targets.
+
+    The declarations are resolved as `plan` resolves those of
+    ``[provenance].claims``, before the release exists: no tag, credential, or
+    published target is needed, and no record is written.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        The repository configuration.
+    files : Sequence[Path]
+        Declaration files, listed in ``[provenance].claims`` or not.
+
+    Returns
+    -------
+    tuple[JsonObject, ...]
+        Each declaration in the order given, with the relation and the change
+        of every pair.
+
+    Raises
+    ------
+    CiError
+        If a declaration is malformed, is of another release, or fails a
+        check, or a source or target cannot be built.
+    """
+    release = config.release
+    members = ordered_members(member_manifests(root, config), release.publisher)
+    values = [(path, read_declaration_file(path)) for path in files]
+    declarations = active_declarations(values, release, members, labeled=False)
+    version = release.version or members[0].version
+    written: list[JsonObject] = []
+    for path, value in values:
+        assert isinstance(value, dict)
+        if value["release"] != version:
+            raise CiError(
+                f"{path}: declares release {value['release']}, and the "
+                f"repository's release is {version}"
+            )
+        written.append(value)
+    with tempfile.TemporaryDirectory(prefix="qvr-ci-provenance-") as staging:
+        directory = Path(staging)
+        packages = stage_sources(root, config, directory)
+        claims = ClaimResolution(release, GitCache(directory / "git")).prepare(
+            declarations,
+            members,
+            _repository_url(release.repository),
+            _git(root, "rev-parse", "HEAD"),
+            packages,
+        )
+    resolved = {claim.name: claim for claim in claims}
+    return tuple(
+        completed_declaration(value, resolved[str(value["name"])]) for value in written
+    )
 
 
 def _published_versions(

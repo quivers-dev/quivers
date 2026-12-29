@@ -16,6 +16,7 @@ _MODES = (
     "publish",
     "verify",
     "provenance-draft",
+    "provenance-check",
 )
 
 
@@ -33,6 +34,13 @@ def add_ci_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         ".github/qvr-ci.toml.",
     )
     command.add_argument("mode", choices=_MODES)
+    command.add_argument(
+        "files",
+        metavar="FILE",
+        nargs="*",
+        help="With provenance-check: the declarations to check, listed under "
+        "[provenance].claims or not.",
+    )
     command.add_argument(
         "--root",
         metavar="DIR",

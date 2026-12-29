@@ -10,6 +10,8 @@ Surface::
     qvr ci plan --plan FILE              # plan a release from its release event
     qvr ci publish --plan FILE           # write the approved plan
     qvr ci verify                        # replay the release as a consumer
+    qvr ci provenance-draft --claim NAME --from REL --to MEMBER  # draft a claim
+    qvr ci provenance-check FILE...      # check claims before their release
 
 Each mode reads ``.github/qvr-ci.toml`` of the repository containing the
 working directory (or ``--root``); `quivers.packages.ci` holds the checks.
@@ -29,6 +31,7 @@ from quivers.packages.ci import (
     CiConfig,
     CiError,
     check_prepared,
+    check_provenance,
     draft_provenance,
     layout,
     parse_share,
@@ -117,6 +120,12 @@ def main(args: argparse.Namespace) -> int:
     if (args.plan is None) == (mode in ("plan", "publish")):
         print("qvr ci: --plan is required by plan and publish only", file=sys.stderr)
         return 2
+    if bool(args.files) != (mode == "provenance-check"):
+        print(
+            "qvr ci: declaration files are required by provenance-check only",
+            file=sys.stderr,
+        )
+        return 2
     if mode == "provenance-draft":
         if not args.claim or not args.sources or not args.targets:
             print(
@@ -156,6 +165,9 @@ def main(args: argparse.Namespace) -> int:
                 root, config, args.claim, args.sources, args.targets
             )
             print(json.dumps(value, indent=2))
+        elif mode == "provenance-check":
+            for value in check_provenance(root, config, [Path(f) for f in args.files]):
+                print(json.dumps(value, indent=2))
         else:
             verify(root, config)
             print("verified the published release from the public records")

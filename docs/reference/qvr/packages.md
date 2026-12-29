@@ -1423,6 +1423,26 @@ from `unaccounted`, then list the file in `[provenance].claims` and commit
 it with the release. CI refuses a draft while its `unaccounted` section
 still lists a path.
 
+Check declarations before the release exists.
+
+```bash
+qvr ci provenance-check .github/provenance/split-models.json
+```
+
+`qvr ci provenance-check FILE...` checks each declaration as `qvr ci plan`
+does, against the published sources and the members in the working tree.
+It needs no tag and no credentials, and writes no record. A file need not
+be listed in `[provenance].claims`, and must declare the release that
+`qvr-ci.toml` configures. A pair may omit its `relation`, and an adapted
+pair its `change`: the command computes both and prints the completed
+declaration, one JSON object for each file. It refuses a stated value that
+differs from the computed one, a path that a release does not export, and a
+pair of different kinds. If a check fails, it prints the problems and exits
+with status 1. For a workspace declaration, also give the files of the
+package claims that its `witnesses` name. A move that republishes this
+release's own version is refused, since that comparison needs the planned
+package record.
+
 For claims about sources from other accounts set `"evidence": "index"`
 to record a content-checked attestation, or set `"evidence": "endorsement"`
 and give the source publisher DIDs in `endorsements`. In the latter case
