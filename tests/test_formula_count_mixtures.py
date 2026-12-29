@@ -293,7 +293,7 @@ def test_source_count_packing_refuses_unrepresentable_integer_trials(
     header = "" if literal else "(trials : Int[Fin Row])"
     source = f"""
 object Row : FinSet 1
-program counts{header} : Row -> Row
+program counts{header} : Row -> Int
     observe y : Row <- {family}(total_count={trials}, {suffix})
     return y
 export counts

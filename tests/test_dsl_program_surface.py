@@ -39,12 +39,12 @@ _EXAMPLE = (
 _POOLING_SRC = """
 object School : FinSet 8
 
-program school_effects[K : FinSet](spread : Real) : K -> K
+program school_effects[K : FinSet](spread : Real) : K -> Real 1
     let z : K <- sample Normal(loc=0.0, scale=1.0)
     let effect = spread * z
     return effect
 
-program pooled : School -> School
+program pooled : School -> Real 1 * Real 1
     let theta <- program school_effects[School]({spread})
     let sigma <- sample LogNormal(loc=0.0, scale=0.5)
     let total_effect = sum(theta)
