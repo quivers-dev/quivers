@@ -1,0 +1,2953 @@
+# What a reviewer accepted of the comparison with v0.98.0. `compared` gives the
+# number of programs compared in each file. Each other entry lists the programs
+# that the comparison does not reach, or not fully, for one cause.
+
+[compared]
+"demos/calibration/calibration.qvr" = 1
+"demos/device-faults/device_faults.qvr" = 2
+"demos/noisy-parser/noisy_parser.qvr" = 3
+"docs/examples/qiec/language-difficulty.qvr" = 1
+"docs/examples/qiec/lexical-uncertainty-rsa.qvr" = 1
+"docs/examples/qiec/mention-phylogeny.qvr" = 1
+"docs/examples/qiec/normal-form-ccg.qvr" = 2
+"docs/examples/qiec/packed-boolean-proof-outcomes.qvr" = 1
+"docs/examples/qiec/projective-dependency.qvr" = 1
+"docs/examples/qiec/shared-proof-encoder.qvr" = 1
+"docs/examples/qiec/variational-parsing-bottleneck.qvr" = 1
+"docs/examples/qiec/vowel-inventory.qvr" = 1
+"docs/examples/source/ar1.qvr" = 1
+"docs/examples/source/bayesian_regression.qvr" = 1
+"docs/examples/source/beta_binomial_ab_test.qvr" = 1
+"docs/examples/source/beta_regression.qvr" = 1
+"docs/examples/source/bidirectional_rnn_lm.qvr" = 9
+"docs/examples/source/bnn.qvr" = 1
+"docs/examples/source/ccg/ccg.qvr" = 1
+"docs/examples/source/changepoint.qvr" = 1
+"docs/examples/source/continuous_hmm.qvr" = 3
+"docs/examples/source/custom_rules/custom_rules.qvr" = 1
+"docs/examples/source/deep_markov.qvr" = 3
+"docs/examples/source/factor_analysis.qvr" = 1
+"docs/examples/source/finite_state_dirichlet_allocation.qvr" = 3
+"docs/examples/source/gamma_regression.qvr" = 1
+"docs/examples/source/gru_lm.qvr" = 3
+"docs/examples/source/half_student_t_hierarchical.qvr" = 1
+"docs/examples/source/hmm.qvr" = 2
+"docs/examples/source/horseshoe_regression.qvr" = 1
+"docs/examples/source/irt_2pl.qvr" = 1
+"docs/examples/source/kumaraswamy_bounded_outcome.qvr" = 1
+"docs/examples/source/lda.qvr" = 1
+"docs/examples/source/linear_gaussian_ssm.qvr" = 3
+"docs/examples/source/lkj_cholesky_correlation.qvr" = 1
+"docs/examples/source/logistic_noise_regression.qvr" = 1
+"docs/examples/source/lstm_lm.qvr" = 3
+"docs/examples/source/minimalist_parsing_tenure/minimalist_parsing_tenure.qvr" = 1
+"docs/examples/source/minimalist_parsing_tenure/minimalist_parsing_tenure/study.qvr" = 1
+"docs/examples/source/mixture_model.qvr" = 1
+"docs/examples/source/montague_nli/montague_nli.qvr" = 1
+"docs/examples/source/multimodal_tlg/multimodal_tlg.qvr" = 1
+"docs/examples/source/negbin_regression.qvr" = 1
+"docs/examples/source/parametric_pooling.qvr" = 4
+"docs/examples/source/pmf.qvr" = 1
+"docs/examples/source/ppca.qvr" = 1
+"docs/examples/source/quantifier_scope/quantifier_scope.qvr" = 1
+"docs/examples/source/referent_judgments.qvr" = 1
+"docs/examples/source/seq2seq.qvr" = 1
+"docs/examples/source/stacked_rnn_lm.qvr" = 9
+"docs/examples/source/stochastic_volatility.qvr" = 3
+"docs/examples/source/survival_weibull.qvr" = 1
+"docs/examples/source/term_autoencoder/term_autoencoder/reconstruction.qvr" = 1
+"docs/examples/source/transformer_lm.qvr" = 5
+"docs/examples/source/tree_categorical.qvr" = 1
+"docs/examples/source/type_logical/type_logical.qvr" = 1
+"docs/examples/source/vae.qvr" = 1
+"docs/examples/source/vanilla_rnn_lm.qvr" = 3
+"docs/examples/source/wmcfg.qvr" = 1
+"docs/examples/source/zip_regression.qvr" = 1
+"docs/guides/source/layers_reading_time/layers_reading_time.qvr" = 1
+"docs/guides/source/layers_reading_time/layers_reading_time/regression.qvr" = 1
+"docs/reference/qvr/source/reindexed_ir.qvr" = 1
+"docs/reference/qvr/source/reindexed_question.qvr" = 1
+"docs/tutorials/qvr/source/finite-grid-bayes.qvr" = 1
+"docs/tutorials/qvr/source/grammar/fragment/grammar.qvr" = 3
+"embedded/tests/benchmarks/parity/test_small_programs_line_134_1.qvr" = 1
+"embedded/tests/cli/test_hash_cache_cli_line_15_0.qvr" = 1
+"embedded/tests/cli/test_migrate_class_draws_line_310_9.qvr" = 1
+"embedded/tests/cli/test_migrate_keywords_line_88_1.qvr" = 2
+"embedded/tests/cli/test_migrate_scan_bindings_line_111_2.qvr" = 1
+"embedded/tests/cli/test_migrate_simplex_literals_line_282_4.qvr" = 1
+"embedded/tests/cli/test_migration_hash_invariance_line_32_0.qvr" = 1
+"embedded/tests/cli/test_migration_units_line_1132_3.qvr" = 1
+"embedded/tests/cli/test_qiec_tooling_line_632_3.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1038_12.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1070_13.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1078_14.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1121_15.qvr" = 2
+"embedded/tests/cli/test_release_values_line_1180_16.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1194_17.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1245_18.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1275_19.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1302_20.qvr" = 3
+"embedded/tests/cli/test_release_values_line_1329_21.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1344_22.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1403_24.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1412_25.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1428_26.qvr" = 1
+"embedded/tests/cli/test_release_values_line_1459_27.qvr" = 1
+"embedded/tests/cli/test_release_values_line_477_3.qvr" = 1
+"embedded/tests/cli/test_release_values_line_498_4.qvr" = 1
+"embedded/tests/cli/test_release_values_line_518_5.qvr" = 1
+"embedded/tests/cli/test_release_values_line_585_6.qvr" = 1
+"embedded/tests/cli/test_release_values_line_612_7.qvr" = 1
+"embedded/tests/cli/test_repl_draw_arguments_line_21_0.qvr" = 1
+"embedded/tests/cli/test_repl_highlight_line_72_0.qvr" = 1
+"embedded/tests/cli/test_repl_scoped_line_226_3.qvr" = 1
+"embedded/tests/cli/test_target_preflight_line_47_1.qvr" = 1
+"embedded/tests/continuous/test_complex_families_line_203_0.qvr" = 3
+"embedded/tests/continuous/test_complex_families_line_401_3.qvr" = 1
+"embedded/tests/continuous/test_complex_latents_line_71_0.qvr" = 1
+"embedded/tests/continuous/test_complex_latents_line_93_1.qvr" = 1
+"embedded/tests/continuous/test_constructor_boundaries_line_151_0.qvr" = 1
+"embedded/tests/continuous/test_log_space_families_line_567_0.qvr" = 1
+"embedded/tests/continuous/test_matrix_ordinal_families_line_193_0.qvr" = 1
+"embedded/tests/continuous/test_matrix_ordinal_families_line_259_1.qvr" = 1
+"embedded/tests/continuous/test_named_kernel_observation_axes_line_55_1.qvr" = 1
+"embedded/tests/continuous/test_parameter_domains_line_630_2.qvr" = 1
+"embedded/tests/continuous/test_parameter_domains_line_764_4.qvr" = 1
+"embedded/tests/continuous/test_point_mass_densities_line_100_0.qvr" = 1
+"embedded/tests/continuous/test_recorded_checks_line_105_0.qvr" = 1
+"embedded/tests/dsl/deductions/test_outcome_rows_fold_line_93_1.qvr" = 2
+"embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_1.qvr" = 1
+"embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_2.qvr" = 1
+"embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_3.qvr" = 1
+"embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_119_4.qvr" = 1
+"embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_119_5.qvr" = 1
+"embedded/tests/dsl/deductions/test_signature_lexical_parts_line_62_1.qvr" = 1
+"embedded/tests/dsl/deductions/test_structural_item_keys_line_31_0.qvr" = 1
+"embedded/tests/dsl/deductions/test_yield_search_cycles_line_114_1.qvr" = 1
+"embedded/tests/dsl/lexical/test_transpile_piece_44_1.qvr" = 1
+"embedded/tests/dsl/test_alias_objects_line_125_4.qvr" = 4
+"embedded/tests/dsl/test_alias_objects_line_154_5.qvr" = 2
+"embedded/tests/dsl/test_alias_objects_line_74_3.qvr" = 4
+"embedded/tests/dsl/test_application_module_arguments_line_163_2.qvr" = 1
+"embedded/tests/dsl/test_applied_lexical_proof_indices_line_16_0.qvr" = 1
+"embedded/tests/dsl/test_applied_type_objects_line_152_3.qvr" = 1
+"embedded/tests/dsl/test_applied_type_objects_line_190_8.qvr" = 1
+"embedded/tests/dsl/test_applied_type_objects_line_206_12.qvr" = 1
+"embedded/tests/dsl/test_authored_bernoulli_completion_line_103_1.qvr" = 1
+"embedded/tests/dsl/test_authored_bernoulli_completion_line_20_0.qvr" = 1
+"embedded/tests/dsl/test_authored_resumption_intervals_line_129_0.qvr" = 2
+"embedded/tests/dsl/test_axis_builtins_line_534_0.qvr" = 1
+"embedded/tests/dsl/test_axis_builtins_line_713_1.qvr" = 1
+"embedded/tests/dsl/test_bernoulli_logits_line_24_0.qvr" = 1
+"embedded/tests/dsl/test_bernoulli_logits_line_36_1.qvr" = 1
+"embedded/tests/dsl/test_bernoulli_logits_line_49_2.qvr" = 1
+"embedded/tests/dsl/test_bernoulli_marginal_draw_line_17_0.qvr" = 1
+"embedded/tests/dsl/test_binary_lexical_prefold_line_28_0.qvr" = 1
+"embedded/tests/dsl/test_binder_sized_chains_line_35_0.qvr" = 1
+"embedded/tests/dsl/test_call_bindings_line_30_0.qvr" = 2
+"embedded/tests/dsl/test_call_step_bindings_line_21_0.qvr" = 2
+"embedded/tests/dsl/test_case_on_known_tags_line_196_4.qvr" = 1
+"embedded/tests/dsl/test_case_on_known_tags_line_225_6.qvr" = 1
+"embedded/tests/dsl/test_case_on_known_tags_line_251_8.qvr" = 1
+"embedded/tests/dsl/test_case_on_known_tags_line_277_10.qvr" = 1
+"embedded/tests/dsl/test_chain_cell_computations_line_355_2.qvr" = 1
+"embedded/tests/dsl/test_chain_entry_index_line_200_2.qvr" = 2
+"embedded/tests/dsl/test_chain_entry_index_line_290_5.qvr" = 2
+"embedded/tests/dsl/test_chain_entry_index_line_29_0.qvr" = 2
+"embedded/tests/dsl/test_chain_entry_index_line_397_6.qvr" = 1
+"embedded/tests/dsl/test_chain_entry_index_line_468_9.qvr" = 3
+"embedded/tests/dsl/test_chain_generated_names_line_46_0.qvr" = 2
+"embedded/tests/dsl/test_chain_generated_names_line_66_1.qvr" = 2
+"embedded/tests/dsl/test_chain_generated_names_line_86_2.qvr" = 5
+"embedded/tests/dsl/test_checked_linear_deduction_line_156_1.qvr" = 1
+"embedded/tests/dsl/test_checked_linear_deduction_line_196_2.qvr" = 1
+"embedded/tests/dsl/test_checked_named_family_values_line_56_0.qvr" = 1
+"embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr" = 3
+"embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr" = 3
+"embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr" = 4
+"embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr" = 4
+"embedded/tests/dsl/test_checked_runtime_score_row_line_14_0.qvr" = 1
+"embedded/tests/dsl/test_cholesky_builtin_line_25_0.qvr" = 1
+"embedded/tests/dsl/test_codomain_comparison_line_388_12.qvr" = 1
+"embedded/tests/dsl/test_codomain_comparison_line_539_16.qvr" = 1
+"embedded/tests/dsl/test_compiled_values_line_185_2.qvr" = 2
+"embedded/tests/dsl/test_compiled_values_line_205_3.qvr" = 1
+"embedded/tests/dsl/test_compiled_values_line_251_4.qvr" = 1
+"embedded/tests/dsl/test_compiled_values_line_267_5.qvr" = 1
+"embedded/tests/dsl/test_computation_local_names_line_141_3.qvr" = 1
+"embedded/tests/dsl/test_computation_local_names_line_145_4.qvr" = 1
+"embedded/tests/dsl/test_computation_local_names_line_151_5.qvr" = 1
+"embedded/tests/dsl/test_computation_local_names_line_152_6.qvr" = 2
+"embedded/tests/dsl/test_computation_local_names_line_152_7.qvr" = 1
+"embedded/tests/dsl/test_computed_rule_weights_line_405_2.qvr" = 2
+"embedded/tests/dsl/test_computed_rule_weights_line_43_0.qvr" = 1
+"embedded/tests/dsl/test_computed_rule_weights_line_91_1.qvr" = 1
+"embedded/tests/dsl/test_concat_slice_line_26_0.qvr" = 1
+"embedded/tests/dsl/test_concat_static_extents_line_76_0.qvr" = 1
+"embedded/tests/dsl/test_contextual_rule_lifts_line_26_0.qvr" = 1
+"embedded/tests/dsl/test_declared_bijectors_line_270_2.qvr" = 2
+"embedded/tests/dsl/test_declared_bijectors_line_88_1.qvr" = 3
+"embedded/tests/dsl/test_declared_families_line_270_2.qvr" = 2
+"embedded/tests/dsl/test_declared_families_line_337_3.qvr" = 2
+"embedded/tests/dsl/test_declared_families_line_433_4.qvr" = 1
+"embedded/tests/dsl/test_declared_families_line_459_6.qvr" = 2
+"embedded/tests/dsl/test_declared_families_line_79_1.qvr" = 2
+"embedded/tests/dsl/test_declared_family_events_line_25_0.qvr" = 1
+"embedded/tests/dsl/test_declared_family_events_line_55_1.qvr" = 1
+"embedded/tests/dsl/test_declared_family_plates_line_164_2.qvr" = 1
+"embedded/tests/dsl/test_declared_family_statics_line_286_9.qvr" = 1
+"embedded/tests/dsl/test_declared_family_statics_line_97_1.qvr" = 1
+"embedded/tests/dsl/test_deduction_elaboration_line_465_1.qvr" = 1
+"embedded/tests/dsl/test_deduction_elaboration_line_494_2.qvr" = 1
+"embedded/tests/dsl/test_deduction_elaboration_line_83_0.qvr" = 1
+"embedded/tests/dsl/test_deduction_interpretations_line_134_1.qvr" = 1
+"embedded/tests/dsl/test_deduction_interpretations_line_329_2.qvr" = 1
+"embedded/tests/dsl/test_deduction_interpretations_line_451_4.qvr" = 2
+"embedded/tests/dsl/test_deduction_interpretations_line_51_0.qvr" = 1
+"embedded/tests/dsl/test_deduction_keys_line_129_1.qvr" = 2
+"embedded/tests/dsl/test_deduction_keys_line_265_2.qvr" = 2
+"embedded/tests/dsl/test_deduction_keys_line_467_4.qvr" = 3
+"embedded/tests/dsl/test_deduction_keys_line_52_0.qvr" = 2
+"embedded/tests/dsl/test_deduction_outcomes_line_286_8.qvr" = 2
+"embedded/tests/dsl/test_deduction_outcomes_line_361_9.qvr" = 2
+"embedded/tests/dsl/test_deduction_outcomes_line_757_12.qvr" = 2
+"embedded/tests/dsl/test_dependent_marginal_draw_line_20_0.qvr" = 1
+"embedded/tests/dsl/test_diagnostic_suggestions_line_48_0.qvr" = 1
+"embedded/tests/dsl/test_directed_tree_partition_line_107_1.qvr" = 1
+"embedded/tests/dsl/test_directed_tree_partition_line_21_0.qvr" = 1
+"embedded/tests/dsl/test_directed_tree_partition_line_237_2.qvr" = 2
+"embedded/tests/dsl/test_draw_arg_compound_line_158_5.qvr" = 1
+"embedded/tests/dsl/test_draw_arg_compound_line_250_11.qvr" = 1
+"embedded/tests/dsl/test_draw_arg_compound_line_45_0.qvr" = 1
+"embedded/tests/dsl/test_draw_argument_indices_line_149_2.qvr" = 1
+"embedded/tests/dsl/test_draw_value_calls_line_23_0.qvr" = 1
+"embedded/tests/dsl/test_entry_value_types_line_87_1.qvr" = 1
+"embedded/tests/dsl/test_finite_arrow_composition_line_188_2.qvr" = 1
+"embedded/tests/dsl/test_finite_arrow_composition_line_240_3.qvr" = 1
+"embedded/tests/dsl/test_finite_arrow_composition_line_42_1.qvr" = 1
+"embedded/tests/dsl/test_finite_arrow_operations_line_320_5.qvr" = 1
+"embedded/tests/dsl/test_finite_arrow_operations_line_338_6.qvr" = 1
+"embedded/tests/dsl/test_finite_axes_line_307_0.qvr" = 1
+"embedded/tests/dsl/test_finite_positions_line_464_5.qvr" = 1
+"embedded/tests/dsl/test_foreign_handler_gradients_line_182_1.qvr" = 1
+"embedded/tests/dsl/test_foreign_handler_gradients_line_47_0.qvr" = 1
+"embedded/tests/dsl/test_functor_alphabet_families_line_18_0.qvr" = 1
+"embedded/tests/dsl/test_functor_declared_instances_line_171_1.qvr" = 1
+"embedded/tests/dsl/test_gaussian_chain_marginalization_line_279_1.qvr" = 1
+"embedded/tests/dsl/test_gaussian_chain_marginalization_line_385_2.qvr" = 1
+"embedded/tests/dsl/test_ground_span_order_line_39_1.qvr" = 1
+"embedded/tests/dsl/test_grouped_marginalize_run_axis_line_19_0.qvr" = 1
+"embedded/tests/dsl/test_handler_fitting_line_323_3.qvr" = 1
+"embedded/tests/dsl/test_handler_fitting_line_328_5.qvr" = 1
+"embedded/tests/dsl/test_handler_fitting_line_34_0.qvr" = 1
+"embedded/tests/dsl/test_handler_fitting_line_418_7.qvr" = 1
+"embedded/tests/dsl/test_handler_fitting_line_503_9.qvr" = 1
+"embedded/tests/dsl/test_handler_fitting_line_580_10.qvr" = 1
+"embedded/tests/dsl/test_handler_fitting_line_67_1.qvr" = 1
+"embedded/tests/dsl/test_host_data_layout_line_277_1.qvr" = 1
+"embedded/tests/dsl/test_host_data_layout_line_369_2.qvr" = 1
+"embedded/tests/dsl/test_imaginary_literal_line_36_0.qvr" = 1
+"embedded/tests/dsl/test_import_builtin_names_line_92_0.qvr" = 1
+"embedded/tests/dsl/test_imported_bodies_line_215_0.qvr" = 1
+"embedded/tests/dsl/test_imported_program_instances_line_20_0.qvr" = 1
+"embedded/tests/dsl/test_impossible_chain_records_line_15_0.qvr" = 2
+"embedded/tests/dsl/test_independent_axis_draws_line_199_1.qvr" = 1
+"embedded/tests/dsl/test_index_sort_values_line_462_0.qvr" = 1
+"embedded/tests/dsl/test_inlined_program_marginal_names_line_19_0.qvr" = 2
+"embedded/tests/dsl/test_integer_division_line_20_0.qvr" = 1
+"embedded/tests/dsl/test_integer_reads_at_working_precision_line_17_0.qvr" = 1
+"embedded/tests/dsl/test_joint_latent_vectors_line_211_6.qvr" = 1
+"embedded/tests/dsl/test_kernel_codomain_readings_line_118_1.qvr" = 1
+"embedded/tests/dsl/test_kernel_codomain_readings_line_118_2.qvr" = 1
+"embedded/tests/dsl/test_latent_morphism_prior_line_24_0.qvr" = 1
+"embedded/tests/dsl/test_latent_network_weights_line_152_1.qvr" = 1
+"embedded/tests/dsl/test_latent_network_weights_line_205_2.qvr" = 3
+"embedded/tests/dsl/test_latent_network_weights_line_352_5.qvr" = 1
+"embedded/tests/dsl/test_latent_network_weights_line_63_0.qvr" = 1
+"embedded/tests/dsl/test_law_draws_line_224_2.qvr" = 1
+"embedded/tests/dsl/test_law_draws_line_29_1.qvr" = 9
+"embedded/tests/dsl/test_law_draws_line_337_5.qvr" = 1
+"embedded/tests/dsl/test_law_draws_line_350_6.qvr" = 1
+"embedded/tests/dsl/test_learned_functions_line_232_0.qvr" = 1
+"embedded/tests/dsl/test_learned_functions_line_426_1.qvr" = 3
+"embedded/tests/dsl/test_learned_functions_line_511_2.qvr" = 2
+"embedded/tests/dsl/test_learned_functions_line_556_3.qvr" = 1
+"embedded/tests/dsl/test_learned_sampleable_references_line_194_3.qvr" = 1
+"embedded/tests/dsl/test_learned_sampleable_references_line_90_1.qvr" = 1
+"embedded/tests/dsl/test_let_scalar_layout_line_22_0.qvr" = 1
+"embedded/tests/dsl/test_let_scalar_layout_line_92_1.qvr" = 3
+"embedded/tests/dsl/test_lexical_proofs_line_104_1.qvr" = 1
+"embedded/tests/dsl/test_lexical_proofs_line_248_2.qvr" = 1
+"embedded/tests/dsl/test_lifted_rule_calls_line_24_0.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_1068_13.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_184_3.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_370_6.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_416_7.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_48_0.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_505_9.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_74_1.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_862_11.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_line_986_12.qvr" = 1
+"embedded/tests/dsl/test_linalg_builtins_piece_480_8.qvr" = 1
+"embedded/tests/dsl/test_literal_simplex_line_145_13.qvr" = 1
+"embedded/tests/dsl/test_local_definition_rows_line_22_0.qvr" = 1
+"embedded/tests/dsl/test_log_mass_calls_line_100_1.qvr" = 1
+"embedded/tests/dsl/test_log_mass_calls_line_132_2.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_1041_12.qvr" = 2
+"embedded/tests/dsl/test_lowered_calls_line_1081_13.qvr" = 2
+"embedded/tests/dsl/test_lowered_calls_line_1112_14.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_1253_17.qvr" = 4
+"embedded/tests/dsl/test_lowered_calls_line_1302_18.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_274_2.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_336_3.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_426_4.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_465_5.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_573_6.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_622_7.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_746_8.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_77_0.qvr" = 1
+"embedded/tests/dsl/test_lowered_calls_line_789_9.qvr" = 1
+"embedded/tests/dsl/test_map_function_values_line_212_0.qvr" = 1
+"embedded/tests/dsl/test_marginal_block_let_extents_line_29_0.qvr" = 2
+"embedded/tests/dsl/test_marginal_block_let_extents_line_55_1.qvr" = 1
+"embedded/tests/dsl/test_marginal_block_let_extents_line_74_2.qvr" = 1
+"embedded/tests/dsl/test_marginal_observation_events_line_111_1.qvr" = 1
+"embedded/tests/dsl/test_marginal_observation_events_line_11_0.qvr" = 1
+"embedded/tests/dsl/test_marginalize_prior_data_line_23_0.qvr" = 1
+"embedded/tests/dsl/test_marginalized_chain_declared_families_line_240_2.qvr" = 1
+"embedded/tests/dsl/test_marginalized_chain_declared_families_line_258_3.qvr" = 1
+"embedded/tests/dsl/test_marginalized_chain_declared_families_line_341_4.qvr" = 1
+"embedded/tests/dsl/test_marginalized_chain_declared_families_line_54_0.qvr" = 2
+"embedded/tests/dsl/test_marginalized_chain_scores_line_32_0.qvr" = 2
+"embedded/tests/dsl/test_marginalized_chain_simulation_line_211_1.qvr" = 2
+"embedded/tests/dsl/test_marginalized_chain_simulation_line_58_0.qvr" = 2
+"embedded/tests/dsl/test_marginalized_chain_static_states_line_280_2.qvr" = 2
+"embedded/tests/dsl/test_marginalized_chain_static_states_line_289_3.qvr" = 2
+"embedded/tests/dsl/test_marginalized_chain_static_states_line_34_0.qvr" = 2
+"embedded/tests/dsl/test_marginalized_chain_static_states_line_369_4.qvr" = 3
+"embedded/tests/dsl/test_markov_chain_marginalization_line_773_6.qvr" = 1
+"embedded/tests/dsl/test_markov_chain_marginalization_line_818_7.qvr" = 1
+"embedded/tests/dsl/test_mixed_scoped_effects_line_28_0.qvr" = 1
+"embedded/tests/dsl/test_modules_line_721_1.qvr" = 1
+"embedded/tests/dsl/test_named_sampleable_references_line_54_1.qvr" = 1
+"embedded/tests/dsl/test_named_sampleable_references_line_88_2.qvr" = 1
+"embedded/tests/dsl/test_nested_index_typing_line_20_0.qvr" = 1
+"embedded/tests/dsl/test_nested_latent_sampleables_line_117_1.qvr" = 1
+"embedded/tests/dsl/test_nested_latent_sampleables_line_146_2.qvr" = 1
+"embedded/tests/dsl/test_nested_latent_sampleables_line_185_3.qvr" = 1
+"embedded/tests/dsl/test_nested_latent_sampleables_line_223_4.qvr" = 1
+"embedded/tests/dsl/test_nested_template_statics_line_109_5.qvr" = 2
+"embedded/tests/dsl/test_nested_template_statics_line_128_7.qvr" = 2
+"embedded/tests/dsl/test_nested_template_statics_line_231_15.qvr" = 2
+"embedded/tests/dsl/test_nested_template_statics_line_231_17.qvr" = 1
+"embedded/tests/dsl/test_nested_template_statics_line_259_22.qvr" = 3
+"embedded/tests/dsl/test_nested_template_statics_line_259_24.qvr" = 2
+"embedded/tests/dsl/test_nested_template_statics_line_259_27.qvr" = 1
+"embedded/tests/dsl/test_nested_template_statics_piece_110_6.qvr" = 2
+"embedded/tests/dsl/test_nested_template_statics_piece_129_8.qvr" = 2
+"embedded/tests/dsl/test_nominal_class_latents_line_271_7.qvr" = 1
+"embedded/tests/dsl/test_nominal_class_latents_line_72_3.qvr" = 1
+"embedded/tests/dsl/test_nominal_class_latents_line_76_4.qvr" = 1
+"embedded/tests/dsl/test_nominal_class_latents_line_77_5.qvr" = 1
+"embedded/tests/dsl/test_normal_form_ccg_line_249_2.qvr" = 1
+"embedded/tests/dsl/test_observation_event_lowering_line_15_0.qvr" = 1
+"embedded/tests/dsl/test_observation_event_lowering_line_93_1.qvr" = 1
+"embedded/tests/dsl/test_observation_weight_calls_line_18_0.qvr" = 1
+"embedded/tests/dsl/test_observation_weights_line_188_9.qvr" = 1
+"embedded/tests/dsl/test_observation_weights_line_203_11.qvr" = 2
+"embedded/tests/dsl/test_observation_weights_line_297_15.qvr" = 1
+"embedded/tests/dsl/test_observation_weights_line_320_17.qvr" = 1
+"embedded/tests/dsl/test_observation_weights_line_63_0.qvr" = 1
+"embedded/tests/dsl/test_observation_weights_line_86_3.qvr" = 1
+"embedded/tests/dsl/test_owned_identities_line_433_0.qvr" = 1
+"embedded/tests/dsl/test_parameter_axis_identity_line_13_0.qvr" = 1
+"embedded/tests/dsl/test_plated_observe_vector_parameter_line_19_0.qvr" = 1
+"embedded/tests/dsl/test_plated_program_draws_piece_251_18.qvr" = 1
+"embedded/tests/dsl/test_posterior_block_parameters_line_32_1.qvr" = 2
+"embedded/tests/dsl/test_program_annotated_let_line_192_1.qvr" = 1
+"embedded/tests/dsl/test_program_annotated_values_line_109_4.qvr" = 1
+"embedded/tests/dsl/test_program_annotated_values_line_98_2.qvr" = 1
+"embedded/tests/dsl/test_program_annotated_values_line_98_3.qvr" = 1
+"embedded/tests/dsl/test_program_call_static_arguments_line_95_3.qvr" = 1
+"embedded/tests/dsl/test_program_call_static_arguments_line_95_4.qvr" = 1
+"embedded/tests/dsl/test_program_composite_statics_line_207_12.qvr" = 1
+"embedded/tests/dsl/test_program_composite_statics_line_315_16.qvr" = 2
+"embedded/tests/dsl/test_program_composite_statics_line_41_0.qvr" = 1
+"embedded/tests/dsl/test_program_composite_statics_line_72_1.qvr" = 1
+"embedded/tests/dsl/test_program_composite_statics_line_87_2.qvr" = 2
+"embedded/tests/dsl/test_program_composite_statics_piece_208_13.qvr" = 1
+"embedded/tests/dsl/test_program_constructor_lets_line_23_0.qvr" = 1
+"embedded/tests/dsl/test_program_constructor_lets_line_48_1.qvr" = 1
+"embedded/tests/dsl/test_program_constructor_lets_line_70_2.qvr" = 1
+"embedded/tests/dsl/test_program_constructor_lets_line_92_3.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_106_5.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_117_6.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1307_25.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1321_26.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1367_27.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1523_28.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1621_29.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1657_30.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1750_32.qvr" = 2
+"embedded/tests/dsl/test_program_elaboration_line_1814_33.qvr" = 3
+"embedded/tests/dsl/test_program_elaboration_line_1917_34.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_1937_35.qvr" = 2
+"embedded/tests/dsl/test_program_elaboration_line_437_9.qvr" = 2
+"embedded/tests/dsl/test_program_elaboration_line_45_0.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_506_10.qvr" = 2
+"embedded/tests/dsl/test_program_elaboration_line_56_1.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_581_13.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_651_14.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_676_15.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_69_2.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_775_16.qvr" = 2
+"embedded/tests/dsl/test_program_elaboration_line_81_3.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_837_18.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_854_19.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_873_20.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_893_21.qvr" = 1
+"embedded/tests/dsl/test_program_elaboration_line_97_4.qvr" = 1
+"embedded/tests/dsl/test_program_function_arguments_line_109_2.qvr" = 1
+"embedded/tests/dsl/test_program_function_arguments_line_140_3.qvr" = 1
+"embedded/tests/dsl/test_program_literal_return_line_20_0.qvr" = 1
+"embedded/tests/dsl/test_program_module_parameters_line_64_1.qvr" = 2
+"embedded/tests/dsl/test_program_object_substitution_line_124_0.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_line_160_11.qvr" = 2
+"embedded/tests/dsl/test_program_runtime_arguments_line_179_13.qvr" = 3
+"embedded/tests/dsl/test_program_runtime_arguments_line_201_15.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_line_252_20.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_line_262_22.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_line_332_27.qvr" = 3
+"embedded/tests/dsl/test_program_runtime_arguments_line_36_0.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_line_377_29.qvr" = 2
+"embedded/tests/dsl/test_program_runtime_arguments_line_394_31.qvr" = 2
+"embedded/tests/dsl/test_program_runtime_arguments_line_430_35.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_line_454_36.qvr" = 3
+"embedded/tests/dsl/test_program_runtime_arguments_line_74_3.qvr" = 2
+"embedded/tests/dsl/test_program_runtime_arguments_line_74_4.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_line_99_6.qvr" = 2
+"embedded/tests/dsl/test_program_runtime_arguments_piece_202_16.qvr" = 1
+"embedded/tests/dsl/test_program_runtime_arguments_piece_253_21.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_116_8.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_140_10.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_15_0.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_191_14.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_242_18.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_259_20.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_279_22.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_30_1.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_30_2.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_47_3.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_line_92_6.qvr" = 1
+"embedded/tests/dsl/test_program_static_applications_piece_141_11.qvr" = 1
+"embedded/tests/dsl/test_program_template_let_forms_line_285_10.qvr" = 1
+"embedded/tests/dsl/test_program_template_let_forms_line_308_12.qvr" = 1
+"embedded/tests/dsl/test_program_template_let_forms_line_345_14.qvr" = 3
+"embedded/tests/dsl/test_program_untensored_outputs_line_141_6.qvr" = 1
+"embedded/tests/dsl/test_program_untensored_outputs_line_141_7.qvr" = 1
+"embedded/tests/dsl/test_program_untensored_outputs_line_157_12.qvr" = 1
+"embedded/tests/dsl/test_projective_dependency_line_233_0.qvr" = 1
+"embedded/tests/dsl/test_pure_computation_calls_line_105_1.qvr" = 1
+"embedded/tests/dsl/test_pure_computation_calls_line_151_2.qvr" = 2
+"embedded/tests/dsl/test_pure_computation_calls_line_194_3.qvr" = 2
+"embedded/tests/dsl/test_pure_computation_calls_line_230_4.qvr" = 1
+"embedded/tests/dsl/test_pure_computation_calls_line_25_0.qvr" = 1
+"embedded/tests/dsl/test_pure_computation_calls_line_267_5.qvr" = 1
+"embedded/tests/dsl/test_pure_forward_replay_line_13_0.qvr" = 1
+"embedded/tests/dsl/test_pure_forward_replay_line_22_1.qvr" = 1
+"embedded/tests/dsl/test_pure_forward_replay_line_30_2.qvr" = 1
+"embedded/tests/dsl/test_pushforwards_line_227_2.qvr" = 1
+"embedded/tests/dsl/test_pushforwards_line_30_0.qvr" = 5
+"embedded/tests/dsl/test_pushforwards_line_323_3.qvr" = 2
+"embedded/tests/dsl/test_qiec_binder_names_line_14_0.qvr" = 1
+"embedded/tests/dsl/test_qiec_collections_line_310_0.qvr" = 1
+"embedded/tests/dsl/test_reduction_agreement_line_364_1.qvr" = 1
+"embedded/tests/dsl/test_reduction_agreement_line_458_2.qvr" = 1
+"embedded/tests/dsl/test_reindex_axis_surface_line_305_0.qvr" = 1
+"embedded/tests/dsl/test_reserved_binders_line_168_3.qvr" = 1
+"embedded/tests/dsl/test_reused_plan_host_data_line_140_2.qvr" = 1
+"embedded/tests/dsl/test_reused_plan_host_data_line_39_0.qvr" = 1
+"embedded/tests/dsl/test_scalar_parse_local_tokens_line_32_0.qvr" = 1
+"embedded/tests/dsl/test_scan_bindings_line_27_0.qvr" = 3
+"embedded/tests/dsl/test_scan_cell_tensor_scope_line_241_3.qvr" = 5
+"embedded/tests/dsl/test_scan_initial_binding_line_144_1.qvr" = 3
+"embedded/tests/dsl/test_scan_initial_binding_line_315_2.qvr" = 3
+"embedded/tests/dsl/test_scan_initial_binding_line_51_0.qvr" = 3
+"embedded/tests/dsl/test_scan_options_line_138_1.qvr" = 3
+"embedded/tests/dsl/test_scan_options_line_247_2.qvr" = 7
+"embedded/tests/dsl/test_scan_options_line_31_0.qvr" = 5
+"embedded/tests/dsl/test_scan_program_cells_line_143_0.qvr" = 3
+"embedded/tests/dsl/test_scan_program_cells_line_345_1.qvr" = 3
+"embedded/tests/dsl/test_scan_program_cells_line_420_2.qvr" = 3
+"embedded/tests/dsl/test_scan_program_cells_line_643_8.qvr" = 2
+"embedded/tests/dsl/test_scan_program_cells_line_745_9.qvr" = 3
+"embedded/tests/dsl/test_scan_program_cells_line_804_10.qvr" = 2
+"embedded/tests/dsl/test_scan_program_cells_line_902_12.qvr" = 3
+"embedded/tests/dsl/test_schema_prefix_scope_line_148_1.qvr" = 1
+"embedded/tests/dsl/test_scoped_carriers_by_judgment_line_26_0.qvr" = 1
+"embedded/tests/dsl/test_scoped_interpretation_sharing_line_14_0.qvr" = 1
+"embedded/tests/dsl/test_select_line_164_1.qvr" = 1
+"embedded/tests/dsl/test_select_line_209_2.qvr" = 1
+"embedded/tests/dsl/test_select_line_24_0.qvr" = 1
+"embedded/tests/dsl/test_sequence_functions_line_402_0.qvr" = 1
+"embedded/tests/dsl/test_sequence_functions_line_576_1.qvr" = 5
+"embedded/tests/dsl/test_signature_items_line_93_3.qvr" = 3
+"embedded/tests/dsl/test_signature_items_line_93_4.qvr" = 1
+"embedded/tests/dsl/test_simplex_parameters_line_101_1.qvr" = 1
+"embedded/tests/dsl/test_simplex_parameters_line_114_2.qvr" = 1
+"embedded/tests/dsl/test_simplex_parameters_line_424_3.qvr" = 1
+"embedded/tests/dsl/test_simplex_parameters_line_436_4.qvr" = 1
+"embedded/tests/dsl/test_simplex_parameters_line_76_0.qvr" = 1
+"embedded/tests/dsl/test_sites_line_263_2.qvr" = 1
+"embedded/tests/dsl/test_sites_line_35_0.qvr" = 1
+"embedded/tests/dsl/test_size_arithmetic_line_292_0.qvr" = 1
+"embedded/tests/dsl/test_spread_literals_line_172_2.qvr" = 2
+"embedded/tests/dsl/test_spread_literals_line_256_3.qvr" = 1
+"embedded/tests/dsl/test_spread_literals_line_28_0.qvr" = 3
+"embedded/tests/dsl/test_static_elements_line_70_0.qvr" = 1
+"embedded/tests/dsl/test_static_inference_line_106_1.qvr" = 2
+"embedded/tests/dsl/test_static_inference_line_15_0.qvr" = 1
+"embedded/tests/dsl/test_static_sizes_as_values_line_104_1.qvr" = 1
+"embedded/tests/dsl/test_static_sizes_as_values_line_113_2.qvr" = 1
+"embedded/tests/dsl/test_static_sizes_as_values_line_59_0.qvr" = 1
+"embedded/tests/dsl/test_structural_equality_line_14_0.qvr" = 1
+"embedded/tests/dsl/test_structure_terms_line_127_1.qvr" = 1
+"embedded/tests/dsl/test_structure_terms_line_58_0.qvr" = 1
+"embedded/tests/dsl/test_structured_kernels_line_80_1.qvr" = 1
+"embedded/tests/dsl/test_tabulation_runtime_line_180_1.qvr" = 1
+"embedded/tests/dsl/test_tabulation_runtime_line_29_0.qvr" = 1
+"embedded/tests/dsl/test_template_factory_observations_line_124_2.qvr" = 2
+"embedded/tests/dsl/test_template_factory_observations_line_160_3.qvr" = 1
+"embedded/tests/dsl/test_template_factory_observations_line_188_4.qvr" = 2
+"embedded/tests/dsl/test_template_factory_observations_line_96_1.qvr" = 1
+"embedded/tests/dsl/test_tensor_builtins_line_26_0.qvr" = 1
+"embedded/tests/dsl/test_term_rule_guards_line_102_1.qvr" = 2
+"embedded/tests/dsl/test_term_rule_guards_line_229_2.qvr" = 2
+"embedded/tests/dsl/test_term_rule_guards_line_266_3.qvr" = 3
+"embedded/tests/dsl/test_term_rule_guards_line_30_0.qvr" = 2
+"embedded/tests/dsl/test_text_relation_runners_line_24_0.qvr" = 3
+"embedded/tests/dsl/test_type_named_objects_line_162_10.qvr" = 3
+"embedded/tests/dsl/test_type_named_objects_line_162_12.qvr" = 2
+"embedded/tests/dsl/test_type_named_objects_line_162_8.qvr" = 4
+"embedded/tests/dsl/test_type_named_objects_line_228_18.qvr" = 1
+"embedded/tests/dsl/test_type_named_objects_line_236_19.qvr" = 1
+"embedded/tests/dsl/test_type_named_objects_line_254_20.qvr" = 1
+"embedded/tests/dsl/test_type_named_objects_line_262_21.qvr" = 1
+"embedded/tests/dsl/test_type_named_objects_line_272_22.qvr" = 2
+"embedded/tests/dsl/test_type_named_objects_line_275_23.qvr" = 2
+"embedded/tests/dsl/test_type_named_objects_line_292_25.qvr" = 2
+"embedded/tests/dsl/test_type_named_objects_line_304_27.qvr" = 3
+"embedded/tests/dsl/test_type_named_objects_line_320_29.qvr" = 4
+"embedded/tests/dsl/test_type_named_objects_line_320_31.qvr" = 3
+"embedded/tests/dsl/test_type_named_objects_line_320_32.qvr" = 2
+"embedded/tests/dsl/test_type_named_objects_line_320_33.qvr" = 2
+"embedded/tests/dsl/test_type_named_objects_line_320_36.qvr" = 2
+"embedded/tests/dsl/test_undeclared_marginal_priors_line_29_1.qvr" = 1
+"embedded/tests/dsl/test_vowel_inventory_dpp_line_27_0.qvr" = 1
+"embedded/tests/evidence/sources_line_131_0.qvr" = 1
+"embedded/tests/evidence/sources_line_146_1.qvr" = 1
+"embedded/tests/evidence/sources_line_160_2.qvr" = 1
+"embedded/tests/evidence/sources_line_176_3.qvr" = 2
+"embedded/tests/evidence/sources_line_195_4.qvr" = 1
+"embedded/tests/evidence/sources_line_206_5.qvr" = 1
+"embedded/tests/evidence/sources_line_217_6.qvr" = 1
+"embedded/tests/evidence/sources_line_229_7.qvr" = 1
+"embedded/tests/evidence/sources_line_251_8.qvr" = 1
+"embedded/tests/evidence/sources_line_289_10.qvr" = 1
+"embedded/tests/evidence/sources_line_314_11.qvr" = 1
+"embedded/tests/experiments/test_evidence_line_37_0.qvr" = 1
+"embedded/tests/experiments/test_preparation_line_199_3.qvr" = 1
+"embedded/tests/formulas/_program_cases_line_101_5.qvr" = 1
+"embedded/tests/formulas/_program_cases_line_114_6.qvr" = 1
+"embedded/tests/formulas/_program_cases_line_24_0.qvr" = 1
+"embedded/tests/formulas/_program_cases_line_41_1.qvr" = 1
+"embedded/tests/formulas/_program_cases_line_58_2.qvr" = 1
+"embedded/tests/formulas/_program_cases_line_70_3.qvr" = 1
+"embedded/tests/formulas/_program_cases_line_87_4.qvr" = 1
+"embedded/tests/formulas/test_missing_source_joint_line_16_0.qvr" = 1
+"embedded/tests/formulas/test_missing_source_joint_line_32_1.qvr" = 1
+"embedded/tests/formulas/test_program_kernel_source_line_65_0.qvr" = 1
+"embedded/tests/formulas/test_program_links_line_203_1.qvr" = 1
+"embedded/tests/formulas/test_stack_rows_line_14_0.qvr" = 1
+"embedded/tests/inference/test_proximal_map_line_309_6.qvr" = 1
+"embedded/tests/inference/test_proximal_map_line_422_9.qvr" = 1
+"embedded/tests/literate/test_verified_evidence_line_258_4.qvr" = 1
+"embedded/tests/lsp/test_binding_puns_line_22_0.qvr" = 2
+"embedded/tests/lsp/test_qiec_scopes_line_305_3.qvr" = 1
+"embedded/tests/lsp/test_qiec_scopes_line_334_4.qvr" = 1
+"embedded/tests/lsp/test_qiec_scopes_line_359_5.qvr" = 2
+"embedded/tests/lsp/test_server_line_244_0.qvr" = 1
+"embedded/tests/lsp/test_server_line_748_1.qvr" = 7
+"embedded/tests/lsp/test_server_line_801_2.qvr" = 1
+"embedded/tests/lsp/test_server_line_834_3.qvr" = 1
+"embedded/tests/modeling/test_artifact_line_118_1.qvr" = 1
+"embedded/tests/modeling/test_artifact_line_199_2.qvr" = 1
+"embedded/tests/modeling/test_artifact_line_270_3.qvr" = 1
+"embedded/tests/modeling/test_artifact_line_594_4.qvr" = 1
+"embedded/tests/modeling/test_artifact_line_629_5.qvr" = 1
+"embedded/tests/modeling/test_checked_trace_line_126_2.qvr" = 1
+"embedded/tests/modeling/test_checked_trace_line_21_0.qvr" = 1
+"embedded/tests/modeling/test_checked_trace_line_40_1.qvr" = 1
+"embedded/tests/modeling/test_grouped_observation_axes_line_132_1.qvr" = 1
+"embedded/tests/modeling/test_grouped_observation_axes_line_256_3.qvr" = 1
+"embedded/tests/modeling/test_grouped_observation_axes_line_348_4.qvr" = 1
+"embedded/tests/modeling/test_grouped_observation_axes_line_431_6.qvr" = 1
+"embedded/tests/modeling/test_model_line_130_4.qvr" = 1
+"embedded/tests/modeling/test_model_line_330_8.qvr" = 1
+"embedded/tests/modeling/test_model_line_356_9.qvr" = 1
+"embedded/tests/modeling/test_model_line_480_13.qvr" = 1
+"embedded/tests/modeling/test_observation_events_line_15_0.qvr" = 1
+"embedded/tests/modeling/test_observation_events_line_39_1.qvr" = 1
+"embedded/tests/modeling/test_observation_weights_line_14_0.qvr" = 1
+"embedded/tests/modeling/test_observation_weights_line_259_3.qvr" = 1
+"embedded/tests/modeling/test_observation_weights_line_281_4.qvr" = 5
+"embedded/tests/modeling/test_telescopes_line_13_0.qvr" = 1
+"embedded/tests/modeling/test_telescopes_line_97_1.qvr" = 1
+"embedded/tests/ode/test_qvr_kernels_line_217_0.qvr" = 1
+"embedded/tests/ode/test_qvr_kernels_line_344_1.qvr" = 1
+"embedded/tests/packages/test_bump_line_136_1.qvr" = 2
+"embedded/tests/packages/test_bump_line_229_2.qvr" = 2
+"embedded/tests/packages/test_bump_line_37_0.qvr" = 2
+"embedded/tests/packages/test_dependency_migration_line_40_0.qvr" = 1
+"embedded/tests/qiec/test_abstract_computations_kept_line_36_0.qvr" = 1
+"embedded/tests/qiec/test_abstract_computations_kept_line_90_1.qvr" = 1
+"embedded/tests/qiec/test_affine_distribution_events_line_76_0.qvr" = 1
+"embedded/tests/qiec/test_authored_derivative_rules_line_261_0.qvr" = 1
+"embedded/tests/qiec/test_authored_effect_claim_export_line_11_0.qvr" = 1
+"embedded/tests/qiec/test_authored_site_estimators_line_159_1.qvr" = 1
+"embedded/tests/qiec/test_authored_site_estimators_line_35_0.qvr" = 1
+"embedded/tests/qiec/test_axis_data_line_23_0.qvr" = 1
+"embedded/tests/qiec/test_bernoulli_cases_line_35_0.qvr" = 1
+"embedded/tests/qiec/test_bernoulli_completion_line_26_0.qvr" = 1
+"embedded/tests/qiec/test_bernstein_hazard_source_line_14_0.qvr" = 1
+"embedded/tests/qiec/test_bernstein_hazard_source_line_64_1.qvr" = 1
+"embedded/tests/qiec/test_binary_concrete_bias_line_26_0.qvr" = 1
+"embedded/tests/qiec/test_compiled_loops_line_480_1.qvr" = 1
+"embedded/tests/qiec/test_complex_numbers_line_188_0.qvr" = 1
+"embedded/tests/qiec/test_content_hash_line_24_0.qvr" = 1
+"embedded/tests/qiec/test_content_hash_line_475_1.qvr" = 1
+"embedded/tests/qiec/test_content_hash_line_506_2.qvr" = 1
+"embedded/tests/qiec/test_content_hash_line_525_3.qvr" = 1
+"embedded/tests/qiec/test_content_hash_line_750_5.qvr" = 1
+"embedded/tests/qiec/test_content_hash_line_804_7.qvr" = 1
+"embedded/tests/qiec/test_density_precision_line_1499_7.qvr" = 1
+"embedded/tests/qiec/test_density_precision_line_704_1.qvr" = 1
+"embedded/tests/qiec/test_density_precision_line_728_2.qvr" = 1
+"embedded/tests/qiec/test_discharge_iteration_line_19_0.qvr" = 1
+"embedded/tests/qiec/test_discharge_row_weakening_line_56_0.qvr" = 1
+"embedded/tests/qiec/test_effect_plan_line_378_0.qvr" = 1
+"embedded/tests/qiec/test_effect_plan_line_631_1.qvr" = 2
+"embedded/tests/qiec/test_effect_plan_line_715_3.qvr" = 1
+"embedded/tests/qiec/test_effect_plan_line_771_4.qvr" = 1
+"embedded/tests/qiec/test_effect_plan_piece_632_2.qvr" = 2
+"embedded/tests/qiec/test_effect_target_classifier_line_146_3.qvr" = 2
+"embedded/tests/qiec/test_effect_target_classifier_line_22_0.qvr" = 1
+"embedded/tests/qiec/test_effect_target_classifier_line_33_1.qvr" = 1
+"embedded/tests/qiec/test_effect_target_derivative_evidence_line_218_0.qvr" = 1
+"embedded/tests/qiec/test_effect_target_helper_evidence_line_287_1.qvr" = 1
+"embedded/tests/qiec/test_effect_target_helper_evidence_line_313_2.qvr" = 1
+"embedded/tests/qiec/test_effect_target_helper_evidence_piece_28_0.qvr" = 1
+"embedded/tests/qiec/test_elimination_line_187_0.qvr" = 1
+"embedded/tests/qiec/test_elimination_line_274_2.qvr" = 1
+"embedded/tests/qiec/test_elimination_line_687_3.qvr" = 2
+"embedded/tests/qiec/test_entry_gradients_line_24_0.qvr" = 1
+"embedded/tests/qiec/test_entry_trace_retention_line_35_0.qvr" = 1
+"embedded/tests/qiec/test_enumeration_zero_prior_line_210_2.qvr" = 2
+"embedded/tests/qiec/test_enumeration_zero_prior_line_28_0.qvr" = 1
+"embedded/tests/qiec/test_exact_numbers_line_324_0.qvr" = 1
+"embedded/tests/qiec/test_family_shape_signatures_line_245_0.qvr" = 1
+"embedded/tests/qiec/test_finite_element_erasure_line_367_3.qvr" = 1
+"embedded/tests/qiec/test_independent_axes_line_279_2.qvr" = 1
+"embedded/tests/qiec/test_independent_axes_line_337_3.qvr" = 1
+"embedded/tests/qiec/test_independent_axes_line_376_5.qvr" = 1
+"embedded/tests/qiec/test_independent_axes_line_420_6.qvr" = 1
+"embedded/tests/qiec/test_index_addition_source_line_27_0.qvr" = 1
+"embedded/tests/qiec/test_index_addition_source_line_89_1.qvr" = 1
+"embedded/tests/qiec/test_ode_float64_joint_line_172_1.qvr" = 1
+"embedded/tests/qiec/test_ordered_window_sum_line_13_0.qvr" = 1
+"embedded/tests/qiec/test_record_resumption_capture_line_114_0.qvr" = 1
+"embedded/tests/qiec/test_record_state_integrators_line_112_6.qvr" = 1
+"embedded/tests/qiec/test_record_state_integrators_line_159_7.qvr" = 1
+"embedded/tests/qiec/test_record_state_integrators_line_186_9.qvr" = 1
+"embedded/tests/qiec/test_record_state_integrators_line_209_11.qvr" = 1
+"embedded/tests/qiec/test_record_state_integrators_line_37_0.qvr" = 1
+"embedded/tests/qiec/test_record_state_integrators_line_68_2.qvr" = 1
+"embedded/tests/qiec/test_record_state_integrators_line_92_4.qvr" = 1
+"embedded/tests/qiec/test_recursive_state_abort_line_45_0.qvr" = 1
+"embedded/tests/qiec/test_resumption_intervals_line_443_0.qvr" = 2
+"embedded/tests/qiec/test_spectral_kernels_line_211_0.qvr" = 1
+"embedded/tests/qiec/test_spectral_kernels_line_440_2.qvr" = 1
+"embedded/tests/qiec/test_stacked_occurrences_line_35_0.qvr" = 3
+"embedded/tests/qiec/test_stacked_occurrences_line_53_1.qvr" = 1
+"embedded/tests/qiec/test_stacked_occurrences_line_73_2.qvr" = 1
+"embedded/tests/qiec/test_std_loops_compile_line_301_1.qvr" = 1
+"embedded/tests/qiec/test_structure_hash_line_182_4.qvr" = 5
+"embedded/tests/qiec/test_structure_hash_line_227_5.qvr" = 5
+"embedded/tests/qiec/test_tabulation_line_499_0.qvr" = 1
+"embedded/tests/qiec/test_tabulation_line_569_1.qvr" = 1
+"embedded/tests/qiec/test_weighted_reindexed_lexicon_line_60_0.qvr" = 1
+"embedded/tests/qiec/test_wire_format_name_line_57_0.qvr" = 1
+"embedded/tests/relation_engine/test_define_draws_line_38_1.qvr" = 1
+"embedded/tests/stdlib/test_std_weights_line_261_1.qvr" = 1
+"embedded/tests/stdlib/test_std_weights_line_29_0.qvr" = 2
+"embedded/tests/test_analysis_chain_shape_line_124_2.qvr" = 1
+"embedded/tests/test_analysis_chain_shape_line_291_3.qvr" = 1
+"embedded/tests/test_analysis_chain_shape_line_54_0.qvr" = 1
+"embedded/tests/test_analysis_chain_shape_line_72_1.qvr" = 1
+"embedded/tests/test_analysis_plate_graph_line_144_0.qvr" = 1
+"embedded/tests/test_analysis_plate_graph_line_172_1.qvr" = 1
+"embedded/tests/test_analysis_plate_graph_line_204_2.qvr" = 1
+"embedded/tests/test_analysis_scope_line_134_0.qvr" = 1
+"embedded/tests/test_analysis_scope_line_472_1.qvr" = 1
+"embedded/tests/test_aten_graph_line_352_0.qvr" = 1
+"embedded/tests/test_autoguides_line_49_0.qvr" = 1
+"embedded/tests/test_autoguides_line_63_1.qvr" = 1
+"embedded/tests/test_autoguides_line_77_2.qvr" = 1
+"embedded/tests/test_boundary_parameter_density_line_32_0.qvr" = 1
+"embedded/tests/test_boundary_parameter_density_line_45_1.qvr" = 1
+"embedded/tests/test_boundary_parameter_density_line_58_2.qvr" = 1
+"embedded/tests/test_boundary_parameter_density_line_771_4.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_130_3.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_164_4.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_196_5.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_245_6.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_286_8.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_317_9.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_330_10.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_348_11.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_361_12.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_420_13.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_447_14.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_460_15.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_51_0.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_73_1.qvr" = 1
+"embedded/tests/test_compositional_dsl_line_95_2.qvr" = 1
+"embedded/tests/test_computed_observations_line_77_1.qvr" = 3
+"embedded/tests/test_contraction_inference_line_522_0.qvr" = 1
+"embedded/tests/test_contraction_inference_line_548_1.qvr" = 1
+"embedded/tests/test_contraction_inference_line_583_2.qvr" = 1
+"embedded/tests/test_data_schema_line_185_1.qvr" = 1
+"embedded/tests/test_deduction_weight_priors_line_289_1.qvr" = 1
+"embedded/tests/test_deduction_weight_priors_line_434_4.qvr" = 1
+"embedded/tests/test_diagnostics_arviz_line_95_0.qvr" = 1
+"embedded/tests/test_diagnostics_sbc_line_52_0.qvr" = 1
+"embedded/tests/test_dirichlet_scalar_concentration_line_74_0.qvr" = 1
+"embedded/tests/test_dsl_extensions_line_245_0.qvr" = 1
+"embedded/tests/test_dsl_line_332_0.qvr" = 1
+"embedded/tests/test_dsl_line_346_1.qvr" = 1
+"embedded/tests/test_dsl_line_364_2.qvr" = 1
+"embedded/tests/test_dsl_program_surface_line_58_1.qvr" = 1
+"embedded/tests/test_dynamic_operator_inline_line_103_1.qvr" = 1
+"embedded/tests/test_dynamic_operator_inline_line_218_3.qvr" = 1
+"embedded/tests/test_effect_run_reuse_line_10_0.qvr" = 1
+"embedded/tests/test_entry_points_line_210_2.qvr" = 2
+"embedded/tests/test_entry_points_line_344_4.qvr" = 1
+"embedded/tests/test_entry_points_line_38_0.qvr" = 1
+"embedded/tests/test_formula_centered_groups_line_441_1.qvr" = 1
+"embedded/tests/test_formula_prior_parser_line_28_0.qvr" = 1
+"embedded/tests/test_forward_parameter_widths_line_147_2.qvr" = 1
+"embedded/tests/test_forward_plan_line_213_0.qvr" = 1
+"embedded/tests/test_forward_plan_line_458_1.qvr" = 1
+"embedded/tests/test_grouped_marginalize_e2e_line_103_1.qvr" = 1
+"embedded/tests/test_grouped_marginalize_e2e_line_211_2.qvr" = 1
+"embedded/tests/test_grouped_marginalize_e2e_line_296_3.qvr" = 1
+"embedded/tests/test_grouped_marginalize_e2e_line_53_0.qvr" = 1
+"embedded/tests/test_hypothesis_summary_line_267_0.qvr" = 1
+"embedded/tests/test_inference_constrained_line_113_1.qvr" = 1
+"embedded/tests/test_inference_constrained_line_139_2.qvr" = 1
+"embedded/tests/test_inference_constrained_line_172_3.qvr" = 1
+"embedded/tests/test_inference_constrained_line_246_4.qvr" = 1
+"embedded/tests/test_inference_constrained_line_278_5.qvr" = 1
+"embedded/tests/test_inference_constrained_line_301_6.qvr" = 1
+"embedded/tests/test_inference_constrained_line_318_7.qvr" = 1
+"embedded/tests/test_inference_estimator_gradients_line_597_0.qvr" = 1
+"embedded/tests/test_inference_guide_geometry_line_146_1.qvr" = 1
+"embedded/tests/test_inference_guide_geometry_line_230_3.qvr" = 1
+"embedded/tests/test_inference_guides_flow_line_234_1.qvr" = 1
+"embedded/tests/test_inference_guides_flow_line_36_0.qvr" = 1
+"embedded/tests/test_inference_guides_laplace_line_192_2.qvr" = 1
+"embedded/tests/test_inference_guides_laplace_line_34_0.qvr" = 1
+"embedded/tests/test_inference_guides_laplace_line_50_1.qvr" = 1
+"embedded/tests/test_inference_guides_mixture_line_66_0.qvr" = 1
+"embedded/tests/test_inference_guides_mvn_line_43_0.qvr" = 1
+"embedded/tests/test_inference_guides_mvn_line_56_1.qvr" = 1
+"embedded/tests/test_inference_hybrid_line_39_0.qvr" = 1
+"embedded/tests/test_inference_hybrid_line_50_1.qvr" = 1
+"embedded/tests/test_inference_line_669_5.qvr" = 1
+"embedded/tests/test_inference_mcmc_checkpoint_line_439_1.qvr" = 1
+"embedded/tests/test_inference_mcmc_line_1075_2.qvr" = 1
+"embedded/tests/test_inference_mcmc_line_1088_3.qvr" = 1
+"embedded/tests/test_inference_mcmc_line_125_0.qvr" = 1
+"embedded/tests/test_inference_mcmc_line_934_1.qvr" = 1
+"embedded/tests/test_inference_mcmc_windowed_line_411_0.qvr" = 1
+"embedded/tests/test_inference_mcmc_windowed_line_542_1.qvr" = 1
+"embedded/tests/test_inference_objectives_line_32_0.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_104_0.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_120_1.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_131_2.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_145_3.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_155_4.qvr" = 3
+"embedded/tests/test_inference_potential_plan_line_234_5.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_610_6.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_791_8.qvr" = 1
+"embedded/tests/test_inference_potential_plan_line_802_9.qvr" = 1
+"embedded/tests/test_inference_predictive_mcmc_line_157_1.qvr" = 1
+"embedded/tests/test_inference_predictive_mcmc_line_26_0.qvr" = 1
+"embedded/tests/test_inference_registry_line_179_2.qvr" = 1
+"embedded/tests/test_inference_registry_line_226_3.qvr" = 1
+"embedded/tests/test_inference_registry_line_245_4.qvr" = 1
+"embedded/tests/test_inference_registry_line_26_0.qvr" = 1
+"embedded/tests/test_inference_registry_line_276_5.qvr" = 1
+"embedded/tests/test_inference_registry_line_317_6.qvr" = 1
+"embedded/tests/test_inference_registry_line_377_7.qvr" = 1
+"embedded/tests/test_inference_registry_line_40_1.qvr" = 1
+"embedded/tests/test_inference_singleton_simplex_line_22_0.qvr" = 1
+"embedded/tests/test_initial_values_line_19_0.qvr" = 1
+"embedded/tests/test_inline_mcmc_domains_line_86_1.qvr" = 1
+"embedded/tests/test_inline_multi_vector_line_88_0.qvr" = 1
+"embedded/tests/test_inline_parameter_domains_line_126_1.qvr" = 1
+"embedded/tests/test_inline_parameter_domains_line_180_2.qvr" = 1
+"embedded/tests/test_input_runs_line_106_5.qvr" = 3
+"embedded/tests/test_input_runs_line_131_7.qvr" = 1
+"embedded/tests/test_input_runs_line_136_8.qvr" = 1
+"embedded/tests/test_input_runs_line_310_9.qvr" = 1
+"embedded/tests/test_input_runs_line_65_2.qvr" = 1
+"embedded/tests/test_input_runs_line_78_3.qvr" = 1
+"embedded/tests/test_input_runs_line_92_4.qvr" = 1
+"embedded/tests/test_mapped_runs_line_35_0.qvr" = 1
+"embedded/tests/test_marginal_interventions_line_312_1.qvr" = 1
+"embedded/tests/test_marginal_interventions_line_395_2.qvr" = 1
+"embedded/tests/test_marginal_interventions_line_462_3.qvr" = 1
+"embedded/tests/test_marginal_interventions_line_488_4.qvr" = 1
+"embedded/tests/test_marginal_interventions_line_709_5.qvr" = 1
+"embedded/tests/test_marginal_interventions_line_71_0.qvr" = 1
+"embedded/tests/test_marginal_interventions_line_762_6.qvr" = 1
+"embedded/tests/test_marginal_unit_scores_line_465_5.qvr" = 1
+"embedded/tests/test_marginal_unit_scores_line_532_8.qvr" = 2
+"embedded/tests/test_marginal_unit_scores_line_94_0.qvr" = 1
+"embedded/tests/test_matrix_event_layout_line_90_2.qvr" = 1
+"embedded/tests/test_mcmc_init_strategy_line_20_0.qvr" = 1
+"embedded/tests/test_measure_algebra_line_368_0.qvr" = 1
+"embedded/tests/test_morphism_module_adapter_line_134_0.qvr" = 1
+"embedded/tests/test_ordered_logistic_line_146_0.qvr" = 1
+"embedded/tests/test_ordered_logistic_line_180_1.qvr" = 1
+"embedded/tests/test_ordered_logistic_line_226_2.qvr" = 1
+"embedded/tests/test_ordinal_primitive_renderers_line_556_1.qvr" = 1
+"embedded/tests/test_over_axis_arrays_line_112_1.qvr" = 1
+"embedded/tests/test_plate_conditioning_line_71_0.qvr" = 1
+"embedded/tests/test_plate_line_184_0.qvr" = 1
+"embedded/tests/test_plate_line_217_1.qvr" = 1
+"embedded/tests/test_plate_line_233_2.qvr" = 1
+"embedded/tests/test_plate_line_254_3.qvr" = 2
+"embedded/tests/test_plate_line_295_4.qvr" = 1
+"embedded/tests/test_plate_line_320_5.qvr" = 1
+"embedded/tests/test_plate_line_393_6.qvr" = 1
+"embedded/tests/test_posterior_rng_line_37_0.qvr" = 1
+"embedded/tests/test_prior_projection_line_119_1.qvr" = 1
+"embedded/tests/test_prior_projection_line_14_0.qvr" = 1
+"embedded/tests/test_prior_sampling_line_14_0.qvr" = 1
+"embedded/tests/test_prior_workflows_line_14_0.qvr" = 1
+"embedded/tests/test_prior_workflows_line_193_4.qvr" = 1
+"embedded/tests/test_prior_workflows_line_245_5.qvr" = 1
+"embedded/tests/test_prior_workflows_line_279_6.qvr" = 1
+"embedded/tests/test_prior_workflows_line_311_7.qvr" = 1
+"embedded/tests/test_prior_workflows_line_46_1.qvr" = 1
+"embedded/tests/test_prior_workflows_line_91_3.qvr" = 1
+"embedded/tests/test_program_builders_line_277_2.qvr" = 1
+"embedded/tests/test_program_builders_line_39_1.qvr" = 1
+"embedded/tests/test_program_scopes_line_29_0.qvr" = 1
+"embedded/tests/test_program_theory_line_168_0.qvr" = 1
+"embedded/tests/test_program_theory_line_179_1.qvr" = 1
+"embedded/tests/test_program_theory_line_227_2.qvr" = 1
+"embedded/tests/test_program_theory_line_490_3.qvr" = 1
+"embedded/tests/test_reparam_line_150_0.qvr" = 1
+"embedded/tests/test_reparam_line_255_1.qvr" = 1
+"embedded/tests/test_restricted_family_sampling_line_249_2.qvr" = 1
+"embedded/tests/test_retained_contrasts_line_226_2.qvr" = 1
+"embedded/tests/test_retained_contrasts_line_32_0.qvr" = 1
+"embedded/tests/test_scalar_family_vector_parameters_line_117_1.qvr" = 3
+"embedded/tests/test_shared_variational_runner_line_16_0.qvr" = 1
+"embedded/tests/test_smc_custom_joint_line_18_0.qvr" = 1
+"embedded/tests/test_smc_score_roles_line_19_0.qvr" = 1
+"embedded/tests/test_smc_score_roles_line_206_1.qvr" = 1
+"embedded/tests/test_subsampled_plates_line_219_1.qvr" = 1
+"embedded/tests/test_subsampled_plates_line_476_4.qvr" = 1
+"embedded/tests/test_subsampled_plates_line_53_0.qvr" = 1
+"embedded/tests/test_template_draw_host_data_line_17_0.qvr" = 2
+"embedded/tests/test_tooling_canonical_structure_line_17_0.qvr" = 1
+"embedded/tests/test_tooling_canonical_structure_line_185_4.qvr" = 1
+"embedded/tests/test_tooling_canonical_structure_line_88_3.qvr" = 1
+"embedded/tests/test_traced_graphs_line_124_0.qvr" = 1
+"embedded/tests/test_traced_graphs_line_508_1.qvr" = 1
+"embedded/tests/test_zip_hurdle_mixture_line_108_0.qvr" = 1
+"embedded/tests/test_zip_hurdle_mixture_line_129_1.qvr" = 1
+"embedded/tests/testing/test_entry_point_agreement_line_223_0.qvr" = 1
+"embedded/tests/testing/test_runner_line_452_0.qvr" = 3
+"embedded/tests/transpile/_mutations_line_1280_0.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_106_1.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_115_2.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_124_3.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_133_4.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_142_5.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_151_6.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_160_7.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_169_8.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_178_9.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_185_10.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_192_11.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_198_12.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_204_13.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_210_14.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_218_15.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_226_16.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_236_17.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_246_18.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_254_19.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_267_20.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_276_21.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_469_22.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_492_23.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_502_24.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_512_25.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_522_26.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_531_27.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_545_28.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_556_29.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_566_30.qvr" = 1
+"embedded/tests/transpile/fixtures/_generate_families_line_97_0.qvr" = 1
+"embedded/tests/transpile/test_argument_axes_line_13_0.qvr" = 1
+"embedded/tests/transpile/test_argument_axes_line_85_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_bugslike_line_107_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_bugslike_line_153_2.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_bugslike_line_183_3.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_bugslike_line_270_4.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_church_line_357_0.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_julia_line_43_0.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_julia_line_52_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_julia_line_62_2.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_julia_line_71_3.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_julia_line_79_4.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_julia_line_87_5.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_numpyro_line_101_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_numpyro_line_190_4.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_numpyro_line_210_5.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_numpyro_line_56_0.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_111_3.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_129_4.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_165_5.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_185_6.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_199_7.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_48_0.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_63_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pymc_line_80_2.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pyro_line_108_3.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pyro_line_132_4.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pyro_line_66_0.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pyro_line_80_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_pyro_line_93_2.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_shape_line_285_0.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_stan_line_109_2.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_stan_line_52_0.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_stan_line_70_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_webppl_line_128_1.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_webppl_line_151_2.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_webppl_line_179_3.qvr" = 1
+"embedded/tests/transpile/test_audit_fix_webppl_line_95_0.qvr" = 1
+"embedded/tests/transpile/test_boolean_unary_render_line_19_0.qvr" = 1
+"embedded/tests/transpile/test_boolean_unary_render_line_32_1.qvr" = 1
+"embedded/tests/transpile/test_boolean_unary_render_line_42_2.qvr" = 1
+"embedded/tests/transpile/test_complex_laws_line_34_0.qvr" = 1
+"embedded/tests/transpile/test_complex_laws_line_45_1.qvr" = 1
+"embedded/tests/transpile/test_complex_laws_line_56_2.qvr" = 1
+"embedded/tests/transpile/test_complex_pairs_line_190_2.qvr" = 1
+"embedded/tests/transpile/test_complex_pairs_line_40_0.qvr" = 1
+"embedded/tests/transpile/test_complex_pairs_line_61_1.qvr" = 1
+"embedded/tests/transpile/test_complex_refusals_line_34_0.qvr" = 1
+"embedded/tests/transpile/test_complex_refusals_line_44_1.qvr" = 1
+"embedded/tests/transpile/test_complex_transpile_line_282_4.qvr" = 1
+"embedded/tests/transpile/test_complex_transpile_line_31_0.qvr" = 1
+"embedded/tests/transpile/test_complex_transpile_line_41_1.qvr" = 1
+"embedded/tests/transpile/test_complex_transpile_line_56_2.qvr" = 1
+"embedded/tests/transpile/test_complex_transpile_line_68_3.qvr" = 1
+"embedded/tests/transpile/test_deterministic_carriers_line_31_0.qvr" = 1
+"embedded/tests/transpile/test_deterministic_carriers_line_39_1.qvr" = 1
+"embedded/tests/transpile/test_deterministic_carriers_line_48_2.qvr" = 1
+"embedded/tests/transpile/test_deterministic_carriers_line_57_3.qvr" = 1
+"embedded/tests/transpile/test_deterministic_carriers_line_67_4.qvr" = 1
+"embedded/tests/transpile/test_deterministic_carriers_line_77_5.qvr" = 1
+"embedded/tests/transpile/test_edward2_half_student_numeric_line_13_0.qvr" = 1
+"embedded/tests/transpile/test_edward2_observed_line_19_0.qvr" = 1
+"embedded/tests/transpile/test_effect_target_outputs_line_24_0.qvr" = 1
+"embedded/tests/transpile/test_expected_offsets_line_233_1.qvr" = 1
+"embedded/tests/transpile/test_expected_offsets_line_246_2.qvr" = 1
+"embedded/tests/transpile/test_expected_offsets_line_262_3.qvr" = 1
+"embedded/tests/transpile/test_expected_offsets_line_273_4.qvr" = 1
+"embedded/tests/transpile/test_experiment_declarations_line_15_0.qvr" = 1
+"embedded/tests/transpile/test_experiment_declarations_line_39_2.qvr" = 1
+"embedded/tests/transpile/test_export_equivalence_line_1460_0.qvr" = 1
+"embedded/tests/transpile/test_external_syntax_line_43_0.qvr" = 1
+"embedded/tests/transpile/test_external_syntax_line_59_1.qvr" = 1
+"embedded/tests/transpile/test_finite_axes_targets_line_107_1.qvr" = 1
+"embedded/tests/transpile/test_finite_axes_targets_line_23_0.qvr" = 1
+"embedded/tests/transpile/test_first_order_export_line_217_2.qvr" = 1
+"embedded/tests/transpile/test_first_order_export_line_244_3.qvr" = 1
+"embedded/tests/transpile/test_first_order_export_line_40_0.qvr" = 1
+"embedded/tests/transpile/test_first_order_export_line_61_1.qvr" = 1
+"embedded/tests/transpile/test_gallery_model_bindings_line_107_3.qvr" = 1
+"embedded/tests/transpile/test_gallery_model_bindings_line_67_1.qvr" = 1
+"embedded/tests/transpile/test_gallery_model_bindings_line_85_2.qvr" = 1
+"embedded/tests/transpile/test_gp_targets_line_57_0.qvr" = 1
+"embedded/tests/transpile/test_grafted_helper_order_line_19_1.qvr" = 1
+"embedded/tests/transpile/test_grafted_helper_order_line_30_2.qvr" = 1
+"embedded/tests/transpile/test_grouped_marginalize_via_map_line_37_0.qvr" = 1
+"embedded/tests/transpile/test_grouped_marginalize_via_map_line_55_1.qvr" = 1
+"embedded/tests/transpile/test_integer_division_render_line_16_0.qvr" = 1
+"embedded/tests/transpile/test_ir_renderer_mutation_line_36_0.qvr" = 1
+"embedded/tests/transpile/test_ir_renderer_mutation_line_45_1.qvr" = 1
+"embedded/tests/transpile/test_julia_literals_line_16_0.qvr" = 1
+"embedded/tests/transpile/test_lens_laws_line_45_0.qvr" = 1
+"embedded/tests/transpile/test_lkj_cholesky_numeric_line_30_0.qvr" = 1
+"embedded/tests/transpile/test_log_space_family_numeric_line_29_0.qvr" = 1
+"embedded/tests/transpile/test_marginalize_numeric_line_109_1.qvr" = 1
+"embedded/tests/transpile/test_marginalize_numeric_line_95_0.qvr" = 1
+"embedded/tests/transpile/test_mixture_mass_line_287_1.qvr" = 1
+"embedded/tests/transpile/test_mixture_mass_line_30_0.qvr" = 1
+"embedded/tests/transpile/test_mixture_mass_line_334_2.qvr" = 1
+"embedded/tests/transpile/test_named_axis_collections_line_42_0.qvr" = 1
+"embedded/tests/transpile/test_native_laws_line_19_0.qvr" = 1
+"embedded/tests/transpile/test_native_laws_line_30_1.qvr" = 1
+"embedded/tests/transpile/test_observation_weight_runtimes_line_26_0.qvr" = 1
+"embedded/tests/transpile/test_plan_line_104_6.qvr" = 1
+"embedded/tests/transpile/test_plan_line_141_7.qvr" = 1
+"embedded/tests/transpile/test_plan_line_351_8.qvr" = 2
+"embedded/tests/transpile/test_plan_line_377_9.qvr" = 1
+"embedded/tests/transpile/test_plan_line_39_0.qvr" = 1
+"embedded/tests/transpile/test_plan_line_428_10.qvr" = 1
+"embedded/tests/transpile/test_plan_line_53_1.qvr" = 1
+"embedded/tests/transpile/test_plan_line_66_2.qvr" = 1
+"embedded/tests/transpile/test_plan_line_79_3.qvr" = 1
+"embedded/tests/transpile/test_plan_line_88_4.qvr" = 1
+"embedded/tests/transpile/test_plan_line_96_5.qvr" = 1
+"embedded/tests/transpile/test_pymc_select_line_24_0.qvr" = 1
+"embedded/tests/transpile/test_pymc_select_line_61_1.qvr" = 1
+"embedded/tests/transpile/test_pyro_artifact_imports_line_38_0.qvr" = 1
+"embedded/tests/transpile/test_pyro_artifact_imports_line_97_4.qvr" = 1
+"embedded/tests/transpile/test_pyro_bernoulli_score_line_14_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_boundary_line_264_8.qvr" = 1
+"embedded/tests/transpile/test_qiec_boundary_line_38_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_boundary_line_405_9.qvr" = 2
+"embedded/tests/transpile/test_qiec_boundary_line_48_1.qvr" = 1
+"embedded/tests/transpile/test_qiec_boundary_line_50_2.qvr" = 1
+"embedded/tests/transpile/test_qiec_call_identities_line_24_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_calls_line_182_4.qvr" = 1
+"embedded/tests/transpile/test_qiec_calls_line_211_5.qvr" = 1
+"embedded/tests/transpile/test_qiec_calls_line_26_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_calls_line_48_1.qvr" = 1
+"embedded/tests/transpile/test_qiec_calls_line_68_2.qvr" = 1
+"embedded/tests/transpile/test_qiec_calls_line_79_3.qvr" = 1
+"embedded/tests/transpile/test_qiec_patterns_transpile_line_157_1.qvr" = 1
+"embedded/tests/transpile/test_qiec_patterns_transpile_line_158_2.qvr" = 1
+"embedded/tests/transpile/test_qiec_program_collections_line_184_2.qvr" = 1
+"embedded/tests/transpile/test_qiec_program_collections_line_28_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_pyro_addressed_scores_line_18_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_pyro_addressed_scores_line_85_1.qvr" = 1
+"embedded/tests/transpile/test_qiec_pyro_normal_fixed_noise_line_32_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_pyro_normal_fixed_noise_line_74_1.qvr" = 1
+"embedded/tests/transpile/test_qiec_renderers_line_233_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_renderers_piece_234_1.qvr" = 1
+"embedded/tests/transpile/test_qiec_shared_bindings_line_170_0.qvr" = 1
+"embedded/tests/transpile/test_qiec_shared_bindings_line_204_1.qvr" = 1
+"embedded/tests/transpile/test_qvr_source_security_line_300_6.qvr" = 1
+"embedded/tests/transpile/test_record_axis_labels_line_126_1.qvr" = 1
+"embedded/tests/transpile/test_record_axis_labels_line_26_0.qvr" = 1
+"embedded/tests/transpile/test_semiring_layer_line_19_1.qvr" = 1
+"embedded/tests/transpile/test_semiring_layer_line_31_2.qvr" = 1
+"embedded/tests/transpile/test_stan_scalar_intervals_line_109_1.qvr" = 1
+"embedded/tests/transpile/test_stan_scalar_intervals_line_152_3.qvr" = 1
+"embedded/tests/transpile/test_static_preflight_reuse_line_18_0.qvr" = 1
+"embedded/tests/transpile/test_static_preflight_reuse_line_46_1.qvr" = 1
+"embedded/tests/transpile/test_stdlib_modules_line_22_0.qvr" = 1
+"embedded/tests/transpile/test_string_primitives_render_line_23_0.qvr" = 1
+"embedded/tests/transpile/test_structural_line_185_1.qvr" = 1
+"embedded/tests/transpile/test_structural_line_22_0.qvr" = 1
+"embedded/tests/transpile/test_structural_line_243_2.qvr" = 1
+"embedded/tests/transpile/test_theory_layer_render_line_18_0.qvr" = 1
+"embedded/tests/transpile/test_tui_transpile_line_23_0.qvr" = 1
+"embedded/tests/transpile/test_tunnel_probe_line_30_0.qvr" = 1
+"embedded/tests/transpile/test_undeclared_names_line_40_0.qvr" = 1
+"embedded/tests/transpile/test_vector_location_render_line_27_0.qvr" = 1
+"embedded/tests/transpile/test_via_index_map_numeric_line_69_0.qvr" = 1
+"regression.qvr" = 1
+"tests/benchmarks/models/bayes_linear_regression.qvr" = 1
+"tests/benchmarks/models/beta_bernoulli.qvr" = 1
+"tests/benchmarks/models/correlated_regression.qvr" = 1
+"tests/benchmarks/models/eight_schools_centered.qvr" = 1
+"tests/benchmarks/models/eight_schools_noncentered.qvr" = 1
+"tests/benchmarks/models/gamma_exponential.qvr" = 1
+"tests/benchmarks/models/half_normal_scale.qvr" = 1
+"tests/benchmarks/models/ill_conditioned_mvn.qvr" = 1
+"tests/benchmarks/models/neal_funnel.qvr" = 1
+"tests/benchmarks/models/normal_inverse_gamma.qvr" = 1
+"tests/benchmarks/models/normal_normal.qvr" = 1
+"tests/benchmarks/models/truncated_normal_recovery.qvr" = 1
+"tests/cli/release_values/controls/v0.97.0/halved_count.qvr" = 2
+"tests/cli/release_values/controls/v0.97.0/last_axis_parameters.qvr" = 1
+"tests/fixtures/modules/rsa/model.qvr" = 1
+"tests/fixtures/modules/rsa/single.qvr" = 1
+"tests/fixtures/qiec/ambiguous_deduction.qvr" = 1
+"tests/fixtures/qiec/discharged_handlers.qvr" = 1
+"tests/fixtures/qiec/effectful_probabilistic_helper.qvr" = 1
+"tests/fixtures/qiec/grouped_marginalization.qvr" = 1
+"tests/fixtures/qiec/network_decoder.qvr" = 1
+"tests/fixtures/qvr/ccg_rules.qvr" = 1
+"tests/fixtures/qvr/grouped_topic_mixture.qvr" = 1
+"tests/fixtures/qvr/lambek_rules.qvr" = 1
+"tests/stdlib/specs/ccg.qvr" = 1
+"tests/stdlib/specs/lambek.qvr" = 1
+"tests/stdlib/specs/semantics.qvr" = 3
+"tests/testing/fixtures/ccg_suite.qvr" = 1
+"tests/transpile/fixtures/audit/horseshoe_decomposed.qvr" = 1
+"tests/transpile/fixtures/axes/gp_event_axis.qvr" = 1
+"tests/transpile/fixtures/axes/gp_features.qvr" = 1
+"tests/transpile/fixtures/axes/matrix_kronecker.qvr" = 1
+"tests/transpile/fixtures/axes/observe_independent_array.qvr" = 1
+"tests/transpile/fixtures/axes/scalar_iid_plate.qvr" = 1
+"tests/transpile/fixtures/axes/scalar_implicit.qvr" = 1
+"tests/transpile/fixtures/axes/scalar_independent_array.qvr" = 1
+"tests/transpile/fixtures/axes/vector_event_axis.qvr" = 1
+"tests/transpile/fixtures/axes/vector_independent_array.qvr" = 1
+"tests/transpile/fixtures/axes/vector_over_iid.qvr" = 1
+"tests/transpile/fixtures/families/additivelogrationormal.qvr" = 1
+"tests/transpile/fixtures/families/armaseries.qvr" = 1
+"tests/transpile/fixtures/families/asymmetriclaplace.qvr" = 1
+"tests/transpile/fixtures/families/bernoulli.qvr" = 1
+"tests/transpile/fixtures/families/bernsteinhazard.qvr" = 1
+"tests/transpile/fixtures/families/beta.qvr" = 1
+"tests/transpile/fixtures/families/betabinomial.qvr" = 1
+"tests/transpile/fixtures/families/binomial.qvr" = 1
+"tests/transpile/fixtures/families/categorical.qvr" = 1
+"tests/transpile/fixtures/families/cauchy.qvr" = 1
+"tests/transpile/fixtures/families/chi2.qvr" = 1
+"tests/transpile/fixtures/families/complexnormal.qvr" = 1
+"tests/transpile/fixtures/families/complexwishart.qvr" = 1
+"tests/transpile/fixtures/families/compoisson.qvr" = 1
+"tests/transpile/fixtures/families/continuousbernoulli.qvr" = 1
+"tests/transpile/fixtures/families/covarianceseries.qvr" = 1
+"tests/transpile/fixtures/families/dirichlet.qvr" = 1
+"tests/transpile/fixtures/families/dirichletmultinomial.qvr" = 1
+"tests/transpile/fixtures/families/discreteweibull.qvr" = 1
+"tests/transpile/fixtures/families/exgaussian.qvr" = 1
+"tests/transpile/fixtures/families/exponential.qvr" = 1
+"tests/transpile/fixtures/families/extendedbeta.qvr" = 1
+"tests/transpile/fixtures/families/fishersnedecor.qvr" = 1
+"tests/transpile/fixtures/families/frechet.qvr" = 1
+"tests/transpile/fixtures/families/gamma.qvr" = 1
+"tests/transpile/fixtures/families/gaussianmarkov.qvr" = 1
+"tests/transpile/fixtures/families/generalizedextremevalue.qvr" = 1
+"tests/transpile/fixtures/families/generalizedpareto.qvr" = 1
+"tests/transpile/fixtures/families/geometric.qvr" = 1
+"tests/transpile/fixtures/families/gp.qvr" = 1
+"tests/transpile/fixtures/families/grouplaplace.qvr" = 1
+"tests/transpile/fixtures/families/gumbel.qvr" = 1
+"tests/transpile/fixtures/families/halfcauchy.qvr" = 1
+"tests/transpile/fixtures/families/halfnormal.qvr" = 1
+"tests/transpile/fixtures/families/halfstudentt.qvr" = 1
+"tests/transpile/fixtures/families/horseshoe.qvr" = 1
+"tests/transpile/fixtures/families/hurdlegamma.qvr" = 1
+"tests/transpile/fixtures/families/hurdlelognormal.qvr" = 1
+"tests/transpile/fixtures/families/hurdlenegativebinomial.qvr" = 1
+"tests/transpile/fixtures/families/hurdlepoisson.qvr" = 1
+"tests/transpile/fixtures/families/independent.qvr" = 1
+"tests/transpile/fixtures/families/inversegamma.qvr" = 1
+"tests/transpile/fixtures/families/inversegaussian.qvr" = 1
+"tests/transpile/fixtures/families/inversewishart.qvr" = 1
+"tests/transpile/fixtures/families/kumaraswamy.qvr" = 1
+"tests/transpile/fixtures/families/laplace.qvr" = 1
+"tests/transpile/fixtures/families/lkjcholesky.qvr" = 1
+"tests/transpile/fixtures/families/loggamma.qvr" = 1
+"tests/transpile/fixtures/families/logistic.qvr" = 1
+"tests/transpile/fixtures/families/logisticnormal.qvr" = 1
+"tests/transpile/fixtures/families/logitbeta.qvr" = 1
+"tests/transpile/fixtures/families/logitnormal.qvr" = 1
+"tests/transpile/fixtures/families/lognormal.qvr" = 1
+"tests/transpile/fixtures/families/lowrankmvn.qvr" = 1
+"tests/transpile/fixtures/families/matrixnormal.qvr" = 1
+"tests/transpile/fixtures/families/mixture.qvr" = 1
+"tests/transpile/fixtures/families/mixturenormal.qvr" = 1
+"tests/transpile/fixtures/families/multinomial.qvr" = 1
+"tests/transpile/fixtures/families/multivariatenormal.qvr" = 1
+"tests/transpile/fixtures/families/multivariatestudentt.qvr" = 1
+"tests/transpile/fixtures/families/negativebinomial.qvr" = 1
+"tests/transpile/fixtures/families/normal.qvr" = 1
+"tests/transpile/fixtures/families/onehotcategorical.qvr" = 1
+"tests/transpile/fixtures/families/orderedlogistic.qvr" = 1
+"tests/transpile/fixtures/families/pareto.qvr" = 1
+"tests/transpile/fixtures/families/poisson.qvr" = 1
+"tests/transpile/fixtures/families/relaxedonehotcategorical.qvr" = 1
+"tests/transpile/fixtures/families/sarseries.qvr" = 1
+"tests/transpile/fixtures/families/shiftedlognormal.qvr" = 1
+"tests/transpile/fixtures/families/skewnormal.qvr" = 1
+"tests/transpile/fixtures/families/studentt.qvr" = 1
+"tests/transpile/fixtures/families/transformed.qvr" = 1
+"tests/transpile/fixtures/families/truncatednormal.qvr" = 1
+"tests/transpile/fixtures/families/uniform.qvr" = 1
+"tests/transpile/fixtures/families/vonmises.qvr" = 1
+"tests/transpile/fixtures/families/weibull.qvr" = 1
+"tests/transpile/fixtures/families/wiener.qvr" = 1
+"tests/transpile/fixtures/families/wishart.qvr" = 1
+"tests/transpile/fixtures/families/zeroinflatedasymmetriclaplace.qvr" = 1
+"tests/transpile/fixtures/families/zeroinflatedbetabinomial.qvr" = 1
+"tests/transpile/fixtures/families/zeroinflatedbinomial.qvr" = 1
+"tests/transpile/fixtures/families/zeroinflatednegativebinomial.qvr" = 1
+"tests/transpile/fixtures/families/zeroinflatedpoisson.qvr" = 1
+"tests/transpile/fixtures/families/zerooneinflatedbeta.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_binary_min_max.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_concat_slice.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_concat_slice_matrix.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_binop.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_call.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_factor.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_index.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_lambda.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_list.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_literal.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_method_call.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_string.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_unary.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_expr_var.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_factor_index_arithmetic.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_fold_shared_accumulator.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_function_identity.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_host_matrix_row.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_int_division.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_observed_read.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_pairwise_gather.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_plated_list_operand.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_pow.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_real_division.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_real_literals.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_reduce_event.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_reduce_matrix.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_reduce_nested.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_reduce_plate.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_row_gather.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_row_gather_drawn.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_row_gather_sampled.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_scalar_from_plate.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_score_host_weight.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_select.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_slice_gather.qvr" = 1
+"tests/transpile/fixtures/let_expressions/let_template_substitution.qvr" = 2
+"tests/transpile/fixtures/let_expressions/let_tensor_builtins.qvr" = 1
+"tests/transpile/fixtures/options/option_call.qvr" = 1
+"tests/transpile/fixtures/options/option_list.qvr" = 1
+"tests/transpile/fixtures/options/option_name.qvr" = 1
+"tests/transpile/fixtures/options/option_string.qvr" = 1
+"tests/transpile/fixtures/statements/bundle_decl.qvr" = 1
+"tests/transpile/fixtures/statements/category_decl.qvr" = 1
+"tests/transpile/fixtures/statements/contraction_decl.qvr" = 1
+"tests/transpile/fixtures/statements/decoder_decl.qvr" = 1
+"tests/transpile/fixtures/statements/deduction_decl.qvr" = 1
+"tests/transpile/fixtures/statements/encoder_decl.qvr" = 1
+"tests/transpile/fixtures/statements/export_decl.qvr" = 1
+"tests/transpile/fixtures/statements/let_decl.qvr" = 1
+"tests/transpile/fixtures/statements/loss_decl.qvr" = 1
+"tests/transpile/fixtures/statements/object_decl_finset.qvr" = 1
+"tests/transpile/fixtures/statements/object_decl_real.qvr" = 1
+"tests/transpile/fixtures/statements/program_decl_scalar.qvr" = 1
+"tests/transpile/fixtures/statements/rule_decl.qvr" = 1
+"tests/transpile/fixtures/statements/schema_decl.qvr" = 1
+"tests/transpile/fixtures/statements/syntax_decl.qvr" = 1
+"tests/transpile/fixtures/steps/call_lowered_pure.qvr" = 1
+"tests/transpile/fixtures/steps/call_step.qvr" = 1
+"tests/transpile/fixtures/steps/function_linear.qvr" = 1
+"tests/transpile/fixtures/steps/function_positions.qvr" = 1
+"tests/transpile/fixtures/steps/function_self_attention.qvr" = 1
+"tests/transpile/fixtures/steps/kernel_latent_weights.qvr" = 1
+"tests/transpile/fixtures/steps/let_step.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_bernoulli_logits.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_body_let_chain.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_body_plated_let.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_factor_let_rows.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_gathered_prior_data.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_latent_gather.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_latent_value.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_let_probs.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_let_vector_probs.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_per_group_prior_shared_class.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_shared_prior_scalar_let.qvr" = 1
+"tests/transpile/fixtures/steps/marginalize_step.qvr" = 1
+"tests/transpile/fixtures/steps/observe_alr_reference.qvr" = 1
+"tests/transpile/fixtures/steps/observe_arma_series_optional.qvr" = 1
+"tests/transpile/fixtures/steps/observe_bernoulli_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_bernoulli_logits_rows.qvr" = 1
+"tests/transpile/fixtures/steps/observe_bernstein_hazard_log_rate.qvr" = 1
+"tests/transpile/fixtures/steps/observe_binomial_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_class_code.qvr" = 1
+"tests/transpile/fixtures/steps/observe_com_poisson_log_rate.qvr" = 1
+"tests/transpile/fixtures/steps/observe_constrained_gaussian_markov.qvr" = 1
+"tests/transpile/fixtures/steps/observe_continuous_bernoulli_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_covariance_series_optional.qvr" = 1
+"tests/transpile/fixtures/steps/observe_dirichlet_multinomial.qvr" = 1
+"tests/transpile/fixtures/steps/observe_gather_event_vector.qvr" = 1
+"tests/transpile/fixtures/steps/observe_gather_matrix_row.qvr" = 1
+"tests/transpile/fixtures/steps/observe_geometric_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_intrinsic_gaussian_markov.qvr" = 1
+"tests/transpile/fixtures/steps/observe_logits_data.qvr" = 1
+"tests/transpile/fixtures/steps/observe_matrix_normal_col_factor.qvr" = 1
+"tests/transpile/fixtures/steps/observe_matrix_normal_row_factor.qvr" = 1
+"tests/transpile/fixtures/steps/observe_multinomial_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_multivariate_student_covariance.qvr" = 1
+"tests/transpile/fixtures/steps/observe_multivariate_student_factor.qvr" = 1
+"tests/transpile/fixtures/steps/observe_multivariate_student_precision.qvr" = 1
+"tests/transpile/fixtures/steps/observe_mvn_host_factor.qvr" = 1
+"tests/transpile/fixtures/steps/observe_mvn_lkj_factor.qvr" = 1
+"tests/transpile/fixtures/steps/observe_negative_binomial_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_onehot_categorical_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_ordered_probit.qvr" = 1
+"tests/transpile/fixtures/steps/observe_ordinal_code.qvr" = 1
+"tests/transpile/fixtures/steps/observe_over_vector_location.qvr" = 1
+"tests/transpile/fixtures/steps/observe_per_row_datum_scale.qvr" = 1
+"tests/transpile/fixtures/steps/observe_per_row_gamma_rate.qvr" = 1
+"tests/transpile/fixtures/steps/observe_plated_vector_location.qvr" = 1
+"tests/transpile/fixtures/steps/observe_probs_data.qvr" = 1
+"tests/transpile/fixtures/steps/observe_relaxed_bernoulli_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_relaxed_onehot_logits.qvr" = 1
+"tests/transpile/fixtures/steps/observe_sar_series_optional.qvr" = 1
+"tests/transpile/fixtures/steps/observe_shared_probs_vector.qvr" = 1
+"tests/transpile/fixtures/steps/observe_step.qvr" = 1
+"tests/transpile/fixtures/steps/observe_vector_location_latent.qvr" = 1
+"tests/transpile/fixtures/steps/observe_vector_location_let.qvr" = 1
+"tests/transpile/fixtures/steps/observe_vector_parameter_data.qvr" = 1
+"tests/transpile/fixtures/steps/observe_vector_scale_rate.qvr" = 1
+"tests/transpile/fixtures/steps/observe_weighted.qvr" = 1
+"tests/transpile/fixtures/steps/return_step.qvr" = 1
+"tests/transpile/fixtures/steps/sample_bernoulli_logits.qvr" = 1
+"tests/transpile/fixtures/steps/sample_class_code.qvr" = 1
+"tests/transpile/fixtures/steps/sample_dirichlet_sampled_concentration.qvr" = 1
+"tests/transpile/fixtures/steps/sample_inverse_wishart_factor.qvr" = 1
+"tests/transpile/fixtures/steps/sample_matrix_normal.qvr" = 1
+"tests/transpile/fixtures/steps/sample_mvn_covariance.qvr" = 1
+"tests/transpile/fixtures/steps/sample_mvn_factor.qvr" = 1
+"tests/transpile/fixtures/steps/sample_mvn_host_loc.qvr" = 1
+"tests/transpile/fixtures/steps/sample_mvn_precision.qvr" = 1
+"tests/transpile/fixtures/steps/sample_mvn_sampled_loc.qvr" = 1
+"tests/transpile/fixtures/steps/sample_onehot_probs.qvr" = 1
+"tests/transpile/fixtures/steps/sample_onehot_sampled_probs.qvr" = 1
+"tests/transpile/fixtures/steps/sample_relaxed_onehot_probs.qvr" = 1
+"tests/transpile/fixtures/steps/sample_step.qvr" = 1
+"tests/transpile/fixtures/steps/sample_vector_location.qvr" = 1
+"tests/transpile/fixtures/steps/sample_wishart_covariance.qvr" = 1
+"tests/transpile/fixtures/steps/sample_wishart_factor.qvr" = 1
+"tests/transpile/fixtures/steps/sample_wishart_host_factor.qvr" = 1
+"tests/transpile/fixtures/steps/sample_wishart_precision.qvr" = 1
+"tests/transpile/fixtures/steps/scan_bidirectional.qvr" = 7
+"tests/transpile/fixtures/steps/scan_cell_reads_matrix.qvr" = 5
+"tests/transpile/fixtures/steps/scan_cell_reads_matrix_data.qvr" = 3
+"tests/transpile/fixtures/steps/scan_cell_reads_vector.qvr" = 5
+"tests/transpile/fixtures/steps/scan_initial_binding.qvr" = 3
+"tests/transpile/fixtures/steps/scan_marginal_chain.qvr" = 2
+"tests/transpile/fixtures/steps/scan_marginal_gaussian_chain.qvr" = 2
+"tests/transpile/fixtures/steps/scan_outputs_all.qvr" = 5
+"tests/transpile/fixtures/steps/scan_reverse.qvr" = 3
+"tests/transpile/fixtures/steps/score_step.qvr" = 1
+
+[[uncompared]]
+cause = "the previous release refuses the file: ParseError:"
+reason = "The previous release's parser refuses the text, so it gave no value to compare. The texts are docstrings, templates whose placeholders a test fills, and sources that a test holds to the parser's refusal. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/benchmarks/parity/test_simulation_based_line_1_0.qvr",
+    "embedded/tests/cli/release_values/compare_releases_line_1197_1.qvr",
+    "embedded/tests/cli/release_values/compare_releases_line_1256_2.qvr",
+    "embedded/tests/cli/release_values/compare_releases_line_206_0.qvr",
+    "embedded/tests/cli/release_values/read_programs_line_441_0.qvr",
+    "embedded/tests/cli/test_checked_lowerings_line_1_0.qvr",
+    "embedded/tests/cli/test_hash_cache_cli_line_93_2.qvr",
+    "embedded/tests/cli/test_migrate_call_bindings_line_125_13.qvr",
+    "embedded/tests/cli/test_migrate_call_bindings_line_156_16.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_660_0.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_674_2.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_690_3.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_369_24.qvr",
+    "embedded/tests/cli/test_migrate_kernel_draw_readings_line_246_1.qvr",
+    "embedded/tests/cli/test_migrate_kernel_draw_readings_line_46_0.qvr",
+    "embedded/tests/cli/test_migrate_keywords_line_14_0.qvr",
+    "embedded/tests/cli/test_migrate_named_class_values_line_106_8.qvr",
+    "embedded/tests/cli/test_migrate_named_class_values_line_88_6.qvr",
+    "embedded/tests/cli/test_migrate_scan_bindings_line_134_3.qvr",
+    "embedded/tests/cli/test_migrate_simplex_literals_line_36_0.qvr",
+    "embedded/tests/cli/test_migrate_telescopes_line_67_0.qvr",
+    "embedded/tests/cli/test_release_values_line_101_0.qvr",
+    "embedded/tests/cli/test_release_values_line_895_8.qvr",
+    "embedded/tests/cli/test_release_values_line_949_9.qvr",
+    "embedded/tests/cli/test_release_values_line_950_10.qvr",
+    "embedded/tests/cli/test_repl_explore_line_103_0.qvr",
+    "embedded/tests/cli/test_repl_scoped_line_124_0.qvr",
+    "embedded/tests/cli/test_repl_scoped_line_160_1.qvr",
+    "embedded/tests/cli/test_repl_scoped_line_234_4.qvr",
+    "embedded/tests/continuous/test_plated_matrix_draws_line_20_0.qvr",
+    "embedded/tests/continuous/test_plated_matrix_draws_line_34_1.qvr",
+    "embedded/tests/dsl/deductions/test_data_value_types_line_1_0.qvr",
+    "embedded/tests/dsl/deductions/test_member_names_line_1_0.qvr",
+    "embedded/tests/dsl/deductions/test_member_names_line_259_1.qvr",
+    "embedded/tests/dsl/deductions/test_signature_lexical_parts_line_294_4.qvr",
+    "embedded/tests/dsl/deductions/test_signature_lexical_parts_line_33_0.qvr",
+    "embedded/tests/dsl/deductions/test_signature_lexical_parts_line_89_2.qvr",
+    "embedded/tests/dsl/test_applied_type_objects_line_152_2.qvr",
+    "embedded/tests/dsl/test_axis_transpile_line_26_0.qvr",
+    "embedded/tests/dsl/test_case_on_known_tags_line_1_0.qvr",
+    "embedded/tests/dsl/test_chain_cell_computations_line_465_4.qvr",
+    "embedded/tests/dsl/test_chain_cell_computations_line_62_0.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_365_9.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_387_11.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_539_17.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_539_18.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_539_19.qvr",
+    "embedded/tests/dsl/test_concat_slice_line_211_1.qvr",
+    "embedded/tests/dsl/test_declared_bijectors_line_316_3.qvr",
+    "embedded/tests/dsl/test_declared_bijectors_line_358_4.qvr",
+    "embedded/tests/dsl/test_declared_family_plates_line_39_0.qvr",
+    "embedded/tests/dsl/test_declared_family_plates_line_62_1.qvr",
+    "embedded/tests/dsl/test_declared_family_statics_line_297_10.qvr",
+    "embedded/tests/dsl/test_deduction_outcomes_line_205_4.qvr",
+    "embedded/tests/dsl/test_deduction_outcomes_line_274_6.qvr",
+    "embedded/tests/dsl/test_diagnostic_suggestions_line_147_3.qvr",
+    "embedded/tests/dsl/test_diagnostic_suggestions_line_151_4.qvr",
+    "embedded/tests/dsl/test_diagnostic_suggestions_line_67_1.qvr",
+    "embedded/tests/dsl/test_draw_argument_indices_line_120_1.qvr",
+    "embedded/tests/dsl/test_draw_argument_indices_line_166_3.qvr",
+    "embedded/tests/dsl/test_draw_argument_records_line_23_0.qvr",
+    "embedded/tests/dsl/test_draw_shape_agreement_line_32_0.qvr",
+    "embedded/tests/dsl/test_fin_values_line_407_0.qvr",
+    "embedded/tests/dsl/test_fin_values_line_472_1.qvr",
+    "embedded/tests/dsl/test_finite_family_items_line_205_1.qvr",
+    "embedded/tests/dsl/test_finite_positions_line_156_0.qvr",
+    "embedded/tests/dsl/test_finite_positions_line_358_2.qvr",
+    "embedded/tests/dsl/test_finite_positions_line_429_4.qvr",
+    "embedded/tests/dsl/test_finite_positions_line_482_6.qvr",
+    "embedded/tests/dsl/test_free_name_shapes_line_24_0.qvr",
+    "embedded/tests/dsl/test_gather_arguments_line_27_0.qvr",
+    "embedded/tests/dsl/test_gaussian_chain_marginalization_line_46_0.qvr",
+    "embedded/tests/dsl/test_grouped_identity_index_map_line_1_0.qvr",
+    "embedded/tests/dsl/test_guarded_key_plan_line_47_0.qvr",
+    "embedded/tests/dsl/test_handler_fitting_line_206_2.qvr",
+    "embedded/tests/dsl/test_handler_fitting_line_323_4.qvr",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_118_3.qvr",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_118_4.qvr",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_118_5.qvr",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_273_10.qvr",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_273_9.qvr",
+    "embedded/tests/dsl/test_kernel_family_arguments_line_26_0.qvr",
+    "embedded/tests/dsl/test_kernel_family_arguments_line_36_1.qvr",
+    "embedded/tests/dsl/test_law_draws_line_1_0.qvr",
+    "embedded/tests/dsl/test_law_parameter_draws_line_29_0.qvr",
+    "embedded/tests/dsl/test_linalg_builtins_line_1090_14.qvr",
+    "embedded/tests/dsl/test_linalg_builtins_line_155_2.qvr",
+    "embedded/tests/dsl/test_linalg_builtins_line_263_5.qvr",
+    "embedded/tests/dsl/test_linalg_builtins_line_770_10.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_112_7.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_112_8.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_112_9.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_130_11.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_145_14.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_145_15.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_1_0.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_87_3.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_87_4.qvr",
+    "embedded/tests/dsl/test_lowered_calls_line_176_1.qvr",
+    "embedded/tests/dsl/test_manifold_pushforwards_line_1_0.qvr",
+    "embedded/tests/dsl/test_markov_chain_marginalization_line_39_0.qvr",
+    "embedded/tests/dsl/test_markov_chain_marginalization_line_61_1.qvr",
+    "embedded/tests/dsl/test_matmul_extents_line_21_0.qvr",
+    "embedded/tests/dsl/test_module_golden_line_88_0.qvr",
+    "embedded/tests/dsl/test_named_axes_of_families_line_119_4.qvr",
+    "embedded/tests/dsl/test_native_tabulations_line_1_0.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_231_16.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_231_18.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_245_20.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_259_23.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_259_25.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_259_26.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_259_28.qvr",
+    "embedded/tests/dsl/test_nominal_class_latents_line_1_0.qvr",
+    "embedded/tests/dsl/test_nominal_class_latents_line_215_6.qvr",
+    "embedded/tests/dsl/test_observation_weights_line_63_1.qvr",
+    "embedded/tests/dsl/test_observation_weights_line_86_4.qvr",
+    "embedded/tests/dsl/test_packed_boolean_plan_line_30_0.qvr",
+    "embedded/tests/dsl/test_parameter_batches_line_1_0.qvr",
+    "embedded/tests/dsl/test_parameter_batches_line_23_1.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_1_0.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_27_1.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_28_2.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_45_4.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_126_5.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_137_7.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_226_16.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_261_20.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_261_22.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_283_26.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_283_27.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_293_29.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_86_1.qvr",
+    "embedded/tests/dsl/test_pointwise_gather_line_175_3.qvr",
+    "embedded/tests/dsl/test_pointwise_gather_line_1_0.qvr",
+    "embedded/tests/dsl/test_pointwise_gather_line_29_1.qvr",
+    "embedded/tests/dsl/test_position_indexed_inputs_line_24_0.qvr",
+    "embedded/tests/dsl/test_position_indexed_inputs_line_75_1.qvr",
+    "embedded/tests/dsl/test_posterior_block_parameters_line_20_0.qvr",
+    "embedded/tests/dsl/test_program_annotated_values_line_50_0.qvr",
+    "embedded/tests/dsl/test_program_call_static_arguments_line_180_7.qvr",
+    "embedded/tests/dsl/test_program_call_step_constructor_line_103_0.qvr",
+    "embedded/tests/dsl/test_program_call_step_constructor_line_167_3.qvr",
+    "embedded/tests/dsl/test_program_elaboration_line_1694_31.qvr",
+    "embedded/tests/dsl/test_program_function_arguments_line_69_1.qvr",
+    "embedded/tests/dsl/test_program_module_parameters_line_30_0.qvr",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_153_9.qvr",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_252_19.qvr",
+    "embedded/tests/dsl/test_program_score_of_computation_call_line_29_0.qvr",
+    "embedded/tests/dsl/test_program_template_let_forms_line_111_1.qvr",
+    "embedded/tests/dsl/test_program_template_let_forms_line_130_3.qvr",
+    "embedded/tests/dsl/test_program_template_let_forms_line_141_5.qvr",
+    "embedded/tests/dsl/test_program_template_let_forms_line_1_0.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_141_10.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_141_8.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_141_9.qvr",
+    "embedded/tests/dsl/test_projected_lexical_plan_line_25_0.qvr",
+    "embedded/tests/dsl/test_qiec_shared_bindings_line_148_0.qvr",
+    "embedded/tests/dsl/test_relation_tables_line_366_0.qvr",
+    "embedded/tests/dsl/test_relation_tables_line_568_2.qvr",
+    "embedded/tests/dsl/test_reserved_binders_line_159_2.qvr",
+    "embedded/tests/dsl/test_reserved_binders_line_24_0.qvr",
+    "embedded/tests/dsl/test_scan_cell_tensor_scope_line_83_0.qvr",
+    "embedded/tests/dsl/test_select_line_228_3.qvr",
+    "embedded/tests/dsl/test_shared_family_axes_line_21_0.qvr",
+    "embedded/tests/dsl/test_shared_family_axes_line_32_1.qvr",
+    "embedded/tests/dsl/test_site_sharing_line_27_0.qvr",
+    "embedded/tests/dsl/test_sites_line_45_1.qvr",
+    "embedded/tests/dsl/test_structured_kernels_line_35_0.qvr",
+    "embedded/tests/dsl/test_sum_values_line_287_0.qvr",
+    "embedded/tests/dsl/test_tensor_builtins_line_220_1.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_162_11.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_162_9.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_292_24.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_320_30.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_320_34.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_320_35.qvr",
+    "embedded/tests/dsl/test_unknown_let_calls_line_16_0.qvr",
+    "embedded/tests/evidence/grid_line_101_0.qvr",
+    "embedded/tests/evidence/grid_line_102_1.qvr",
+    "embedded/tests/experiments/_support_line_13_0.qvr",
+    "embedded/tests/experiments/_support_line_37_1.qvr",
+    "embedded/tests/experiments/_support_line_97_2.qvr",
+    "embedded/tests/experiments/test_cross_module_upstream_line_49_1.qvr",
+    "embedded/tests/experiments/test_data_dependencies_line_38_0.qvr",
+    "embedded/tests/experiments/test_evidence_line_61_1.qvr",
+    "embedded/tests/experiments/test_evidence_line_61_2.qvr",
+    "embedded/tests/experiments/test_experiments_line_296_1.qvr",
+    "embedded/tests/experiments/test_experiments_line_296_2.qvr",
+    "embedded/tests/experiments/test_experiments_line_376_3.qvr",
+    "embedded/tests/experiments/test_experiments_line_379_4.qvr",
+    "embedded/tests/experiments/test_experiments_line_382_5.qvr",
+    "embedded/tests/experiments/test_module_fits_line_1_0.qvr",
+    "embedded/tests/experiments/test_module_fits_line_57_2.qvr",
+    "embedded/tests/experiments/test_module_fits_line_68_4.qvr",
+    "embedded/tests/experiments/test_open_objects_by_entry_line_37_1.qvr",
+    "embedded/tests/experiments/test_reports_line_212_1.qvr",
+    "embedded/tests/experiments/test_reports_line_29_0.qvr",
+    "embedded/tests/experiments/test_simulation_experiment_line_25_0.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_39_0.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_445_2.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_469_4.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_482_6.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_567_8.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_677_10.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_703_11.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_744_12.qvr",
+    "embedded/tests/formulas/test_category_formulas_line_237_0.qvr",
+    "embedded/tests/formulas/test_mixture_line_839_0.qvr",
+    "embedded/tests/formulas/test_program_equivalence_line_1_0.qvr",
+    "embedded/tests/formulas/test_program_joint_line_1_0.qvr",
+    "embedded/tests/formulas/test_term_postprocessing_matrix_line_1402_0.qvr",
+    "embedded/tests/incremental/test_entry_source_digest_line_60_1.qvr",
+    "embedded/tests/incremental/test_entry_source_digest_line_76_2.qvr",
+    "embedded/tests/kernel/test_kernel_line_83_0.qvr",
+    "embedded/tests/kernel/test_kernel_line_85_1.qvr",
+    "embedded/tests/kernel/test_protocol_line_101_1.qvr",
+    "embedded/tests/kernel/test_protocol_line_48_0.qvr",
+    "embedded/tests/literate/test_verified_evidence_line_212_2.qvr",
+    "embedded/tests/literate/test_verified_evidence_line_212_3.qvr",
+    "embedded/tests/literate/test_weave_line_17_0.qvr",
+    "embedded/tests/literate/test_weave_line_210_2.qvr",
+    "embedded/tests/literate/test_weave_line_251_3.qvr",
+    "embedded/tests/lsp/test_binding_puns_line_137_1.qvr",
+    "embedded/tests/lsp/test_binding_puns_line_146_2.qvr",
+    "embedded/tests/lsp/test_binding_puns_line_169_3.qvr",
+    "embedded/tests/lsp/test_qiec_scopes_line_186_0.qvr",
+    "embedded/tests/lsp/test_qiec_scopes_line_293_2.qvr",
+    "embedded/tests/modeling/test_record_locals_line_46_0.qvr",
+    "embedded/tests/ode/test_pointwise_euler_line_16_0.qvr",
+    "embedded/tests/packages/test_package_files_line_34_0.qvr",
+    "embedded/tests/packages/test_provenance_identity_line_35_0.qvr",
+    "embedded/tests/qiec/test_density_precision_line_1099_4.qvr",
+    "embedded/tests/qiec/test_density_precision_line_1217_5.qvr",
+    "embedded/tests/qiec/test_elimination_line_729_5.qvr",
+    "embedded/tests/qiec/test_enumeration_zero_prior_line_55_1.qvr",
+    "embedded/tests/qiec/test_first_order_boundary_line_43_0.qvr",
+    "embedded/tests/qiec/test_log_expectation_line_160_0.qvr",
+    "embedded/tests/qiec/test_recursive_state_abort_line_365_1.qvr",
+    "embedded/tests/qiec/test_structure_hash_line_92_1.qvr",
+    "embedded/tests/qiec/test_structure_hash_line_92_2.qvr",
+    "embedded/tests/relation_engine/test_define_draws_line_1_0.qvr",
+    "embedded/tests/relation_engine/test_memory_line_26_0.qvr",
+    "embedded/tests/test_dsl_composition_rules_line_481_0.qvr",
+    "embedded/tests/test_dsl_diagnostics_line_132_2.qvr",
+    "embedded/tests/test_dsl_diagnostics_line_61_0.qvr",
+    "embedded/tests/test_dsl_program_surface_line_39_0.qvr",
+    "embedded/tests/test_entry_points_line_136_1.qvr",
+    "embedded/tests/test_entry_points_line_227_3.qvr",
+    "embedded/tests/test_formula_ordinal_frontend_line_132_0.qvr",
+    "embedded/tests/test_formulas_line_698_0.qvr",
+    "embedded/tests/test_forward_parameter_widths_line_26_0.qvr",
+    "embedded/tests/test_forward_parameter_widths_line_95_1.qvr",
+    "embedded/tests/test_input_runs_line_126_6.qvr",
+    "embedded/tests/test_let_tuple_projection_line_17_0.qvr",
+    "embedded/tests/test_matrix_event_layout_line_30_0.qvr",
+    "embedded/tests/test_observe_over_axis_arrays_line_16_0.qvr",
+    "embedded/tests/test_program_builders_line_1_0.qvr",
+    "embedded/tests/test_tooling_canonical_structure_line_54_1.qvr",
+    "embedded/tests/test_tooling_canonical_structure_line_55_2.qvr",
+    "embedded/tests/test_ungrouped_marginal_parameters_line_17_0.qvr",
+    "embedded/tests/test_ungrouped_marginal_parameters_line_67_1.qvr",
+    "embedded/tests/test_vector_annotation_event_axis_line_22_0.qvr",
+    "embedded/tests/transpile/_equivalence_line_1_0.qvr",
+    "embedded/tests/transpile/_gallery_data_line_302_0.qvr",
+    "embedded/tests/transpile/_gallery_data_line_438_1.qvr",
+    "embedded/tests/transpile/probes/_scripts/_reshape_line_231_0.qvr",
+    "embedded/tests/transpile/probes/qvr_line_452_0.qvr",
+    "embedded/tests/transpile/support_matrix_line_593_0.qvr",
+    "embedded/tests/transpile/test_binary_pointwise_render_line_31_0.qvr",
+    "embedded/tests/transpile/test_builtin_numeric_line_393_0.qvr",
+    "embedded/tests/transpile/test_composed_deductions_line_21_0.qvr",
+    "embedded/tests/transpile/test_expected_offsets_line_150_0.qvr",
+    "embedded/tests/transpile/test_expected_offsets_line_1711_5.qvr",
+    "embedded/tests/transpile/test_expected_offsets_line_1850_6.qvr",
+    "embedded/tests/transpile/test_family_value_lets_line_48_0.qvr",
+    "embedded/tests/transpile/test_family_value_lets_line_62_2.qvr",
+    "embedded/tests/transpile/test_gallery_numeric_equivalence_line_823_0.qvr",
+    "embedded/tests/transpile/test_grafted_helper_order_line_1_0.qvr",
+    "embedded/tests/transpile/test_lower_roundtrip_line_250_0.qvr",
+    "embedded/tests/transpile/test_marginal_support_size_line_71_0.qvr",
+    "embedded/tests/transpile/test_qiec_boundary_line_185_5.qvr",
+    "embedded/tests/transpile/test_qiec_boundary_line_242_6.qvr",
+    "embedded/tests/transpile/test_qiec_causal_posterior_line_35_1.qvr",
+    "embedded/tests/transpile/test_semiring_layer_line_1_0.qvr",
+    "embedded/tests/transpile/test_value_argument_binders_line_1_0.qvr",
+    "embedded/tests/transpile/test_value_argument_binders_line_63_1.qvr",
+]
+
+[[uncompared]]
+cause = ": cannot infer the size of"
+reason = "The text leaves a size to its data, as `FinSet _`, and the text alone has no data to fix it. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_inferred_declaration_staging_line_117_2.qvr",
+    "embedded/tests/cli/test_inferred_declaration_staging_line_85_1.qvr",
+    "embedded/tests/cli/test_repl_scoped_line_207_2.qvr",
+    "embedded/tests/cli/test_repl_tui_line_735_2.qvr",
+    "embedded/tests/dsl/test_finite_arrow_operations_line_384_8.qvr",
+    "embedded/tests/dsl/test_map_function_values_line_278_1.qvr",
+    "embedded/tests/dsl/test_object_element_types_line_19_0.qvr",
+    "embedded/tests/dsl/test_object_extents_line_83_0.qvr",
+    "embedded/tests/dsl/test_program_extent_scope_line_119_5.qvr",
+    "embedded/tests/dsl/test_program_extent_scope_line_119_6.qvr",
+    "embedded/tests/dsl/test_program_extent_scope_line_55_2.qvr",
+    "embedded/tests/dsl/test_typed_holes_line_409_0.qvr",
+    "embedded/tests/experiments/test_open_objects_by_entry_line_27_0.qvr",
+    "embedded/tests/experiments/test_recordings_end_to_end_line_27_0.qvr",
+    "embedded/tests/experiments/test_structured_data_line_22_0.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_177_1.qvr",
+    "embedded/tests/experiments/test_upstream_data_line_668_9.qvr",
+    "embedded/tests/formulas/test_formula_pathfinder_line_157_0.qvr",
+    "embedded/tests/formulas/test_latent_design_line_103_0.qvr",
+    "embedded/tests/formulas/test_parallel_chains_line_33_0.qvr",
+    "embedded/tests/incremental/test_fit_cache_line_24_0.qvr",
+    "embedded/tests/inference/test_modes_line_34_0.qvr",
+    "embedded/tests/inference/test_modes_line_43_1.qvr",
+    "embedded/tests/inference/test_modes_line_52_2.qvr",
+    "embedded/tests/inference/test_proximal_map_line_123_1.qvr",
+    "embedded/tests/inference/test_proximal_map_line_182_2.qvr",
+    "embedded/tests/inference/test_proximal_map_line_213_3.qvr",
+    "embedded/tests/inference/test_proximal_map_line_224_4.qvr",
+    "embedded/tests/inference/test_proximal_map_line_270_5.qvr",
+    "embedded/tests/inference/test_proximal_map_line_320_7.qvr",
+    "embedded/tests/inference/test_proximal_map_line_331_8.qvr",
+    "embedded/tests/inference/test_proximal_map_line_77_0.qvr",
+    "embedded/tests/inference/test_simulation_line_47_0.qvr",
+    "embedded/tests/literate/test_weave_line_201_1.qvr",
+    "embedded/tests/lsp/test_protocol_line_67_0.qvr",
+    "embedded/tests/lsp/test_qiec_scopes_line_255_1.qvr",
+    "embedded/tests/modeling/test_artifact_line_42_0.qvr",
+    "embedded/tests/modeling/test_expectations_line_184_3.qvr",
+    "embedded/tests/modeling/test_expectations_line_375_4.qvr",
+    "embedded/tests/modeling/test_model_line_16_0.qvr",
+    "embedded/tests/modeling/test_model_line_232_5.qvr",
+    "embedded/tests/modeling/test_prediction_line_11_0.qvr",
+    "embedded/tests/modeling/test_preparation_reuse_line_16_0.qvr",
+    "embedded/tests/modeling/test_record_data_line_121_3.qvr",
+    "embedded/tests/modeling/test_record_data_line_22_0.qvr",
+    "embedded/tests/modeling/test_refit_line_24_0.qvr",
+    "embedded/tests/modeling/test_refit_line_294_1.qvr",
+    "embedded/tests/modeling/test_smc_method_line_13_0.qvr",
+    "embedded/tests/modeling/test_source_replay_line_13_0.qvr",
+    "embedded/tests/qiec/test_index_addition_source_line_141_2.qvr",
+    "embedded/tests/qiec/test_structure_hash_line_107_3.qvr",
+    "embedded/tests/qiec/test_structure_hash_line_20_0.qvr",
+    "embedded/tests/test_fit_evidence_line_21_0.qvr",
+    "embedded/tests/test_model_data_tooling_line_17_0.qvr",
+    "embedded/tests/test_parameter_free_svi_line_12_0.qvr",
+    "embedded/tests/test_posterior_analysis_line_22_0.qvr",
+    "embedded/tests/test_posterior_covariance_line_188_0.qvr",
+    "embedded/tests/test_reloo_line_139_0.qvr",
+    "embedded/tests/test_tooling_canonical_structure_line_186_5.qvr",
+    "embedded/tests/testing/test_entry_point_agreement_line_275_3.qvr",
+]
+
+[[uncompared]]
+cause = ": undefined object or space"
+reason = "The text names an object that the test holding it declares in another string, so the text alone is not a module. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/deductions/test_yield_search_cycles_line_32_0.qvr",
+    "embedded/tests/dsl/lexical/test_transpile_line_21_0.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_211_9.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_274_13.qvr",
+    "embedded/tests/dsl/test_applied_type_objects_line_247_14.qvr",
+    "embedded/tests/dsl/test_checked_rule_guards_line_101_1.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_377_10.qvr",
+    "embedded/tests/dsl/test_computation_local_names_line_65_1.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_122_8.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_269_14.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_41_0.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_48_1.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_55_2.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_96_6.qvr",
+    "embedded/tests/dsl/test_joint_latent_vectors_line_115_2.qvr",
+    "embedded/tests/dsl/test_joint_latent_vectors_line_133_3.qvr",
+    "embedded/tests/dsl/test_joint_latent_vectors_line_155_4.qvr",
+    "embedded/tests/dsl/test_packed_interpretation_schema_line_30_0.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_118_3.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_126_4.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_137_8.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_152_10.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_160_11.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_217_14.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_226_15.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_261_19.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_261_21.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_261_23.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_298_30.qvr",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_425_34.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_46_0.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_55_1.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_64_2.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_73_3.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_89_5.qvr",
+    "embedded/tests/qiec/test_content_hash_line_648_4.qvr",
+    "embedded/tests/qiec/test_effect_target_classifier_line_44_2.qvr",
+    "embedded/tests/transpile/test_pyro_artifact_imports_line_60_2.qvr",
+    "embedded/tests/transpile/test_pyro_artifact_imports_line_73_3.qvr",
+    "embedded/tests/transpile/test_qiec_boundary_line_244_7.qvr",
+    "embedded/tests/transpile/test_roundtrip_line_15_0.qvr",
+]
+
+[[uncompared]]
+cause = "the previous release refuses the file: ModuleError:"
+reason = "The text imports a module that its test writes beside it, or a test holds it to a refusal of its signature, export or import. No release loads it alone. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_migrate_codomain_objects_line_329_20.qvr",
+    "embedded/tests/dsl/deductions/test_signature_lexical_parts_line_209_3.qvr",
+    "embedded/tests/dsl/test_application_module_arguments_line_209_3.qvr",
+    "embedded/tests/dsl/test_concrete_items_written_line_291_0.qvr",
+    "embedded/tests/dsl/test_concrete_items_written_line_305_1.qvr",
+    "embedded/tests/dsl/test_declared_families_line_518_7.qvr",
+    "embedded/tests/dsl/test_declared_instance_identity_in_importers_line_65_1.qvr",
+    "embedded/tests/dsl/test_distribution_items_line_54_0.qvr",
+    "embedded/tests/dsl/test_finite_arrow_operations_line_237_2.qvr",
+    "embedded/tests/dsl/test_imported_program_instances_line_110_1.qvr",
+    "embedded/tests/dsl/test_modules_line_309_0.qvr",
+    "embedded/tests/dsl/test_modules_line_827_4.qvr",
+    "embedded/tests/dsl/test_normal_form_ccg_line_98_1.qvr",
+    "embedded/tests/dsl/test_program_annotated_let_line_213_2.qvr",
+    "embedded/tests/dsl/test_relation_tables_line_497_1.qvr",
+    "embedded/tests/dsl/test_signature_items_line_102_5.qvr",
+    "embedded/tests/dsl/test_signature_items_line_118_7.qvr",
+    "embedded/tests/dsl/test_signature_items_line_137_8.qvr",
+    "embedded/tests/dsl/test_signature_items_line_162_9.qvr",
+    "embedded/tests/dsl/test_signature_items_line_178_11.qvr",
+    "embedded/tests/dsl/test_signature_items_line_194_13.qvr",
+    "embedded/tests/dsl/test_signature_items_line_209_14.qvr",
+    "embedded/tests/dsl/test_signature_items_line_30_1.qvr",
+    "embedded/tests/dsl/test_signature_items_line_37_2.qvr",
+    "embedded/tests/dsl/test_study_alphabet_signatures_line_61_1.qvr",
+    "embedded/tests/dsl/test_study_alphabet_signatures_line_76_2.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_179_15.qvr",
+    "embedded/tests/experiments/test_cross_module_upstream_line_205_2.qvr",
+    "embedded/tests/experiments/test_cross_module_upstream_line_256_4.qvr",
+    "embedded/tests/experiments/test_cross_module_upstream_line_316_5.qvr",
+    "embedded/tests/experiments/test_experiments_line_455_8.qvr",
+    "embedded/tests/experiments/test_module_fits_line_42_1.qvr",
+    "embedded/tests/experiments/test_open_objects_by_entry_line_56_2.qvr",
+    "embedded/tests/experiments/test_preparation_line_246_4.qvr",
+    "embedded/tests/incremental/test_entry_source_digest_line_42_0.qvr",
+    "embedded/tests/incremental/test_entry_source_digest_line_77_3.qvr",
+    "embedded/tests/literate/test_verified_evidence_line_123_1.qvr",
+    "embedded/tests/packages/test_atproto_index_line_1361_0.qvr",
+    "embedded/tests/packages/test_dependency_migration_line_100_1.qvr",
+    "embedded/tests/packages/test_derivation_migration_line_450_0.qvr",
+    "embedded/tests/qiec/test_discharge_line_2664_0.qvr",
+    "embedded/tests/test_emit_roundtrip_line_345_2.qvr",
+    "embedded/tests/testing/test_entry_point_agreement_line_242_2.qvr",
+]
+
+[[uncompared]]
+cause = "the previous release refuses the file: ProgramGapError:"
+reason = "The previous release refuses a construct of the program, so it gave no value to compare. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_check_diagnostic_location_line_31_1.qvr",
+    "embedded/tests/cli/test_check_diagnostic_location_line_43_2.qvr",
+    "embedded/tests/dsl/test_marginalized_chain_declared_families_line_435_5.qvr",
+    "embedded/tests/dsl/test_marginalized_chain_scores_line_137_3.qvr",
+    "embedded/tests/dsl/test_marginalized_chain_scores_line_157_4.qvr",
+    "embedded/tests/dsl/test_program_constructor_lets_line_138_4.qvr",
+]
+
+[[uncompared]]
+cause = "the previous release refuses the file: QiecDiagnosticError:"
+reason = "The previous release refuses the text when it checks it, since a test holds it to that refusal or supplies the declaration, the data or the family it lacks. It gave no value to compare. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_check_diagnostic_location_line_20_0.qvr",
+    "embedded/tests/cli/test_check_diagnostic_location_line_53_3.qvr",
+    "embedded/tests/cli/test_check_diagnostic_location_line_78_4.qvr",
+    "embedded/tests/cli/test_editor_release_line_447_0.qvr",
+    "embedded/tests/cli/test_hash_cache_cli_line_84_1.qvr",
+    "embedded/tests/cli/test_inferred_declaration_staging_line_22_0.qvr",
+    "embedded/tests/cli/test_migrate_call_bindings_line_198_17.qvr",
+    "embedded/tests/cli/test_migrate_call_bindings_line_227_20.qvr",
+    "embedded/tests/cli/test_migrate_call_bindings_line_28_0.qvr",
+    "embedded/tests/cli/test_migrate_chain_line_665_1.qvr",
+    "embedded/tests/cli/test_migrate_class_draws_line_123_0.qvr",
+    "embedded/tests/cli/test_migrate_class_draws_line_161_3.qvr",
+    "embedded/tests/cli/test_migrate_class_draws_line_195_6.qvr",
+    "embedded/tests/cli/test_migrate_class_draws_line_216_7.qvr",
+    "embedded/tests/cli/test_migrate_class_draws_line_325_10.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_116_3.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_148_5.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_166_8.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_182_9.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_238_13.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_248_14.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_284_18.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_34_0.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_351_22.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_391_26.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_408_28.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_451_29.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_525_30.qvr",
+    "embedded/tests/cli/test_migrate_codomain_objects_line_567_35.qvr",
+    "embedded/tests/cli/test_migrate_composable_deductions_line_21_0.qvr",
+    "embedded/tests/cli/test_migrate_composable_deductions_line_22_1.qvr",
+    "embedded/tests/cli/test_migrate_composable_deductions_line_23_2.qvr",
+    "embedded/tests/cli/test_migrate_lkj_cholesky_line_34_0.qvr",
+    "embedded/tests/cli/test_migrate_named_class_values_line_115_9.qvr",
+    "embedded/tests/cli/test_migrate_named_class_values_line_137_10.qvr",
+    "embedded/tests/cli/test_migrate_named_class_values_line_35_0.qvr",
+    "embedded/tests/cli/test_migrate_named_class_values_line_42_2.qvr",
+    "embedded/tests/cli/test_migrate_named_class_values_line_48_4.qvr",
+    "embedded/tests/cli/test_migrate_scan_bindings_line_24_0.qvr",
+    "embedded/tests/cli/test_migration_hash_invariance_line_135_1.qvr",
+    "embedded/tests/cli/test_migration_units_line_460_0.qvr",
+    "embedded/tests/cli/test_migration_units_line_466_1.qvr",
+    "embedded/tests/cli/test_module_cache_line_207_0.qvr",
+    "embedded/tests/cli/test_qiec_tooling_line_74_0.qvr",
+    "embedded/tests/cli/test_release_values_line_968_11.qvr",
+    "embedded/tests/cli/test_repl_highlight_line_323_1.qvr",
+    "embedded/tests/cli/test_repl_highlight_line_344_2.qvr",
+    "embedded/tests/cli/test_repl_tui_line_446_1.qvr",
+    "embedded/tests/continuous/test_categorical_probability_validation_line_135_0.qvr",
+    "embedded/tests/continuous/test_complex_families_line_309_1.qvr",
+    "embedded/tests/dsl/deductions/test_authored_reindexed_proofs_line_76_0.qvr",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_118_2.qvr",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_129_3.qvr",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_54_0.qvr",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_37_0.qvr",
+    "embedded/tests/dsl/test_alias_objects_line_31_0.qvr",
+    "embedded/tests/dsl/test_alias_objects_line_61_1.qvr",
+    "embedded/tests/dsl/test_alias_objects_line_64_2.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_107_2.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_117_3.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_127_4.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_147_5.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_157_6.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_177_7.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_239_11.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_284_14.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_298_15.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_312_16.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_326_17.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_340_18.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_83_0.qvr",
+    "embedded/tests/dsl/test_alternative_parameterizations_line_93_1.qvr",
+    "embedded/tests/dsl/test_applied_type_objects_line_236_13.qvr",
+    "embedded/tests/dsl/test_applied_type_objects_line_43_0.qvr",
+    "embedded/tests/dsl/test_array_observe_entry_parameters_line_21_0.qvr",
+    "embedded/tests/dsl/test_attention_draw_refusal_line_26_0.qvr",
+    "embedded/tests/dsl/test_attention_draw_refusal_line_40_1.qvr",
+    "embedded/tests/dsl/test_authored_bernoulli_completion_line_259_2.qvr",
+    "embedded/tests/dsl/test_binder_sized_chains_line_47_1.qvr",
+    "embedded/tests/dsl/test_block_record_reads_line_31_0.qvr",
+    "embedded/tests/dsl/test_block_record_reads_line_42_1.qvr",
+    "embedded/tests/dsl/test_block_record_reads_line_57_2.qvr",
+    "embedded/tests/dsl/test_block_record_reads_line_68_3.qvr",
+    "embedded/tests/dsl/test_block_record_reads_line_86_4.qvr",
+    "embedded/tests/dsl/test_block_record_reads_line_97_5.qvr",
+    "embedded/tests/dsl/test_chain_cell_computations_line_388_3.qvr",
+    "embedded/tests/dsl/test_chain_entry_index_line_122_1.qvr",
+    "embedded/tests/dsl/test_checked_linear_deduction_line_45_0.qvr",
+    "embedded/tests/dsl/test_checked_named_family_values_line_133_1.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_345_8.qvr",
+    "embedded/tests/dsl/test_composed_law_programs_line_22_0.qvr",
+    "embedded/tests/dsl/test_computation_local_names_line_131_2.qvr",
+    "embedded/tests/dsl/test_computation_local_names_line_19_0.qvr",
+    "embedded/tests/dsl/test_declared_bijectors_line_66_0.qvr",
+    "embedded/tests/dsl/test_declared_families_line_50_0.qvr",
+    "embedded/tests/dsl/test_declared_family_statics_line_192_6.qvr",
+    "embedded/tests/dsl/test_declared_family_statics_line_235_8.qvr",
+    "embedded/tests/dsl/test_declared_family_statics_line_81_0.qvr",
+    "embedded/tests/dsl/test_deduction_outcomes_line_63_0.qvr",
+    "embedded/tests/dsl/test_deduction_outcomes_line_91_1.qvr",
+    "embedded/tests/dsl/test_diagnostic_suggestions_line_135_2.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_106_3.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_122_4.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_169_6.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_182_7.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_208_8.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_222_9.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_63_1.qvr",
+    "embedded/tests/dsl/test_draw_arg_compound_line_90_2.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_107_7.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_133_9.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_145_10.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_159_11.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_169_12.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_261_13.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_62_3.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_72_4.qvr",
+    "embedded/tests/dsl/test_draw_argument_lists_line_84_5.qvr",
+    "embedded/tests/dsl/test_draw_value_calls_line_66_1.qvr",
+    "embedded/tests/dsl/test_finite_arrow_composition_line_21_0.qvr",
+    "embedded/tests/dsl/test_finite_arrow_operations_line_25_0.qvr",
+    "embedded/tests/dsl/test_finite_arrow_operations_line_288_4.qvr",
+    "embedded/tests/dsl/test_finite_arrow_operations_line_400_9.qvr",
+    "embedded/tests/dsl/test_finite_arrow_operations_line_50_1.qvr",
+    "embedded/tests/dsl/test_finite_family_items_line_25_0.qvr",
+    "embedded/tests/dsl/test_free_name_shapes_line_192_1.qvr",
+    "embedded/tests/dsl/test_generic_refusals_written_line_109_0.qvr",
+    "embedded/tests/dsl/test_generic_refusals_written_line_115_1.qvr",
+    "embedded/tests/dsl/test_ground_span_order_line_21_0.qvr",
+    "embedded/tests/dsl/test_grouped_identity_index_map_line_226_2.qvr",
+    "embedded/tests/dsl/test_grouped_identity_index_map_line_31_1.qvr",
+    "embedded/tests/dsl/test_guarded_lexical_plan_line_20_0.qvr",
+    "embedded/tests/dsl/test_integer_literal_preservation_line_59_0.qvr",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_273_7.qvr",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_273_8.qvr",
+    "embedded/tests/dsl/test_latent_morphism_prior_line_115_1.qvr",
+    "embedded/tests/dsl/test_lexical_form_vocabulary_line_31_0.qvr",
+    "embedded/tests/dsl/test_lexical_proofs_line_62_0.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_112_6.qvr",
+    "embedded/tests/dsl/test_literal_simplex_line_87_2.qvr",
+    "embedded/tests/dsl/test_marginalized_chain_declared_families_line_149_1.qvr",
+    "embedded/tests/dsl/test_model_bind_morphism_scope_line_21_0.qvr",
+    "embedded/tests/dsl/test_model_bind_morphism_scope_line_43_1.qvr",
+    "embedded/tests/dsl/test_name_positions_line_101_0.qvr",
+    "embedded/tests/dsl/test_named_axes_of_families_line_153_5.qvr",
+    "embedded/tests/dsl/test_named_axes_of_families_line_26_0.qvr",
+    "embedded/tests/dsl/test_named_axes_of_families_line_33_1.qvr",
+    "embedded/tests/dsl/test_named_axes_of_families_line_41_2.qvr",
+    "embedded/tests/dsl/test_named_axes_of_families_line_65_3.qvr",
+    "embedded/tests/dsl/test_named_sampleable_references_line_124_3.qvr",
+    "embedded/tests/dsl/test_native_finite_elements_line_110_1.qvr",
+    "embedded/tests/dsl/test_native_finite_elements_line_48_0.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_169_11.qvr",
+    "embedded/tests/dsl/test_nominal_class_latents_line_27_1.qvr",
+    "embedded/tests/dsl/test_nominal_class_latents_line_300_8.qvr",
+    "embedded/tests/dsl/test_normal_form_ccg_line_20_0.qvr",
+    "embedded/tests/dsl/test_nullable_deduction_outcomes_line_39_0.qvr",
+    "embedded/tests/dsl/test_object_element_types_line_99_1.qvr",
+    "embedded/tests/dsl/test_observation_weights_line_359_19.qvr",
+    "embedded/tests/dsl/test_packed_boolean_outcomes_line_31_0.qvr",
+    "embedded/tests/dsl/test_packed_boolean_outcomes_line_51_1.qvr",
+    "embedded/tests/dsl/test_packed_program_grammar_weights_line_106_4.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_104_12.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_114_13.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_45_3.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_53_5.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_60_6.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_67_7.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_75_8.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_83_9.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_89_10.qvr",
+    "embedded/tests/dsl/test_plated_discrete_draws_line_96_11.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_137_6.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_169_12.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_237_17.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_283_25.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_293_28.qvr",
+    "embedded/tests/dsl/test_plated_program_draws_line_93_2.qvr",
+    "embedded/tests/dsl/test_pointwise_gather_line_175_2.qvr",
+    "embedded/tests/dsl/test_program_call_static_arguments_line_51_0.qvr",
+    "embedded/tests/dsl/test_program_elaboration_line_1015_22.qvr",
+    "embedded/tests/dsl/test_program_elaboration_line_313_7.qvr",
+    "embedded/tests/dsl/test_program_elaboration_line_821_17.qvr",
+    "embedded/tests/dsl/test_program_extent_scope_line_18_0.qvr",
+    "embedded/tests/dsl/test_program_extent_scope_line_24_1.qvr",
+    "embedded/tests/dsl/test_program_function_arguments_line_20_0.qvr",
+    "embedded/tests/dsl/test_program_module_parameters_line_110_3.qvr",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_228_17.qvr",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_316_25.qvr",
+    "embedded/tests/dsl/test_program_template_let_forms_line_265_8.qvr",
+    "embedded/tests/dsl/test_program_untensored_outputs_line_82_4.qvr",
+    "embedded/tests/dsl/test_projective_dependency_line_269_1.qvr",
+    "embedded/tests/dsl/test_qiec_diagnostic_codes_line_77_0.qvr",
+    "embedded/tests/dsl/test_qiec_diagnostic_codes_line_98_1.qvr",
+    "embedded/tests/dsl/test_scan_program_cells_line_543_3.qvr",
+    "embedded/tests/dsl/test_scan_program_cells_line_557_4.qvr",
+    "embedded/tests/dsl/test_scan_program_cells_line_571_5.qvr",
+    "embedded/tests/dsl/test_scan_program_cells_line_584_6.qvr",
+    "embedded/tests/dsl/test_scan_program_cells_line_597_7.qvr",
+    "embedded/tests/dsl/test_scan_program_cells_line_878_11.qvr",
+    "embedded/tests/dsl/test_scanned_class_reads_line_35_1.qvr",
+    "embedded/tests/dsl/test_schema_prefix_scope_line_438_2.qvr",
+    "embedded/tests/dsl/test_schema_prefix_scope_line_45_0.qvr",
+    "embedded/tests/dsl/test_study_alphabet_signatures_line_118_3.qvr",
+    "embedded/tests/dsl/test_study_alphabet_signatures_line_24_0.qvr",
+    "embedded/tests/dsl/test_sums_sizes_and_returns_line_390_2.qvr",
+    "embedded/tests/dsl/test_sums_sizes_and_returns_line_416_3.qvr",
+    "embedded/tests/dsl/test_symbolic_extents_line_212_0.qvr",
+    "embedded/tests/dsl/test_symbolic_extents_line_304_1.qvr",
+    "embedded/tests/dsl/test_text_relation_members_line_251_0.qvr",
+    "embedded/tests/dsl/test_type_named_objects_line_107_3.qvr",
+    "embedded/tests/dsl/test_undeclared_marginal_priors_line_19_0.qvr",
+    "embedded/tests/dsl/test_unplated_tensor_parameters_line_277_1.qvr",
+    "embedded/tests/dsl/test_unplated_tensor_parameters_line_296_2.qvr",
+    "embedded/tests/evidence/sources_line_270_9.qvr",
+    "embedded/tests/experiments/test_experiments_line_484_9.qvr",
+    "embedded/tests/experiments/test_layers_projection_line_134_0.qvr",
+    "embedded/tests/modeling/test_custom_family_catalog_line_206_1.qvr",
+    "embedded/tests/modeling/test_custom_family_catalog_line_238_2.qvr",
+    "embedded/tests/modeling/test_custom_family_catalog_line_336_3.qvr",
+    "embedded/tests/modeling/test_custom_family_catalog_line_426_4.qvr",
+    "embedded/tests/modeling/test_custom_family_catalog_line_77_0.qvr",
+    "embedded/tests/modeling/test_formula_artifact_line_519_0.qvr",
+    "embedded/tests/modeling/test_model_line_110_1.qvr",
+    "embedded/tests/modeling/test_observation_events_line_194_2.qvr",
+    "embedded/tests/modeling/test_record_locals_line_152_2.qvr",
+    "embedded/tests/qiec/test_affine_distribution_events_line_95_1.qvr",
+    "embedded/tests/qiec/test_coupled_family_shapes_line_119_3.qvr",
+    "embedded/tests/qiec/test_coupled_family_shapes_line_131_4.qvr",
+    "embedded/tests/qiec/test_coupled_family_shapes_line_162_5.qvr",
+    "embedded/tests/qiec/test_coupled_family_shapes_line_194_6.qvr",
+    "embedded/tests/qiec/test_distribution_batch_parameters_line_78_2.qvr",
+    "embedded/tests/qiec/test_holes_line_263_0.qvr",
+    "embedded/tests/qiec/test_mixed_affine_control_line_99_0.qvr",
+    "embedded/tests/qiec/test_mixed_authored_control_line_71_0.qvr",
+    "embedded/tests/qiec/test_mixed_piecewise_pathwise_line_76_0.qvr",
+    "embedded/tests/qiec/test_pure_transition_line_70_0.qvr",
+    "embedded/tests/qiec/test_shared_state_discharge_line_63_0.qvr",
+    "embedded/tests/test_data_schema_line_166_0.qvr",
+    "embedded/tests/test_dsl_diagnostics_line_74_1.qvr",
+    "embedded/tests/test_dsl_surface_remnants_line_237_0.qvr",
+    "embedded/tests/test_grouped_marginalize_extended_line_300_3.qvr",
+    "embedded/tests/test_grouped_marginalize_extended_line_358_5.qvr",
+    "embedded/tests/test_grouped_marginalize_extended_line_395_6.qvr",
+    "embedded/tests/test_grouped_marginalize_line_230_1.qvr",
+    "embedded/tests/test_grouped_marginalize_line_280_3.qvr",
+    "embedded/tests/test_grouped_marginalize_semantics_line_265_3.qvr",
+    "embedded/tests/test_inference_line_497_0.qvr",
+    "embedded/tests/test_inference_line_573_1.qvr",
+    "embedded/tests/test_inference_line_595_2.qvr",
+    "embedded/tests/test_inference_line_617_3.qvr",
+    "embedded/tests/test_inference_line_638_4.qvr",
+    "embedded/tests/test_wiener_source_line_106_1.qvr",
+    "embedded/tests/transpile/test_notation_transpile_line_65_0.qvr",
+    "embedded/tests/transpile/test_qiec_boundary_line_63_3.qvr",
+    "embedded/tests/transpile/test_qiec_causal_posterior_line_35_0.qvr",
+    "embedded/tests/transpile/test_qiec_patterns_transpile_line_137_0.qvr",
+    "embedded/tests/transpile/test_unsupported_line_86_1.qvr",
+    "src/quivers/dsl/meta/deriving.qvr",
+    "src/quivers/dsl/meta/ornaments.qvr",
+    "src/quivers/dsl/meta/prelude.qvr",
+    "src/quivers/dsl/meta/rules.qvr",
+    "tests/cli/fixtures/released-v0.97.0/bounded-weighted-total.qvr",
+    "tests/cli/fixtures/released-v0.97.0/meta/deriving.qvr",
+    "tests/cli/fixtures/released-v0.97.0/meta/prelude.qvr",
+    "tests/fixtures/axes/functor_axis_order/column_sums.qvr",
+    "tests/structural/data_judgment_mixed.qvr",
+]
+
+[[uncompared]]
+cause = "the previous release refuses the file: CompileError:"
+reason = "The previous release refuses the text when it compiles it, and a test holds it to that refusal, so it gave no value to compare. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_qiec_tooling_line_97_1.qvr",
+    "embedded/tests/cli/test_repl_scoped_line_245_5.qvr",
+    "embedded/tests/dsl/test_codomain_comparison_line_332_6.qvr",
+    "embedded/tests/dsl/test_integer_literal_preservation_line_91_3.qvr",
+    "embedded/tests/dsl/test_nested_template_statics_line_53_1.qvr",
+    "embedded/tests/dsl/test_observation_weights_line_251_14.qvr",
+    "embedded/tests/dsl/test_program_composite_statics_line_180_10.qvr",
+    "embedded/tests/dsl/test_program_static_applications_line_298_24.qvr",
+    "embedded/tests/dsl/test_sums_sizes_and_returns_line_215_0.qvr",
+    "embedded/tests/dsl/test_unplated_tensor_parameters_line_231_0.qvr",
+    "embedded/tests/qiec/test_formula_shape_models_line_352_0.qvr",
+    "embedded/tests/test_dsl_composition_rules_line_503_2.qvr",
+    "embedded/tests/test_dsl_composition_rules_line_522_3.qvr",
+    "embedded/tests/test_emit_roundtrip_line_340_1.qvr",
+    "embedded/tests/test_grouped_marginalize_extended_line_425_7.qvr",
+    "embedded/tests/test_grouped_marginalize_line_259_2.qvr",
+    "embedded/tests/test_over_axis_arrays_line_152_3.qvr",
+    "embedded/tests/test_param_source_line_448_2.qvr",
+    "embedded/tests/transpile/test_gallery_model_bindings_line_34_0.qvr",
+    "embedded/tests/transpile/test_qiec_program_collections_line_47_1.qvr",
+    "embedded/tests/transpile/test_semiring_layer_line_50_3.qvr",
+    "embedded/tests/transpile/test_unsupported_line_23_0.qvr",
+    "src/quivers/stdlib/std/semiring.qvr",
+    "tests/transpile/fixtures/options/option_flag.qvr",
+    "tests/transpile/fixtures/options/option_number.qvr",
+    "tests/transpile/fixtures/statements/composition_decl.qvr",
+    "tests/transpile/fixtures/statements/morphism_decl_init_family.qvr",
+]
+
+[[uncompared]]
+cause = "Categorical probs must be a point of the probability simplex"
+reason = "The program takes its probabilities from HalfNormal draws, which do not sum to one, so the release refuses each run of it. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_migrate_emitted_names_line_81_0.qvr mixture",
+    "embedded/tests/cli/test_migrate_simplex_literals_line_186_1.qvr mixture",
+    "embedded/tests/cli/test_migrate_simplex_literals_line_253_3.qvr mixture",
+    "embedded/tests/cli/test_qiec_tooling_line_592_2.qvr demo",
+    "embedded/tests/cli/test_release_values_line_1390_23.qvr p",
+    "embedded/tests/cli/test_target_preflight_line_33_0.qvr demo",
+    "embedded/tests/test_grouped_marginalize_combinations_line_35_0.qvr nested_prod",
+    "embedded/tests/test_grouped_marginalize_combinations_line_63_1.qvr mixed_reds",
+    "embedded/tests/test_grouped_marginalize_combinations_line_92_2.qvr three_with_cont",
+    "embedded/tests/test_grouped_marginalize_extended_line_165_0.qvr triple",
+    "embedded/tests/test_grouped_marginalize_extended_line_243_1.qvr demo",
+    "embedded/tests/test_grouped_marginalize_extended_line_278_2.qvr demo",
+    "embedded/tests/test_grouped_marginalize_extended_line_337_4.qvr demo",
+    "embedded/tests/test_grouped_marginalize_extended_line_447_8.qvr triple_prod",
+    "embedded/tests/test_grouped_marginalize_line_207_0.qvr demo",
+    "embedded/tests/test_grouped_marginalize_line_308_4.qvr demo",
+    "embedded/tests/test_grouped_marginalize_semantics_line_139_1.qvr nested",
+    "embedded/tests/test_grouped_marginalize_semantics_line_204_2.qvr demo",
+    "embedded/tests/test_grouped_marginalize_semantics_line_306_4.qvr bodylet",
+    "embedded/tests/test_grouped_marginalize_semantics_line_83_0.qvr nested",
+    "embedded/tests/test_marginal_unit_scores_line_249_3.qvr nest",
+    "embedded/tests/test_marginal_unit_scores_line_395_4.qvr product_plate",
+    "embedded/tests/test_marginal_unit_scores_line_645_9.qvr pair",
+    "embedded/tests/test_marginal_unit_scores_line_763_10.qvr deep",
+    "embedded/tests/test_marginal_unit_scores_line_917_11.qvr topics",
+]
+
+[[uncompared]]
+cause = "static argument(s); the declaration binds"
+reason = "The program ranges over types, and only the program that draws it gives the types. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_codomain_comparison_line_312_4.qvr sub",
+    "embedded/tests/dsl/test_codomain_comparison_line_327_5.qvr sub",
+    "embedded/tests/dsl/test_codomain_comparison_line_343_7.qvr sub",
+    "embedded/tests/dsl/test_program_composite_statics_line_120_4.qvr typed_identity",
+    "embedded/tests/dsl/test_program_composite_statics_line_159_8.qvr typed_identity",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_420_33.qvr sub",
+    "embedded/tests/dsl/test_program_static_applications_line_312_26.qvr sub",
+    "embedded/tests/dsl/test_program_static_applications_line_71_4.qvr typed_identity",
+    "embedded/tests/dsl/test_program_static_applications_piece_313_27.qvr sub",
+    "embedded/tests/dsl/test_program_static_applications_piece_72_5.qvr typed_identity",
+    "embedded/tests/dsl/test_score_bindings_line_144_0.qvr pair_weight",
+]
+
+[[uncompared]]
+cause = "is synthesized"
+reason = "An input is a value of a declared family, a sum, a record, a distribution or a morphism, and the comparison synthesizes numbers, positions, strings and Booleans only. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_applied_type_objects_line_199_10.qvr p",
+    "embedded/tests/dsl/test_case_on_known_tags_line_315_12.qvr out",
+    "embedded/tests/dsl/test_declared_host_data_line_318_12.qvr p",
+    "embedded/tests/dsl/test_declared_host_data_line_46_0.qvr p",
+    "embedded/tests/dsl/test_declared_host_data_line_56_2.qvr p",
+    "embedded/tests/dsl/test_declared_host_data_line_66_4.qvr p",
+    "embedded/tests/dsl/test_declared_host_data_line_76_6.qvr p",
+    "embedded/tests/dsl/test_declared_host_data_line_85_8.qvr p",
+    "embedded/tests/dsl/test_declared_host_data_line_94_10.qvr p",
+    "embedded/tests/dsl/test_finite_arrow_composition_line_274_4.qvr constant",
+    "embedded/tests/dsl/test_finite_positions_line_540_7.qvr p",
+    "embedded/tests/dsl/test_functor_alphabet_families_line_33_1.qvr test_functor_alphabet_families_line_33_1.Chain(test_functor_alphabet_families_line_33_1.Two)#test_functor_alphabet_families_line_33_1.Twos:law",
+    "embedded/tests/dsl/test_functor_alphabet_families_line_33_1.qvr test_functor_alphabet_families_line_33_1.Chain(test_functor_alphabet_families_line_33_1.Two)#test_functor_alphabet_families_line_33_1.Twos:law.path_chain_row",
+    "embedded/tests/dsl/test_given_values_line_42_0.qvr p",
+    "embedded/tests/dsl/test_given_values_line_52_2.qvr p",
+    "embedded/tests/dsl/test_kernel_codomain_readings_line_335_12.qvr p",
+    "embedded/tests/dsl/test_lowered_calls_line_806_10.qvr raced",
+    "embedded/tests/dsl/test_nominal_class_latents_line_44_2.qvr test_nominal_class_latents_line_44_2.Chain(test_nominal_class_latents_line_44_2.Four)#test_nominal_class_latents_line_44_2.Fours:law",
+    "embedded/tests/dsl/test_nominal_class_latents_line_44_2.qvr test_nominal_class_latents_line_44_2.Chain(test_nominal_class_latents_line_44_2.Four)#test_nominal_class_latents_line_44_2.Fours:law.path_chain_row",
+    "embedded/tests/dsl/test_nominal_class_latents_line_72_3.qvr law.path_chain_row",
+    "embedded/tests/dsl/test_nominal_class_latents_line_76_4.qvr law.path_chain_row",
+    "embedded/tests/dsl/test_nominal_class_latents_line_77_5.qvr law.path_chain_row",
+    "embedded/tests/dsl/test_reused_plan_host_data_line_381_5.qvr p",
+    "embedded/tests/dsl/test_scanned_class_reads_line_24_0.qvr cell",
+    "embedded/tests/dsl/test_sum_values_line_391_2.qvr drawn",
+    "embedded/tests/dsl/test_sum_values_line_391_2.qvr ignored",
+    "embedded/tests/dsl/test_sum_values_line_459_4.qvr drawn",
+    "embedded/tests/dsl/test_sum_values_line_459_4.qvr ignored",
+    "embedded/tests/modeling/test_record_locals_line_168_3.qvr fit",
+    "embedded/tests/modeling/test_record_locals_line_188_4.qvr fit",
+    "embedded/tests/qiec/test_finite_element_erasure_line_240_0.qvr p",
+    "embedded/tests/qiec/test_record_resumption_capture_line_146_1.qvr lands",
+    "embedded/tests/qiec/test_structured_sampleables_line_48_0.qvr inspect",
+    "embedded/tests/qiec/test_structured_sampleables_line_48_0.qvr recorded",
+]
+
+[[uncompared]]
+cause = "it is no entry point of its module"
+reason = "No entry point of the module is this program: a scan or another program runs it, and its value is compared as a part of theirs where they run."
+programs = [
+    "docs/examples/source/finite_state_dirichlet_allocation.qvr step_a",
+    "docs/examples/source/finite_state_dirichlet_allocation.qvr step_b",
+    "docs/examples/source/hmm.qvr hmm_step",
+    "embedded/tests/cli/test_migrate_named_law_values_line_143_0.qvr native",
+    "embedded/tests/cli/test_release_values_line_120_1.qvr applied",
+    "embedded/tests/dsl/test_chain_entry_index_line_200_2.qvr g_step",
+    "embedded/tests/dsl/test_chain_entry_index_line_290_5.qvr step_cell",
+    "embedded/tests/dsl/test_chain_entry_index_line_29_0.qvr step_cell",
+    "embedded/tests/dsl/test_chain_generated_names_line_46_0.qvr switch_step",
+    "embedded/tests/dsl/test_chain_generated_names_line_66_1.qvr cell",
+    "embedded/tests/dsl/test_gaussian_chain_marginalization_line_279_1.qvr kf_step",
+    "embedded/tests/dsl/test_gaussian_chain_marginalization_line_385_2.qvr ar_step",
+    "embedded/tests/dsl/test_impossible_chain_records_line_15_0.qvr cell",
+    "embedded/tests/dsl/test_marginal_block_let_extents_line_29_0.qvr switch_step",
+    "embedded/tests/dsl/test_marginalized_chain_declared_families_line_54_0.qvr switch_step",
+    "embedded/tests/dsl/test_marginalized_chain_scores_line_32_0.qvr switch_step",
+    "embedded/tests/dsl/test_marginalized_chain_simulation_line_211_1.qvr lg_step",
+    "embedded/tests/dsl/test_marginalized_chain_simulation_line_58_0.qvr hmm_step",
+    "embedded/tests/dsl/test_marginalized_chain_static_states_line_280_2.qvr switch_step",
+    "embedded/tests/dsl/test_marginalized_chain_static_states_line_289_3.qvr switch_step",
+    "embedded/tests/dsl/test_marginalized_chain_static_states_line_34_0.qvr switch_step",
+    "embedded/tests/dsl/test_marginalized_chain_static_states_line_369_4.qvr step_cell",
+    "embedded/tests/dsl/test_modules_line_817_2.qvr score_term",
+    "embedded/tests/dsl/test_nominal_class_latents_line_72_3.qvr cell",
+    "embedded/tests/dsl/test_nominal_class_latents_line_76_4.qvr cell",
+    "embedded/tests/dsl/test_nominal_class_latents_line_77_5.qvr cell",
+    "embedded/tests/dsl/test_program_elaboration_line_581_13.qvr with_prior",
+    "embedded/tests/dsl/test_program_static_applications_line_191_14.qvr sub",
+    "embedded/tests/evidence/sources_line_176_3.qvr hmm_step",
+    "embedded/tests/qiec/test_enumeration_zero_prior_line_210_2.qvr hmm_step",
+    "embedded/tests/test_marginal_unit_scores_line_532_8.qvr cell",
+    "embedded/tests/test_plate_line_295_4.qvr with_prior",
+    "embedded/tests/transpile/test_semiring_layer_line_62_4.qvr score",
+    "tests/transpile/fixtures/steps/scan_marginal_chain.qvr cell",
+    "tests/transpile/fixtures/steps/scan_marginal_gaussian_chain.qvr cell",
+]
+
+[[uncompared]]
+cause = "`RelaxedBernoulli` has no density where a probability is zero or one"
+reason = "The file writes a boundary probability, where the law has no density, and the migration refuses it there. The fixture at the working release writes a probability inside the interval."
+programs = [
+    "tests/transpile/fixtures/families/relaxedbernoulli.qvr",
+]
+
+[[uncompiled]]
+cause = "branches on a family value with `case`"
+reason = "The reference machine alone runs a case analysis whose constructor is known only from the data. Its values are compared, and its density is that machine's."
+programs = [
+    "demos/noisy-parser/noisy_parser.qvr meaning_probability",
+    "docs/examples/qiec/packed-boolean-proof-outcomes.qvr fit",
+    "docs/reference/qvr/source/reindexed_ir.qvr example",
+    "docs/reference/qvr/source/reindexed_question.qvr example",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_93_1.qvr goals",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_93_1.qvr readings",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_1.qvr listing",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_2.qvr listing",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_3.qvr listing",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_119_4.qvr listing",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_119_5.qvr listing",
+    "embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr listed",
+    "embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr packed",
+    "embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr listed",
+    "embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr packed",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr listed",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr packed",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr listed",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr packed",
+    "embedded/tests/dsl/test_deduction_interpretations_line_51_0.qvr assess",
+    "embedded/tests/dsl/test_deduction_keys_line_129_1.qvr normalized",
+    "embedded/tests/dsl/test_deduction_keys_line_129_1.qvr raw",
+    "embedded/tests/dsl/test_deduction_keys_line_265_2.qvr normalized",
+    "embedded/tests/dsl/test_deduction_keys_line_265_2.qvr raw",
+    "embedded/tests/dsl/test_deduction_keys_line_467_4.qvr normalized",
+    "embedded/tests/dsl/test_deduction_keys_line_467_4.qvr raw",
+    "embedded/tests/dsl/test_deduction_keys_line_52_0.qvr normalized",
+    "embedded/tests/dsl/test_deduction_keys_line_52_0.qvr raw",
+    "embedded/tests/dsl/test_deduction_outcomes_line_286_8.qvr example",
+    "embedded/tests/dsl/test_deduction_outcomes_line_286_8.qvr raw",
+    "embedded/tests/dsl/test_deduction_outcomes_line_361_9.qvr example",
+    "embedded/tests/dsl/test_deduction_outcomes_line_361_9.qvr raw",
+    "embedded/tests/dsl/test_ground_span_order_line_39_1.qvr check",
+    "embedded/tests/dsl/test_lexical_proofs_line_104_1.qvr raw",
+    "embedded/tests/dsl/test_schema_prefix_scope_line_148_1.qvr judge",
+    "embedded/tests/dsl/test_term_rule_guards_line_102_1.qvr packed",
+    "embedded/tests/dsl/test_term_rule_guards_line_229_2.qvr packed",
+    "embedded/tests/dsl/test_term_rule_guards_line_266_3.qvr packed",
+    "embedded/tests/dsl/test_term_rule_guards_line_30_0.qvr packed",
+    "embedded/tests/qiec/test_bernoulli_cases_line_35_0.qvr picked",
+    "embedded/tests/qiec/test_elimination_line_274_2.qvr drawing",
+    "embedded/tests/qiec/test_weighted_reindexed_lexicon_line_60_0.qvr run_question",
+]
+
+[[uncompiled]]
+cause = "reaches a recursive call"
+reason = "The number of steps of the recursion depends on the data, so no fixed tensor program runs it. Its values are compared, and its density is the reference machine's."
+programs = [
+    "embedded/tests/dsl/test_binary_lexical_prefold_line_28_0.qvr judge",
+    "embedded/tests/dsl/test_lowered_calls_line_1041_12.qvr caller",
+    "embedded/tests/dsl/test_lowered_calls_line_1041_12.qvr part",
+    "embedded/tests/dsl/test_program_constructor_lets_line_92_3.qvr counted",
+    "embedded/tests/dsl/test_scoped_interpretation_sharing_line_14_0.qvr scope_order",
+    "embedded/tests/evidence/sources_line_251_8.qvr recursive",
+    "embedded/tests/modeling/test_artifact_line_118_1.qvr checked",
+    "embedded/tests/modeling/test_checked_trace_line_21_0.qvr checked",
+    "embedded/tests/modeling/test_checked_trace_line_40_1.qvr checked",
+    "embedded/tests/modeling/test_model_line_356_9.qvr m",
+    "embedded/tests/qiec/test_recursive_state_abort_line_45_0.qvr measured",
+    "embedded/tests/transpile/test_qiec_calls_line_48_1.qvr prog",
+]
+
+[[uncompiled]]
+cause = "as a computation; draw from it with"
+reason = "The program calls another as a computation, which the reference machine alone runs. Its values are compared, and its density is that machine's."
+programs = [
+    "embedded/tests/cli/test_release_values_line_1121_15.qvr outer",
+    "embedded/tests/dsl/test_call_step_bindings_line_21_0.qvr outer",
+    "embedded/tests/dsl/test_marginalized_chain_static_states_line_369_4.qvr outer",
+    "embedded/tests/dsl/test_program_elaboration_line_775_16.qvr outer",
+    "embedded/tests/dsl/test_signature_items_line_93_3.qvr main",
+    "embedded/tests/dsl/test_type_named_objects_line_162_10.qvr pair",
+    "embedded/tests/dsl/test_type_named_objects_line_162_8.qvr pair",
+    "embedded/tests/dsl/test_type_named_objects_line_162_8.qvr three",
+]
+
+[[uncompiled]]
+cause = "outside a closed, checked pure call"
+reason = "A program reached by a call passes static arguments to a definition over a draw, which the reference machine alone runs. Its values are compared, and its density is that machine's."
+programs = [
+    "docs/examples/qiec/lexical-uncertainty-rsa.qvr lexical_uncertainty_rsa",
+    "docs/examples/source/quantifier_scope/quantifier_scope.qvr fit_scope",
+    "embedded/tests/dsl/test_lowered_calls_line_1253_17.qvr run",
+    "embedded/tests/dsl/test_lowered_calls_line_1253_17.qvr step",
+    "embedded/tests/dsl/test_nested_template_statics_line_231_15.qvr caller",
+    "tests/fixtures/modules/rsa/model.qvr lexical_uncertainty_rsa",
+    "tests/fixtures/modules/rsa/single.qvr lexical_uncertainty_rsa",
+    "tests/fixtures/qiec/effectful_probabilistic_helper.qvr hierarchy",
+]
+
+[[uncompiled]]
+cause = "argument(s) to"
+reason = "The program calls a local function that keeps a drawn value, which the reference machine alone runs. Its values are compared, and its density is that machine's."
+programs = [
+    "embedded/tests/dsl/test_program_function_arguments_line_140_3.qvr main",
+]
+
+[[uncompiled]]
+cause = "the compiler makes the program, and no source declares it"
+reason = "The program is one step of a scan or an instance of a module, and nothing in the file that draws from it has a tensor program. Its values are compared, and its density is the reference machine's."
+programs = [
+    "docs/examples/source/bidirectional_rnn_lm.qvr backward_step.scan_step",
+    "docs/examples/source/bidirectional_rnn_lm.qvr forward_step.scan_step",
+    "docs/examples/source/minimalist_parsing_tenure/minimalist_parsing_tenure/study.qvr minimalist_parsing_tenure:reading_times",
+    "docs/examples/source/stacked_rnn_lm.qvr lower_step.scan_step",
+    "docs/examples/source/stacked_rnn_lm.qvr upper_step.scan_step",
+    "docs/guides/source/layers_reading_time/layers_reading_time.qvr layers_reading_time.regression:fit_reading_time",
+    "embedded/tests/dsl/test_alias_objects_line_125_4.qvr test_alias_objects_line_125_4.ArChain(test_alias_objects_line_125_4.Three)#test_alias_objects_line_125_4.ArThree:law",
+    "embedded/tests/dsl/test_alias_objects_line_125_4.qvr test_alias_objects_line_125_4.ArChain(test_alias_objects_line_125_4.Three)#test_alias_objects_line_125_4.ArThree:law.path_chain_row",
+    "embedded/tests/dsl/test_alias_objects_line_125_4.qvr test_alias_objects_line_125_4.ArChain(test_alias_objects_line_125_4.Two)#test_alias_objects_line_125_4.ArTwo:law",
+    "embedded/tests/dsl/test_alias_objects_line_125_4.qvr test_alias_objects_line_125_4.ArChain(test_alias_objects_line_125_4.Two)#test_alias_objects_line_125_4.ArTwo:law.path_chain_row",
+    "embedded/tests/dsl/test_alias_objects_line_74_3.qvr test_alias_objects_line_74_3.ArChain(test_alias_objects_line_74_3.Three)#test_alias_objects_line_74_3.ArThree:law",
+    "embedded/tests/dsl/test_alias_objects_line_74_3.qvr test_alias_objects_line_74_3.ArChain(test_alias_objects_line_74_3.Three)#test_alias_objects_line_74_3.ArThree:law.path_chain_row",
+    "embedded/tests/dsl/test_alias_objects_line_74_3.qvr test_alias_objects_line_74_3.ArChain(test_alias_objects_line_74_3.Two)#test_alias_objects_line_74_3.ArTwo:law",
+    "embedded/tests/dsl/test_alias_objects_line_74_3.qvr test_alias_objects_line_74_3.ArChain(test_alias_objects_line_74_3.Two)#test_alias_objects_line_74_3.ArTwo:law.path_chain_row",
+    "embedded/tests/dsl/test_application_module_arguments_line_163_2.qvr test_application_module_arguments_line_163_2.Recorded(test_application_module_arguments_line_163_2.Exp)#test_application_module_arguments_line_163_2/37:19:clock",
+    "embedded/tests/dsl/test_applied_type_objects_line_206_12.qvr test_applied_type_objects_line_206_12.Model(test_applied_type_objects_line_206_12.Vectors)#test_applied_type_objects_line_206_12.M:p",
+    "embedded/tests/dsl/test_chain_generated_names_line_86_2.qvr cell.scan_step",
+    "embedded/tests/dsl/test_functor_alphabet_families_line_18_0.qvr test_functor_alphabet_families_line_18_0.Step(test_functor_alphabet_families_line_18_0.Two)#test_functor_alphabet_families_line_18_0.Twos:step",
+    "embedded/tests/dsl/test_functor_declared_instances_line_171_1.qvr test_functor_declared_instances_line_171_1.Model:draw",
+    "embedded/tests/dsl/test_gaussian_chain_marginalization_line_279_1.qvr kf.path_chain_row",
+    "embedded/tests/dsl/test_gaussian_chain_marginalization_line_385_2.qvr ar.path_chain_row",
+    "embedded/tests/dsl/test_learned_functions_line_426_1.qvr step.scan_step",
+    "embedded/tests/dsl/test_lowered_calls_line_1253_17.qvr step.scan_step",
+    "embedded/tests/dsl/test_program_module_parameters_line_64_1.qvr test_program_module_parameters_line_64_1.Timed(test_program_module_parameters_line_64_1.Fixed)#test_program_module_parameters_line_64_1.Applied:timed",
+    "embedded/tests/dsl/test_program_module_parameters_line_64_1.qvr test_program_module_parameters_line_64_1.Timed(test_program_module_parameters_line_64_1.Halved)#test_program_module_parameters_line_64_1.Other:timed",
+    "embedded/tests/dsl/test_program_template_let_forms_line_345_14.qvr one.over_Draws",
+    "embedded/tests/dsl/test_scan_cell_tensor_scope_line_241_3.qvr cell.scan_step",
+    "embedded/tests/dsl/test_scan_program_cells_line_345_1.qvr rnn_cell.scan_step",
+    "embedded/tests/dsl/test_scan_program_cells_line_745_9.qvr left.scan_step",
+    "embedded/tests/dsl/test_scan_program_cells_line_745_9.qvr right.scan_step",
+    "embedded/tests/dsl/test_signature_items_line_93_3.qvr test_signature_items_line_93_3.Model:draw",
+    "embedded/tests/dsl/test_signature_items_line_93_3.qvr test_signature_items_line_93_3.Use(test_signature_items_line_93_3.Model)#test_signature_items_line_93_3.Applied:top",
+    "embedded/tests/dsl/test_signature_items_line_93_4.qvr test_signature_items_line_93_4.Model:draw",
+    "embedded/tests/dsl/test_type_named_objects_line_162_10.qvr test_type_named_objects_line_162_10.Pass(test_type_named_objects_line_162_10.Pair)#test_type_named_objects_line_162_10.A:same",
+    "embedded/tests/dsl/test_type_named_objects_line_162_10.qvr test_type_named_objects_line_162_10.Pass(test_type_named_objects_line_162_10.Three)#test_type_named_objects_line_162_10.B:same",
+    "embedded/tests/dsl/test_type_named_objects_line_162_12.qvr test_type_named_objects_line_162_12.Pass(test_type_named_objects_line_162_12.Pair)#test_type_named_objects_line_162_12.A:same",
+    "embedded/tests/dsl/test_type_named_objects_line_162_12.qvr test_type_named_objects_line_162_12.Pass(test_type_named_objects_line_162_12.Three)#test_type_named_objects_line_162_12.B:same",
+    "embedded/tests/dsl/test_type_named_objects_line_162_8.qvr test_type_named_objects_line_162_8.Pass(test_type_named_objects_line_162_8.Pair)#test_type_named_objects_line_162_8.A:same",
+    "embedded/tests/dsl/test_type_named_objects_line_162_8.qvr test_type_named_objects_line_162_8.Pass(test_type_named_objects_line_162_8.Three)#test_type_named_objects_line_162_8.B:same",
+    "embedded/tests/dsl/test_type_named_objects_line_320_29.qvr test_type_named_objects_line_320_29.Count(test_type_named_objects_line_320_29.Three)#test_type_named_objects_line_320_29.C:total",
+    "embedded/tests/dsl/test_type_named_objects_line_320_31.qvr test_type_named_objects_line_320_31.Count(test_type_named_objects_line_320_31.Three)#test_type_named_objects_line_320_31.C:total",
+    "embedded/tests/modeling/test_observation_weights_line_281_4.qvr cell.scan_step",
+    "embedded/tests/qiec/test_structure_hash_line_182_4.qvr cell.scan_step",
+    "tests/transpile/fixtures/steps/scan_cell_reads_matrix.qvr cell.scan_step",
+    "tests/transpile/fixtures/steps/scan_cell_reads_vector.qvr cell.scan_step",
+]
+
+[[uncompiled]]
+cause = "returns a tuple, which has no tensor form"
+reason = "The program returns a tuple and a tensor program returns one tensor. Its values are compared, and its density is the reference machine's."
+programs = [
+    "embedded/tests/dsl/test_authored_resumption_intervals_line_129_0.qvr bounded_program",
+    "embedded/tests/dsl/test_finite_arrow_composition_line_42_1.qvr matrices",
+]
+
+[[uncompiled]]
+cause = "requires a declared name"
+reason = "The program ranges over a set that only a program drawing it names, and the comparison runs it by itself at a size. Its values are compared, and its density is the reference machine's."
+programs = [
+    "embedded/tests/dsl/test_nested_template_statics_line_109_5.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_line_109_5.qvr outer",
+    "embedded/tests/dsl/test_nested_template_statics_piece_110_6.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_piece_110_6.qvr outer",
+]
+
+[[uncompiled]]
+cause = "undefined object or space"
+reason = "The program's domain names an object that the text does not declare, which the reference machine does not read and the runtime inference uses refuses. Its values are compared."
+programs = [
+    "embedded/tests/dsl/test_nested_template_statics_piece_129_8.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_piece_129_8.qvr outer",
+    "embedded/tests/dsl/test_plated_program_draws_piece_251_18.qvr one",
+    "embedded/tests/dsl/test_program_composite_statics_line_41_0.qvr sub",
+    "embedded/tests/dsl/test_program_composite_statics_piece_208_13.qvr sub",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_36_0.qvr sub",
+    "embedded/tests/dsl/test_program_runtime_arguments_line_430_35.qvr sub",
+    "embedded/tests/dsl/test_program_runtime_arguments_piece_202_16.qvr sub",
+    "embedded/tests/dsl/test_program_runtime_arguments_piece_253_21.qvr sub",
+    "embedded/tests/dsl/test_program_static_applications_line_15_0.qvr sub",
+    "embedded/tests/dsl/test_program_static_applications_piece_141_11.qvr sub",
+    "embedded/tests/dsl/test_static_sizes_as_values_line_59_0.qvr trials",
+    "embedded/tests/dsl/test_type_named_objects_line_228_18.qvr ones",
+    "embedded/tests/dsl/test_type_named_objects_line_236_19.qvr total",
+    "embedded/tests/dsl/test_type_named_objects_line_275_23.qvr inner",
+    "embedded/tests/dsl/test_type_named_objects_line_275_23.qvr outer",
+]
+
+[[uncompiled]]
+cause = "whose static arguments the branch rebinds"
+reason = "The reference machine alone runs a case analysis that learns a static argument from the constructor. Its values and the reference machine's density are compared."
+programs = [
+    "docs/examples/source/term_autoencoder/term_autoencoder/reconstruction.qvr reconstruction_error",
+    "embedded/tests/dsl/test_deduction_interpretations_line_134_1.qvr assess_indexed",
+    "embedded/tests/dsl/test_deduction_interpretations_line_329_2.qvr inspect",
+    "embedded/tests/dsl/test_deduction_interpretations_line_451_4.qvr assess_indexed",
+    "embedded/tests/dsl/test_deduction_interpretations_line_451_4.qvr through_handler",
+    "embedded/tests/dsl/test_local_definition_rows_line_22_0.qvr counted",
+    "embedded/tests/dsl/test_mixed_scoped_effects_line_28_0.qvr interpreted",
+    "embedded/tests/dsl/test_program_constructor_lets_line_48_1.qvr counted",
+    "embedded/tests/dsl/test_program_constructor_lets_line_70_2.qvr counted",
+    "embedded/tests/dsl/test_scoped_carriers_by_judgment_line_26_0.qvr interpreted",
+    "embedded/tests/qiec/test_elimination_line_187_0.qvr boxed",
+    "embedded/tests/transpile/test_first_order_export_line_244_3.qvr generic_variants",
+]
+
+[[uncompiled]]
+cause = "whose branches draw or score"
+reason = "Which sites the program has depends on the branch it takes, and a tensor program has one fixed set. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_authored_bernoulli_completion_line_103_1.qvr answered",
+    "embedded/tests/dsl/test_authored_bernoulli_completion_line_20_0.qvr answered",
+    "embedded/tests/dsl/test_checked_runtime_score_row_line_14_0.qvr trial",
+    "embedded/tests/evidence/sources_line_289_10.qvr counted",
+    "embedded/tests/qiec/test_bernoulli_completion_line_26_0.qvr tested",
+]
+
+[[uncompiled]]
+cause = "which installs the foreign handler"
+reason = "A runtime provider implements the handler that the program installs, and a tensor program has no step for it. Its values and the reference machine's density are compared."
+programs = [
+    "demos/noisy-parser/noisy_parser.qvr marginal_true",
+    "embedded/tests/dsl/test_text_relation_runners_line_24_0.qvr fit",
+    "embedded/tests/dsl/test_text_relation_runners_line_24_0.qvr simulate",
+    "embedded/tests/relation_engine/test_define_draws_line_38_1.qvr drawn",
+]
+
+[[uncompiled]]
+cause = "which the compiled runtime has no step for"
+reason = "The program maps a computation over a collection, which the reference machine alone runs. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_map_function_values_line_212_0.qvr p",
+]
+
+[[uncompiled]]
+cause = "which is not a computation of the module"
+reason = "The program calls a function that an interpretation of a deduction gives it, which the reference machine alone runs. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/qiec/test_record_state_integrators_line_92_4.qvr noisy",
+    "embedded/tests/qiec/test_stacked_occurrences_line_53_1.qvr walk",
+    "embedded/tests/qiec/test_stacked_occurrences_line_73_2.qvr grid",
+]
+
+[[uncompiled]]
+cause = "let expressions have no form for"
+reason = "The program computes a value whose operation the compiled runtime has no form for. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_lowered_calls_line_1302_18.qvr scored",
+    "embedded/tests/dsl/test_static_elements_line_70_0.qvr p",
+    "embedded/tests/dsl/test_structural_equality_line_14_0.qvr compare",
+]
+
+[[uncompiled]]
+cause = "its module has no first-order form"
+reason = "A computation of the module takes a function over a row of effects that stays open, so no first-order form of it exists. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/qiec/test_elimination_line_687_3.qvr composed",
+    "embedded/tests/qiec/test_elimination_line_687_3.qvr counted",
+]
+
+[[uncompiled]]
+cause = "has no compiled steps; it runs on the reference machine"
+reason = "The compiler makes no tensor steps for the program as the comparison runs it. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_bernoulli_marginal_draw_line_17_0.qvr bit",
+    "embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr scalar",
+    "embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr scalar",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr scalar",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr scalar",
+    "embedded/tests/dsl/test_declared_family_statics_line_97_1.qvr seen",
+    "embedded/tests/dsl/test_deduction_outcomes_line_757_12.qvr takes_readings",
+    "embedded/tests/dsl/test_dependent_marginal_draw_line_20_0.qvr trial",
+    "embedded/tests/dsl/test_finite_arrow_composition_line_188_2.qvr square",
+    "embedded/tests/dsl/test_finite_arrow_composition_line_240_3.qvr combine",
+    "embedded/tests/dsl/test_finite_arrow_operations_line_320_5.qvr view",
+    "embedded/tests/dsl/test_joint_latent_vectors_line_211_6.qvr coins",
+    "embedded/tests/dsl/test_nested_template_statics_line_259_22.qvr caller",
+    "embedded/tests/dsl/test_nested_template_statics_line_259_22.qvr middle",
+    "embedded/tests/dsl/test_nested_template_statics_line_259_24.qvr middle",
+    "embedded/tests/dsl/test_scalar_parse_local_tokens_line_32_0.qvr fit",
+    "embedded/tests/dsl/test_term_rule_guards_line_102_1.qvr scalar",
+    "embedded/tests/dsl/test_term_rule_guards_line_229_2.qvr scalar",
+    "embedded/tests/dsl/test_term_rule_guards_line_266_3.qvr scalar",
+    "embedded/tests/dsl/test_term_rule_guards_line_30_0.qvr scalar",
+    "embedded/tests/lsp/test_server_line_801_2.qvr fitted",
+    "embedded/tests/lsp/test_server_line_834_3.qvr arrows",
+    "tests/transpile/fixtures/let_expressions/let_expr_lambda.qvr prog",
+]
+
+[[uncompiled]]
+cause = "has no tensor form; return"
+reason = "The program returns a value of a declared family, which no tensor holds. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_applied_type_objects_line_152_3.qvr p",
+    "embedded/tests/dsl/test_applied_type_objects_line_190_8.qvr p",
+    "embedded/tests/qiec/test_resumption_intervals_line_443_0.qvr interval",
+]
+
+[[uncompiled]]
+cause = "the runtime refuses it: AssertionError"
+reason = "The compiled runtime refuses it at both releases: a step that scores reads a record, or its value is a number that is no tensor, and tracing asserts a tensor there. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/qiec/test_record_resumption_capture_line_114_0.qvr reads_record",
+    "embedded/tests/transpile/test_qvr_source_security_line_300_6.qvr p",
+    "embedded/tests/transpile/test_string_primitives_render_line_23_0.qvr p",
+]
+
+[[uncompiled]]
+cause = "Bernoulli probs must be a number from zero to one, not inf"
+reason = "The compiled runtime refuses it at both releases: it scores a branch of prior probability zero and holds that branch's parameter to the law's domain. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/qiec/test_enumeration_zero_prior_line_28_0.qvr guarded",
+]
+
+[[uncompiled]]
+cause = "is invalid for input of size 1"
+reason = "The compiled runtime refuses it at both releases: no parameter of the observation in its grouped marginal varies with the row, and the score is reshaped as if one did. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/test_grouped_marginalize_e2e_line_103_1.qvr mix",
+    "embedded/tests/transpile/fixtures/_generate_families_line_469_22.qvr categorical_fixture",
+    "embedded/tests/transpile/test_plan_line_53_1.qvr prog",
+    "embedded/tests/transpile/test_qiec_calls_line_182_4.qvr prog",
+    "tests/transpile/fixtures/families/categorical.qvr categorical_fixture",
+]
+
+[[uncompiled]]
+cause = "KeyError: 'parameter name can"
+reason = "The runtime stores weights under names without a dot, and the weights of this module have one, so the comparison cannot give it the recorded ones. Its values and the reference machine's density are compared."
+programs = [
+    "docs/examples/qiec/shared-proof-encoder.qvr assess_encoded",
+    "embedded/tests/cli/test_release_values_line_1245_18.qvr exact",
+    "embedded/tests/dsl/test_checked_linear_deduction_line_156_1.qvr exact",
+    "embedded/tests/dsl/test_checked_linear_deduction_line_196_2.qvr exact",
+]
+
+[[uncompiled]]
+cause = "and no object of the module has 400 elements for the iterations to run along"
+reason = "The compiled runtime runs a traversal along a declared object, and the module declares none of that size. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_qiec_collections_line_310_0.qvr drawn",
+]
+
+[[uncompiled]]
+cause = "routes requests that reach it through an open row"
+reason = "The program passes requests through a handler that does not answer them, which the reference machine alone runs. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/transpile/test_tunnel_probe_line_30_0.qvr prog",
+]
+
+[[uncompiled]]
+cause = "the runtime refuses it: "
+reason = "The program is the posterior block of another, and the runtime inference uses runs it with that program only. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/cli/test_migrate_keywords_line_88_1.qvr post",
+    "embedded/tests/dsl/test_posterior_block_parameters_line_32_1.qvr post",
+]
+
+[[uncompiled]]
+cause = "returns a RuntimeConstructor, which has no tensor form"
+reason = "The program returns a list of proofs, which no tensor holds. Its values and the reference machine's density are compared."
+programs = [
+    "demos/noisy-parser/noisy_parser.qvr proof_rows",
+    "embedded/tests/dsl/test_applied_lexical_proof_indices_line_16_0.qvr listed",
+    "embedded/tests/dsl/test_lexical_proofs_line_248_2.qvr listed",
+]
+
+[[uncompiled]]
+cause = "takes an object, named, not"
+reason = "The program passes its size on to one that ranges over a set, and the comparison runs it by itself at a size with no name. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_program_runtime_arguments_line_454_36.qvr outer",
+]
+
+[[uncompiled]]
+cause = "it reaches no site for the draws of"
+reason = "The compiled runtime draws a composed kernel as fewer sites than the reference machine, so the comparison cannot give it that machine's draws. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_program_elaboration_line_1621_29.qvr prog",
+]
+
+[[uncompiled]]
+cause = "names a site reached once per scan position"
+reason = "The compiled runtime takes the values of a scanned site in another layout than the reference machine, and the comparison gives them in the latter's. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_learned_functions_line_426_1.qvr rnn",
+]
+
+[[uncompiled]]
+cause = "the declared widths sum to"
+reason = "The compiled runtime refuses it at both releases: the fixture gives a mixture of parameters whose number differs from the declared one, which the reference machine reads from the data. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/transpile/fixtures/_generate_families_line_254_19.qvr mixturenormal_fixture",
+    "tests/transpile/fixtures/families/mixturenormal.qvr mixturenormal_fixture",
+]
+
+[[uncompiled]]
+cause = "domain factors of widths"
+reason = "The program is the cell of a scan with a position in its domain, and the comparison gives the runtime one input tensor of another width. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_chain_entry_index_line_468_9.qvr cell",
+]
+
+[[uncompiled]]
+cause = "neither one row for each element nor one row for all of them"
+reason = "The compiled runtime refuses it at both releases: it reads the value that conditions a plated kernel as rows of one plate. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_program_elaboration_line_1657_30.qvr prog",
+]
+
+[[uncompiled]]
+cause = "the run's draws do not fill its site"
+reason = "The two runtimes draw the site in different shapes, so the comparison cannot give the runtime the reference machine's draws. Its values and the reference machine's density are compared."
+programs = [
+    "docs/examples/source/parametric_pooling.qvr pooled",
+    "docs/examples/source/parametric_pooling.qvr pooled_loose",
+    "docs/examples/source/parametric_pooling.qvr pooled_tight",
+    "embedded/tests/dsl/test_call_bindings_line_30_0.qvr caller",
+    "embedded/tests/dsl/test_pure_computation_calls_line_151_2.qvr outer",
+    "embedded/tests/dsl/test_scan_program_cells_line_345_1.qvr lm",
+    "embedded/tests/dsl/test_scan_program_cells_line_745_9.qvr prog",
+    "embedded/tests/dsl/test_text_relation_runners_line_24_0.qvr profile",
+    "embedded/tests/lsp/test_binding_puns_line_22_0.qvr caller",
+    "embedded/tests/test_plate_line_254_3.qvr demo",
+]
+
+[[uncompiled]]
+cause = "its checked runtime takes no weights here"
+reason = "The program has a learned kernel and runs by its checked computation, where the comparison has no place for the weights it recorded. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_finite_positions_line_464_5.qvr p",
+    "embedded/tests/dsl/test_program_elaboration_line_1937_35.qvr outer",
+]
+
+[[uncompiled]]
+cause = "have no value, and the checked program's"
+reason = "The kernel's weights have other names in the two runtimes, so the comparison cannot give one the other's. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/dsl/test_latent_network_weights_line_205_2.qvr step",
+    "embedded/tests/test_morphism_module_adapter_line_134_0.qvr p",
+]
+
+[[uncompiled]]
+cause = "has no cardinality"
+reason = "The domain of the program is the integers, and the runtime inference uses takes a finite set or reals there. Its values and the reference machine's density are compared."
+programs = [
+    "embedded/tests/continuous/test_point_mass_densities_line_100_0.qvr same",
+]
+
+[[uncompared]]
+cause = "static arguments, got 0"
+reason = "The program ranges over sizes or types that only the program drawing it gives. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_nested_template_statics_line_146_9.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_line_146_9.qvr outer",
+    "embedded/tests/dsl/test_template_factory_observations_line_240_6.qvr response",
+]
+
+[[uncompared]]
+cause = "it is generic in"
+reason = "The program ranges over a type that only the program drawing it gives. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_program_static_applications_line_218_16.qvr sub",
+    "embedded/tests/dsl/test_program_static_applications_piece_219_17.qvr sub",
+]
+
+[[uncompared]]
+cause = "its file has no checked module"
+reason = "The program ranges over a morphism, so the release makes no checked module of the text and the reference machine has nothing to run. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_repl_scoped_line_266_6.qvr p",
+    "embedded/tests/dsl/test_nested_template_statics_line_41_0.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_line_41_0.qvr outer",
+    "embedded/tests/dsl/test_nested_template_statics_line_76_2.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_line_76_2.qvr outer",
+    "embedded/tests/dsl/test_nested_template_statics_line_88_3.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_line_88_3.qvr outer",
+    "embedded/tests/dsl/test_nested_template_statics_piece_89_4.qvr inner",
+    "embedded/tests/dsl/test_nested_template_statics_piece_89_4.qvr outer",
+    "embedded/tests/dsl/test_program_static_applications_line_159_12.qvr sub",
+    "embedded/tests/test_dsl_composition_rules_line_484_1.qvr p",
+    "embedded/tests/test_morphism_module_adapter_line_206_1.qvr p",
+]
+
+[[uncompared]]
+cause = "gather index is outside"
+reason = "The program indexes with integers from its data, and the ones synthesized pass the end of what they index. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/cli/test_migrate_simplex_literals_line_212_2.qvr predict",
+    "embedded/tests/transpile/test_row_gather_render_line_27_0.qvr p",
+]
+
+[[uncompared]]
+cause = "cutpoints must be strictly increasing"
+reason = "The program draws its cutpoints from a normal law, which does not order them. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/test_ordered_logistic_line_273_3.qvr ordinal",
+    "embedded/tests/test_plate_line_421_7.qvr ord",
+]
+
+[[uncompared]]
+cause = "deduction proof budgets must be positive"
+reason = "The comparison cannot tell a proof budget from other integers and gives zero among them. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_lexical_proofs_line_104_1.qvr assess",
+]
+
+[[uncompared]]
+cause = "observation weights must be finite and nonnegative"
+reason = "The program weights an observation by a normal draw, which can be negative. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_observation_weights_line_166_7.qvr main",
+]
+
+[[uncompared]]
+cause = "innovation covariance H P H^T + R is not positive definite"
+reason = "The program uses a matrix of normal draws as a covariance, which is not positive definite. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_gaussian_chain_marginalization_line_279_1.qvr kf",
+]
+
+[[uncompared]]
+cause = "no runtime clauses are attached for handler"
+reason = "The program installs a handler that a runtime provider implements, and the comparison attaches none. The test or the documentation of the module covers it."
+programs = [
+    "docs/examples/qiec/contextual-edit-channel.qvr observed_pairs",
+    "docs/examples/qiec/noisy-deletion-channel.qvr score_observation",
+    "docs/examples/qiec/paradigm-reanalysis.qvr reassign",
+    "docs/examples/qiec/paradigm-reanalysis.qvr reassign_retained",
+    "embedded/tests/dsl/test_authored_decoder_law_line_30_0.qvr measure",
+]
+
+[[uncompared]]
+cause = "bias must be a number from zero to one"
+reason = "The program gives a declared law a parameter from its data, and the comparison fills it without reading the domain the declaration writes. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_declared_families_line_337_3.qvr many",
+]
+
+[[uncompared]]
+cause = "Bernoulli probs must be a number from zero to one, not"
+reason = "The program uses a normal draw as a probability, and the draw every input is tried with is outside the interval. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/test_inline_mcmc_domains_line_59_0.qvr p",
+]
+
+[[uncompared]]
+cause = "Uniform low must be below high"
+reason = "The program takes the upper bound from a normal draw, and the draw every input is tried with is below the lower one. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/test_forward_plan_line_563_2.qvr uniform_fixture",
+]
+
+[[uncompared]]
+cause = "ComplexWishart covariance_matrix must be"
+reason = "The program takes a batch of complex covariance matrices as data, and no input of the comparison is Hermitian positive definite. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/continuous/test_complex_families_line_365_2.qvr wishart",
+]
+
+[[uncompared]]
+cause = "return input of handler '__program_accumulate' does not inhabit the checked type"
+reason = "The program reads its location and scale from undeclared data, which the comparison fills with one number where a vector is needed. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/transpile/test_audit_fix_numpyro_line_159_2.qvr p",
+]
+
+[[uncompared]]
+cause = "covariance R is not positive definite"
+reason = "The program observes at a scale of zero, where the filter's covariance is singular. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/dsl/test_gaussian_chain_marginalization_line_385_2.qvr ar",
+]
+
+[[uncompared]]
+cause = "probs needs a nonempty trailing axis"
+reason = "The program reads the probabilities from undeclared data, which the comparison fills with one number. The test that holds the text is what covers it."
+programs = [
+    "embedded/tests/transpile/test_audit_fix_numpyro_line_175_3.qvr p",
+]
+
+[[uncompared]]
+cause = "the previous release refuses the file: StepResolutionError:"
+reason = "The text gives a scan an input that the scan has no name for, and its test holds it to that refusal."
+programs = [
+    "embedded/tests/cli/test_migration_units_line_1098_2.qvr",
+    "embedded/tests/dsl/test_scan_bindings_line_85_1.qvr",
+]
+
+[[member]]
+cause = "its checked form is another at the working release"
+reason = "The specification of the handler that collects proofs and outcomes has a field for the sorts of a sentence's data. That field is the only difference between the two forms, and it is empty in each of these. The CHANGELOG tells it: weighted lexical proof and outcome queries preserve data sorts in categories and logical forms."
+programs = [
+    "demos/noisy-parser/noisy_parser.qvr Meaning.$boolean_outcomes",
+    "demos/noisy-parser/noisy_parser.qvr Meaning.$proofs",
+    "demos/noisy-parser/noisy_parser.qvr Meaning.truth.packed_boolean_outcomes",
+    "docs/examples/qiec/packed-boolean-proof-outcomes.qvr Parity.$boolean_outcomes",
+    "docs/examples/qiec/packed-boolean-proof-outcomes.qvr Parity.parity.packed_boolean_outcomes",
+    "docs/examples/qiec/shared-proof-encoder.qvr Mix.$proofs",
+    "docs/reference/qvr/source/reindexed_ir.qvr emit_code.proofs",
+    "docs/reference/qvr/source/reindexed_question.qvr meaning.proofs",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_93_1.qvr Vote.$boolean_outcomes",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_93_1.qvr Vote.$outcomes",
+    "embedded/tests/dsl/deductions/test_outcome_rows_fold_line_93_1.qvr Vote.decision.packed_boolean_outcomes",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_1.qvr Words.$proofs",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_2.qvr Words.$proofs",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_118_3.qvr Words.$proofs",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_119_4.qvr Words.$proofs",
+    "embedded/tests/dsl/deductions/test_proof_family_by_declaration_line_119_5.qvr Words.$proofs",
+    "embedded/tests/dsl/test_applied_lexical_proof_indices_line_16_0.qvr Nested.$proofs",
+    "embedded/tests/dsl/test_binary_lexical_prefold_line_28_0.qvr Scope.$proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr Guarded.$outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr Guarded.$proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr Guarded.$weighted_outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_119_2.qvr Guarded.$weighted_proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr Guarded.$outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr Guarded.$proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr Guarded.$weighted_outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_37_0.qvr Guarded.$weighted_proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr Guarded.$outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr Guarded.$proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr Guarded.$weighted_outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_3.qvr Guarded.$weighted_proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr Guarded.$outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr Guarded.$proofs",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr Guarded.$weighted_outcomes",
+    "embedded/tests/dsl/test_checked_rule_guards_line_415_4.qvr Guarded.$weighted_proofs",
+    "embedded/tests/dsl/test_deduction_interpretations_line_51_0.qvr Mix.$proofs",
+    "embedded/tests/dsl/test_deduction_keys_line_129_1.qvr Mix.$outcomes",
+    "embedded/tests/dsl/test_deduction_keys_line_265_2.qvr Mix.$outcomes",
+    "embedded/tests/dsl/test_deduction_keys_line_467_4.qvr Mix.$outcomes",
+    "embedded/tests/dsl/test_deduction_keys_line_52_0.qvr Mix.$outcomes",
+    "embedded/tests/dsl/test_deduction_outcomes_line_286_8.qvr Mix.$outcomes",
+    "embedded/tests/dsl/test_deduction_outcomes_line_361_9.qvr Mix.$outcomes",
+    "embedded/tests/dsl/test_deduction_outcomes_line_757_12.qvr Mix.$outcomes",
+    "embedded/tests/dsl/test_ground_span_order_line_39_1.qvr Chain.$outcomes",
+    "embedded/tests/dsl/test_lexical_proofs_line_104_1.qvr Mix.$proofs",
+    "embedded/tests/dsl/test_lexical_proofs_line_248_2.qvr Spine.$proofs",
+    "embedded/tests/dsl/test_schema_prefix_scope_line_148_1.qvr chart.$proofs",
+    "embedded/tests/dsl/test_term_rule_guards_line_102_1.qvr Forms.$outcomes",
+    "embedded/tests/dsl/test_term_rule_guards_line_229_2.qvr Forms.$outcomes",
+    "embedded/tests/dsl/test_term_rule_guards_line_266_3.qvr Forms.$outcomes",
+    "embedded/tests/dsl/test_term_rule_guards_line_30_0.qvr Forms.$outcomes",
+    "embedded/tests/qiec/test_weighted_reindexed_lexicon_line_60_0.qvr Scale.$proofs",
+]
+
+[[rounded]]
+program = "embedded/tests/qiec/test_density_precision_line_1499_7.qvr model"
+apart = 5.5e-11
+spread = 3.6e-10
+machine = "AMD EPYC 9V45 96-Core Processor, mkl"
+reason = "One set of inputs repeats a point, so the kernel matrix has the jitter 1e-6 on its diagonal and a condition number of 3e5, by which rounding in the factor is magnified."
+
+[[rounded]]
+program = "embedded/tests/transpile/fixtures/_generate_families_line_502_24.qvr gp_fixture"
+apart = 1.2e-10
+spread = 1.2e-09
+machine = "AMD EPYC 9V74 80-Core Processor, mkl"
+reason = "Eight inputs lie within one length scale, so the kernel matrix has the jitter 1e-6 on its diagonal and a condition number of 8e6, by which rounding in the factor is magnified."
+
+[[rounded]]
+program = "embedded/tests/transpile/test_gp_targets_line_57_0.qvr prog"
+apart = 1.2e-10
+spread = 5.2e-10
+machine = "AMD EPYC 9V45 96-Core Processor, mkl"
+reason = "Four inputs lie within one length scale, so the kernel matrix has the jitter 1e-6 on its diagonal and a condition number of up to 7e6 at the length scales drawn, by which rounding in the factor is magnified."
+
+[[rounded]]
+program = "tests/transpile/fixtures/axes/gp_event_axis.qvr prog"
+apart = 1.5e-10
+spread = 1.2e-09
+machine = "Intel(R) Xeon(R) 6975P-C, mkl"
+reason = "Eight inputs lie within one length scale, so the kernel matrix has the jitter 1e-6 on its diagonal and a condition number of 8e6, by which rounding in the factor is magnified."
+
+[[rounded]]
+program = "tests/transpile/fixtures/axes/gp_features.qvr prog"
+apart = 7.2e-11
+spread = 7.7e-10
+machine = "AMD EPYC 7763 64-Core Processor, mkl"
+reason = "One set of inputs repeats two points, so the kernel matrix has the jitter 1e-6 on its diagonal and a condition number of 8e6 at a length scale near one, by which rounding in the factor is magnified."
+
+[[rounded]]
+program = "tests/transpile/fixtures/families/gp.qvr gp_fixture"
+apart = 1.2e-10
+spread = 1.2e-09
+machine = "AMD EPYC 9V74 80-Core Processor, mkl"
+reason = "Eight inputs lie within one length scale, so the kernel matrix has the jitter 1e-6 on its diagonal and a condition number of 8e6, by which rounding in the factor is magnified."
