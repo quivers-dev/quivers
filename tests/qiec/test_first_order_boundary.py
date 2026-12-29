@@ -305,12 +305,16 @@ def test_an_erased_module_without_its_record_is_checked_as_a_source() -> None:
     validate_module(recorded)
 
 
-def test_a_checking_program_records_no_erasure() -> None:
-    """Its types may state sizes of abstract families, which no erasure has."""
-    erased = erase_axes(Compiler(parse(_JOIN + _FAMILY)).qiec_module)
-    validate_module(erased.with_(checking=True, erasure=None, computations=()))
-    with pytest.raises(KernelError, match="records an erasure it does not have"):
-        validate_module(erased.with_(checking=True, computations=()))
+def test_a_checking_program_is_held_to_its_record() -> None:
+    """The record is compared as that of a module that runs is."""
+    module = Compiler(parse(_JOIN + _FAMILY)).qiec_module
+    erased = erase_axes(module)
+    validate_module(erased.with_(checking=True))
+    kept = erase_axes(module, elements=False).with_(checking=True)
+    validate_module(kept)
+    for forged in (kept, module.with_(checking=True)):
+        with pytest.raises(KernelError, match="records an erasure it does not have"):
+            validate_module(forged.with_(erasure=ErasedForm(elements=True)))
 
 
 def test_an_expression_beside_an_erased_module_is_held_as_the_module_holds_it() -> None:

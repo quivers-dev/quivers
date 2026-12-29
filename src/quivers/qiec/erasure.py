@@ -1593,10 +1593,11 @@ class _FixedPoint(Erasure):
         Raises
         ------
         _Unerased
-            If erasure changes the node.
-        TypeError
-            As `Erasure.erase` does.
+            If erasure changes the node, or the node is the size of an
+            abstract family, which has no erasure outside the axis it sizes.
         """
+        if isinstance(node, IndexVariable) and node.size_of is not None:
+            raise _Unerased
         if super()._erased(node) is not node:
             raise _Unerased
         return node
@@ -1811,9 +1812,7 @@ def erased_layout(module: QiecModule) -> FiniteLayout | None:
     known = _VERIFIED.get(id(module))
     if known is not None and known[0]() is module:
         return layout
-    # A checking program's types may state the size of an abstract family,
-    # which no erased type does, so such a program is never erased.
-    if module.checking or not is_own_erasure(module, layout):
+    if not is_own_erasure(module, layout):
         raise ValueError(
             f"module {module.module!r} records an erasure it does not have: a type "
             "in it is not held as the record says"
