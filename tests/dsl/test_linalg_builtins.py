@@ -164,7 +164,7 @@ def test_both_machines_compute_the_closed_form_mean():
 _SHAPES = """
 object Resp : FinSet 2
 
-program model(a : Real[Fin 2, Fin 2], c : Real[Fin 3]) : Resp -> Resp
+program model(a : Real[Fin 2, Fin 2], c : Real[Fin 3]) : Resp -> Real 1
     let s <- sample HalfNormal(scale=1.0)
     let m = {expr}
     observe y : Resp <- Normal(loc=m, scale=s)
