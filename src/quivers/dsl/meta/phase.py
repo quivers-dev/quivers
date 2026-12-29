@@ -676,15 +676,17 @@ class _MetaPhase:
         self._check_phase()
         phase_one = self._phase_one_data()
         cached = self._cached_derivations(phase_one)
-        if cached is not None:
+        if cached is not None and not self.assertions and not self.obligations:
             return self._splice_generated(cached, ())
+        requests = self.requests if cached is None else ()
         wrappers: list[QiecComputationDecl] = []
         assertion_wrappers = [self._assertion_wrapper(item) for item in self.assertions]
         splice_wrappers = [self._splice_wrapper(item) for item in self.splices]
-        deriving_wrappers = [self._deriving_wrapper(item) for item in self.requests]
+        deriving_wrappers = [self._deriving_wrapper(item) for item in requests]
         generated_wrappers = {
             name: self._deriving_wrapper(item)
             for name, item in self.generated_requests.items()
+            if cached is None
         }
         obligation_wrappers = [
             self._obligation_wrapper(item) for _, item in self.obligations
@@ -708,7 +710,7 @@ class _MetaPhase:
             self.obligations, obligation_wrappers, strict=True
         ):
             self._oblige(checked, universe, deduction, item, wrapper)
-        placed: dict[int, list[GeneratedDeclaration]] = {}
+        placed: dict[int, list[GeneratedDeclaration]] = {} if cached is None else cached
         splice_positions = [
             position
             for position, statement in enumerate(self.source.statements)
@@ -719,7 +721,7 @@ class _MetaPhase:
         ):
             produced = self._splice(checked, universe, item, wrapper, position)
             placed.setdefault(position, []).extend(produced)
-        if self.requests:
+        if requests:
             spliced: dict[str, Statement] = {}
             for items in placed.values():
                 for item in items:
@@ -731,10 +733,12 @@ class _MetaPhase:
                 else self._declared_families
             )
             persistence = _LIBRARY_STORE.get()
-            pending = deque(zip(self.requests, deriving_wrappers, strict=True))
+            pending = deque(zip(requests, deriving_wrappers, strict=True))
             called: set[str] = set()
             while pending:
                 request, wrapper = pending.popleft()
+                if self._already_derived(request, families):
+                    continue
                 produced = self._derive(checked, universe, request, wrapper, families)
                 placed.setdefault(request.anchor, []).extend(produced)
                 pending.extend(
@@ -2225,6 +2229,72 @@ class _MetaPhase:
             for constructor in statement.constructors
         }
 
+    def _already_derived(self, request: _DerivingRequest, families: _Families) -> bool:
+        """Whether an earlier request derives what an implied one asks for.
+
+        Parameters
+        ----------
+        request : _DerivingRequest
+            The request.
+        families : _Families
+            Every family the run-time declarations declare or generate.
+
+        Returns
+        -------
+        bool
+            True for an implied request whose family is in the recursive
+            group an earlier request derived for.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-deriving`` if the family is unknown, or already
+            has the class's instance, written by hand, generated (as a
+            signature sort's ``Sig.S.eq``), or asked for before.
+        """
+        line, col = request.line, request.col
+        target = self._target_family(request, families)
+        shown = request.shown or source_spelling(target)
+        shown_class = source_spelling(request.item.name)
+        method = _method(request.item.name)
+        over = (
+            "sorts"
+            if self._is_many_sorted_handler(request.item.name)
+            else "recursive group"
+        )
+        for member in self._members(request, families):
+            instance = member_name(member, method)
+            earlier = self._earlier_group_request(request, member, families)
+            if earlier is not None and request.implied:
+                # The family is in the recursive group of an earlier sort,
+                # whose request derived for the whole group.
+                return True
+            if (
+                instance in families.computations
+                or any(
+                    isinstance(statement, QiecComputationDecl)
+                    and statement.name == instance
+                    for statement in self.runtime
+                )
+                or earlier is not None
+            ):
+                derived_with = (
+                    ""
+                    if earlier is None
+                    else f", derived with the {over} of "
+                    f"{source_spelling(self._target_family(earlier, families))} "
+                    f"at line {earlier.line}"
+                )
+                raise self._fail(
+                    f"deriving {shown_class} for {shown} refused: "
+                    f"{source_spelling(member)} already has the instance "
+                    f"{source_spelling(instance)}{derived_with}",
+                    code="qiec-deriving",
+                    line=line,
+                    col=col,
+                )
+        return False
+
     def _derive(
         self,
         checked: QiecModule,
@@ -2256,52 +2326,14 @@ class _MetaPhase:
         Raises
         ------
         QiecDiagnosticError
-            With code ``qiec-deriving`` if the family is unknown, already
-            has the class's instance (written by hand or generated, as a
-            signature sort's ``Sig.S.eq``), or the handler refuses.
+            With code ``qiec-deriving`` if the family is unknown or the
+            handler refuses.
         """
         line, col = request.line, request.col
         target = self._target_family(request, families)
         shown = request.shown or source_spelling(target)
         shown_class = source_spelling(request.item.name)
         described = self._described_families(request, target, families)
-        method = _method(request.item.name)
-        over = (
-            "sorts"
-            if self._is_many_sorted_handler(request.item.name)
-            else "recursive group"
-        )
-        for member in self._members(request, families):
-            instance = member_name(member, method)
-            earlier = self._earlier_group_request(request, member, families)
-            if earlier is not None and request.implied:
-                # The family is in the recursive group of an earlier sort,
-                # whose request derived for the whole group.
-                return []
-            if (
-                instance in families.computations
-                or any(
-                    isinstance(statement, QiecComputationDecl)
-                    and statement.name == instance
-                    for statement in self.runtime
-                )
-                or earlier is not None
-            ):
-                derived_with = (
-                    ""
-                    if earlier is None
-                    else f", derived with the {over} of "
-                    f"{source_spelling(self._target_family(earlier, families))} "
-                    f"at line {earlier.line}"
-                )
-                raise self._fail(
-                    f"deriving {shown_class} for {shown} refused: "
-                    f"{source_spelling(member)} already has the instance "
-                    f"{source_spelling(instance)}{derived_with}",
-                    code="qiec-deriving",
-                    line=line,
-                    col=col,
-                )
         records = {
             statement.name: statement
             for statement in self.runtime
@@ -2536,9 +2568,10 @@ class _MetaPhase:
         """Every derivation of the module, when the store has them all.
 
         The store is the persisting block's (`persisting_meta_library`),
-        and outside one the derivations this process made. Only a module
-        whose meta phase is deriving alone is served from the store: an
-        assertion or a splice is evaluated each time.
+        and outside one the derivations this process made. A module with a
+        splice is not served from the store, since a splice can declare what
+        a derivation reads. An assertion is evaluated each time, and reads
+        no derivation.
 
         Parameters
         ----------
@@ -2550,10 +2583,16 @@ class _MetaPhase:
         dict[int, list[GeneratedDeclaration]] or None
             The declarations generated for each anchor, placed at this
             module's request sites, or ``None`` when the
-            module evaluates anything other than derivations, or any
+            module derives nothing or has a splice, or any
             derivation is missing or does not read.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a request asks for an instance there is
+            (`_already_derived`).
         """
-        if not self.requests or self.assertions or self.obligations or self.splices:
+        if not self.requests or self.splices:
             return None
         persistence = _LIBRARY_STORE.get()
         families = self._declared_families
@@ -2562,6 +2601,8 @@ class _MetaPhase:
         called: set[str] = set()
         while pending:
             request = pending.popleft()
+            if self._already_derived(request, families):
+                continue
             if persistence is None:
                 key = self._derivation_key(request, families, phase_one, _IN_PROCESS)
                 payload = _DERIVED.get(key)

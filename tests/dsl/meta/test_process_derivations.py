@@ -17,10 +17,13 @@ from pathlib import Path
 import pytest
 
 import quivers.dsl.meta.phase as phase
+from quivers._values import HeldValue
 from quivers.dsl import loads, parse
 from quivers.dsl.meta import persisting_meta_library
 from quivers.dsl.meta.phase import MetaExpansion, expand_meta
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.incremental import ArtifactStore, engine_identity
+from quivers.qiec import QiecModule
 
 SOURCE = """family Shape : Type deriving (Eq, Show)
     constructor Dot : Shape
@@ -183,6 +186,83 @@ meta define nothing() : Seq[SynDecl] !{} =
     monkeypatch.setattr(phase._MetaPhase, "_evaluate", counted)
     _expand(spliced)
     assert evaluated
+
+
+RULES = """meta define named(calculus : RuleSet) : RuleVerdict !{} =
+    case calculus
+        RuleSet(rules, _, _) =>
+            case rules
+                SeqNil =>
+                    return RuleFails("none", "there is no rule")
+                SeqCons(_, _) =>
+                    return RulesHold
+
+object Domain : FinSet 1
+
+deduction Copy : Domain -> Domain
+    atoms a, b
+    static assert named(rules)
+    rule copy : a |- b
+"""
+
+ASSERTIONS = [
+    pytest.param("static assert 1 + 1 == 2\n", "assert", id="assertion"),
+    pytest.param(RULES, "rules", id="rules"),
+]
+
+
+@pytest.mark.parametrize(("stated", "judged"), ASSERTIONS)
+def test_an_assertion_beside_kept_derivations_is_all_that_runs(
+    stated: str, judged: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = SOURCE + "\n" + stated
+    cold = _expand(source)
+    kept = len(phase._DERIVED)
+    assert kept == 2
+    evaluated: list[str] = []
+    evaluate = phase._MetaPhase._evaluate
+
+    def counted(
+        self: phase._MetaPhase,
+        checked: QiecModule,
+        name: str,
+        arguments: tuple[HeldValue, ...],
+        *,
+        code: str,
+        line: int,
+        col: int,
+    ) -> HeldValue:
+        evaluated.append(name)
+        return evaluate(self, checked, name, arguments, code=code, line=line, col=col)
+
+    monkeypatch.setattr(phase._MetaPhase, "_evaluate", counted)
+    warm = _expand(source)
+    assert [judged in name for name in evaluated] == [True]
+    assert warm.module == cold.module
+    assert warm.generated == cold.generated
+    assert warm.assertions == cold.assertions
+    assert len(phase._DERIVED) == kept
+
+
+def test_a_false_assertion_beside_kept_derivations_is_refused() -> None:
+    _expand(SOURCE)
+    with pytest.raises(QiecDiagnosticError) as caught:
+        _expand(SOURCE + "\nstatic assert 1 + 1 == 3\n")
+    assert caught.value.code == "qiec-static-assert"
+
+
+def test_an_instance_asked_for_twice_is_refused_at_every_expansion() -> None:
+    """The first request is kept, and the second would read what it kept."""
+    twice = SOURCE.replace("deriving (Eq, Show)", "deriving (Fold, Fold)")
+    refusals: list[str] = []
+    for _ in range(2):
+        with pytest.raises(QiecDiagnosticError) as caught:
+            _expand(twice)
+        assert caught.value.code == "qiec-deriving"
+        assert len(phase._DERIVED) == 1
+        refusals.append(str(caught.value))
+    assert "already has the instance" in refusals[0]
+    assert refusals[0] == refusals[1]
 
 
 PROBE = """meta define Probe(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{} =
