@@ -87,6 +87,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - A command whose own files change while it runs neither reads nor writes stored results.
 - `qvr ci source` reads a `[bootstrap]` pin at the running language surface, migrated from the surface that its `language` or `quivers` constraint states, as `qvr lock` reads the same package fetched from git or a published record. A pin written at an earlier surface was read as written and refused. A pinned package that depends on a package of the repository under test is refused, as are pinned packages that depend on each other in a cycle.
 - The members of a workspace share the workspace's `.qvr/packages` under every command. `qvr test` and `qvr run` looked for a member's fetched dependencies under the member's own directory, so an offline `qvr test` of a member with a git dependency failed.
+- `QVR_CI_PACKAGES` names the directory a source check's build reads each pinned package from, at the running language surface, so a check that passes it to `qvr run --root` reads a pin written at an earlier surface. A member of a pinned workspace that nothing in the repository depends on is no longer listed.
 - `loo_compare` of subsampled estimates works with ArviZ 1.4. `loo` and `loo_compare` of a model with missing `mi()` responses return a value, where 0.98.0 raised "All tail values are the same".
 - Emitted PyMC programs with an LKJ prior build on PyMC 6.5, and they read `floatX` from `pymc.pytensorf`.
 - The language server checks a document that uses no other module as it is written.
