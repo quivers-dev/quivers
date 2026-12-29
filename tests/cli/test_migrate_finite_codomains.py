@@ -338,6 +338,14 @@ def test_a_program_over_a_type_is_rewritten_where_it_is_written(use: str) -> Non
     assert _migrated(source) == source.replace("-> Row", "-> Real 1")
 
 
+def test_a_draw_s_instance_is_read_in_a_block_of_a_page() -> None:
+    """The compiler reports the draw in the page, and the unit holds the block."""
+    source = _GENERIC + _AT_A_DRAW.format("Real", "Real")
+    unit = MigrationUnit.of((("page.md#block", source.encode()),))
+    (block,) = hop.migrate_unit(unit).files
+    assert block.source.decode() == source.replace("-> Row", "-> Real 1")
+
+
 _AT_A_PARAMETER = _GENERIC + (
     "program outer[B : Type](z : B) : Row -> Row\n"
     "    let w <- program same[B](z)\n    return w\n\n"
