@@ -471,6 +471,10 @@ class Compiler(
         self._call_refusals: dict[str, CompileError] = {}
         self._lowered_site_plates: dict[str, dict[str, PlateShape]] = {}
         self._lowered_value_extents: dict[str, dict[str, tuple[int, ...]]] = {}
+        # The written name of each step a call was lowered to, by program,
+        # and those of the programs being compiled, innermost last.
+        self._lowered_step_names: dict[str, dict[str, str]] = {}
+        self._step_names_stack: list[dict[str, str]] = []
         # Every ``program`` declaration of the module by name, parametric
         # or not: the scope model a program's sites are addressed through.
         self._program_decls: dict[str, ProgramDecl] = {}

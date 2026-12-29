@@ -1478,6 +1478,41 @@ def _writes_checked_tensors(
     return False
 
 
+def _written_step_names(
+    decl: ProgramDecl, lowered: tuple[ProgramStep, ...]
+) -> dict[str, str]:
+    """What the source calls the binding each generated step computes for.
+
+    Parameters
+    ----------
+    decl : ProgramDecl
+        The program as written.
+    lowered : tuple[ProgramStep, ...]
+        Its steps after its calls are lowered. A step a call becomes stands
+        at the position of the call.
+
+    Returns
+    -------
+    dict[str, str]
+        The name written at the position of each step the source does not
+        name, by the step's own name.
+    """
+    named = (CallStep, LetStep, ScoreStep)
+    written = {
+        (node.line, node.col): node.name
+        for node in _authored_nodes(decl)
+        if isinstance(node, named) and node.line
+    }
+    authored = frozenset(written.values())
+    return {
+        node.name: written[node.line, node.col]
+        for node in _authored_nodes(decl.with_(draws=lowered))
+        if isinstance(node, named)
+        and node.name not in authored
+        and (node.line, node.col) in written
+    }
+
+
 def _authored_nodes(decl: ProgramDecl) -> Iterator[dx.Model]:
     """Every syntax node of a program's body, as written.
 
@@ -3400,6 +3435,8 @@ class _ProgramsMixin:
     _forms: FirstOrderForms | None
     _lowered_site_plates: dict[str, dict[str, PlateShape]]
     _lowered_value_extents: dict[str, dict[str, tuple[int, ...]]]
+    _lowered_step_names: dict[str, dict[str, str]]
+    _step_names_stack: list[dict[str, str]]
     _parameter_space_stack: list[dict[str, AnySpace]]
     _sampleable_context_stack: list[
         dict[tuple[str, str], tuple[ContinuousMorphism, str]]
@@ -4815,6 +4852,7 @@ class _ProgramsMixin:
             self._call_refusals[program] = refusal
         self._lowered_site_plates[program] = site_plates
         self._lowered_value_extents[program] = extents
+        self._lowered_step_names[program] = _written_step_names(decl, lowered)
         return lowered
 
     def _draws_at_statics(self, steps: tuple[ProgramStep, ...]) -> bool:
@@ -6349,6 +6387,7 @@ class _ProgramsMixin:
                     )
         self._parameter_space_stack.append(parameter_spaces)
         self._sampleable_context_stack.append(sampleable_contexts)
+        self._step_names_stack.append(self._lowered_step_names.get(decl.name, {}))
         self._value_extents_stack.append(
             {
                 **self._checked_value_extents(decl.name, decl.draws),
@@ -7204,7 +7243,7 @@ class _ProgramsMixin:
                                     globals_=deductions_globals,
                                 ),
                                 "let",
-                                step.name,
+                                self._written_name(step.name),
                                 step.line,
                                 step.col,
                             ),
@@ -7287,7 +7326,7 @@ class _ProgramsMixin:
                                 globals_=deductions_globals,
                             ),
                             "score",
-                            step.name,
+                            self._written_name(step.name),
                             step.line,
                             step.col,
                         ),
@@ -7380,6 +7419,7 @@ class _ProgramsMixin:
                 )
         self._parameter_space_stack.pop()
         self._sampleable_context_stack.pop()
+        self._step_names_stack.pop()
         self._value_extents_stack.pop()
         self._site_plate_stack.pop()
         self._alignment_stack.pop()
@@ -9368,7 +9408,7 @@ class _ProgramsMixin:
                                 bstep.value, globals_=deductions_globals
                             ),
                             form,
-                            bstep.name,
+                            self._written_name(bstep.name),
                             bstep.line,
                             bstep.col,
                         ),
@@ -12460,6 +12500,24 @@ class _ProgramsMixin:
         if own is not None and len(own) >= rank:
             return tuple(own[len(own) - rank :])
         return None
+
+    def _written_name(self, step: str) -> str:
+        """What the source calls the binding a step computes for.
+
+        Parameters
+        ----------
+        step : str
+            The step's name.
+
+        Returns
+        -------
+        str
+            The name written at the step's position, where the step is one a
+            call was lowered to; otherwise its own.
+        """
+        if not self._step_names_stack:
+            return step
+        return self._step_names_stack[-1].get(step, step)
 
     @staticmethod
     def _locate_let_failure(
