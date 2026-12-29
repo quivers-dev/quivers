@@ -39,6 +39,7 @@ from quivers.continuous._complex import (
     complex_symmetric,
     hermitian_positive_definite,
 )
+from quivers.continuous.param_transforms import category_logits, record_check
 from quivers.core.exact import RationalTensor
 from quivers.qiec.families import ParameterConstraint
 from quivers.qiec.numbers import NumberDomain
@@ -77,7 +78,7 @@ IMPLIED_CONSTRAINTS: Mapping[str, tuple[constraints.Constraint, ...]] = (
             "unit_interval_open_left": (constraints.unit_interval,),
             "simplex": (constraints.simplex,),
             "simplex_open": (constraints.simplex,),
-            "category_logits": (constraints.real_vector,),
+            "category_logits": (constraints.real_vector, category_logits),
             "lower_cholesky": (constraints.lower_cholesky,),
             "positive_definite": (constraints.positive_definite,),
         }
@@ -386,7 +387,7 @@ def demand_parameter(
                 f"{family} {parameter} needs a nonempty trailing axis"
             )
         with torch.no_grad():
-            member = torch.isfinite(value.amax(-1))
+            member = category_logits.check(value)
     elif constraint in STRUCTURED_SETS:
         with torch.no_grad():
             whole = (
@@ -419,6 +420,9 @@ def demand_parameters(
 ) -> None:
     """Refuse every numeric argument outside the set its parameter's record names.
 
+    The torch constraints each check implies are recorded, so a law built
+    from the arguments while `recorded_checks` is open need not repeat them.
+
     Parameters
     ----------
     family : str
@@ -440,6 +444,8 @@ def demand_parameters(
         value = arguments.get(name)
         if isinstance(value, torch.Tensor) and is_numeric(constraint):
             demand_parameter(value, family, name, constraint)
+            for implied in IMPLIED_CONSTRAINTS.get(constraint, ()):
+                record_check(value, implied)
     for condition in conditions:
         related = [arguments.get(name) for name in CONDITION_PARAMETERS[condition]]
         given = tuple(value for value in related if isinstance(value, torch.Tensor))

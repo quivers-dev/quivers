@@ -73,6 +73,35 @@ def distinct_entries(value: Tensor) -> Tensor:
     ]
 
 
+class _CategoryLogits(constraints.Constraint):
+    """Unnormalized log weights of which the greatest is finite.
+
+    A category may be impossible, with a weight of negative infinity. A row
+    with a NaN, a positive infinity or no finite weight names no law.
+    """
+
+    event_dim = 1
+
+    def check(self, value: Tensor) -> Tensor:
+        """Decide whether each row of weights names a law.
+
+        Parameters
+        ----------
+        value : Tensor
+            The weights, the categories on the last axis.
+
+        Returns
+        -------
+        Tensor
+            One truth per row.
+        """
+        return torch.isfinite(value.amax(-1))
+
+
+category_logits = _CategoryLogits()
+"""The rows of log weights that normalize to a probability vector."""
+
+
 _CHECKED: ContextVar[list[tuple[Tensor, constraints.Constraint]] | None] = ContextVar(
     "checked_parameters", default=None
 )
@@ -209,7 +238,7 @@ def covered(
     )
 
 
-def _already_checked(value: Tensor, constraint: constraints.Constraint) -> bool:
+def already_checked(value: Tensor, constraint: constraints.Constraint) -> bool:
     """Whether the open record of checks holds one of a parameter already.
 
     Parameters
@@ -247,7 +276,7 @@ def positive_parameter(value: Tensor) -> Tensor:
     ValueError
         If any entry is nonpositive or NaN.
     """
-    if _already_checked(value, constraints.positive):
+    if already_checked(value, constraints.positive):
         return value
     entries = distinct_entries(value)
     if not mapped_positive(entries):
@@ -286,7 +315,7 @@ def _validate_parameter(
     ValueError
         If any entry violates the constraint.
     """
-    if _already_checked(value, constraint):
+    if already_checked(value, constraint):
         return value
     reject_unless(
         constraint.check(distinct_entries(value)),

@@ -42,6 +42,7 @@ from numbers import Real
 import torch
 from torch import Tensor
 import torch.distributions as D
+from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
 
@@ -50,6 +51,7 @@ from quivers._simplex import demand_simplex
 from quivers._count_capacity import _MAX_EXACT_COUNT, _check_scalar_count_capacity
 from quivers.continuous._bernoulli_score import _qvr_bernoulli_log_score
 from quivers.continuous._count_cdf import _CountCDF
+from quivers.continuous.param_transforms import already_checked, category_logits
 
 
 class _ValidatedCategorical(_CountCDF, D.Categorical):
@@ -95,7 +97,31 @@ class _ValidatedCategorical(_CountCDF, D.Categorical):
         if probs is not None:
             probs = torch.as_tensor(probs)
             demand_simplex(probs, "Categorical", "probs", precision)
-        super().__init__(probs=probs, logits=logits, validate_args=validate_args)
+        if (
+            probs is not None
+            or logits is None
+            or not logits.is_floating_point()
+            or not logits.dim()
+        ):
+            super().__init__(probs=probs, logits=logits, validate_args=validate_args)
+            return
+        # The fused kernel normalizes a row in one pass, forward and backward.
+        self.logits = self._param = torch.log_softmax(logits, -1)
+        self._num_events = logits.shape[-1]
+        checked = self._validate_args if validate_args is None else validate_args
+        # Rows whose greatest weight is finite normalize to log probabilities, so
+        # torch's own check of the parameter cannot fail. It runs otherwise, and
+        # for a mapped parameter, which has no truth to read here.
+        settled = checked and (
+            already_checked(logits, category_logits)
+            or self._num_events > 0
+            and not is_functorch_wrapped_tensor(logits)
+            and bool(category_logits.check(logits.detach()).all())
+        )
+        D.Distribution.__init__(
+            self, logits.shape[:-1], validate_args=checked and not settled
+        )
+        self._validate_args = checked
 
     def log_prob(self, value):
         """Score categories without truncating fractional or nonfinite indices.

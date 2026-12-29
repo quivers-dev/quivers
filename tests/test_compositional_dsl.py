@@ -259,11 +259,14 @@ export m
 
 def test_categorical_literal_supports_both_named_parameterizations() -> None:
     y = torch.tensor([0, 1, 2, 2])
-    for parameter, distribution in (
-        ("probs=[0.2, 0.3, 0.5]", td.Categorical(probs=torch.tensor([0.2, 0.3, 0.5]))),
+    for parameter, log_probabilities in (
+        (
+            "probs=[0.2, 0.3, 0.5]",
+            td.Categorical(probs=torch.tensor([0.2, 0.3, 0.5])).logits,
+        ),
         (
             "logits=[-2.0, 0.5, 1.25]",
-            td.Categorical(logits=torch.tensor([-2.0, 0.5, 1.25])),
+            torch.log_softmax(torch.tensor([-2.0, 0.5, 1.25]), -1),
         ),
     ):
         actual = _trace_logjoint(
@@ -277,7 +280,7 @@ export m
 """,
             y,
         )
-        assert actual == distribution.log_prob(y).sum()
+        assert actual == log_probabilities[y].sum()
 
 
 def test_truncated_normal_equals_restrict_normal() -> None:
