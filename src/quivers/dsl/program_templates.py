@@ -732,7 +732,7 @@ def specialize_program(
                 if _names_value(terminal, name)
             ),
         )
-        terminal = _terminal_at_statics(terminal, statics)
+        terminal = terminal_at_statics(terminal, statics)
     parameters = tuple(
         parameter.with_(
             domain=_rename_object(parameter.domain, targets),
@@ -769,7 +769,7 @@ def specialize_program(
     )
 
 
-def _terminal_at_statics[N: dx.Model](
+def terminal_at_statics[N: dx.Model](
     node: N, statics: Mapping[str, QiecStaticArgument]
 ) -> N:
     """A terminal computation with the static names its types write replaced.
@@ -811,13 +811,11 @@ def _terminal_at_statics[N: dx.Model](
             continue
         if isinstance(value, tuple):
             changed[field] = tuple(
-                _terminal_at_statics(item, inner)
-                if isinstance(item, dx.Model)
-                else item
+                terminal_at_statics(item, inner) if isinstance(item, dx.Model) else item
                 for item in value
             )
         elif isinstance(value, dx.Model):
-            changed[field] = _terminal_at_statics(value, inner)
+            changed[field] = terminal_at_statics(value, inner)
     return node.with_(**changed)
 
 
@@ -879,7 +877,9 @@ def instantiate_program(
     tuple[ProgramStep, ...]
         The program's steps under the caller's names, without its
         return; a single binder taking a pair is bound to the pair of
-        the renamed components as a final let.
+        the renamed components as a final let. A program that ends in a
+        computation has no step for it: the caller binds its result after
+        these steps.
 
     Raises
     ------
@@ -906,7 +906,8 @@ def instantiate_program(
                 ),
             )
             for binder, name in aliases
-            if not (
+            if template.return_computation is None
+            and not (
                 isinstance(bindings.values.get(name), LetExprVar)
                 and bindings.values[name].name == binder
             )

@@ -325,7 +325,9 @@ A program drawn over a plate, `let r : A <- program one(m)`, reads each paramete
 `one` itself gives its draws. The plate is the caller's and is none of them, so `one` means the same
 over a plate of any object, including one it uses. A draw in `one` whose parameter has axes and that
 names none of its own, as in `let v <- sample Normal(loc=u, scale=1.0)` with `u : Real[Fin B]`, needs
-an `over` clause to be drawn over a plate.
+an `over` clause to be drawn over a plate. A program that ends in `case` or in a pattern `let` cannot be
+drawn over a plate, since a pattern reads the value of one run; it is drawn without one, or called by
+a definition, as any other program is.
 
 ### A draw's shape
 

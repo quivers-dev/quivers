@@ -192,6 +192,7 @@ from quivers.qiec.foreign import (
     KernelSemiring,
     SemiringProduct,
 )
+from quivers.qiec.elimination import instantiate_locals
 from quivers.qiec.effects import (
     ComputationType,
     EffectRef,
@@ -378,6 +379,7 @@ from quivers.dsl._bijections import (
     lower_bijection_chain,
 )
 from quivers.dsl.program_templates import (
+    INLINED_SEPARATOR,
     inlined_member_name,
     TemplateError,
     TemplateBindings,
@@ -392,6 +394,8 @@ from quivers.dsl.program_templates import (
     shared_sites,
     static_program_parameters,
     template_bindings,
+    template_renaming,
+    terminal_at_statics,
     written_statics,
 )
 from quivers.dsl._symbol_families import enumerated_object, finite_element_type
@@ -7999,21 +8003,30 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         # A site a share ties to an earlier draw reads the caller's name for
         # that draw: a binding the share declares, not one of the spelling.
-        tied = frozenset(shared_sites(template, self.site_ties(), state.drawn).values())
+        shared = shared_sites(template, self.site_ties(), state.drawn)
+        tied = frozenset(shared.values())
         try:
             try:
                 from quivers.dsl.program_templates import _is_standalone_application
 
+                preserve_names = (
+                    _is_standalone_application(state.declaration)
+                    and node in state.declaration.draws
+                )
+                rename, _ = template_renaming(
+                    template,
+                    binders,
+                    bindings,
+                    preserve_names=preserve_names,
+                    shared=shared,
+                )
                 steps = instantiate_tied(
                     template,
                     binders,
                     bindings,
                     self.site_ties(),
                     state.drawn,
-                    preserve_names=(
-                        _is_standalone_application(state.declaration)
-                        and node in state.declaration.draws
-                    ),
+                    preserve_names=preserve_names,
                 )
             except TemplateError as error:
                 self._fail(node, error.message, code="qiec-program")
@@ -8031,6 +8044,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
             try:
                 self._elaborate_steps(steps, scope, state)
+                if template.return_computation is not None:
+                    self._bind_drawn_result(
+                        template,
+                        template.return_computation,
+                        binders[0],
+                        bindings,
+                        rename,
+                        scope,
+                        state,
+                    )
             finally:
                 scope.barriers.remove(barrier)
                 for name, _, _ in ascribed:
@@ -8056,6 +8079,86 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             for name in introduced:
                 self._program_objects.pop(name, None)
                 self._introduced_sizes.pop(name, None)
+
+    def _bind_drawn_result(
+        self: _Elaborator,
+        template: ProgramDecl,
+        terminal: QiecComputation,
+        binder: str,
+        bindings: TemplateBindings,
+        rename: Mapping[str, str],
+        scope: _Scope,
+        state: _ProgramState,
+    ) -> None:
+        """Bind a drawn program's final computation to the draw's name.
+
+        The computation is lowered over the program's own names, so it reads
+        nothing else of the caller's. Each of them then becomes the caller's
+        value for it, and each name the computation binds becomes a local of
+        the draw, ``x$r``.
+
+        Parameters
+        ----------
+        template : ProgramDecl
+            The program drawn from.
+        terminal : QiecComputation
+            Its final computation.
+        binder : str
+            The name the draw binds.
+        bindings : TemplateBindings
+            What the draw's arguments substitute for the program's parameters.
+        rename : Mapping[str, str]
+            The caller's name of each name the program binds.
+        scope : _Scope
+            The caller's scope, after the program's steps.
+        state : _ProgramState
+            The caller's accumulating state.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the kernel rejects the computation, or it performs on an
+            instance the caller's row cannot carry.
+        """
+        telescope = (*state.static_binders, *state.extents.values())
+        path = ("programs", state.declaration.name, "result", binder)
+        written: dict[str, LetExprNode] = {
+            **{name: LetExprVar(name=target) for name, target in rename.items()},
+            **bindings.values,
+        }
+        replacements: dict[Local, Value] = {}
+        for name, expression in written.items():
+            if (
+                isinstance(expression, LetExprVar)
+                and scope.reads(expression.name) is None
+            ):
+                continue
+            value = self._lower_value(
+                expression, telescope, scope.context(), {}, (*path, name)
+            )
+            type_ = self._value_type(value, scope.context(), terminal)
+            replacements[Local(name=name, type=type_)] = value
+        context = CheckContext(locals=tuple(replacements))
+        computation = self._lower_computation(
+            terminal_at_statics(terminal, written_statics(bindings)),
+            telescope,
+            context,
+            path,
+        )
+        try:
+            checked = infer_computation(computation, self.registry, context)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            self._fail_kernel(terminal, error)
+        self._join_call_row(terminal, template.name, checked, state)
+        self._bind_step(
+            scope,
+            binder,
+            checked.result,
+            instantiate_locals(
+                computation, replacements, f"{binder}{INLINED_SEPARATOR}"
+            ),
+            terminal,
+        )
 
     def _input_barrier(
         self: _Elaborator,

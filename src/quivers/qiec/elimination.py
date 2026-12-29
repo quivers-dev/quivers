@@ -2488,6 +2488,52 @@ def substitute_locals(
     return rewrite(term, rule)
 
 
+def instantiate_locals(
+    term: Computation, replacements: Mapping[Local, Value], prefix: str
+) -> Computation:
+    """Place a computation in a scope that names other locals.
+
+    Parameters
+    ----------
+    term : Computation
+        The computation, which binds none of the replaced locals again.
+    replacements : Mapping[Local, Value]
+        The value of each local the computation reads without binding.
+    prefix : str
+        What starts the new name of each local the computation binds. No
+        local of the scope may start with it.
+
+    Returns
+    -------
+    Computation
+        The computation with every read of a replaced local rewritten and
+        every local it binds renamed, so none it binds is bound in the scope.
+    """
+
+    def rule(original: object, node: object) -> object:
+        """Replace a read of a free local, or rename a bound one.
+
+        Parameters
+        ----------
+        original : object
+            The node before its children were rewritten.
+        node : object
+            The node after its children were rewritten.
+
+        Returns
+        -------
+        object
+            The replacement value, the renamed local, or the incoming node.
+        """
+        if isinstance(original, Var) and original.local in replacements:
+            return replacements[original.local]
+        if isinstance(node, Local) and original not in replacements:
+            return node.with_(name=f"{prefix}{node.name}")
+        return node
+
+    return rewrite(term, rule)
+
+
 # ---------------------------------------------------------------------------
 # row operations on closed rows, by their evidence
 # ---------------------------------------------------------------------------

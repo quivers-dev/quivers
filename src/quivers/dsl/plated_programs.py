@@ -69,6 +69,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes import QiecFinType, QiecIndexName
 from quivers.dsl.ast_nodes.qiec import (
+    QiecComputation,
     QiecComputationDecl,
     QiecConstructorValue,
     QiecDistributionDecl,
@@ -107,13 +108,19 @@ _ARITHMETIC: frozenset[str] = frozenset({"+", "-", "*", "/"})
 class PlatedDrawError(StepResolutionError):
     """A site of a program drawn over a plate cannot take the plate's axis."""
 
-    def __init__(self, site: ProgramStep, name: str, program: str, reason: str) -> None:
+    def __init__(
+        self,
+        site: ProgramStep | QiecComputation,
+        name: str,
+        program: str,
+        reason: str,
+    ) -> None:
         """Locate the refusal at the site.
 
         Parameters
         ----------
-        site : ProgramStep
-            The step of the drawn program.
+        site : ProgramStep or QiecComputation
+            The step of the drawn program, or its final computation.
         name : str
             The name the step binds.
         program : str
@@ -222,13 +229,15 @@ class _Plating:
         self.tuples: set[str] = set()
         self.steps: list[ProgramStep] = []
 
-    def refuse(self, step: ProgramStep, name: str, reason: str) -> PlatedDrawError:
+    def refuse(
+        self, step: ProgramStep | QiecComputation, name: str, reason: str
+    ) -> PlatedDrawError:
         """The refusal of one site.
 
         Parameters
         ----------
-        step : ProgramStep
-            The site.
+        step : ProgramStep or QiecComputation
+            The site, or the program's final computation.
         name : str
             The name it binds.
         reason : str
@@ -819,6 +828,14 @@ class _Plating:
         PlatedDrawError
             If a site cannot take the plate's axes.
         """
+        terminal = self.template.return_computation
+        if terminal is not None:
+            raise self.refuse(
+                terminal,
+                "return",
+                "the program ends in a computation that matches a pattern, which "
+                "reads the value of one run",
+            )
         for step in self.template.draws:
             if isinstance(step, SampleStep | ObserveStep):
                 self.site(step)

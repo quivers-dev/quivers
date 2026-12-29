@@ -4837,11 +4837,12 @@ class _ProgramsMixin:
     def _draws_checked_tensors(
         self, steps: tuple[ProgramStep, ...], visited: frozenset[str]
     ) -> bool:
-        """Whether a program these steps draw from writes checked tensors.
+        """Whether a program these steps draw from runs only as checked.
 
         ``let x <- program sub(...)`` runs ``sub``'s body in place, so the
         drawing program runs as its checked computation when ``sub``, or a
-        program ``sub`` draws from, does.
+        program ``sub`` draws from, does: it writes checked tensors, or ends
+        in a computation, which has no compiled step.
 
         Parameters
         ----------
@@ -4872,6 +4873,8 @@ class _ProgramsMixin:
             if callee is None:
                 continue
             name = callee.name
+            if callee.return_computation is not None:
+                return True
             if _writes_checked_tensors(
                 callee,
                 has_finite_arrow_type=self._has_finite_arrow_type,
