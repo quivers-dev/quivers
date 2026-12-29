@@ -29,9 +29,9 @@ def _parse_value_expression(text: str) -> LetExprNode:
         raise ValueError("value expressions require one nonempty QVR expression")
     module = parse(
         "object GraphRow : FinSet 1\n"
-        "program graph_expression : GraphRow -> GraphRow\n"
+        "program graph_expression(graph_row) : GraphRow -> GraphRow\n"
         f"    let graph_value = {text}\n"
-        "    return graph_value\n"
+        "    return graph_row\n"
     )
     program = next(item for item in module.statements if isinstance(item, ProgramDecl))
     if len(program.draws) != 1 or not isinstance(program.draws[0], LetStep):

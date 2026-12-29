@@ -889,7 +889,7 @@ def expand_latent_weights(module: Module, heads: Collection[str]) -> Module:
         "\n".join(
             [
                 *lines,
-                f"program weights__ : {first_axis} -> {first_axis}",
+                f"program weights__ : {first_axis} -> Real 1",
                 *body,
                 f"    return {first_site}",
             ]
