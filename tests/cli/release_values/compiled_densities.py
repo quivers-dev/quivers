@@ -264,7 +264,52 @@ def static_arguments(model: Model, statics: Mapping[str, str]) -> dict[str, int 
     }
 
 
+TRACES = 32
+"""How many seeds a program is traced with to find the sites of a run's draws."""
+
+
 def reached_sites(
+    bound: BoundModel, drawn: Mapping[str, Sequence[torch.Tensor]]
+) -> dict[str, torch.Tensor]:
+    """Name the draws of a run by the sites the bound program reaches.
+
+    Tracing draws the sites that are not named yet, and the program can refuse
+    a value drawn there, or reach other sites with it, where the run's own
+    values do neither. So the sites are looked for with one seed after another
+    until every draw of the run has one. The seeds are fixed, so a run gives
+    one answer each time, and a program that refuses the run's own values
+    refuses them under every seed.
+
+    Parameters
+    ----------
+    bound : BoundModel
+        The program at the run's inputs.
+    drawn : Mapping[str, Sequence[torch.Tensor]]
+        The values the run drew, in order, by the label of their site.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        The value of each site.
+
+    Raises
+    ------
+    Exception
+        What the first seed raised, where every seed raised.
+    """
+    first: Exception | None = None
+    for seed in range(TRACES):
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(seed)
+            try:
+                return traced_sites(bound, drawn)
+            except Exception as error:  # noqa: BLE001 - the first one is raised
+                first = first or error
+    assert first is not None
+    raise first
+
+
+def traced_sites(
     bound: BoundModel, drawn: Mapping[str, Sequence[torch.Tensor]]
 ) -> dict[str, torch.Tensor]:
     """Name the draws of a run by the sites the bound program reaches.

@@ -21,9 +21,11 @@ import torch
 
 from quivers._values import HeldValue
 from quivers.dsl import loads
+from quivers.modeling.model import Model
 from quivers.qiec.axis_data import ModuleDeclarations
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.programs import ProgramEntry
+from quivers.qiec.tensor_kernels import SingularSystem
 from quivers.qiec.types import UNIT
 from tests.cli.release_values import compare_releases, read_programs
 from tests.cli.release_values.compare_releases import (
@@ -76,7 +78,7 @@ from tests.cli.release_values.compare_releases import (
     within_callers,
     working_release,
 )
-from tests.cli.release_values.compiled_densities import GENERATED
+from tests.cli.release_values.compiled_densities import GENERATED, reached_sites
 from tests.cli.release_values.law_domains import (
     PREDICATES,
     UNASKED,
@@ -1785,6 +1787,36 @@ def test_sentences_that_were_not_tried_are_counted() -> None:
     assert f"inputs left out: a.qvr long: {left_out}" in said
     assert "a.qvr short" not in said
     assert "longer ones were not: 1" in said
+
+
+_FACTORED = """\
+object Obs : FinSet 1
+object Axis : FinSet 2
+object Out : Real 1
+program p(left : Real[Fin Axis, Fin Axis]) : Obs -> Out
+    let q <- sample Normal(loc=1.0, scale=1.0)
+    let l = cholesky((0.0 - q) * left)
+    observe y : Obs <- Normal(loc=l[0, 0], scale=1.0)
+    return q
+export p
+"""
+
+
+def test_a_draw_made_to_find_the_sites_decides_no_density(tmp_path: Path) -> None:
+    """The matrix is positive definite for a negative `q`, as the run's is."""
+    file = tmp_path / "factored.qvr"
+    file.write_text(_FACTORED)
+    eye = torch.eye(2, dtype=torch.float64)
+    bound = Model.from_file(file, entry="p").bind({"left": eye, "y": torch.zeros(1)})
+    torch.manual_seed(0)
+    with pytest.raises(SingularSystem):
+        bound.trace({})
+    for seed in range(3):
+        torch.manual_seed(seed)
+        run = torch.tensor(-2.0, dtype=torch.float64)
+        assert reached_sites(bound, {"q": [run]})["q"].item() == -2.0
+    with pytest.raises(SingularSystem):
+        reached_sites(bound, {"q": [torch.tensor(2.0, dtype=torch.float64)]})
 
 
 def test_partition_boundaries_start_at_zero_and_keep_event_times_in_range() -> None:
