@@ -31,7 +31,9 @@ def test_option_renames_preserve_every_unrelated_byte() -> None:
     )
     result = compose_migration("v0.62.0", "HEAD")(SOURCE)
     assert keywords.migrate(SOURCE) == expected
-    assert result == expected.replace(b"sample x <- Normal", b"let x <- sample Normal")
+    assert result == expected.replace(
+        b"sample x <- Normal", b"let x <- sample Normal"
+    ).replace(b"latent -> bilinear_form [effects", b"latent -> Real 1 [effects")
     assert result != SOURCE.replace(b"latent", b"parameter")
     parse(result.decode())
 

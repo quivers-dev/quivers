@@ -8,6 +8,7 @@ from quivers.cli.migrations._features import Cut, IdentityProbe, tree_signature
 from quivers.cli.migrations.v0_96_0_to_v0_97_0.class_valued_reads import FEATURE
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from tests.cli._chain_support import at_head
 from tests.cli._migration_support import parse_at
 
 
@@ -26,7 +27,7 @@ def test_an_entry_read_within_its_object_keeps_its_source(probe: IdentityProbe) 
     assert tree_signature(
         parse_at(release.SOURCE_REVISION, probe.source)
     ) == tree_signature(parse_at(release.TARGET_REVISION, probe.source))
-    loads(probe.source.decode()).qiec
+    loads(at_head(probe.source)).qiec
 
 
 @pytest.mark.parametrize("cut", FEATURE.cuts, ids=[item.name for item in FEATURE.cuts])

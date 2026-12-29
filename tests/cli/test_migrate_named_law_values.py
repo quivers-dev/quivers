@@ -75,6 +75,9 @@ def test_migrated_law_values_have_the_verified_v3_encoding(name):
     generated handler, which its declaring module gives; for an index of a
     draw argument, held as the expression a `let` holds; and for an
     observed mixture, a measure whose mass the step divides out.
+    The codomain of the Gaussian formula is the space of its response, which
+    its declaration's structure alone records. The cell of the HMM divides
+    the rows it reads from its caller by their sums, as its release did.
     It also accounted for the finite classes of the HMM and LDA with the
     explicit integers that index their rows, and for the observation site in
     the structural path of the Gaussian mixture's law, all of which

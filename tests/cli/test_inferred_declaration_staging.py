@@ -19,11 +19,11 @@ CLOSED = """object A : FinSet 2
 morphism f : A -> A [role=parameter]
 define closed = f >> f
 """
-PROGRAMS = """program regression(x : Real[Fin Rows]) : Rows -> A
+PROGRAMS = """program regression(x : Real[Fin Rows]) : Rows -> Real 1
     let b <- sample Normal(loc=0.0, scale=1.0)
     observe y : Rows <- Normal(loc=b, scale=1.0)
     return b
-program concrete : A -> A
+program concrete : A -> Int
     observe count : A <- Poisson(rate=2.0)
     return count
 """
@@ -116,9 +116,9 @@ def test_runtime_value_names_do_not_capture_unrelated_object_extents():
     source = (
         CLOSED
         + """object Rows : FinSet _
-program generic[G : FinSet](x : Real[Fin G]) : G -> A
+program generic[G : FinSet](x : Real[Fin G]) : G -> Real 1
     return x
-program scalar(Rows : Real) : A -> A
+program scalar(Rows : Real) : A -> Real 1
     let value = Rows + 1.0
     return value
 """

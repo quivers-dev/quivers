@@ -1,9 +1,7 @@
 # A Wishart whose scale is written as its precision matrix.
 object Dim : FinSet 2
 object One : FinSet 1
-family Measurement : Type = Real
-
-program wishart_precision : One -> Measurement
+program wishart_precision : One -> Real 1
     let sigma : Dim <- sample Wishart(df=4.0, precision_matrix=[[1.25, -0.5], [-0.5, 1.0]]) [over=[Dim, Dim]]
     return sigma
 export wishart_precision
