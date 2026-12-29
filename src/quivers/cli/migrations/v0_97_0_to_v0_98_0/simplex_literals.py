@@ -17,8 +17,9 @@ The hop states the division at each such argument, whatever the argument is:
   vector. A vector whose sum is one is kept.
 * A value that is on the simplex by its construction is kept: a one-argument
   ``softmax`` or ``normalize``, a draw of a family over the simplex, a row of
-  such a draw repeated over ``iid_over`` axes, or a name all of whose bindings
-  in the declaration are such values.
+  such a draw repeated over ``iid_over`` axes, a list of closed numbers whose
+  sum is one, or a name all of whose bindings in the declaration are such
+  values.
 * Anything else is wrapped where it is used, ``normalize(value)``, which both
   releases define as the value divided by its sum along the last axis. The
   binding of the value, and every other use of it, keep the weights.
@@ -305,10 +306,10 @@ def _bound_rows(file: _File, vid: str, pending: frozenset[str]) -> int | None:
         value = view.field(parent, "value")
         return None if value is None else _simplex_rows(file, value, pending)
     if kind == "qiec_local_binding" and role == "name":
+        # Only a binding of a value has this field: one of a computation, and a
+        # parameter of a handler's clause, name none.
         binding = file.parents.get(parent)
-        if binding is None or view.kind(binding[0]) != "qiec_pure_binding":
-            return None
-        value = view.field(binding[0], "value")
+        value = None if binding is None else view.field(binding[0], "value")
         return None if value is None else _simplex_rows(file, value, pending)
     if kind == "sample_step" and role == "vars":
         operation = view.field(parent, "operation")
@@ -324,6 +325,40 @@ def _bound_rows(file: _File, vid: str, pending: frozenset[str]) -> int | None:
         ):
             return _repeated_axes(view, parent)
     return None
+
+
+def _literal_rows(view: SchemaView, vid: str) -> int | None:
+    """The leading axes of a list whose innermost rows each sum to one.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse.
+    vid : str
+        A list.
+
+    Returns
+    -------
+    int or None
+        How deep its rows are nested, or None if an entry is no closed
+        number, a row is no point of the simplex, or the rows are not
+        nested alike.
+    """
+    depths: set[int] = set()
+    pending = [(vid, 0)]
+    while pending:
+        row, depth = pending.pop()
+        entries = _children(view, row)
+        nested = [entry for entry in entries if view.kind(entry) in _LISTS]
+        if nested and len(nested) == len(entries):
+            pending.extend((entry, depth + 1) for entry in nested)
+            continue
+        values = [None if nested else _value(view, entry) for entry in entries]
+        masses = [value for value in values if value is not None]
+        if len(masses) < len(entries) or sum(masses) != 1 or min(masses) < 0:
+            return None
+        depths.add(depth)
+    return depths.pop() if len(depths) == 1 else None
 
 
 def _simplex_rows(
@@ -370,6 +405,8 @@ def _simplex_rows(
         )
         rows = None if array is None else _simplex_rows(file, array, pending)
         return None if rows is None or rows < len(indices) else rows - len(indices)
+    if kind in _LISTS:
+        return _literal_rows(view, vid)
     if kind != "identifier":
         return None
     name = view.text(vid)

@@ -667,8 +667,13 @@ def test_an_argument_no_release_changes_is_left_as_written(name: str) -> None:
             "    observe y : Row <- Categorical(probs=q)",
             "q",
         ),
+        # Entries that sum to one are masses only if none is negative.
+        (
+            "    let q = [1.5, -0.5]\n    observe y : Row <- Categorical(probs=q)",
+            "q",
+        ),
     ],
-    ids=["rebound", "over-indexed", "named-axis", "positional", "scaled"],
+    ids=["rebound", "over-indexed", "named-axis", "positional", "scaled", "negative"],
 )
 def test_a_name_not_shown_to_be_on_the_simplex_is_normalized(
     steps: str, argument: str
@@ -738,3 +743,27 @@ def test_the_row_declares_its_meaning_change() -> None:
     assert FEATURE.emits == ("normalize",)
     assert not FEATURE.keywords
     assert FEATURE in hop.FEATURES
+
+
+def test_a_point_of_the_simplex_an_experiment_binds_is_kept() -> None:
+    """An experiment binds a value with the same ``let`` a computation does."""
+    source = """define score(q : Real[Fin 2]) : Weight !{} =
+    return log_prob(Categorical(probs=softmax(q)), 0)
+
+experiment graded
+    program score
+    let q = {value}
+    let w = log_prob(Categorical(probs=q), 0)
+    infer sample
+    seed 1
+"""
+    for value, kept in (
+        ("softmax([1.0, 3.0])", True),
+        ("[0.25, 0.75]", True),
+        ("exp([1.0, 3.0])", False),
+    ):
+        written = source.replace("{value}", value)
+        migrated = hop.migrate(written.encode()).decode()
+        assert migrated == (
+            written if kept else written.replace("probs=q", "probs=normalize(q)")
+        )
