@@ -28,6 +28,8 @@ Compiler-only IR (synthesized at compile time):
 from typing import Literal
 
 import didactic.api as dx
+
+from quivers._values import SettledModel
 from quivers._observation import ObservationEvent
 
 from quivers.dsl.ast_nodes._shared import AxisSpec, OptionEntry, RunAxes
@@ -36,7 +38,7 @@ from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.qiec import QiecCallComputation, QiecStaticArgument
 
 
-class DrawArg(dx.TaggedUnion, discriminator="kind"):
+class DrawArg(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A single argument in a draw step. Variants cover all four
     surface shapes the parser can produce: bare identifier
     (variable reference), numeric literal, distribution-call
@@ -249,7 +251,7 @@ def atom_to_draw_arg(value: str | float | int | DrawArg) -> DrawArg:
     )
 
 
-class ProgramStep(dx.TaggedUnion, discriminator="kind"):
+class ProgramStep(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of program-block step node kinds."""
 
 
@@ -262,7 +264,7 @@ type ModelBindOperation = Literal["sample", "program", "apply"]
 MODEL_BIND_OPERATIONS: tuple[ModelBindOperation, ...] = ("sample", "program", "apply")
 
 
-class ApplyBinding(dx.Model):
+class ApplyBinding(SettledModel):
     """One binding ``label = value`` of a step's bracket block.
 
     The label is an input label of what the step runs. For an ``apply``
@@ -525,7 +527,7 @@ class ReturnStep(ProgramStep):
 # ---------------------------------------------------------------------------
 
 
-class GroupedObserveEntry(dx.Model):
+class GroupedObserveEntry(SettledModel):
     """One entry in a `GroupedMarginalizeStep`'s
     ``body_observes`` list.
 

@@ -17,6 +17,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OptionEntry, OptionValue, Statement
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.semirings import DeductionSemiring
@@ -27,7 +28,7 @@ from quivers.dsl.ast_nodes.semirings import DeductionSemiring
 # ---------------------------------------------------------------------------
 
 
-class QiecKindExpr(dx.TaggedUnion, discriminator="kind"):
+class QiecKindExpr(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A QIEC kind appearing in source."""
 
 
@@ -89,7 +90,7 @@ class QiecEffectKind(QiecKindExpr):
     kind: Literal["qiec_effect_kind"] = "qiec_effect_kind"
 
 
-class QiecIndexExpr(dx.TaggedUnion, discriminator="kind"):
+class QiecIndexExpr(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A source-level term in a closed index sort."""
 
 
@@ -180,7 +181,7 @@ class QiecShapeIndex(QiecIndexExpr):
     kind: Literal["qiec_shape_index"] = "qiec_shape_index"
 
 
-class QiecIndexSort(dx.TaggedUnion, discriminator="kind"):
+class QiecIndexSort(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A closed index sort annotation."""
 
 
@@ -271,7 +272,7 @@ class QiecUserIndexSort(QiecIndexSort):
     kind: Literal["qiec_user_index_sort"] = "qiec_user_index_sort"
 
 
-class QiecBinder(dx.TaggedUnion, discriminator="kind"):
+class QiecBinder(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """One entry in a heterogeneous static telescope."""
 
 
@@ -344,7 +345,7 @@ class QiecEffectBinder(QiecBinder):
     kind: Literal["qiec_effect_binder"] = "qiec_effect_binder"
 
 
-class QiecIndexConstructor(dx.Model):
+class QiecIndexConstructor(SettledModel):
     """One constructor of a closed user-defined index sort."""
 
     name: str
@@ -358,7 +359,7 @@ class QiecIndexConstructor(dx.Model):
 # ---------------------------------------------------------------------------
 
 
-class QiecTypeExpr(dx.TaggedUnion, discriminator="kind"):
+class QiecTypeExpr(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A value type in the QIEC source stratum."""
 
 
@@ -486,7 +487,7 @@ class QiecSumType(QiecTypeExpr):
     kind: Literal["qiec_sum_type"] = "qiec_sum_type"
 
 
-class DerivingClass(dx.Model):
+class DerivingClass(SettledModel):
     """One class of a ``deriving (...)`` clause, as in ``Quote[Term via q]``.
 
     Parameters
@@ -511,7 +512,7 @@ class DerivingClass(dx.Model):
     col: int = 0
 
 
-class QiecEffectRef(dx.Model):
+class QiecEffectRef(SettledModel):
     """An applied effect interface such as ``State[Int]``."""
 
     name: str
@@ -525,7 +526,7 @@ class QiecEffectRef(dx.Model):
 # ---------------------------------------------------------------------------
 
 
-class QiecRowEntry(dx.Model):
+class QiecRowEntry(SettledModel):
     """A named lexical effect instance in an effect row."""
 
     instance: str
@@ -533,7 +534,7 @@ class QiecRowEntry(dx.Model):
     col: int = 0
 
 
-class QiecEffectRow(dx.Model):
+class QiecEffectRow(SettledModel):
     """Explicit row entries plus an optional constrained open tail."""
 
     entries: tuple[QiecRowEntry, ...] = ()
@@ -571,7 +572,7 @@ class QiecFunctionType(QiecTypeExpr):
     kind: Literal["qiec_function_type"] = "qiec_function_type"
 
 
-class QiecValueParameter(dx.Model):
+class QiecValueParameter(SettledModel):
     """One typed value parameter of a computation declaration.
 
     Parameters
@@ -592,7 +593,7 @@ class QiecValueParameter(dx.Model):
     col: int = 0
 
 
-class QiecModuleConstraint(dx.TaggedUnion, discriminator="kind"):
+class QiecModuleConstraint(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A sharing constraint on a module parameter's signature."""
 
 
@@ -644,7 +645,7 @@ class QiecModuleAlphabetSharing(QiecModuleConstraint):
     kind: Literal["qiec_module_alphabet_sharing"] = "qiec_module_alphabet_sharing"
 
 
-class QiecModuleBinder(dx.Model):
+class QiecModuleBinder(SettledModel):
     """A module parameter of a computation.
 
     Parameters
@@ -684,7 +685,7 @@ class QiecModuleBinder(dx.Model):
     semiring: DeductionSemiring | None = None
 
 
-class QiecFamilyConstructor(dx.Model):
+class QiecFamilyConstructor(SettledModel):
     """A GADT constructor with a local telescope and refined result."""
 
     name: str
@@ -695,7 +696,7 @@ class QiecFamilyConstructor(dx.Model):
     col: int = 0
 
 
-class QiecOperationDecl(dx.Model):
+class QiecOperationDecl(SettledModel):
     """One operation of an effect interface declaration.
 
     Parameters
@@ -731,7 +732,7 @@ exactly once, and ``"omega"`` resumes any number of times. The
 """
 
 
-class QiecHandlerClause(dx.TaggedUnion, discriminator="kind"):
+class QiecHandlerClause(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """One clause of a handler declaration.
 
     A handler answers a returning computation and each operation it
@@ -824,7 +825,7 @@ class QiecAnnotatedValue(LetExprNode):
 # ---------------------------------------------------------------------------
 
 
-class QiecPattern(dx.TaggedUnion, discriminator="kind"):
+class QiecPattern(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A pattern in a ``case`` branch head or a destructuring ``let``."""
 
 
@@ -979,7 +980,7 @@ class QiecTuplePattern(QiecPattern):
     kind: Literal["qiec_tuple_pattern"] = "qiec_tuple_pattern"
 
 
-class QiecRecordFieldPattern(dx.Model):
+class QiecRecordFieldPattern(SettledModel):
     """One labelled component of a record pattern.
 
     Parameters
@@ -1069,7 +1070,7 @@ class QiecAsPattern(QiecPattern):
     kind: Literal["qiec_as_pattern"] = "qiec_as_pattern"
 
 
-class QiecLocalBinding(dx.Model):
+class QiecLocalBinding(SettledModel):
     """A local name bound by a computation, with an optional type annotation.
 
     Parameters
@@ -1090,7 +1091,7 @@ class QiecLocalBinding(dx.Model):
     col: int = 0
 
 
-class QiecEffectRequest(dx.Model):
+class QiecEffectRequest(SettledModel):
     """A request of one operation on a lexical effect instance.
 
     Parameters
@@ -1117,7 +1118,7 @@ class QiecEffectRequest(dx.Model):
     col: int = 0
 
 
-class QiecHandlerApplication(dx.Model):
+class QiecHandlerApplication(SettledModel):
     """A handler at its static arguments and its parameters' first values.
 
     Parameters
@@ -1141,11 +1142,11 @@ class QiecHandlerApplication(dx.Model):
     col: int = 0
 
 
-class QiecComputation(dx.TaggedUnion, discriminator="kind"):
+class QiecComputation(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A computation in the QIEC fine-grain call-by-value surface."""
 
 
-class QiecCaseMotive(dx.Model):
+class QiecCaseMotive(SettledModel):
     """The motive of a case analysis: the indices it abstracts and the result type they determine.
 
     Parameters
@@ -1166,7 +1167,7 @@ class QiecCaseMotive(dx.Model):
     col: int = 0
 
 
-class QiecCaseBranch(dx.Model):
+class QiecCaseBranch(SettledModel):
     """One branch of a case analysis: a pattern, a guard, and a body.
 
     Parameters
@@ -1590,7 +1591,7 @@ class QiecIndexDecl(Statement):
     kind: Literal["index_decl"] = "index_decl"
 
 
-class QiecIndexMapClause(dx.Model):
+class QiecIndexMapClause(SettledModel):
     """One constructor clause of an authored index map.
 
     Parameters
@@ -1955,7 +1956,7 @@ class QiecRationalDerivativeDecl(Statement):
     kind: Literal["rational_derivative_decl"] = "rational_derivative_decl"
 
 
-class QiecSiteEstimatorDecl(dx.Model):
+class QiecSiteEstimatorDecl(SettledModel):
     """An estimator choice for one literal sample site in an authored computation.
 
     Attributes
@@ -2244,7 +2245,7 @@ class QiecBijectorDecl(Statement):
     kind: Literal["bijector_decl"] = "bijector_decl"
 
 
-class QiecInterpretationClause(dx.Model):
+class QiecInterpretationClause(SettledModel):
     """A computation assigned to one rule or axiom slot.
 
     Parameters
@@ -2300,14 +2301,14 @@ class QiecInterpretationDecl(Statement):
     kind: Literal["interpretation_decl"] = "interpretation_decl"
 
 
-class QiecRelationTape(dx.Model):
+class QiecRelationTape(SettledModel):
     """One typed input or output tape of an authored relation."""
 
     direction: Literal["input", "output"]
     alphabet: str
 
 
-class QiecRelationTerm(dx.Model):
+class QiecRelationTerm(SettledModel):
     """A label, an index, or a guard operand of a relation declaration.
 
     Parameters
@@ -2333,7 +2334,7 @@ class QiecRelationTerm(dx.Model):
     arguments: tuple[QiecRelationTerm, ...] = ()
 
 
-class QiecRelationStateRef(dx.Model):
+class QiecRelationStateRef(SettledModel):
     """A state of a relation: an integer, a name, or a family member.
 
     Parameters
@@ -2351,7 +2352,7 @@ class QiecRelationStateRef(dx.Model):
     indices: tuple[QiecRelationTerm, ...] = ()
 
 
-class QiecRelationWeight(dx.Model):
+class QiecRelationWeight(SettledModel):
     """The weight of an arc or a boundary mark.
 
     Parameters
@@ -2369,7 +2370,7 @@ class QiecRelationWeight(dx.Model):
     constant: str | None = None
 
 
-class QiecRelationDomain(dx.Model):
+class QiecRelationDomain(SettledModel):
     """What a schema variable or a state index ranges over.
 
     Parameters
@@ -2393,7 +2394,7 @@ class QiecRelationDomain(dx.Model):
     width: int | str | None = None
 
 
-class QiecRelationBinder(dx.Model):
+class QiecRelationBinder(SettledModel):
     """A name bound over a domain, in a schema or a state family.
 
     Parameters
@@ -2412,7 +2413,7 @@ class QiecRelationBinder(dx.Model):
     col: int = 0
 
 
-class QiecRelationGuard(dx.TaggedUnion, discriminator="kind"):
+class QiecRelationGuard(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """A condition that selects the bindings of a schema."""
 
 
@@ -2480,7 +2481,7 @@ class QiecRelationGuardMember(QiecRelationGuard):
     kind: Literal["relation_guard_member"] = "relation_guard_member"
 
 
-class QiecRelationItem(dx.TaggedUnion, discriminator="kind"):
+class QiecRelationItem(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """One entry of a relation's body, in source order."""
 
 
@@ -2751,7 +2752,7 @@ class QiecRelationScoreDecl(Statement):
     kind: Literal["relation_score_decl"] = "relation_score_decl"
 
 
-class QiecStringGraphVariable(dx.Model):
+class QiecStringGraphVariable(SettledModel):
     """One nominal string variable with an optional observed word.
 
     Parameters
@@ -2770,7 +2771,7 @@ class QiecStringGraphVariable(dx.Model):
     observed: tuple[int | str, ...] | None = None
 
 
-class QiecStringGraphFactor(dx.Model):
+class QiecStringGraphFactor(SettledModel):
     """One ordered occurrence of an existing authored sparse relation."""
 
     relation: str

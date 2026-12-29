@@ -14,12 +14,13 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OptionEntry
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.qiec import QiecTypeExpr
 
 
-class TestStep(dx.TaggedUnion, discriminator="kind"):
+class TestStep(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of the steps of a test body."""
 
     __test__ = False
@@ -81,7 +82,7 @@ class TestExpect(TestStep):
     kind: Literal["test_expect"] = "test_expect"
 
 
-class TestBinder(dx.Model):
+class TestBinder(SettledModel):
     """One quantified variable of a property.
 
     Parameters
@@ -112,7 +113,7 @@ type TestKind = Literal["test", "property", "example"]
 """What declared a test body."""
 
 
-class TestInstance(dx.Model):
+class TestInstance(SettledModel):
     """The application of a functor that a test of the functor's body runs at.
 
     Parameters
@@ -139,7 +140,7 @@ class TestInstance(dx.Model):
     flat_line: int = 0
 
 
-class TestDecl(dx.Model):
+class TestDecl(SettledModel):
     """A ``test``, ``property``, or ``example`` declaration.
 
     Parameters

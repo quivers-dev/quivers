@@ -602,7 +602,50 @@ def _rebindable_fields(model_cls: type[dx.Model]) -> frozenset[str]:
     )
 
 
-class ValueModel(dx.Model):
+class SettledModel(dx.Model):
+    """A didactic model that decodes each of its fields once.
+
+    didactic stores a field in an encoded form and decodes it on every read,
+    a field of a tagged union by parsing its whole subtree again. A model of
+    this class keeps the decoded value, so walking a tree of them decodes each
+    node once however often and from however many places it is walked.
+
+    A stored field never changes: a model refuses assignment, `with_` builds
+    another model, and a value that can be changed in place is not kept
+    (`_is_settled`). Equality, hashing and serialization read the stored
+    fields, which keeping a decoded value leaves as they are.
+    """
+
+    def __getattr__(self, name: str) -> HeldValue:
+        """Read one field, keeping the value for the next read.
+
+        The encoded form of a field does not change after construction, so
+        a decoded value that cannot be changed in place is the answer to
+        every later read. It is kept in the instance dictionary, where
+        ordinary attribute lookup finds it without reaching this method.
+
+        Parameters
+        ----------
+        name : str
+            The field name.
+
+        Returns
+        -------
+        HeldValue
+            The decoded value, or the object an opaque field holds.
+
+        Raises
+        ------
+        AttributeError
+            If ``name`` is not a declared field.
+        """
+        value = cast("HeldValue", super().__getattr__(name))
+        if type(self).__field_specs__[name].is_opaque or _is_settled(value):
+            self.__dict__[name] = value
+        return value
+
+
+class ValueModel(SettledModel):
     """A didactic model whose equality, hashing, copying, and pickling
     cover every declared field, opaque fields included.
 
@@ -746,34 +789,6 @@ class ValueModel(dx.Model):
                 raise TypeError(f"{cls.__name__}.{name}: {exc}") from exc
             if frozen is not held:
                 self._store_opaque(name, frozen)
-
-    def __getattr__(self, name: str) -> HeldValue:
-        """Read one field, keeping the value for the next read.
-
-        The encoded form of a field does not change after construction, so
-        a decoded value that cannot be changed in place is the answer to
-        every later read. It is kept in the instance dictionary, where
-        ordinary attribute lookup finds it without reaching this method.
-
-        Parameters
-        ----------
-        name : str
-            The field name.
-
-        Returns
-        -------
-        HeldValue
-            The decoded value, or the object an opaque field holds.
-
-        Raises
-        ------
-        AttributeError
-            If ``name`` is not a declared field.
-        """
-        value = cast("HeldValue", super().__getattr__(name))
-        if type(self).__field_specs__[name].is_opaque or _is_settled(value):
-            self.__dict__[name] = value
-        return value
 
     def _store_opaque(self, name: str, value: HeldValue) -> None:
         """Replace the object an opaque field holds, during validation.

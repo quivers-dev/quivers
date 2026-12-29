@@ -4,10 +4,11 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes.objects import ObjectExpr
 
 
-class LetExprNode(dx.TaggedUnion, discriminator="kind"):
+class LetExprNode(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of pure expression nodes.
 
     One expression tree serves both surfaces: a ``program`` let step and a
@@ -321,7 +322,7 @@ class LetExprLambda(LetExprNode):
     kind: Literal["let_expr_lambda"] = "let_expr_lambda"
 
 
-class LetFactorBinder(dx.Model):
+class LetFactorBinder(SettledModel):
     """One ``<var> : <Index>`` binder in a multi-axis factor expression.
 
     The variable name binds to integer index values 0, 1, ...,
@@ -336,7 +337,7 @@ class LetFactorBinder(dx.Model):
     col: int = 0
 
 
-class LetFactorCase(dx.Model):
+class LetFactorCase(SettledModel):
     """One ``<integer> -> <body>`` case in a factor pattern-match.
 
     The label is the integer index this case populates; the body

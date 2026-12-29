@@ -4,16 +4,18 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
+
 # ---------------------------------------------------------------------------
 # axis-role surface: per-distribution event / batch axis specification
 # ---------------------------------------------------------------------------
 
 
-class Statement(dx.TaggedUnion, discriminator="kind"):
+class Statement(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of top-level statement kinds."""
 
 
-class AxisSpec(dx.Model):
+class AxisSpec(SettledModel):
     """Axis-role specification on a distribution clause.
 
     Surface form: ``over <axes> [iid over <axes>]``.
@@ -41,7 +43,7 @@ class AxisSpec(dx.Model):
     col: int = 0
 
 
-class RunArgument(dx.Model):
+class RunArgument(SettledModel):
     """The runs one parameter of a site varies with.
 
     Parameters
@@ -57,7 +59,7 @@ class RunArgument(dx.Model):
     axes: tuple[int, ...] = ()
 
 
-class RunAxes(dx.Model):
+class RunAxes(SettledModel):
     """The leading axes of a site that are the runs of the program it is in.
 
     A program drawn over a plate runs at each of the plate's positions, and
@@ -127,7 +129,7 @@ The four levels correspond to the
 # ---------------------------------------------------------------------------
 
 
-class OptionValue(dx.TaggedUnion, discriminator="kind"):
+class OptionValue(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Value inhabiting one entry of an option block.
 
     Surface shapes:
@@ -191,7 +193,7 @@ class OptionCall(OptionValue):
     kind: Literal["option_call"] = "option_call"
 
 
-class OptionEntry(dx.Model):
+class OptionEntry(SettledModel):
     """One ``key=value`` (or bare ``key``) entry in an option block.
 
     The list-of-entries layout (rather than a dict) preserves source
@@ -204,7 +206,7 @@ class OptionEntry(dx.Model):
     col: int = 0
 
 
-class OpenedName(dx.Model):
+class OpenedName(SettledModel):
     """A bare label that reads as an imported constructor or as a computation.
 
     Name resolution records it for each declaration whose labels it reads

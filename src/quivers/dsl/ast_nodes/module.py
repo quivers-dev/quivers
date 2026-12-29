@@ -2,13 +2,13 @@
 
 import didactic.api as dx
 
-from quivers._values import ValueModel
+from quivers._values import SettledModel, ValueModel
 from quivers.dsl.ast_nodes.declarations import DeductionDecl, Statement
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 
 
-class LineSpan(dx.Model):
+class LineSpan(SettledModel):
     """A run of consecutive source lines, both ends included.
 
     Parameters
@@ -38,7 +38,7 @@ class LineSpan(dx.Model):
         return self.first <= line <= self.last
 
 
-class ImportedModule(dx.Model):
+class ImportedModule(SettledModel):
     """One source module of a flat program.
 
     Parameters
@@ -57,7 +57,7 @@ class ImportedModule(dx.Model):
     imports: tuple[str, ...] = ()
 
 
-class ImportedCode(dx.Model):
+class ImportedCode(SettledModel):
     """Where a flat program's imported modules are, and what builtins they name.
 
     Parameters
@@ -96,7 +96,7 @@ class ImportedCode(dx.Model):
 # record of the refused line (`quivers.dsl.modules.elaborate.written_item`).
 
 
-class WrittenName(dx.Model):
+class WrittenName(SettledModel):
     """One name of a flat program and how a scope writes it.
 
     Attributes
@@ -113,7 +113,7 @@ class WrittenName(dx.Model):
     written: str
 
 
-class ScopeSpelling(dx.Model):
+class ScopeSpelling(SettledModel):
     """How one region's scope writes the items and modules it reaches.
 
     Attributes
@@ -181,7 +181,7 @@ class ScopeSpelling(dx.Model):
         return None
 
 
-class Spellings(dx.Model):
+class Spellings(SettledModel):
     """The scope spellings of every region of a flat program.
 
     Attributes
@@ -251,7 +251,7 @@ class Spellings(dx.Model):
         )
 
 
-class DeductionBound(dx.Model):
+class DeductionBound(SettledModel):
     """What generic code knows of the deduction of a module parameter.
 
     Parameters

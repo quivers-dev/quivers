@@ -19,10 +19,11 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.spaces import SpaceName
 
 
-class ObjectExpr(dx.TaggedUnion, discriminator="kind"):
+class ObjectExpr(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Sum of type-expression node kinds."""
 
 

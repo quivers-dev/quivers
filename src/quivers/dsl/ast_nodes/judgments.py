@@ -7,13 +7,13 @@ readings.
 
 from typing import Literal
 
-import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes._shared import OptionEntry, Statement
 from quivers.structural.patterns import PatternSyntax
 
 
-class JudgmentArgumentDecl(dx.Model):
+class JudgmentArgumentDecl(SettledModel):
     """One argument of a judgment: ``ctx : Context[Type] in``.
 
     Parameters
@@ -34,7 +34,7 @@ class JudgmentArgumentDecl(dx.Model):
     mode: Literal["in", "out"]
 
 
-class JudgmentRuleDecl(dx.Model):
+class JudgmentRuleDecl(SettledModel):
     """A rule ``rule name[a, b] : P_1, ..., P_n |- C #[...]``.
 
     Parameters

@@ -17,6 +17,7 @@ from typing import Literal
 
 import didactic.api as dx
 
+from quivers._values import SettledModel
 from quivers.dsl.ast_nodes.qiec import (
     QiecComputation,
     QiecHandlerApplication,
@@ -25,7 +26,7 @@ from quivers.dsl.ast_nodes.qiec import (
 )
 
 
-class ContentPin(dx.Model):
+class ContentPin(SettledModel):
     """A content hash pinned to a file: ``@blake3:<hex>``.
 
     Parameters
@@ -50,7 +51,7 @@ class ContentPin(dx.Model):
         return f"@{self.algorithm}:{self.digest}"
 
 
-class ExperimentDataSource(dx.TaggedUnion, discriminator="kind"):
+class ExperimentDataSource(dx.TaggedUnion, SettledModel, discriminator="kind"):
     """Where an experiment's data clause reads its value from.
 
     Three shapes: `ExperimentDataFile`, a file beside the module whose
@@ -112,7 +113,7 @@ class ExperimentDataExperiment(ExperimentDataSource):
     kind: Literal["experiment"] = "experiment"
 
 
-class ExperimentData(dx.Model):
+class ExperimentData(SettledModel):
     """``data NAME <- SOURCE``: a parameter read from data.
 
     Parameters
@@ -134,7 +135,7 @@ class ExperimentData(dx.Model):
     col: int = 0
 
 
-class ExperimentValue(dx.Model):
+class ExperimentValue(SettledModel):
     """``fix NAME = VALUE`` or ``NAME = VALUE`` in an option list.
 
     Parameters
@@ -155,7 +156,7 @@ class ExperimentValue(dx.Model):
     col: int = 0
 
 
-class ExperimentInfer(dx.Model):
+class ExperimentInfer(SettledModel):
     """``infer METHOD(k = v, ...)``: the inference configuration.
 
     Parameters
@@ -176,7 +177,7 @@ class ExperimentInfer(dx.Model):
     col: int = 0
 
 
-class ExperimentSweep(dx.Model):
+class ExperimentSweep(SettledModel):
     """``sweep NAME in [v1, ..., vn]``: a finite index type of values.
 
     Parameters
@@ -197,7 +198,7 @@ class ExperimentSweep(dx.Model):
     col: int = 0
 
 
-class ExperimentReference(dx.Model):
+class ExperimentReference(SettledModel):
     """``reference "PATH" @blake3:...``: the stored reference results.
 
     Parameters
@@ -218,7 +219,7 @@ class ExperimentReference(dx.Model):
     col: int = 0
 
 
-class ExperimentLink(dx.Model):
+class ExperimentLink(SettledModel):
     """``link P = M``: a hole of the program's package filled for this experiment.
 
     Parameters
@@ -239,7 +240,7 @@ class ExperimentLink(dx.Model):
     col: int = 0
 
 
-class ExperimentHandler(dx.Model):
+class ExperimentHandler(SettledModel):
     """``handle I with H``: a handler installed around the entry.
 
     Parameters
@@ -260,7 +261,7 @@ class ExperimentHandler(dx.Model):
     col: int = 0
 
 
-class ExperimentBinding(dx.Model):
+class ExperimentBinding(SettledModel):
     """An experiment local bound to a value or computation's result."""
 
     binder: QiecLocalBinding
@@ -269,7 +270,7 @@ class ExperimentBinding(dx.Model):
     col: int
 
 
-class ExperimentEvidence(dx.Model):
+class ExperimentEvidence(SettledModel):
     """An ``evidence`` clause: the estimator of each fit's log evidence.
 
     Parameters
@@ -296,7 +297,7 @@ class ExperimentEvidence(dx.Model):
     col: int = 0
 
 
-class ExperimentNull(dx.Model):
+class ExperimentNull(SettledModel):
     """A ``null`` clause: a statistic's resampling null over a group.
 
     Parameters
@@ -327,7 +328,7 @@ class ExperimentNull(dx.Model):
     col: int = 0
 
 
-class ExperimentDecl(dx.Model):
+class ExperimentDecl(SettledModel):
     """An ``experiment`` declaration.
 
     Parameters
