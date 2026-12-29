@@ -65,8 +65,8 @@ refused at `3` with the code and message a definition gets, and so are a literal
 sort's vocabulary and a text an alphabet reads in two ways. A variable or a run's result keeps its
 type there: an `Int` is no `Real`. Only arithmetic written in the test is read at the type of its
 field, since the test computes it exactly: `1/2` is a `Real`, and `4/2` is a `Real` or an `Int`. A run's result is read as a
-number, a tensor, a string, a tuple, a data value, or a record, and a record compares field by
-field. A tensor compares with a tensor, so a program whose result is a `Real 1` value, a tensor of one entry as a `Real 1` input is, is compared as `[0.5]` or read as `x[0]`; comparing a tensor with a number makes the test an error that names both. A run that returns a function makes the test an error, because a test has no way to compare
+number, a tensor, a string, a tuple, a data value, a record, or a variant. A record compares field by
+field, and a variant by its alternative and the value it carries. A tensor compares with a tensor, so a program whose result is a `Real 1` value, a tensor of one entry as a `Real 1` input is, is compared as `[0.5]` or read as `x[0]`; comparing a tensor with a number makes the test an error that names both. A run that returns a function makes the test an error, because a test has no way to compare
 two functions. A
 computation over [any deduction extending a signature](composable-deductions.md) takes its
 deduction first, as it does in a declaration: `is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))`

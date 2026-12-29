@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl._std_data import std_list
 from quivers.dsl._text_relation_scores import declare_query, require_compute
-from quivers.qiec._judgment_query import judgment_types
+from quivers.qiec._judgment_query import CONTEXT, judgment_types
 from quivers.qiec.foreign import JudgmentQuery
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import member_name
@@ -85,8 +85,19 @@ def judgment_queries(
                     code="qiec-route",
                 )
             arguments = [x for x in form.arguments if x.mode == "in" or not infer]
-            explicit = context is not None and len(arguments) in requested
-            closed = context is None or not explicit or len(arguments) - 1 in requested
+            # A name written outside the QIEC statements says nothing of its
+            # arguments, so it asks for the query with a context and without.
+            named = qualified in elaborator.source.members
+            explicit = context is not None and (
+                len(arguments) in requested
+                or (named and std_list(elaborator) is not None)
+            )
+            closed = (
+                context is None
+                or not explicit
+                or named
+                or len(arguments) - 1 in requested
+            )
             for stated in (True, False) if explicit and closed else (explicit,):
                 label = qualified
                 sequence = None
@@ -101,7 +112,7 @@ def judgment_queries(
                         )
                     list_type = sequence.of(layout.type_of(context.sort))
                     if closed:
-                        label = member_name(qualified, "context")
+                        label = member_name(qualified, CONTEXT)
                         elaborator._explicit_judgments[(qualified, len(arguments))] = (
                             label
                         )

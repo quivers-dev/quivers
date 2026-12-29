@@ -59,6 +59,7 @@ from quivers.dsl.let_expr_traversal import free_let_names
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import _Elaborator
 from quivers.dsl.term_elaboration import checked_elaborator, elaborated_value
+from quivers.qiec._judgment_query import stated_contexts
 from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.checking import CheckContext
@@ -66,7 +67,12 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
 from quivers.qiec.effects import EffectRow, render_named_static
-from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor, RuntimeRecord
+from quivers.qiec.evaluator import (
+    RuntimeClosure,
+    RuntimeConstructor,
+    RuntimeRecord,
+    RuntimeVariant,
+)
 from quivers.core.exact import InexactOperation, RationalTensor, decimal_fraction
 from quivers.qiec.execution import (
     ExecutionFailure,
@@ -261,7 +267,7 @@ def _describe_value(value: TestValue) -> str:
     -------
     str
         ``a number``, ``a truth value``, ``a string``, ``a data value``,
-        ``a record``, or ``a tuple or tensor of n entries``, which a test
+        ``a record``, ``a variant``, or ``a tuple or tensor of n entries``, which a test
         reads alike.
     """
     if isinstance(value, bool):
@@ -278,6 +284,8 @@ def _describe_value(value: TestValue) -> str:
         return "a data value"
     if isinstance(value, RuntimeRecord):
         return "a record"
+    if isinstance(value, RuntimeVariant):
+        return "a variant"
     return f"a {type(value).__name__}"
 
 
@@ -605,6 +613,7 @@ class TermEvaluator:
         self.computations: dict[str, NamedComputation] = {
             computation.name: computation for computation in module.computations
         }
+        self._contexts = stated_contexts(module.computations)
         self.programs: frozenset[str] = frozenset(
             point.name for point in entry_points(module) if point.kind == "program"
         )
@@ -796,6 +805,9 @@ class TermEvaluator:
         if isinstance(term, LetExprIndex):
             return self._entry(term, scope)
         if isinstance(term, LetExprCall):
+            stated = self._contexts.get((term.func, len(term.args)))
+            if stated is not None:
+                term = term.with_(func=stated)
             if term.func in self.programs or self._reading(term.func) is not None:
                 return self._call_typed(term, scope, expected)
             return self._applied_builtin(term, scope)
@@ -2541,9 +2553,13 @@ def values_equal(left: TestValue, right: TestValue) -> bool:
     -------
     bool
         Numbers by exact value, tuples componentwise, data values by
-        constructor and fields, records by labels and fields, anything else
-        by ``==``.
+        constructor and fields, records by labels and fields, variants by
+        alternative and what they carry, anything else by ``==``.
     """
+    if isinstance(left, RuntimeVariant) and isinstance(right, RuntimeVariant):
+        return left.label == right.label and values_equal(
+            field_value(left.payload), field_value(right.payload)
+        )
     if isinstance(left, RuntimeRecord) or isinstance(right, RuntimeRecord):
         return (
             isinstance(left, RuntimeRecord)

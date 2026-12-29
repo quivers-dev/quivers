@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
 import torch
 
 from quivers.qiec._judgment_failures import JudgmentFailures, failure_type
@@ -18,6 +21,7 @@ from quivers.qiec.evaluator import (
     RuntimeVariant,
 )
 from quivers.qiec.foreign import JudgmentQuery
+from quivers.qiec.names import member_name
 from quivers.qiec.numbers import machine_value
 from quivers.qiec.types import (
     BOOL,
@@ -50,6 +54,12 @@ from quivers.structural.theories.judgments import (
     UndeterminedOutput,
     numbered_reason,
 )
+
+if TYPE_CHECKING:
+    from quivers.qiec.module import NamedComputation
+
+CONTEXT = "context"
+"""The member of a query that states its context, beside one that does not."""
 
 
 def judgment_types(
@@ -199,6 +209,34 @@ def validate_judgment(
         )
     except (ValueError, KeyError, TypeError) as error:
         raise KernelError(f"invalid judgment query: {error}", "qiec-foreign") from error
+
+
+def stated_contexts(
+    computations: Iterable[NamedComputation],
+) -> dict[tuple[str, int], str]:
+    """The queries that take a context, where one without it is declared too.
+
+    A module that asks a judgment both with its context and without it
+    declares two computations. A call names the query, and its number of
+    arguments says which.
+
+    Parameters
+    ----------
+    computations
+        A module's computations.
+
+    Returns
+    -------
+    dict
+        The computation a call of a query with a number of arguments runs,
+        for each query that states its context.
+    """
+    found = {item.name: item for item in computations}
+    return {
+        (name, len(stated.parameters)): label
+        for name in found
+        if (stated := found.get(label := member_name(name, CONTEXT))) is not None
+    }
 
 
 def judgment_handler(

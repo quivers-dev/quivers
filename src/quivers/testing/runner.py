@@ -78,6 +78,7 @@ from quivers.dsl.ast_nodes.qiec import (
 from quivers.dsl.ast_nodes.testing import TestDecl, TestExpect, TestLet, TestStep
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_lowering import names_beside
 from quivers.dsl.modules import (
     ChainLoader,
     FileSystemLoader,
@@ -861,7 +862,8 @@ def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
 
     The run-time program is the module after its meta phase, with one
     computation per property whose parameters are its variables, so the
-    variables' types are checked in the module's own scope.
+    variables' types are checked in the module's own scope. The tests are
+    not part of the program checked, and the members they name are.
 
     Parameters
     ----------
@@ -888,7 +890,10 @@ def _judged(flat: FlatProgram, parsed: Module, path: str) -> CheckedFlatProgram:
         experiments=(),
     )
     return check_flat_program(
-        flat.with_(module=extended), module_name=flat.root_name, file_path=path
+        flat.with_(module=extended),
+        module_name=flat.root_name,
+        file_path=path,
+        members=names_beside(parsed),
     )
 
 

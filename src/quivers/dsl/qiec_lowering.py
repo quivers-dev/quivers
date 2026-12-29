@@ -776,6 +776,33 @@ def written_names(module: surface.Module) -> frozenset[str]:
     return frozenset(found)
 
 
+def names_beside(module: surface.Module) -> frozenset[str]:
+    """The dotted names a module writes outside its QIEC statements.
+
+    A member generated on demand is asked for by its name wherever an
+    expression may stand: in the other statements, and in what a module holds
+    beside its statements, such as its tests. Everything the module holds is
+    read but the record of where its names and its imported code come from.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The module.
+
+    Returns
+    -------
+    frozenset of str
+        The names, as `written_names` reads them.
+    """
+    return written_names(
+        module.with_(
+            statements=non_qiec_projection(module).statements,
+            imported=None,
+            spellings=None,
+        )
+    )
+
+
 def written_callees(body: surface.QiecComputation) -> frozenset[str]:
     """The computations a body calls, as it writes their names.
 
@@ -2130,7 +2157,7 @@ def prepared_source(
         distribution_families=families.definitions if families is not None else (),
         structures=structures.structures,
         spellings=spellings,
-        members=tuple(sorted({*members, *written_names(non_qiec_projection(module))})),
+        members=tuple(sorted({*members, *names_beside(module)})),
         imported=imported,
     )
     return source, expansion
@@ -13938,6 +13965,7 @@ __all__ = [
     "has_qiec_surface",
     "lower_qvr_to_qiec",
     "non_qiec_projection",
+    "names_beside",
     "written_names",
     "placeholder_name",
     "qiec_projection",

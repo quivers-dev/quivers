@@ -39,8 +39,10 @@ Each call can omit the context when checking a closed term. For instance, given 
 [typing judgment](object-languages.md#judgments) `Ty`, we can ask whether a term has
 a particular type with `Ty.check(t, ty)`, or ask which type it has with `Ty.infer(t)`.
 
-The compiler generates a member on demand. Each member handles its own `Compute` request,
-so its effect row is empty. The checked module records the syntax and the rules needed
+The compiler generates a member when the module names it: in a declaration, in a
+[test](testing.md), in the binding of an [experiment](experiments.md), or anywhere else an
+expression stands. A test can thus call `Ty.check` though no definition does. Each member
+handles its own `Compute` request, so its effect row is empty. The checked module records the syntax and the rules needed
 to run the solver. A transpilation target that lacks the solver reports `judgment-query`
 for computations that call any of them.
 
