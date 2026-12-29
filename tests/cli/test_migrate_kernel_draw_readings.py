@@ -6,7 +6,9 @@ the same sources with the published ``quivers`` 0.97.0 package.
 
 from __future__ import annotations
 
+import itertools
 import json
+import math
 import re
 from functools import cache
 from pathlib import Path
@@ -15,6 +17,7 @@ from typing import TypedDict
 import pytest
 import torch
 
+from quivers.cli.migrations import compose_checked_migration
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
 from quivers.cli.migrations._common import (
     MigrationError,
@@ -28,6 +31,7 @@ from quivers.cli.migrations._features import (
 from quivers.cli.migrations._unit import (
     FileContext,
     MigrationUnit,
+    UnitMigration,
 )
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.kernel_draw_readings import (
     FEATURE,
@@ -891,3 +895,201 @@ program total(gain : Real) : Tick -> Tally
     )
     assert hop.migrate(source.encode()).decode() == source
     assert hop.migrate(documented.encode()).decode() == documented
+
+
+_FROM_RELEASE = compose_checked_migration("v0.97.0", "HEAD")
+
+
+def _released(*sources: str) -> UnitMigration:
+    """Migrate files v0.97.0 accepts to the compiler's language, checked."""
+    return _FROM_RELEASE(
+        MigrationUnit.of(
+            (f"file{index}.qvr", source.encode("utf-8"))
+            for index, source in enumerate(sources)
+        )
+    )
+
+
+def _evidence(
+    symbols: tuple[int, ...],
+    start: tuple[float, ...],
+    transition: tuple[tuple[float, ...], ...],
+    emission: tuple[tuple[float, ...], ...],
+) -> float:
+    """The log evidence of a chain, summed over every path of its states."""
+    total = 0.0
+    for path in itertools.product(range(len(start)), repeat=len(symbols) + 1):
+        weight = start[path[0]] / math.fsum(start)
+        for time, symbol in enumerate(symbols):
+            weight *= transition[path[time]][path[time + 1]]
+            weight *= emission[path[time + 1]][symbol]
+        total += weight
+    return math.log(total)
+
+
+SCANNED = """import std.weights as Weights
+
+program cell[Time : Nat, S : Nat](t, before) : Time * S -> S
+    let row = scores[t]
+    marginalize now : S <- Categorical(probs=transition[before])
+        score seen = log(row[now])
+    return now
+
+define chain = scan(cell, init=start)
+
+program law[S : Nat, Time : Nat](
+    start : Real[Fin S], transition : Real[Fin S, Fin S], scores : Real[Fin Time, Fin S],
+) : Time -> Int
+    let path <- apply chain [transition, scores, start]
+    let v = 0
+    return v
+
+define weighed[S : Nat, Time : Nat](
+    start : Real[Fin S], transition : Real[Fin S, Fin S], scores : Real[Fin Time, Fin S],
+) : Int * LogWeight !{} =
+    let order = for t : Fin Time. int(t)
+    handle score with Weights.weigh in
+        law[S, Time, Time](order, start, transition, scores)
+"""
+
+
+def test_a_table_of_integers_runs_a_program_at_the_elements_of_its_domain() -> None:
+    """The kernel refuses the call at the computation's first binding.
+
+    v0.97.0 gave the log weight -1.7260.
+    """
+    migrated = _released(SCANNED).files[0].source.decode()
+    assert "law[S, Time, Time](from_int[Fin Time](order), start," in migrated
+    start, transition = (0.5, 0.5), ((0.9, 0.1), (0.1, 0.9))
+    scores = ((0.8, 0.2), (0.2, 0.8))
+    run = loads(migrated).run(
+        "weighed",
+        torch.tensor(start),
+        torch.tensor(transition),
+        torch.tensor(scores),
+    )
+    assert isinstance(run.value, tuple)
+    # Column `m` of the scores by state is the likelihood of the symbol at `m`.
+    emission = tuple(zip(*scores, strict=True))
+    expected = _evidence((0, 1), start, transition, emission)
+    assert float(torch.as_tensor(run.value[1])) == pytest.approx(expected, abs=1e-6)
+    assert expected == pytest.approx(-1.7260, abs=5e-5)
+
+
+HANDLED_CALLS = """import std.weights as Weights
+
+object Point : Real 1
+
+program drift(point) : Point -> Point
+    observe seen <- Normal(loc=point, scale=1.0)
+    return point
+
+program cell[Time : Nat, S : Nat](t, before) : Time * S -> S
+    let row = scores[t]
+    marginalize now : S <- Categorical(probs=transition[before])
+        score seen = log(row[now])
+    return now
+
+define chain = scan(cell, init=start)
+
+program law[S : Nat, Time : Nat](
+    start : Real[Fin S], transition : Real[Fin S, Fin S], scores : Real[Fin Time, Fin S],
+) : Time -> Int
+    let path <- apply chain [transition, scores, start]
+    let v = 0
+    return v
+
+define weighed[S : Nat, Time : Nat](
+    start : Real[Fin S], transition : Real[Fin S, Fin S], scores : Real[Fin Time, Fin S], seen : Real[Fin 1],
+) : Int * LogWeight !{} =
+    let order = for t : Fin Time. int(t)
+    handle score with Weights.weigh in
+        let moved <- drift([0.5], seen)
+        let first <- law[S, Time, Time](order, start, transition, scores)
+        law[S, Time, Time](order, start, transition, scores)
+"""
+
+
+def test_a_call_after_others_in_a_handler_is_the_one_given_elements() -> None:
+    """The kernel places the last call's refusal where the computation starts.
+
+    The calls before it there are one of another program, at a real, and one
+    already given elements. v0.97.0 gave the log weight -4.390882.
+    """
+    migrated = _released(HANDLED_CALLS).files[0].source.decode()
+    assert "drift([0.5], seen)" in migrated
+    assert migrated.count("law[S, Time, Time](from_int[Fin Time](order), start,") == 2
+    start, transition = (0.5, 0.5), ((0.9, 0.1), (0.1, 0.9))
+    scores = ((0.8, 0.2), (0.2, 0.8))
+    run = loads(migrated).run(
+        "weighed",
+        torch.tensor(start),
+        torch.tensor(transition),
+        torch.tensor(scores),
+        torch.tensor([0.7]),
+    )
+    assert isinstance(run.value, tuple)
+    emission = tuple(zip(*scores, strict=True))
+    normal = -0.5 * 0.2**2 - 0.5 * math.log(2.0 * math.pi)
+    expected = 2 * _evidence((0, 1), start, transition, emission) + normal
+    assert float(torch.as_tensor(run.value[1])) == pytest.approx(expected, abs=1e-5)
+    assert expected == pytest.approx(-4.390882, abs=5e-7)
+
+
+CALLED_TWICE = """import std.weights as Weights
+
+program cell[Time : Nat, S : Nat](t, before) : Time * S -> S
+    let row = scores[t]
+    marginalize now : S <- Categorical(probs=transition[before])
+        score seen = log(row[now])
+    return now
+
+define chain = scan(cell, init=start)
+
+program law[S : Nat, Time : Nat, K : Nat](
+    start : Real[Fin S], marks : Int[Fin Time], transition : Real[Fin S, Fin S], scores : Real[Fin Time, Fin S], tones : Real[Fin K],
+) : Time -> Int
+    let path <- apply chain [transition, scores, start]
+    observe marks <- Categorical(probs=tones) [iid_over=Time]
+    let v = 0
+    return v
+
+define both[S : Nat, Time : Nat, K : Nat](
+    start : Real[Fin S], marks : Int[Fin Time], transition : Real[Fin S, Fin S], scores : Real[Fin Time, Fin S], tones : Real[Fin K],
+) : Int !{score} =
+    let order = for t : Fin Time. int(t)
+    let first <- law[S, Time, K, Time](order, start, marks, transition, scores, tones)
+    let second <- law[S, Time, K, Time](order, start, marks, transition, scores, tones)
+    return first + second
+
+define weighed(
+    start : Real[Fin 2], marks : Int[Fin 2], transition : Real[Fin 2, Fin 2], scores : Real[Fin 2, Fin 2], tones : Real[Fin 3],
+) : Int * LogWeight !{} =
+    handle score with Weights.weigh in
+        both(start, marks, transition, scores, tones)
+"""
+
+
+def test_every_call_is_given_elements_at_the_domain_and_the_observed_table() -> None:
+    """A call lists the domain's values before the arguments the program declares.
+
+    v0.97.0 gave the log weight -7.246183.
+    """
+    migrated = _released(CALLED_TWICE).files[0].source.decode()
+    call = "law[S, Time, K, Time](from_int[Fin Time](order), start, from_int[Fin K](marks), "
+    assert migrated.count(call) == 2
+    start, transition = (0.5, 0.5), ((0.9, 0.1), (0.1, 0.9))
+    scores = ((0.8, 0.2), (0.2, 0.8))
+    run = loads(migrated).run(
+        "weighed",
+        torch.tensor(start),
+        torch.tensor([2, 1]),
+        torch.tensor(transition),
+        torch.tensor(scores),
+        torch.tensor([0.2, 0.3, 0.5]),
+    )
+    assert isinstance(run.value, tuple)
+    emission = tuple(zip(*scores, strict=True))
+    once = _evidence((0, 1), start, transition, emission) + math.log(0.5 * 0.3)
+    assert float(torch.as_tensor(run.value[1])) == pytest.approx(2 * once, abs=1e-5)
+    assert 2 * once == pytest.approx(-7.246183, abs=5e-7)

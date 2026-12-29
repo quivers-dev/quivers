@@ -923,23 +923,7 @@ def _entered(
     found: list[tuple[str, str, TypeExpr]] = []
     if checked.position_argument is not None:
         position, expected = checked.position_argument
-        location = (checked.failure_line, checked.failure_column + 1)
-        for vertex in view.schema.vertices:
-            call = vertex.id
-            if view.kind(call) not in (
-                "qiec_handle_computation",
-                "qiec_call_computation",
-            ):
-                continue
-            if line_column(view.source, view.span(call)[0]) != location:
-                continue
-            # Checking a handler can place the diagnostic at the handler
-            # rather than its immediate body. Only follow a direct call.
-            if view.kind(call) == "qiec_handle_computation":
-                body = view.field(call, "body")
-                if body is None or view.kind(body) != "qiec_call_computation":
-                    continue
-                call = body
+        for call in _refused_calls(view, checked):
             callee = view.field(call, "callee")
             if callee is None:
                 continue
@@ -961,11 +945,15 @@ def _entered(
                     and domains == [expected]
                 ):
                     found.append((arguments[0], call, expected))
-            elif (
-                position < min(len(parameters), len(arguments))
-                and (program, parameters[position]) in observed
-            ):
-                found.append((arguments[position], call, expected))
+            elif program in declared and position < len(arguments):
+                # The values of the program's domain come first.
+                slot = position - (len(arguments) - len(parameters))
+                converted = view.text(arguments[position]).startswith("from_int[")
+                if not converted and (
+                    slot < 0 or (program, parameters[slot]) in observed
+                ):
+                    found.append((arguments[position], call, expected))
+                    break
     for step in _steps(view):
         run = view.field(step, "morphism") if view.kind(step) in _ROLES else None
         if run is None:
@@ -984,6 +972,46 @@ def _entered(
             ):
                 found.append((argument, step, type_))
     return found
+
+
+def _refused_calls(view: SchemaView, checked: CheckedFile) -> list[str]:
+    """The calls a refusal of a call's argument can be about.
+
+    The kernel places the refusal at the computation it checks, which can hold
+    the call: a handler's, or one whose earlier steps are `let` bindings.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    checked : CheckedFile
+        The target compiler's report, whose check is refused.
+
+    Returns
+    -------
+    list[str]
+        The calls at or below the refused place whose callee the refusal names,
+        in document order, which is the order the kernel checks them in.
+    """
+    location = (checked.failure_line, checked.failure_column + 1)
+    calls: set[str] = set()
+    for vertex in view.schema.vertices:
+        if (
+            not view.kind(vertex.id).startswith("qiec_")
+            or line_column(view.source, view.span(vertex.id)[0]) != location
+        ):
+            continue
+        for vid in _subtree(view, vertex.id):
+            callee = (
+                view.field(vid, "callee")
+                if view.kind(vid) == "qiec_call_computation"
+                else None
+            )
+            if callee is not None and f"'{view.text(callee)}'" in (
+                checked.failure or ""
+            ):
+                calls.add(vid)
+    return sorted(calls, key=view.span)
 
 
 def _is_element(

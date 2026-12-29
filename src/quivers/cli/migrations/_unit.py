@@ -146,10 +146,13 @@ def _position_argument(error: BaseException) -> tuple[int | None, TypeExpr] | No
             if (
                 current.code == "qiec-call"
                 and current.argument is not None
-                and current.actual == INT
+                and current.actual is not None
                 and current.expected is not None
             ):
-                return current.argument[1], current.expected
+                given = tensor_shape(current.actual) or (current.actual, ())
+                wanted = tensor_shape(current.expected) or (current.expected, ())
+                if given[0] == INT and len(given[1]) == len(wanted[1]):
+                    return current.argument[1], wanted[0]
             return None
         current = current.__cause__ or current.__context__
     return None
@@ -874,8 +877,8 @@ class CheckedFile(ValueModel):
     failure_column : int
         Its 0-based character column, or 0 when it is not located.
     position_argument : tuple[int | None, TypeExpr] or None
-        The zero-based argument and required type of a call rejected
-        for passing an integer. A missing position indicates a vector of
+        The zero-based argument and required element type of a call rejected
+        for passing an integer or a table of them. A missing position indicates a vector of
         integers rejected during static inference, before kernel checking.
     misplaced : MisplacedConstructor or None
         The constructor written where its value cannot stand, when that is
