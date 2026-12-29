@@ -371,10 +371,14 @@ an empty row. Use finite inputs and intermediate scores. Evaluation order
 and floating point rounding may differ from the reference machine.
 
 A tensor literal can hold real, integer or Boolean entries computed from
-the inputs, at any rank, and it can stand wherever a tensor can.
-A position projected onto `Fin n` is checked on every call unless the axis
-it ranges over already proves the bound, and one outside raises the error
-of the reference machine at that term.
+the inputs, at any rank, and it can stand wherever a tensor can. A
+position projected onto `Fin n` is checked on every call unless the axis
+it ranges over already proves the bound, and one outside raises the
+error of the reference machine at that term. A pure computation may also
+handle the effects of a program whose sites are all observed, for instance
+to return its log density. The densities of the registered families are
+PyTorch's, checked at their parameters and differentiable in them. A
+traversal of such a computation scores all of its rows at once.
 
 An ordering check can compare the current position with `amax(positions)`
 before appending a row to a cache. At a tie, `amax(positions) < position` is false.
@@ -385,8 +389,8 @@ in a local `where` block. A choice of function that depends on tensor data
 can prevent specialization.
 
 The explicit entry must have positive static extents. It can return a
-tensor or a closed record. In either case, the inputs can include
-closed records. A Python mapping at each level of the record must have
+real scalar, a tensor or a closed record. In each case, the inputs can
+include closed records. A Python mapping at each level of the record must have
 exactly the declared fields, in any order. A field can hold a tensor,
 another record, or scalar `Int` or `Bool` metadata. For instance,
 one invocation of a decoder can return its next state as a field of a
@@ -407,8 +411,9 @@ accelerator inputs to that call before reading any values. It also
 rejects branch decisions that depend on floating-point tensor values.
 
 Unsupported computations raise `ValueError` during preparation. Use
-[`Program.run`][quivers.program.Program.run] for effect handlers, traces,
-exact arithmetic and other computations outside this fragment.
+[`Program.run`][quivers.program.Program.run] for draws, handlers that
+cannot be discharged, traces, exact arithmetic and other computations
+outside this fragment.
 
 ## Test a module
 

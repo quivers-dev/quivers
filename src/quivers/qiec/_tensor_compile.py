@@ -15,6 +15,7 @@ from functools import lru_cache
 from dataclasses import dataclass
 import math
 import operator
+from typing import TYPE_CHECKING
 import weakref
 
 import torch
@@ -22,10 +23,17 @@ from torch import fx
 from torch.nn import functional as F
 from torch.utils._python_dispatch import is_in_torch_dispatch_mode
 
+from quivers._lazy import lazy_module
+from quivers._parameter_domains import demand_parameters
 from quivers._positions import demand
 from quivers.qiec._tensor_contraction import _operands
+from quivers.qiec._distribution_axes import distribution_axes
+from quivers.continuous.param_transforms import recorded_checks
+from quivers.qiec._models import QiecModel
 from quivers.qiec._tensor_operands import _gather_chain, _tabulation
-from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.canonical import sampled_element, tensor_shape
+from quivers.qiec.discharge import discharge_first_order
+from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.elimination import free_locals
 from quivers.qiec.evaluator import _instantiate_computation
 from quivers.qiec.execution import (
@@ -33,26 +41,33 @@ from quivers.qiec.execution import (
     parse_static_arguments,
     untensored_argument,
 )
+from quivers.qiec.families import FAMILIES
 from quivers.qiec.module import QiecModule, declaration_registry, validate_module
 from quivers.qiec.numbers import NumberDomain, static_shape
 from quivers.qiec.primitives import (
     _real_sqrt,
     _refuse_zero_divisor,
+    observation_weight,
     primitive,
+    scale_weight,
 )
 from quivers.qiec.terms import (
     Bind,
     Call,
+    CallAddress,
     Comprehension,
     Computation,
+    DistributionValue,
     FieldProjection,
     FromOrdinal,
     Gather,
+    Handle,
     Lambda,
     LetRec,
     LetValue,
     LiteralValue,
     Local,
+    LogDensity,
     Ordinal,
     SumCase,
     SumInjection,
@@ -67,6 +82,7 @@ from quivers.qiec.terms import (
     TupleValue,
     Value,
     Var,
+    WeightSum,
 )
 from quivers.qiec.types import (
     BOOL,
@@ -80,6 +96,13 @@ from quivers.qiec.types import (
 )
 from quivers.qiec.evaluator import EvaluationError, RuntimeRecord
 
+if TYPE_CHECKING:
+    from quivers.continuous import tensor_backend
+else:
+    # The densities of a prepared computation are torch's, whose package
+    # imports this one.
+    tensor_backend = lazy_module("quivers.continuous.tensor_backend")
+
 
 class TensorCompileError(ValueError):
     """A checked computation lies outside the dense tensor fragment."""
@@ -89,7 +112,35 @@ class _SpecializeFunctions(TensorCompileError):
     """A call needs the checked module's existing first-order translation."""
 
 
+class _DischargeHandlers(_SpecializeFunctions):
+    """A handler needs the checked module's existing discharge."""
+
+
 type Shape = tuple[int, ...]
+
+
+class _Law(QiecModel):
+    """The static part of a distribution constructed inside a tensor graph.
+
+    Parameters
+    ----------
+    family
+        The family's source name.
+    parameters
+        The names of the parameters given, in the order of the operands.
+    batch
+        The extents of the axes along which draws are independent.
+    event
+        The extents of the plate's axes whose draws are scored together.
+    natural
+        The family's own event extents.
+    """
+
+    family: str
+    parameters: tuple[str, ...]
+    batch: tuple[int, ...]
+    event: tuple[int, ...]
+    natural: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -110,6 +161,8 @@ class _Expr:
         stacks, repeats or indexes.
     labels
         Field names for a closed record of tensor parameters.
+    law
+        The distribution an operand constructs or scores.
     """
 
     op: str
@@ -117,6 +170,7 @@ class _Expr:
     args: tuple[_Expr, ...] = ()
     number: int | float = 0
     labels: tuple[str, ...] = ()
+    law: _Law | None = None
 
     def uses(self, axis: _Expr) -> bool:
         """Check dependence without revisiting shared subexpressions.
@@ -445,6 +499,27 @@ def _normalization(x: _Expr, denom: _Expr) -> _Expr | None:
     return _Expr("rms", x.shape, (x,), eps.number)
 
 
+def _entries(x: _Expr) -> tuple[float | int, ...]:
+    """The entries of a tensor written out as literals.
+
+    Parameters
+    ----------
+    x
+        The tensor.
+
+    Returns
+    -------
+    tuple[float | int, ...]
+        Each distinct place's entry, or none if one is computed.
+    """
+    if x.op == "literal":
+        return (x.number,)
+    if x.op not in ("stack", "repeat"):
+        return ()
+    parts = tuple(_entries(item) for item in x.args)
+    return tuple(n for part in parts for n in part) if all(parts) else ()
+
+
 def _point(op: str, shape: Shape, args: tuple[_Expr, ...]) -> _Expr:
     """Build a pointwise expression, folding known constants and normalizations.
 
@@ -462,6 +537,17 @@ def _point(op: str, shape: Shape, args: tuple[_Expr, ...]) -> _Expr:
     _Expr
         Simplified expression.
     """
+    if op in ("as_weight", "weight_value"):
+        # A log weight is held as the real number it weighs by.
+        return args[0]
+    if op in ("observation_weight", "scale_weight"):
+        entries = _entries(args[0])
+        # A small whole number is exact in every dtype, so its check is settled.
+        if entries and all(0 <= x <= 2**11 and x == int(x) for x in entries):
+            if op == "observation_weight":
+                return args[0]
+            if args[1].shape == shape and all(x == 1 for x in entries):
+                return args[1]
     if op in ("int_to_real", "sqrt") and args[0].op == "literal":
         value = float(args[0].number)
         # An attention width fits exactly in a float32 significand. For
@@ -723,6 +809,29 @@ def _take(source: torch.Tensor, axis: int, index: torch.Tensor | int) -> torch.T
     return source.select(axis, index)
 
 
+def _scale(
+    coefficient: torch.Tensor | float, density: torch.Tensor | float
+) -> torch.Tensor:
+    """Scale a log weight whose coefficient or value may be a constant.
+
+    Parameters
+    ----------
+    coefficient, density
+        The operands, at least one of them a tensor.
+
+    Returns
+    -------
+    torch.Tensor
+        The product, zero wherever the coefficient is zero.
+    """
+    if not isinstance(coefficient, torch.Tensor):
+        assert isinstance(density, torch.Tensor)
+        coefficient = density.new_tensor(coefficient)
+    if not isinstance(density, torch.Tensor):
+        density = coefficient.new_tensor(density)
+    return scale_weight(coefficient, density)
+
+
 _POINTWISE = {
     "mul_real": operator.mul,
     "div_real": operator.truediv,
@@ -742,7 +851,106 @@ _POINTWISE = {
     "sigmoid": torch.sigmoid,
     "relu": torch.relu,
     "neg_real": operator.neg,
+    "add_weight": operator.add,
+    "scale_weight": _scale,
+    "observation_weight": observation_weight,
 }
+
+
+def _density(
+    like: torch.Tensor,
+    name: str,
+    parameters: tuple[str, ...],
+    batch: Shape,
+    event: Shape,
+    natural: Shape,
+    *operands: torch.Tensor | float | int | bool,
+) -> torch.Tensor:
+    """Score a point under a family with its torch density.
+
+    Parameters
+    ----------
+    like
+        A floating operand that fixes the dtype and device of scalars.
+    name
+        The family's source name.
+    parameters
+        The names of the parameters given.
+    batch, event, natural
+        The plate's batch and event extents and the family's own event.
+    *operands
+        The parameters in order, then the point.
+
+    Returns
+    -------
+    torch.Tensor
+        The log density at each batch position, differentiable in the
+        parameters and the point.
+    """
+    *given, point = (
+        item
+        if isinstance(item, torch.Tensor)
+        else like.new_tensor(item, dtype=_element(item, like))
+        for item in operands
+    )
+    record = FAMILIES[name]
+    arguments = dict(zip(parameters, given, strict=True))
+    with recorded_checks():
+        demand_parameters(
+            name,
+            ((item.name, item.constraint) for item in record.parameters),
+            record.conditions,
+            arguments,
+        )
+        return RuntimeDistribution(
+            backend=tensor_backend.TensorBackend(),
+            numbers=NumberDomain.of(like),
+            family=name,
+            arguments=arguments,
+            batch=batch,
+            event=event,
+            ranks={item.name: item.rank for item in record.parameters},
+            natural=natural,
+        ).log_prob(point, keep_batch=True)
+
+
+def _lift_density(n: int, body: _Expr, lifted: tuple[_Expr, ...]) -> _Expr:
+    """Score one point per position of a mapped axis at once.
+
+    The mapped axis becomes the first batch axis of the plate, and the event
+    axes are totalled at each of its positions alone.
+
+    Parameters
+    ----------
+    n
+        The extent of the mapped axis.
+    body
+        The density at one position.
+    lifted
+        Its operands over the mapped axis.
+
+    Returns
+    -------
+    _Expr
+        The densities along the mapped axis.
+    """
+    law = body.law
+    assert law is not None
+    plate = (*law.batch, *law.event)
+    ranks = {item.name: item.rank for item in FAMILIES[law.family].parameters}
+    operands = []
+    for name, own, mapped in zip(law.parameters, body.args, lifted, strict=False):
+        if plate and len(own.shape) == ranks[name]:
+            # A parameter shared by the plate keeps its place beside it.
+            shape = (n, *(1,) * len(plate), *own.shape)
+            mapped = _Expr("align", shape, (mapped,))
+        operands.append(mapped)
+    return _Expr(
+        "density",
+        (n, *body.shape),
+        (*operands, lifted[-1]),
+        law=law.with_(batch=(n, *law.batch)),
+    )
 
 
 def _lift(axis: _Expr, body: _Expr) -> _Expr:
@@ -791,7 +999,7 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
         body = x
         shape = (n, *body.shape)
         if not body.uses(axis):
-            if body.op in ("record", "tuple"):
+            if body.op in ("record", "tuple", "law"):
                 raise TensorCompileError("a tabulation of products")
             return _Expr("repeat", shape, (body,))
         if body is axis:
@@ -822,6 +1030,8 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
                 return _Expr("gather", shape, (lift(src), i), body.number + 1)
         if body.op == "position":
             return _Expr("position", shape, (lift(body.args[0]),), body.number)
+        if body.op == "density":
+            return _lift_density(n, body, tuple(lift(item) for item in body.args))
         if body.op == "stack":
             # Every row of the map holds the same entries at the same places,
             # so an entry that does not vary is repeated along the new axis.
@@ -934,10 +1144,71 @@ class _Lower:
     ----------
     module
         Validated module containing the called definitions.
+    densities
+        Whether torch may score a distribution. A run of the reference
+        machine scores with the backend it was given.
     """
 
-    def __init__(self, module: QiecModule) -> None:
+    def __init__(self, module: QiecModule, densities: bool = True) -> None:
         self.functions = {c.id: c for c in module.computations}
+        self.densities = densities
+        self.packed: list[_Expr] = []
+
+    def unread(self, body: _Expr) -> tuple[_Expr, ...]:
+        """The components of products that a result does not evaluate.
+
+        Parameters
+        ----------
+        body
+            The result.
+
+        Returns
+        -------
+        tuple of _Expr
+            The packed operands absent from its graph whose evaluation
+            could fail, in source order.
+        """
+        if not self.packed:
+            return ()
+        reached = {body}
+        pending = [body]
+        while pending:
+            for item in pending.pop().args:
+                if item not in reached:
+                    reached.add(item)
+                    pending.append(item)
+        total = ("parameter", "metadata", "literal", "axis", "range")
+        return tuple(
+            item
+            for item in dict.fromkeys(self.packed)
+            if item not in reached and item.op not in total
+        )
+
+    def map(self, axis: _Expr, body: _Expr) -> _Expr:
+        """Map a slice over an axis, keeping every evaluation of the slice.
+
+        Parameters
+        ----------
+        axis
+            Bound index.
+        body
+            Expression for one slice.
+
+        Returns
+        -------
+        _Expr
+            Expression for the complete tensor.
+
+        Raises
+        ------
+        TensorCompileError
+            A slice evaluates an operand that its result does not contain,
+            or the mapping cannot be vectorized safely.
+        """
+        if any(item.uses(axis) for item in self.unread(body)):
+            raise TensorCompileError("unused strict value in a mapped slice")
+        self.packed[:] = [item for item in self.packed if not item.uses(axis)]
+        return _lift(axis, body)
 
     def computation(
         self, c: Computation, env: dict[Local, _Expr], active: frozenset
@@ -965,17 +1236,22 @@ class _Lower:
         """
         if isinstance(c, LetRec):
             raise _SpecializeFunctions("local functions need static specialization")
+        if isinstance(c, Handle):
+            raise _DischargeHandlers("a handler that could not be discharged")
         if isinstance(c, Return):
             return self.value(c.value, env)
         if isinstance(c, Bind):
             if c.binder not in free_locals(c.then):
                 # Evidence passing can leave a return of an already bound
-                # local at the end of a handler clause. Reading this local
-                # cannot fail. Keep refusing unused computed arguments.
-                if (
-                    isinstance(c.first, Return)
-                    and isinstance(c.first.value, Var)
-                    and c.first.value.local in env
+                # local at the end of a handler clause. Reading this local,
+                # or a component of it, cannot fail: a dropped component is
+                # evaluated where its product is packed. The address of a
+                # call reads nothing. Keep refusing unused computed arguments.
+                read = c.first.value if isinstance(c.first, Return) else None
+                while isinstance(read, Projection):
+                    read = read.value
+                if isinstance(c.first, CallAddress) or (
+                    isinstance(read, Var) and read.local in env
                 ):
                     return self.computation(c.then, env, active)
                 raise TensorCompileError("unused strict binding")
@@ -1005,7 +1281,7 @@ class _Lower:
         if isinstance(c, Traverse):
             axis = _Expr("axis", (), number=_extent(c.extent))
             body = self.computation(c.body, {**env, c.binder: axis}, active)
-            lifted = _lift(axis, body)
+            lifted = self.map(axis, body)
             if body.op == "gather" and lifted is body.args[0]:
                 # Traversal stacks its results. Cancelling the gather in
                 # an identity traversal must not expose the input storage.
@@ -1064,7 +1340,9 @@ class _Lower:
         if isinstance(v, TupleValue) and all(isinstance(item, Var) for item in v.items):
             # First-order specialization packs a call's arguments into a
             # product. Only project locals, preserving all strict evaluations.
-            return _Expr("tuple", (), tuple(self.value(item, env) for item in v.items))
+            items = tuple(self.value(item, env) for item in v.items)
+            self.packed.extend(items)
+            return _Expr("tuple", (), items)
         if isinstance(v, Projection):
             source = self.value(v.value, env)
             if source.op == "tuple":
@@ -1106,7 +1384,8 @@ class _Lower:
             index = self.value(v.index, env)
             return _gather(x, index)
         if isinstance(v, PrimitiveApplication):
-            if v.name not in _POINTWISE and v.name != "int_to_real":
+            folded = ("int_to_real", "as_weight", "weight_value")
+            if v.name not in _POINTWISE and v.name not in folded:
                 raise TensorCompileError(f"unsupported primitive {v.name}")
             if v.primitive != primitive(v.name).id:
                 raise TensorCompileError("nonstandard primitive")
@@ -1115,6 +1394,23 @@ class _Lower:
             if shape is None:
                 raise TensorCompileError("unresolved primitive shape")
             return _point(v.name, shape, args)
+        if isinstance(v, WeightSum):
+            total = self.value(v.value, env)
+            while total.shape:
+                total = _Expr("sum", total.shape[:-1], (total,))
+            return total
+        if isinstance(v, DistributionValue):
+            return self._law(v, env)
+        if isinstance(v, LogDensity):
+            source = self.value(v.sampleable, env)
+            if source.law is None:
+                raise TensorCompileError("expected a constructed distribution")
+            point = self.value(v.value, env)
+            law = source.law
+            if not v.batch:
+                # A total over the batch axes treats them as event axes.
+                law = law.with_(batch=(), event=(*law.batch, *law.event))
+            return _Expr("density", law.batch, (*source.args, point), law=law)
         if isinstance(v, TensorKernel):
             args = tuple(self.value(t, env) for t in v.arguments)
             if v.kernel == "transpose" and not v.options and len(args[0].shape) == 2:
@@ -1138,8 +1434,7 @@ class _Lower:
             if summed is not None:
                 return summed
             axis = _Expr("axis", (), number=_extent(v.extent))
-            body = self.value(v.body, {**env, v.binder: axis})
-            return _lift(axis, body)
+            return self.map(axis, self.value(v.body, {**env, v.binder: axis}))
         if isinstance(v, Reduction):
             if v.operator == "sum" and isinstance(v.value, Comprehension):
                 value = v.value.body
@@ -1152,6 +1447,60 @@ class _Lower:
                     return _Expr(v.operator, (), (item,))
             raise TensorCompileError(f"{v.operator} requires a static real vector")
         raise TensorCompileError(f"unsupported tensor term {type(v).__name__}")
+
+    def _law(self, v: DistributionValue, env: dict[Local, _Expr]) -> _Expr:
+        """Construct a distribution of a registered family in the graph.
+
+        Parameters
+        ----------
+        v
+            The construction.
+        env
+            Current bindings.
+
+        Returns
+        -------
+        _Expr
+            Its parameters, with its family and plate.
+
+        Raises
+        ------
+        TensorCompileError
+            The run scores the family itself, or the module declares it.
+        """
+        if not self.densities:
+            raise TensorCompileError("a density the run's own backend scores")
+        record = FAMILIES.get(v.name)
+        if record is None or record.id != v.family:
+            raise TensorCompileError(f"the declared family {v.name}")
+        sampled = sampled_element(v.result_type)
+        own = static_shape(sampled) if sampled is not None else None
+        if own is None:
+            raise TensorCompileError("unresolved distribution shape")
+        natural = own[len(own) - record.event_rank :] if record.event_rank else ()
+        ranks = {item.name: item.rank for item in record.parameters}
+        operands = []
+        for name, argument in v.arguments:
+            operand = self.value(argument, env)
+            if not operand.shape:
+                # A scalar given for a tensor parameter fills it.
+                sizes = natural[-1:] * ranks[name]
+                for size in reversed(natural if len(natural) == ranks[name] else sizes):
+                    operand = _Expr("repeat", (size, *operand.shape), (operand,))
+            operands.append(operand)
+        event = tuple(_extent(axis.size) for axis in v.plate.event)
+        return _Expr(
+            "law",
+            (),
+            tuple(operands),
+            law=_Law(
+                family=v.name,
+                parameters=tuple(name for name, _ in v.arguments),
+                batch=tuple(_extent(axis.size) for axis in distribution_axes(v)[0]),
+                event=event[: max(len(event) - record.event_rank, 0)],
+                natural=natural,
+            ),
+        )
 
 
 def _rms(x: torch.Tensor, eps: float, gain: torch.Tensor | None = None) -> torch.Tensor:
@@ -1417,7 +1766,7 @@ def _emit(
         operands = x.args
         if x.op == "masked_softmax":
             operands = x.args[2:] if reference else x.args[:2]
-        args = tuple(emit(a) for a in operands)
+        args = tuple(read(a) if x.op == "density" else emit(a) for a in operands)
         if x.op == "literal":
             return x.number
         if x.op == "literal_sqrt":
@@ -1556,6 +1905,19 @@ def _emit(
             )
         elif x.op == "position":
             node = graph.call_function(_position, (args[0], x.number))
+        elif x.op == "density" and x.law is not None:
+            node = graph.call_function(
+                _density,
+                (
+                    nodes[inputs[real_input]],
+                    x.law.family,
+                    x.law.parameters,
+                    x.law.batch,
+                    x.law.event,
+                    x.law.natural,
+                    *args,
+                ),
+            )
         elif x.op in ("mean", "sum", "prod", "sum_axis", "amin", "amax"):
             node = graph.call_method(
                 "sum" if x.op == "sum_axis" else x.op, (args[0], -1)
@@ -1606,6 +1968,24 @@ def _emit(
             raise TensorCompileError(f"cannot emit {x.op}")
         nodes[x] = node
         return node
+
+    def read(x: _Expr) -> fx.Node | float | int:
+        """Emit an operand that its consumer neither keeps nor returns.
+
+        Parameters
+        ----------
+        x
+            Tensor expression.
+
+        Returns
+        -------
+        fx.Node or float or int
+            As `emit` gives it, except that the literal of one tensor, unless
+            already assembled, is a view of that tensor.
+        """
+        if x in nodes or x.op != "stack" or len(x.args) != 1 or not x.args[0].shape:
+            return emit(x)
+        return graph.call_method("unsqueeze", (emit(x.args[0]), x.number))
 
     for operand in strict:
         emit(operand)
@@ -1707,23 +2087,49 @@ def compile_tensor(
             entry = next((c for c in lowered.computations if c.id == function.id), None)
             if entry is None or (not product and entry.type != function.type):
                 raise TensorCompileError("specialization changed the entry type")
-            arguments, direct = _instantiate_computation(entry, static)
-            try:
-                if product:
-                    from quivers.qiec._tensor_records import prepare_record
-                    from quivers.qiec.substitution import (
-                        instantiate_telescope,
-                        substitute_type,
-                    )
 
-                    result = substitute_type(
-                        function.type.result,
-                        instantiate_telescope(function.telescope, static),
-                    )
-                    return prepare_record(
-                        lowered, ps, direct, location, erased=(arguments, result)
-                    )
-                return _prepare(lowered, arguments, direct, reference=False)
+            def prepared(
+                source: QiecModule,
+            ) -> Callable[..., torch.Tensor | RuntimeRecord]:
+                """Prepare the entry from a translation of the module.
+
+                Parameters
+                ----------
+                source
+                    The first-order module, or its discharge.
+
+                Returns
+                -------
+                Callable
+                    The prepared function.
+                """
+                entry = next(c for c in source.computations if c.id == function.id)
+                arguments, direct = _instantiate_computation(entry, static)
+                if not product:
+                    return _prepare(source, arguments, direct, reference=False)
+                from quivers.qiec._tensor_records import prepare_record
+                from quivers.qiec.substitution import (
+                    instantiate_telescope,
+                    substitute_type,
+                )
+
+                result = substitute_type(
+                    function.type.result,
+                    instantiate_telescope(function.telescope, static),
+                )
+                return prepare_record(
+                    source, ps, direct, location, erased=(arguments, result)
+                )
+
+            try:
+                return prepared(lowered)
+            except _DischargeHandlers:
+                discharged = discharge_first_order(lowered)
+                try:
+                    return prepared(discharged.module)
+                except _DischargeHandlers as exc:
+                    reasons = "; ".join(item.reason for item in discharged.obstacles)
+                    raise TensorCompileError(f"{exc}: {reasons}") from exc
             except TensorCompileError as exc:
                 raise TensorCompileError(
                     f"expected statically known function calls: {exc}"
@@ -1733,7 +2139,12 @@ def compile_tensor(
 
 
 def _prepare(
-    module: QiecModule, ps: tuple[Local, ...], body: Computation, *, reference: bool
+    module: QiecModule,
+    ps: tuple[Local, ...],
+    body: Computation,
+    *,
+    reference: bool,
+    region: bool = False,
 ) -> Callable[..., torch.Tensor]:
     """Compile an open region with explicit lexical inputs.
 
@@ -1747,6 +2158,9 @@ def _prepare(
         Specialized computation.
     reference
         Preserve source arithmetic for the reference machine.
+    region
+        Whether the computation is part of a run of the reference machine,
+        which scores distributions itself and gains nothing from a scalar.
 
     Returns
     -------
@@ -1759,9 +2173,9 @@ def _prepare(
         The region cannot be lowered to dense tensor operations.
     """
     inputs = tuple(_Expr("parameter", _shape(p.type)) for p in ps)
-    lower = _Lower(module)
+    lower = _Lower(module, densities=not region)
     result = lower.computation(body, dict(zip(ps, inputs, strict=True)), frozenset())
-    if not result.shape:
+    if region and not result.shape:
         raise TensorCompileError("expected a tensor result")
     real_input = next(
         (
@@ -1773,7 +2187,13 @@ def _prepare(
     )
     if real_input is None:
         raise TensorCompileError("expected at least one real tensor")
-    kernel = _emit(inputs, result, reference=reference, real_input=real_input)
+    kernel = _emit(
+        inputs,
+        result,
+        reference=reference,
+        real_input=real_input,
+        strict=lower.unread(result),
+    )
     return _guarded(tuple(p.type for p in ps), inputs, kernel)
 
 
@@ -1929,7 +2349,9 @@ def _region(
         parameters = free_locals(body)
         if not parameters:
             return None
-        return parameters, _prepare(module, parameters, body, reference=not fused)
+        return parameters, _prepare(
+            module, parameters, body, reference=not fused, region=True
+        )
     except ValueError, TypeError, KeyError, OverflowError, RecursionError:
         return None
 

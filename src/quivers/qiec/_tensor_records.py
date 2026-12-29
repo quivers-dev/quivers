@@ -27,7 +27,6 @@ from quivers.qiec._tensor_compile import (
     _emit,
     _extent,
     _guarded,
-    _lift,
     _literal,
     _shape,
 )
@@ -285,7 +284,8 @@ class _Product(_Lower):
         self.discrete = discrete
         self.cpu_only = False
         self.path = iter(path)
-        self.strict: list[_Expr] = []
+        # Every strict operand is kept, whether or not a product packed it.
+        self.strict = self.packed
         self.tested: set[_Expr] = set()
         self.nested = 0
 
@@ -491,7 +491,7 @@ class _Product(_Lower):
                 raise TensorCompileError("expected a varying integer indicator")
             mask, yes, no = indicator.args
             if (yes.op, yes.number, no.op, no.number) == ("literal", 1, "literal", 0):
-                vector = _lift(axis, mask)
+                vector = self.map(axis, mask)
                 if self._discrete_mask(vector):
                     self.cpu_only = True
                     return _Expr("structure:count", (), (vector,))
@@ -523,7 +523,7 @@ class _Product(_Lower):
                     if write is not None:
                         return write
                     if len(axes) == 2 and axes[0].number == 1 and not x.uses(axes[0]):
-                        row = _lift(axes[1], x)
+                        row = self.map(axes[1], x)
                         return _Expr("structure:row", (1, *row.shape), (row,))
                 if isinstance(body, LiteralValue) and isinstance(body.value, float):
                     return _Expr(
