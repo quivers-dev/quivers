@@ -177,6 +177,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - From 0.98.0, the migration declares, with the types that 0.98.0 gave them, the parameters of a multivariate law that a program returns at `Real 1` or `Complex 1`. It refuses a program whose header lists its domain parameters without types.
 - From 0.98.0, the migration refuses a file at a boundary probability written for a relaxed law, at a binder named `true`, `false` or `unit`, and at a constraint whose index value is also a schema variable. A new name or a new constraint would change what callers and data write, so the file is left for its author.
 - From 0.98.0, the migration refuses a file whose meta-phase declaration takes one of eight names the meta library now uses, such as `FoldCases`, at the declaration.
+- From 0.98.0, the migration writes a finite codomain at the declared name of a record inside the returned type, as in `-> Result[Problem, Option[Jump]]`. A returned type that no codomain can hold is refused with the remedy.
 - From 0.97.0, the migration normalizes the weights of a `MixtureNormal` in a computation, so a migrated program keeps its 0.97.0 value. Migrate 0.97.0 sources with this release: the 0.98.0 migration left several forms of `probs` and `weights` unchanged.
 
 ### Known issues
