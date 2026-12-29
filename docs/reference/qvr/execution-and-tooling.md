@@ -370,6 +370,8 @@ attention, including a guarded masked normalization that returns zero on
 an empty row. Use finite inputs and intermediate scores. Evaluation order
 and floating point rounding may differ from the reference machine.
 
+A tensor literal can hold real, integer or Boolean entries computed from
+the inputs, at any rank, and it can stand wherever a tensor can.
 A position projected onto `Fin n` is checked on every call unless the axis
 it ranges over already proves the bound, and one outside raises the error
 of the reference machine at that term.

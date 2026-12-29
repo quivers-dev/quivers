@@ -26,7 +26,6 @@ from quivers.qiec._tensor_compile import (
     _Lower,
     _emit,
     _extent,
-    _gather,
     _guarded,
     _lift,
     _literal,
@@ -39,7 +38,6 @@ from quivers.qiec.primitives import primitive
 from quivers.qiec.terms import (
     Computation,
     Comprehension,
-    Gather,
     If,
     LiteralValue,
     Local,
@@ -47,7 +45,6 @@ from quivers.qiec.terms import (
     RecordConcat,
     RecordValue,
     Reduction,
-    TensorValue,
     Traverse,
     TupleValue,
     Value,
@@ -374,13 +371,15 @@ class _Product(_Lower):
                     pending.extend(reversed(item.args))
                 else:
                     self.strict.append(item)
-        elif not self.nested and result.op not in (
-            "record",
-            "tuple",
-            "singleton",
-            "range",
-        ):
-            self.strict.append(result)
+        elif not self.nested and result.op not in ("record", "tuple", "range"):
+            # Building a literal is total once its entries are evaluated.
+            pending = [result]
+            while pending:
+                item = pending.pop()
+                if item.op == "stack":
+                    pending.extend(reversed(item.args))
+                else:
+                    self.strict.append(item)
         return result
 
     def remaining_strict(self) -> tuple[_Expr, ...]:
@@ -476,17 +475,6 @@ class _Product(_Lower):
                 tuple(y for _, y in fields),
                 labels=tuple(k for k, _ in fields),
             )
-        if isinstance(v, TensorValue) and len(v.items) == 1:
-            child = self.value(v.items[0], env)
-            if _host(child):
-                return _Expr("singleton", (1,), (child,))
-        if isinstance(v, Gather):
-            src = self.value(v.value, env)
-            if src.op == "singleton":
-                index = self.value(v.index, env)
-                if index.op == "axis" and index.number == 1:
-                    return src.args[0]
-            return _gather(src, self.value(v.index, env))
         if (
             isinstance(v, Reduction)
             and v.operator == "sum"

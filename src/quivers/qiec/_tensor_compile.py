@@ -62,6 +62,7 @@ from quivers.qiec.terms import (
     Reduction,
     Return,
     TensorKernel,
+    TensorValue,
     Traverse,
     TupleValue,
     Value,
@@ -104,7 +105,9 @@ class _Expr:
     args
         Operand nodes in evaluation order.
     number
-        Literal value, axis size or normalization epsilon.
+        Literal value, whose Python type is its element type, axis size,
+        normalization epsilon, or the position of the axis an operation
+        stacks, repeats or indexes.
     labels
         Field names for a closed record of tensor parameters.
     """
@@ -249,6 +252,21 @@ def _gather(x: _Expr, i: _Expr) -> _Expr:
     if x.op == "range":
         # A position read out of the positions of an axis is that position.
         return _checked(i, x.shape[0])
+    if x.op == "stack" and x.number == 0:
+        # A selected entry replaces its literal only if dropping the others
+        # drops no evaluation that could fail.
+        if i.op == "axis" and i.number == x.shape[0] == 1:
+            return x.args[0]
+        if (
+            i.op == "literal"
+            and 0 <= i.number < x.shape[0]
+            and all(
+                item.op in ("parameter", "metadata", "literal", "axis")
+                for position, item in enumerate(x.args)
+                if position != i.number
+            )
+        ):
+            return x.args[int(i.number)]
     return _Expr("gather", x.shape[1:], (x, i))
 
 
@@ -525,6 +543,87 @@ def _sqrt(value: torch.Tensor) -> torch.Tensor:
     return _real_sqrt(NumberDomain.of(value), value)
 
 
+def _element(value: float | int | bool, like: torch.Tensor) -> torch.dtype:
+    """The dtype a scalar has as an entry of a tensor.
+
+    Parameters
+    ----------
+    value
+        A scalar whose Python type is its element type.
+    like
+        A floating operand of the computation.
+
+    Returns
+    -------
+    torch.dtype
+        Boolean, 64-bit integer, or the operand's own floating dtype.
+    """
+    if isinstance(value, bool):
+        return torch.bool
+    return torch.int64 if isinstance(value, int) else like.dtype
+
+
+def _stack(
+    like: torch.Tensor, axis: int, *entries: torch.Tensor | float | int | bool
+) -> torch.Tensor:
+    """Assemble the entries of a tensor literal along one axis.
+
+    Parameters
+    ----------
+    like
+        A floating operand that fixes the dtype and device of scalar entries.
+    axis
+        The position of the literal's outermost axis in the result.
+    *entries
+        Tensors of one shape, or scalars.
+
+    Returns
+    -------
+    torch.Tensor
+        The tensor, differentiable in every tensor entry. It shares no storage
+        with them.
+    """
+    return torch.stack(
+        [
+            item
+            if isinstance(item, torch.Tensor)
+            else like.new_tensor(item, dtype=_element(item, like))
+            for item in entries
+        ],
+        axis,
+    )
+
+
+def _repeat(
+    like: torch.Tensor,
+    value: torch.Tensor | float | int | bool,
+    shape: Shape,
+    axis: int,
+) -> torch.Tensor:
+    """Tabulate a value that does not vary along the tabulated axis.
+
+    Parameters
+    ----------
+    like
+        A floating operand that fixes the dtype and device of a scalar.
+    value
+        The entry at every position.
+    shape
+        The extents of the result.
+    axis
+        The position of the tabulated axis in the result.
+
+    Returns
+    -------
+    torch.Tensor
+        A new tensor with independent storage for every position.
+    """
+    if not isinstance(value, torch.Tensor):
+        entry = like.new_tensor(value, dtype=_element(value, like))
+        return entry.expand(shape).clone()
+    return value.unsqueeze(axis).expand(shape).clone()
+
+
 def _divide(left: torch.Tensor | float, right: torch.Tensor) -> torch.Tensor:
     """Check a tensor divisor before evaluating a quotient.
 
@@ -595,6 +694,35 @@ def _position(index: torch.Tensor | int, extent: int) -> torch.Tensor | int:
     return index
 
 
+def _take(source: torch.Tensor, axis: int, index: torch.Tensor | int) -> torch.Tensor:
+    """Read one slice at a position that is known only when it runs.
+
+    Parameters
+    ----------
+    source
+        The tensor read.
+    axis
+        The axis the position belongs to.
+    index
+        One integer.
+
+    Returns
+    -------
+    torch.Tensor
+        The slice, differentiable in the source.
+
+    Raises
+    ------
+    EvaluationError
+        If the position lies outside the axis.
+    """
+    extent = source.shape[axis]
+    _within(index, extent, f"gather index is outside {extent} slices")
+    if isinstance(index, torch.Tensor):
+        return source.index_select(axis, index.reshape(1)).squeeze(axis)
+    return source.select(axis, index)
+
+
 _POINTWISE = {
     "mul_real": operator.mul,
     "div_real": operator.truediv,
@@ -663,11 +791,9 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
         body = x
         shape = (n, *body.shape)
         if not body.uses(axis):
-            if body.op in ("mean", "sum", "prod", "amin", "amax", "sum_axis"):
-                return _Expr("repeat", shape, (body,))
-            raise TensorCompileError(
-                "a constant tabulation requires explicit expansion"
-            )
+            if body.op in ("record", "tuple"):
+                raise TensorCompileError("a tabulation of products")
+            return _Expr("repeat", shape, (body,))
         if body is axis:
             return _Expr("range", shape)
         if body.op == "gather":
@@ -692,8 +818,17 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
                     ix = lift(i)
                     if ix.shape == (n,):
                         return _Expr("select_rows", shape, (src, ix))
+            elif i.op == "literal":
+                return _Expr("gather", shape, (lift(src), i), body.number + 1)
         if body.op == "position":
             return _Expr("position", shape, (lift(body.args[0]),), body.number)
+        if body.op == "stack":
+            # Every row of the map holds the same entries at the same places,
+            # so an entry that does not vary is repeated along the new axis.
+            entries = tuple(lift(item) for item in body.args)
+            return _Expr("stack", shape, entries, body.number + 1)
+        if body.op == "repeat":
+            return _Expr("repeat", shape, (lift(body.args[0]),), body.number + 1)
         if body.op in _POINTWISE or body.op.startswith("host:"):
             args = []
             for x in body.args:
@@ -905,7 +1040,15 @@ class _Lower:
         if isinstance(v, Var):
             return env[v.local]
         if isinstance(v, LiteralValue) and isinstance(v.value, (float, int)):
-            return _literal(v.value)
+            return _literal(float(v.value) if v.type == REAL else v.value)
+        if isinstance(v, TensorValue):
+            entries = tuple(self.value(item, env) for item in v.items)
+            shape = _shape(v.result_type)
+            if any(item.shape != shape[1:] for item in entries):
+                raise TensorCompileError("expected tensor entries of one shape")
+            if any(item.op in ("record", "tuple") for item in entries):
+                raise TensorCompileError("a tensor of products")
+            return _Expr("stack", shape, entries)
         if isinstance(v, LetValue):
             local = env.copy()
             used = set(free_locals(v.body))
@@ -1001,7 +1144,8 @@ class _Lower:
             if v.operator == "sum" and isinstance(v.value, Comprehension):
                 value = v.value.body
                 if isinstance(value, LiteralValue) and value.value == 1:
-                    return _literal(_extent(v.value.extent))
+                    count = _extent(v.value.extent)
+                    return _literal(float(count) if v.result_type == REAL else count)
             if v.operator in ("mean", "sum", "prod") and v.result_type == REAL:
                 item = self.value(v.value, env)
                 if len(item.shape) == 1:
@@ -1296,7 +1440,13 @@ def _emit(
                     args = (args[0], divisor)
                     target = _divide
             if not any(isinstance(arg, fx.Node) for arg in args):
-                raise TensorCompileError("unsupported constant expression")
+                if x.op in ("select_real", "select_bool"):
+                    raise TensorCompileError("unsupported constant expression")
+                # Constants are rounded to the run's dtype before each operation.
+                args = tuple(
+                    graph.call_function(_repeat, (nodes[inputs[real_input]], a, (), 0))
+                    for a in args
+                )
             if x.op == "select_real" and (
                 not isinstance(args[0], fx.Node)
                 or not any(isinstance(arg, fx.Node) for arg in args[1:])
@@ -1381,12 +1531,19 @@ def _emit(
         elif (
             x.op == "gather"
             and type(args[1]) is int
-            and 0 <= args[1] < x.args[0].shape[0]
+            and 0 <= args[1] < x.args[0].shape[int(x.number)]
         ):
-            node = graph.call_method("select", (args[0], 0, args[1]))
+            node = graph.call_method("select", (args[0], x.number, args[1]))
+        elif x.op == "gather" and x.args[1].op in ("gather", "position", "metadata"):
+            node = graph.call_function(_take, (args[0], int(x.number), args[1]))
+        elif x.op == "stack":
+            node = graph.call_function(
+                _stack, (nodes[inputs[real_input]], x.number, *args)
+            )
         elif x.op == "repeat":
-            expanded = graph.call_method("expand", (args[0], x.shape))
-            node = graph.call_method("clone", (expanded,))
+            node = graph.call_function(
+                _repeat, (nodes[inputs[real_input]], args[0], x.shape, x.number)
+            )
         elif x.op == "range":
             node = graph.call_function(
                 torch.arange,
