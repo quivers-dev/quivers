@@ -483,7 +483,7 @@ def test_a_lexical_and_a_learned_deduction_match_the_items():
         ),
         (
             "L",
-            "computation body has effect row !{instance:",
+            "computation body has effect row !{params : Param}, not declared row !{}",
         ),
     ],
     ids=["lexicon", "learned"],

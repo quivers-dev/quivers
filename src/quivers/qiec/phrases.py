@@ -15,7 +15,15 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.effects import EffectRow, render_row
+from quivers.qiec.effects import (
+    EffectRow,
+    RowEntry,
+    render_row_entry,
+    render_instance,
+    render_named_static,
+    render_row,
+    row_tails,
+)
 from quivers.qiec.identifiers import EffectInstanceId, RowVariableId
 from quivers.qiec.kinds import Telescope
 from quivers.qiec.types import (
@@ -45,13 +53,20 @@ class NameMention(QiecModel):
     name: str
     quoted: bool = False
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The name as the message writes it.
 
         Parameters
         ----------
         spell : Callable[[str], str]
             How a stored name is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance; none occurs
+            here.
 
         Returns
         -------
@@ -74,20 +89,27 @@ class TypeMention(QiecModel):
 
     type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The type as the message writes it.
 
         Parameters
         ----------
         spell : Callable[[str], str]
             How a stored name inside the type is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance, for the row of an
+            arrow in it.
 
         Returns
         -------
         str
             The rendered type.
         """
-        return render_static(self.type, spell)
+        return render_named_static(self.type, names, spell)
 
 
 class AxisMention(QiecModel):
@@ -101,13 +123,20 @@ class AxisMention(QiecModel):
 
     axis: AxisType = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The axis as the message writes it.
 
         Parameters
         ----------
         spell : Callable[[str], str]
             How a stored name inside the axis is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance; none occurs
+            here.
 
         Returns
         -------
@@ -133,13 +162,20 @@ class StaticMention(QiecModel):
     term: StaticArgument = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     blank_unsolved: bool = False
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The term as the message writes it.
 
         Parameters
         ----------
         spell : Callable[[str], str]
             How a stored name inside the term is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance, for the row of an
+            arrow in it.
 
         Returns
         -------
@@ -147,9 +183,11 @@ class StaticMention(QiecModel):
             The rendered term.
         """
         if not self.blank_unsolved:
-            return render_static(self.term, spell)
-        return render_static(
-            self.term, lambda name: "_" if name.startswith("?") else spell(name)
+            return render_named_static(self.term, names, spell)
+        return render_named_static(
+            self.term,
+            names,
+            lambda name: "_" if name.startswith("?") else spell(name),
         )
 
 
@@ -165,7 +203,11 @@ class SizeMention(QiecModel):
 
     size: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The size as the message writes it.
 
         Parameters
@@ -173,6 +215,9 @@ class SizeMention(QiecModel):
         spell : Callable[[str], str]
             How a stored name inside the size, such as the family of a
             size atom, is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance; none occurs
+            here.
 
         Returns
         -------
@@ -193,13 +238,20 @@ class DimensionMention(QiecModel):
 
     dimension: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The dimension as the message writes it.
 
         Parameters
         ----------
         spell : Callable[[str], str]
             How a stored name inside the dimension is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance; none occurs
+            here.
 
         Returns
         -------
@@ -221,7 +273,7 @@ class RowMention(QiecModel):
         entries or the instances its tail lacks.
     tails : tuple[tuple[RowVariableId, str], ...]
         The spelling of each row variable, when it differs from its name
-        (`render_rows`).
+        (`row_tails`).
     """
 
     row: EffectRow = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -232,7 +284,11 @@ class RowMention(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The row as the message writes it.
 
         Parameters
@@ -240,13 +296,59 @@ class RowMention(QiecModel):
         spell : Callable[[str], str]
             How a stored name is written: each instance's name and each
             name inside an entry's effect.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance, for those the
+            mention gives no name.
 
         Returns
         -------
         str
             The rendered row.
         """
-        return render_row(self.row, dict(self.instances), dict(self.tails), spell)
+        return render_row(
+            self.row,
+            {**(names or {}), **dict(self.instances)},
+            dict(self.tails),
+            spell,
+        )
+
+
+class EntryMention(QiecModel):
+    """One effect instance, written as `render_row_entry` or `render_instance` does.
+
+    Parameters
+    ----------
+    entry : RowEntry
+        The instance and its interface.
+    interface : bool
+        Whether the message writes the interface after the instance's name.
+    """
+
+    entry: RowEntry = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    interface: bool = True
+
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
+        """The instance as the message writes it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How a stored name is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance.
+
+        Returns
+        -------
+        str
+            The rendered instance, its interface alone when it has no name.
+        """
+        if self.interface:
+            return render_row_entry(self.entry, names, spell)
+        return render_instance(self.entry.instance, self.entry.effect, names, spell)
 
 
 class TelescopeMention(QiecModel):
@@ -260,13 +362,20 @@ class TelescopeMention(QiecModel):
 
     telescope: Telescope = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
-    def render(self, spell: Callable[[str], str]) -> str:
+    def render(
+        self,
+        spell: Callable[[str], str],
+        names: Mapping[EffectInstanceId, str] | None = None,
+    ) -> str:
         """The telescope as the message writes it.
 
         Parameters
         ----------
         spell : Callable[[str], str]
             How the stored name of a declared sort is written.
+        names : Mapping[EffectInstanceId, str] | None
+            The source name of each lexical instance; none occurs
+            here.
 
         Returns
         -------
@@ -284,6 +393,7 @@ type Mention = (
     | SizeMention
     | DimensionMention
     | RowMention
+    | EntryMention
     | TelescopeMention
 )
 """A name or a type a diagnostic message mentions."""
@@ -299,12 +409,39 @@ class Phrase(QiecModel):
         piece than there are mentions.
     mentions : tuple[Mention, ...]
         The names and types the message mentions, in order.
+    instances : tuple[tuple[EffectInstanceId, str], ...]
+        The stored name of each effect instance source names, for the rows
+        the mentions contain (`naming`).
     """
 
     texts: tuple[str, ...]
     mentions: tuple[Mention, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    instances: tuple[tuple[EffectInstanceId, str], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+    def naming(self, names: Mapping[EffectInstanceId, str]) -> "Phrase":
+        """This phrase with the source names of effect instances.
+
+        Parameters
+        ----------
+        names : Mapping[EffectInstanceId, str]
+            The stored name of each lexical instance, such as a registry's
+            ``instance_names``.
+
+        Returns
+        -------
+        Phrase
+            The phrase, whose rows name those instances wherever they occur,
+            the row of a function type included.
+        """
+        return Phrase(
+            texts=self.texts,
+            mentions=self.mentions,
+            instances=tuple({**dict(self.instances), **names}.items()),
+        )
 
     def render(self, spell: Callable[[str], str] = as_stored) -> str:
         """The message with each mention written by a spelling.
@@ -330,9 +467,10 @@ class Phrase(QiecModel):
                 f"a phrase has one more text piece than mentions; got "
                 f"{len(self.texts)} pieces and {len(self.mentions)} mentions"
             )
+        names = dict(self.instances)
         pieces = [self.texts[0]]
         for mention, text in zip(self.mentions, self.texts[1:], strict=True):
-            pieces.append(mention.render(spell))
+            pieces.append(mention.render(spell, names))
             pieces.append(text)
         return "".join(pieces)
 
@@ -388,8 +526,10 @@ def phrase(*pieces: str | Mention | Phrase) -> Phrase:
     """
     texts: list[str] = [""]
     mentions: list[Mention] = []
+    instances: dict[EffectInstanceId, str] = {}
     for piece in pieces:
         if isinstance(piece, Phrase):
+            instances.update(piece.instances)
             texts[-1] += piece.texts[0]
             for mention, text in zip(piece.mentions, piece.texts[1:], strict=True):
                 mentions.append(mention)
@@ -399,7 +539,11 @@ def phrase(*pieces: str | Mention | Phrase) -> Phrase:
         else:
             mentions.append(piece)
             texts.append("")
-    return Phrase(texts=tuple(texts), mentions=tuple(mentions))
+    return Phrase(
+        texts=tuple(texts),
+        mentions=tuple(mentions),
+        instances=tuple(instances.items()),
+    )
 
 
 def mention_name(stored: str, *, quoted: bool = False) -> NameMention:
@@ -547,6 +691,45 @@ def mention_row(
     )
 
 
+def mention_rows(
+    rows: tuple[EffectRow, ...], names: Mapping[EffectInstanceId, str]
+) -> tuple[RowMention, ...]:
+    """Mentions of several rows whose distinct row variables read apart.
+
+    Parameters
+    ----------
+    rows : tuple[EffectRow, ...]
+        The rows one message mentions.
+    names : Mapping[EffectInstanceId, str]
+        The stored name of each lexical instance.
+
+    Returns
+    -------
+    tuple[RowMention, ...]
+        The mention of each row, in order (`row_tails`).
+    """
+    tails = row_tails(rows)
+    return tuple(mention_row(row, names, tails) for row in rows)
+
+
+def mention_entry(entry: RowEntry, *, interface: bool = True) -> EntryMention:
+    """A mention of one effect instance.
+
+    Parameters
+    ----------
+    entry : RowEntry
+        The instance and its interface.
+    interface : bool
+        Whether the message writes the interface after the instance's name.
+
+    Returns
+    -------
+    EntryMention
+        The mention, whose name `Phrase.naming` supplies.
+    """
+    return EntryMention(entry=entry, interface=interface)
+
+
 def mention_telescope(telescope: Telescope) -> TelescopeMention:
     """A mention of a static telescope.
 
@@ -582,6 +765,7 @@ def mention_type(written: TypeExpr) -> TypeMention:
 __all__ = [
     "AxisMention",
     "DimensionMention",
+    "EntryMention",
     "Mention",
     "NameMention",
     "Phrase",
@@ -593,7 +777,9 @@ __all__ = [
     "mention_axis",
     "mention_dimension",
     "mention_name",
+    "mention_entry",
     "mention_row",
+    "mention_rows",
     "mention_size",
     "mention_static",
     "mention_telescope",

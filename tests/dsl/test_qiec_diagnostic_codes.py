@@ -453,16 +453,18 @@ REPORTING = (
     "transpile/",
 )
 
-#: What renders a stored name: each takes how to write one as its second
-#: argument or by one of these keywords, and writes it as stored without it.
+#: What renders a stored name, with the position of the argument that says how
+#: to write one. Each also takes it by one of these keywords, and writes the
+#: name as stored without it.
 RENDERERS = {
-    "render_static",
-    "render_axis",
-    "render_row",
-    "render_sort",
-    "render_telescope",
-    "hole_sites",
-    "refuse_holes",
+    "render_static": 1,
+    "render_named_static": 2,
+    "render_axis": 1,
+    "render_row": 3,
+    "render_sort": 1,
+    "render_telescope": 1,
+    "hole_sites": 1,
+    "refuse_holes": 1,
 }
 SPELLED_BY = {"spell", "write"}
 
@@ -488,10 +490,7 @@ STORED = {
     "testing/laws.py:_meet",
     "testing/laws.py:law_at_instance",
     "testing/laws.py:solve",
-    "testing/terms.py:_computation_function",
-    "testing/terms.py:_constructor_function",
-    "testing/terms.py:_returned_function",
-    "testing/terms.py:family_type",
+    "testing/terms.py:_written",
     # a refusal its caller catches and drops, to test the law instead
     "dsl/loading.py:_law_carriers",
     # a type with no names in it: a semiring's carrier, an index sort
@@ -544,8 +543,8 @@ def _storing(tree: ast.Module) -> set[str]:
             function = node.name
         if (
             isinstance(node, ast.Call)
-            and _called(node) in RENDERERS
-            and len(node.args) < 2
+            and (position := RENDERERS.get(_called(node))) is not None
+            and len(node.args) <= position
             and not SPELLED_BY & {item.arg for item in node.keywords}
         ):
             found.add(function)
@@ -578,6 +577,9 @@ def test_no_report_writes_a_name_as_it_is_stored() -> None:
         ('def f(t):\n    raise E(f"{render_static(t)} is no number")', {"f"}),
         ('def f(t):\n    raise E(f"{render_static(t, spell)} is no number")', set()),
         ("def f(t):\n    return qiec.render_row(t, spell=write)", set()),
+        ("def f(t, n):\n    return render_named_static(t, n)", {"f"}),
+        ("def f(t, n):\n    return render_named_static(t, n, write)", set()),
+        ("def f(r, n):\n    return render_row(r, n)", {"f"}),
         ('def f(m):\n    refuse_holes(m, action="fitting")', {"f"}),
         ('def f(m):\n    refuse_holes(m, action="fitting", write=w)', set()),
         ('def f(m, n):\n    raise E(f"no {m}{MODULE_SEPARATOR}{n}")', {"f"}),

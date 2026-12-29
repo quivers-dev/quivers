@@ -156,7 +156,7 @@ from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.types import STRING, IndexLiteral, IndexVariable, TypeExpr
 from quivers.qiec.entries import EntryPoint, entry_point, entry_points
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
-from quivers.qiec.module import declaration_registry
+from quivers.qiec.module import declaration_registry, instance_names
 from quivers.qiec.program_runtime import passed_data_notes, program_computation
 from quivers.qiec.relation_cascades import RelationCascadeSpec
 from quivers.qiec.relation_composition import ComposedRelationSpec
@@ -1387,6 +1387,7 @@ class Compiler(
                     checked,
                     action="compilation to PyTorch",
                     write=name_writer(self._module.spellings),
+                    names=instance_names(checked),
                 )
             except HoleError as error:
                 first = next(

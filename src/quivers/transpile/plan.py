@@ -70,7 +70,11 @@ from quivers.qiec.discharge import DischargedModule, discharge_module
 from quivers.qiec.holes import hole_sites
 from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EffectRequest
-from quivers.qiec.module import NamedComputation, program_computations
+from quivers.qiec.module import (
+    NamedComputation,
+    instance_names,
+    program_computations,
+)
 from quivers.qiec.programs import ProgramEntry, ProgramParameter
 from quivers.qiec.terms import (
     AffineMap,
@@ -4559,7 +4563,7 @@ def _refuse_holes(module: QiecModule, target: str, spellings: Spellings | None) 
         With one ``hole:<name>`` kind per hole, explained by its goal and
         position.
     """
-    holes = hole_sites(module, name_writer(spellings))
+    holes = hole_sites(module, name_writer(spellings), instance_names(module))
     if holes:
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"hole:{hole.name}: {hole.render()}" for hole in holes]

@@ -60,6 +60,7 @@ from quivers.qiec.effects import (
     EffectRow,
     HandlerDef,
     RowEntry,
+    render_named_static,
     render_row,
 )
 from quivers.qiec.programs import ProgramEntry
@@ -139,7 +140,6 @@ from quivers.qiec.types import (
     TypeRow,
     TypeVariable,
     VariantType,
-    render_static,
 )
 from quivers.qiec.names import member_name
 from quivers.qiec.phrases import (
@@ -1836,6 +1836,22 @@ def hole_observations(module: QiecModule) -> tuple[HoleObservation, ...]:
     return module.__dict__[_RECHECKED]
 
 
+def instance_names(module: QiecModule) -> dict[EffectInstanceId, str]:
+    """The source name of each lexical instance of a module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Returns
+    -------
+    dict[EffectInstanceId, str]
+        Instance identity to its declared name.
+    """
+    return {instance.entry.instance: instance.name for instance in module.instances}
+
+
 def render_computation_type(
     type_: ComputationType, names: Mapping[EffectInstanceId, str] | None = None
 ) -> str:
@@ -1853,7 +1869,9 @@ def render_computation_type(
     str
         ``Result !{row}``.
     """
-    return f"{render_static(type_.result)} {render_row(type_.effects, names)}"
+    return (
+        f"{render_named_static(type_.result, names)} {render_row(type_.effects, names)}"
+    )
 
 
 def inferred_computation_type(
@@ -2403,6 +2421,7 @@ __all__ = [
     "module_linearity",
     "program_computations",
     "reachable_computations",
+    "instance_names",
     "render_computation_type",
     "require_control_flow_linearity",
     "validate_module",

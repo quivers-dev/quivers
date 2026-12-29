@@ -66,7 +66,7 @@ from quivers.qiec import (
     tensor_shape,
 )
 from quivers.qiec.axis_data import ModuleDeclarations, align_value, labeled
-from quivers.qiec.module import _execution_reachability
+from quivers.qiec.module import _execution_reachability, instance_names
 from quivers.qiec.program_runtime import program_entry
 from quivers.qiec.holes import refuse_holes
 
@@ -796,6 +796,7 @@ class Model:
             self.checked_module,
             action="fitting",
             write=name_writer(self.syntax.spellings),
+            names=instance_names(self.checked_module),
         )
         if cache is not None:
             return cast(

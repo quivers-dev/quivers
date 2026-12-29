@@ -108,6 +108,7 @@ from quivers.dsl.qiec_tooling import (
     qiec_env_kinds,
     qiec_local_bindings,
     qualified_operation_signature,
+    render_inferred_row,
 )
 from quivers.lsp.document import DocumentState, SymbolSite, decl_names
 from quivers.lsp.holes import (
@@ -126,9 +127,7 @@ from quivers.lsp.workspace import (
     file_of_uri,
     line_column,
 )
-from quivers.qiec.effects import render_row
 from quivers.qiec.entries import entry_points, render_entry
-from quivers.qiec.module import inferred_computation_type
 from quivers.qiec.names import quoted_member_name
 
 SERVER_NAME = "qvr-lsp"
@@ -1430,10 +1429,9 @@ def _inferred_row(doc: DocumentState, name: str) -> str | None:
     if registry is None:
         return None
     try:
-        inferred = inferred_computation_type(module, registry, name)
+        return render_inferred_row(module, registry, name, doc.spellings)
     except KeyError:
         return None
-    return render_row(inferred.effects, registry.instance_names)
 
 
 type _AstValue = (

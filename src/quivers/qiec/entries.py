@@ -67,7 +67,7 @@ from quivers.qiec.evaluator import (
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.host_values import ExactJson
 from quivers.qiec.numbers import NumberDomain, host_value
-from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule, instance_names
 from quivers.qiec.kinds import IndexBinder
 from quivers.qiec.program_runtime import (
     broadcast_shared_data,
@@ -206,22 +206,6 @@ class EntryRun(QiecModel):
         return data
 
 
-def _instance_names(module: QiecModule) -> dict[object, str]:
-    """The source name of each lexical instance of a module.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The module.
-
-    Returns
-    -------
-    dict[object, str]
-        Instance identity to its declared name.
-    """
-    return {instance.entry.instance: instance.name for instance in module.instances}
-
-
 def _computation_entry(module: QiecModule, computation: NamedComputation) -> EntryPoint:
     """Describe a ``define`` computation.
 
@@ -237,7 +221,7 @@ def _computation_entry(module: QiecModule, computation: NamedComputation) -> Ent
     EntryPoint
         Its description.
     """
-    names = _instance_names(module)
+    names = instance_names(module)
     return EntryPoint(
         name=computation.name,
         kind="computation",
@@ -949,7 +933,11 @@ def invoke_entry(
         # A program run produces draws and a log joint for inference; a
         # hole leaves both undefined, so a module with holes runs only its
         # computations, on the reference machine.
-        refuse_holes(module, action=f"a run of program {name!r}")
+        refuse_holes(
+            module,
+            action=f"a run of program {name!r}",
+            names=instance_names(module),
+        )
     except HoleError as error:
         raise ExecutionFailure(
             ExecutionDiagnostic(code=error.code, message=str(error), computation=name)

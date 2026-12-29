@@ -1242,7 +1242,10 @@ def elaborated_row(
 
 
 def render_instance(
-    identity: EffectInstanceId, names: Mapping[EffectInstanceId, str] | None = None
+    identity: EffectInstanceId,
+    effect: EffectRef,
+    names: Mapping[EffectInstanceId, str] | None = None,
+    spell: Callable[[str], str] = as_stored,
 ) -> str:
     """Render one effect instance in the surface spelling.
 
@@ -1250,17 +1253,47 @@ def render_instance(
     ----------
     identity : EffectInstanceId
         The instance.
+    effect : EffectRef
+        The interface it is an instance of.
     names : Mapping[EffectInstanceId, str] | None
         The source name of each lexical instance.
+    spell : Callable[[str], str]
+        How a stored name is written.
 
     Returns
     -------
     str
-        Its source name, or ``instance:`` and the first eight characters
-        of its digest when it has none.
+        Its source name, or its interface when source gives it no name.
     """
-    table = names or {}
-    return table.get(identity, f"instance:{identity.digest[:8]}")
+    name = (names or {}).get(identity)
+    return render_named_static(effect, names, spell) if name is None else spell(name)
+
+
+def render_named_static(
+    term: StaticArgument,
+    names: Mapping[EffectInstanceId, str] | None = None,
+    spell: Callable[[str], str] = as_stored,
+) -> str:
+    """Render a static term with the rows of its arrows as `render_row` does.
+
+    `render_static` writes the instances in a function type's row by their
+    stable identifiers, which tell two types apart. A message names them.
+
+    Parameters
+    ----------
+    term : StaticArgument
+        The type, index, or effect term to render.
+    names : Mapping[EffectInstanceId, str] | None
+        The source name of each lexical instance.
+    spell : Callable[[str], str]
+        How a stored name is written.
+
+    Returns
+    -------
+    str
+        The rendered term.
+    """
+    return render_static(term, spell, lambda row: render_row(row, names, None, spell))
 
 
 def render_row(
@@ -1276,11 +1309,10 @@ def render_row(
     row : EffectRow
         The row.
     names : Mapping[EffectInstanceId, str] | None
-        The source name of each lexical instance; an instance with no
-        name renders as the first eight characters of its digest.
+        The source name of each lexical instance.
     tails : Mapping[RowVariableId, str] | None
         The spelling of each row variable, when it differs from its name
-        (`render_rows`).
+        (`row_tails`).
     spell : Callable[[str], str]
         How a stored name is written: each named instance's name and each
         name inside an entry's effect. The name as stored by default.
@@ -1291,36 +1323,35 @@ def render_row(
         ``!{a : Effect, b : Other[Int] | rho}``: each entry as its
         instance's name and interface, sorted as written, and an open
         row's tail after a bar, with the instances it lacks after a
-        backslash.
+        backslash. An instance source gives no name is its interface
+        alone, and ``_`` among those a tail lacks, where no interface is
+        recorded.
     """
+    known = names or {}
     entries = ", ".join(
-        sorted(
-            f"{_spelled_instance(entry.instance, names, spell)} : "
-            f"{render_static(entry.effect, spell)}"
-            for entry in row.entries
-        )
+        sorted(render_row_entry(entry, names, spell) for entry in row.entries)
     )
     if row.tail is None:
         return "!{" + entries + "}"
     tail = (tails or {}).get(row.tail.identity, row.tail.name)
     if row.tail.lacks:
         tail += " \\ " + ", ".join(
-            _spelled_instance(item, names, spell) for item in row.tail.lacks
+            spell(known[item]) if item in known else "_" for item in row.tail.lacks
         )
     return "!{" + (entries + " | " if entries else "") + tail + "}"
 
 
-def _spelled_instance(
-    identity: EffectInstanceId,
-    names: Mapping[EffectInstanceId, str] | None,
-    spell: Callable[[str], str],
+def render_row_entry(
+    entry: RowEntry,
+    names: Mapping[EffectInstanceId, str] | None = None,
+    spell: Callable[[str], str] = as_stored,
 ) -> str:
-    """One effect instance, its source name written by a spelling.
+    """Render one entry of an effect row.
 
     Parameters
     ----------
-    identity : EffectInstanceId
-        The instance.
+    entry : RowEntry
+        The entry.
     names : Mapping[EffectInstanceId, str] | None
         The source name of each lexical instance.
     spell : Callable[[str], str]
@@ -1329,11 +1360,43 @@ def _spelled_instance(
     Returns
     -------
     str
-        The spelled source name, or `render_instance`'s digest form for an
-        instance with no name, which no spelling applies to.
+        ``name : Effect``, or ``Effect`` when source gives the instance no
+        name.
     """
-    name = (names or {}).get(identity)
-    return render_instance(identity, names) if name is None else spell(name)
+    name = (names or {}).get(entry.instance)
+    named = "" if name is None else f"{spell(name)} : "
+    return named + render_named_static(entry.effect, names, spell)
+
+
+def row_tails(rows: tuple[EffectRow, ...]) -> dict[RowVariableId, str]:
+    """Spell the row variables of several rows so that distinct ones read apart.
+
+    Two row variables of one name, such as the ``rho`` of a definition and
+    a ``rho`` declared elsewhere, are distinct variables. Rendered side by
+    side, each such variable carries the first eight characters of its
+    identity's digest after its name, ``rho@1a2b3c4d``.
+
+    Parameters
+    ----------
+    rows : tuple[EffectRow, ...]
+        The rows, rendered together.
+
+    Returns
+    -------
+    dict[RowVariableId, str]
+        The spelling of each variable whose name another one shares; a name
+        only one variable has is written as it is.
+    """
+    by_name: dict[str, set[RowVariableId]] = {}
+    for row in rows:
+        if row.tail is not None:
+            by_name.setdefault(row.tail.name, set()).add(row.tail.identity)
+    return {
+        identity: f"{name}@{identity.digest[:8]}"
+        for name, identities in by_name.items()
+        if len(identities) > 1
+        for identity in identities
+    }
 
 
 def render_rows(
@@ -1341,12 +1404,6 @@ def render_rows(
     names: Mapping[EffectInstanceId, str] | None = None,
 ) -> tuple[str, ...]:
     """Render several rows so that distinct row variables read apart.
-
-    Two row variables of one name, such as the ``rho`` of a definition and
-    a ``rho`` declared elsewhere, are distinct variables. Rendered side by
-    side, each such variable carries the first eight characters of its
-    identity's digest after its name, ``rho@1a2b3c4d``; a name only one
-    variable has is printed as it is.
 
     Parameters
     ----------
@@ -1358,18 +1415,10 @@ def render_rows(
     Returns
     -------
     tuple[str, ...]
-        Each row's rendering, in order.
+        Each row's rendering, in order, its variable spelled by
+        `row_tails`.
     """
-    by_name: dict[str, set[RowVariableId]] = {}
-    for row in rows:
-        if row.tail is not None:
-            by_name.setdefault(row.tail.name, set()).add(row.tail.identity)
-    tails = {
-        identity: f"{name}@{identity.digest[:8]}"
-        for name, identities in by_name.items()
-        if len(identities) > 1
-        for identity in identities
-    }
+    tails = row_tails(rows)
     return tuple(render_row(row, names, tails) for row in rows)
 
 
@@ -1415,6 +1464,9 @@ __all__ = [
     "restore_tunneled",
     "tunneled_instance",
     "unify_effect_rows",
+    "render_row_entry",
+    "render_named_static",
+    "row_tails",
 ]
 
 # Handler clauses carry computations and requests carry values, and the

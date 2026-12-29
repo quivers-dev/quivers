@@ -13881,7 +13881,8 @@ class _Elaborator(
         Every refusal of lowering is raised here, so this is where a
         refusal that carries the types it compared is read for whether it
         uses a hidden family as a concrete type
-        (`quivers.qiec.abstract_families.concrete_use`).
+        (`quivers.qiec.abstract_families.concrete_use`), and where a phrase
+        takes the source names of the effect instances its rows mention.
 
         Parameters
         ----------
@@ -13907,7 +13908,9 @@ class _Elaborator(
             unreachable branch after calling it.
         """
         raise QiecDiagnosticError(
-            message,
+            message
+            if isinstance(message, str)
+            else message.naming(self.registry.instance_names),
             code=code,
             file=self.source.file_path,
             line=getattr(node, "line", 0),

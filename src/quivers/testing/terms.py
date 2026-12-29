@@ -65,7 +65,7 @@ from quivers.qiec.checking import CheckContext
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.entries import HostValue, entry_points, invoke_entry, run_drawing
-from quivers.qiec.effects import EffectRow
+from quivers.qiec.effects import EffectRow, render_named_static
 from quivers.qiec.evaluator import RuntimeClosure, RuntimeConstructor, RuntimeRecord
 from quivers.core.exact import InexactOperation, RationalTensor, decimal_fraction
 from quivers.qiec.execution import (
@@ -77,7 +77,7 @@ from quivers.qiec.execution import (
     parse_static_arguments,
 )
 from quivers.qiec.identifiers import ComputationId, FamilyId, SourceOrigin
-from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule, instance_names
 from quivers.qiec.names import (
     MEMBER_SEPARATOR,
     ValueReading,
@@ -623,6 +623,21 @@ class TermEvaluator:
             if family is not None and MEMBER_SEPARATOR not in local:
                 spelled = member_name(family.name, local)
                 self.constructors.setdefault(spelled, constructor)
+
+    def _written(self, type_: TypeExpr) -> str:
+        """A type as a message about a test writes it.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The type.
+
+        Returns
+        -------
+        str
+            The type, each instance in a function's row by its source name.
+        """
+        return render_named_static(type_, instance_names(self.module))
 
     # ------------------------------------------------------------------
     # terms
@@ -1718,14 +1733,14 @@ class TermEvaluator:
         if not isinstance(held.value, RuntimeClosure):
             raise TermError(
                 f"{term.func!r} returns no function, where a function of type "
-                f"{render_static(expected)} is expected",
+                f"{self._written(expected)} is expected",
                 term.line,
                 term.col,
             )
         if not _function_fits(held.type, expected):
             raise TermError(
-                f"{term.func!r} returns a function of type {render_static(held.type)}, "
-                f"where one of type {render_static(expected)} is expected",
+                f"{term.func!r} returns a function of type {self._written(held.type)}, "
+                f"where one of type {self._written(expected)} is expected",
                 term.line,
                 term.col,
             )
@@ -1787,7 +1802,7 @@ class TermEvaluator:
         ):
             raise TermError(
                 f"computation {term.name!r} is not a function of type "
-                f"{render_static(expected)}",
+                f"{self._written(expected)}",
                 term.line,
                 term.col,
             )
@@ -1796,7 +1811,7 @@ class TermEvaluator:
         ]
         if missing:
             raise TermError(
-                f"the function type {render_static(expected)} does not determine "
+                f"the function type {self._written(expected)} does not determine "
                 f"{', '.join(missing)} of computation {term.name!r}",
                 term.line,
                 term.col,
@@ -1814,7 +1829,7 @@ class TermEvaluator:
         ):
             raise TermError(
                 f"computation {term.name!r} performs effects a function of type "
-                f"{render_static(expected)} may not",
+                f"{self._written(expected)} may not",
                 term.line,
                 term.col,
             )
@@ -1878,7 +1893,7 @@ class TermEvaluator:
         if function_domain(parameters) != expected.parameter:
             raise TermError(
                 f"constructor {term.name!r} is not a function of type "
-                f"{render_static(expected)}",
+                f"{self._written(expected)}",
                 term.line,
                 term.col,
             )
@@ -2377,7 +2392,7 @@ class TermEvaluator:
             return expected
         if expected is not None and expected not in (BOOL, INT, STRING, UNIT):
             raise TermError(
-                f"a value of {family.name!r} is passed where {render_static(expected)} is expected",
+                f"a value of {family.name!r} is passed where {self._written(expected)} is expected",
                 line,
                 col,
             )

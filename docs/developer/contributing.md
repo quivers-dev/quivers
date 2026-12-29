@@ -417,9 +417,9 @@ declared, imported or opened there, and otherwise through the shortest path that
 module (an import's alias or path, a module binding, or a module parameter). A refusal in a
 functor's body that arises only at one application ends with that application, as in
 `(in the instance Linking(Odd))`. A new message gets this from the pieces it is built of: state it
-as a `phrase` and mention each name, type and row through `mention_name`, `mention_static`,
-`mention_type` or `mention_row`, and never format a stored name such as `main.M:item` into the
-text. The module system's own diagnostics write a module through `written_module_at`. The reporters
+as a `phrase` and mention each name, type, row and effect instance through `mention_name`,
+`mention_static`, `mention_type`, `mention_row` or `mention_entry`, and never format a stored name
+such as `main.M:item` or an instance's identifier into the text. The module system's own diagnostics write a module through `written_module_at`. The reporters
 spell the mentions with the scopes elaboration records (`Module.spellings`).
 
 ### 4. Compilation

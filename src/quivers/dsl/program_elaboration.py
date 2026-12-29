@@ -202,7 +202,6 @@ from quivers.qiec.effects import (
     ResumptionGrade,
     RowEntry,
     instantiate_effect,
-    render_instance,
 )
 from quivers.qiec.discharge import clause_requests
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
@@ -462,6 +461,7 @@ from quivers.qiec.phrases import (
     mention_row,
     mention_size,
     mention_name,
+    mention_entry,
     mention_static,
     mention_type,
     phrase,
@@ -5899,6 +5899,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             origin=_origin_at(self, ("instances", name), "effect-instance"),
         )
         self.instances[name] = instance
+        self.registry.instance_names[entry.instance] = name
         return instance
 
     def _program_handlers(self: _Elaborator) -> dict[str, HandlerDef]:
@@ -10188,10 +10189,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 self._fail(
                     step,
                     phrase(
-                        f"call to {callee!r} performs on instance "
-                        f"`{render_instance(entry.instance, self.registry.instance_names)}"
-                        " : ",
-                        mention_static(entry.effect),
+                        f"call to {callee!r} performs on instance `",
+                        mention_entry(entry),
                         "`, which the program's row "
                         f"cannot carry{self._unhandled_reason(entry)}",
                     ),

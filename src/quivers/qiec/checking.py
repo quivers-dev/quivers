@@ -36,9 +36,7 @@ from quivers.qiec.effects import (
     HandlerDef,
     OperationDef,
     RowEntry,
-    render_instance,
     elaborated_row,
-    render_rows,
     restore_tunneled,
     tunneled_instance,
 )
@@ -228,6 +226,8 @@ from quivers.qiec.phrases import (
     Phrase,
     mention_name,
     mention_row,
+    mention_entry,
+    mention_rows,
     mention_static,
     phrase,
 )
@@ -5538,14 +5538,20 @@ def _infer_computation(
             context,
         )
     if isinstance(computation, Handle):
+        handler = registry.handler(computation.handler)
         if computation.instance in registry.elaborated:
             raise KernelError(
-                "instance "
-                f"{render_instance(computation.instance, registry.instance_names)} "
-                "is elaborated by its higher-order elaborator, so it is not handled",
+                phrase(
+                    "instance ",
+                    mention_entry(
+                        RowEntry(instance=computation.instance, effect=handler.effect),
+                        interface=False,
+                    ),
+                    " is elaborated by its higher-order elaborator, so it is not "
+                    "handled",
+                ).naming(registry.instance_names),
                 "qiec-elaboration",
             )
-        handler = registry.handler(computation.handler)
         for argument in computation.static_arguments:
             registry.validate_static(argument)
             _check_static_variable_scope(
@@ -6209,20 +6215,25 @@ def _infer_new_instance(
         the escape this rule exists to reject.
     """
     registry.validate_static(allocation.effect)
+    allocated = RowEntry(instance=allocation.instance, effect=allocation.effect)
     definition = registry.effects.get(allocation.effect.id)
     if definition is None or not definition.matches(allocation.effect):
         raise KernelError(
-            "unknown effect interface for local instance "
-            f"{render_instance(allocation.instance, registry.instance_names)}",
+            phrase(
+                "unknown effect interface for local instance ",
+                mention_entry(allocated, interface=False),
+            ).naming(registry.instance_names),
             "qiec-unbound",
         )
     inner = _infer_computation(allocation.body, registry, context)
     if inner.effects.contains(allocation.instance):
         raise KernelError(
-            "local instance "
-            f"{render_instance(allocation.instance, registry.instance_names)} "
-            f"escapes its scope: the body still performs it, so nothing "
-            f"outside can discharge it",
+            phrase(
+                "local instance ",
+                mention_entry(allocated, interface=False),
+                " escapes its scope: the body still performs it, so nothing "
+                "outside can discharge it",
+            ).naming(registry.instance_names),
             "qiec-instance-escape",
         )
     return _checked_computation_type(
@@ -6494,12 +6505,17 @@ def _infer_lambda(
         )
     if not _row_conforms(body.effects, type_.effects, inner):
         # Two distinct row variables of one name read apart.
-        performed, allowed = render_rows(
+        performed, allowed = mention_rows(
             (body.effects, type_.effects), registry.instance_names
         )
         raise KernelError(
-            f"function {function.name!r} performs {performed}, which its "
-            f"type's row {allowed} does not allow",
+            phrase(
+                f"function {function.name!r} performs ",
+                performed,
+                ", which its type's row ",
+                allowed,
+                " does not allow",
+            ),
             "qiec-function",
         )
     return type_

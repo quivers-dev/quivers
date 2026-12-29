@@ -53,7 +53,7 @@ from quivers.incremental.fits import FitCache
 from quivers.incremental.store import StoreError
 from quivers.qiec.content_hash import CoreJson, tagged_digest
 from quivers.qiec.entries import HostValue, json_value
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import QiecModule, instance_names
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.serialization import JsonValue
 from quivers.qiec.numbers import NumberDomain
@@ -415,7 +415,12 @@ def main(args: object) -> int:
         around_holes = bool(getattr(args, "holes", False))
         if not around_holes:
             try:
-                refuse_holes(module, action="qvr run", write=name_writer(None))
+                refuse_holes(
+                    module,
+                    action="qvr run",
+                    write=name_writer(None),
+                    names=instance_names(module),
+                )
             except HoleError as error:
                 raise ExecutionFailure(
                     ExecutionDiagnostic(

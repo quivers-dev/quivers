@@ -85,6 +85,7 @@ from quivers.qiec.effects import (
     ComputationType,
     HandlerDef,
     RowSubstitution,
+    render_named_static,
 )
 from quivers.qiec.erasure import (
     ErasedForm,
@@ -97,6 +98,7 @@ from quivers.qiec.handler_instances import substitute_handler
 from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
+    EffectInstanceId,
     FamilyId,
     HandlerId,
     OperationId,
@@ -120,6 +122,7 @@ from quivers.qiec.module import (
     QiecModule,
     _WeakenedComputation,
     declaration_registry,
+    instance_names,
     validate_module,
 )
 from quivers.qiec.rows import (
@@ -882,7 +885,7 @@ def _require_closed_operations(
                 effect, name, function = opened[node.request.operation]
                 raise EliminationError(
                     f"requests operation `{name}` of effect `{effect}`, whose "
-                    f"signature states the function type {render_static(function)}; "
+                    f"signature states the function type {render_named_static(function, instance_names(module))}; "
                     "that type mentions a binder of the declaration, and a "
                     "function has a first-order form at a closed type only. "
                     "Declare the operation at the types it is used at",
@@ -2176,6 +2179,7 @@ class _ClosureConverter:
                 f"builds the function {function.name!r}",
                 owner.name,
                 function.origin,
+                self.registry.instance_names,
             )
         unifier = solve_equations(equations)
         if unifier is None:
@@ -2351,7 +2355,11 @@ class _ClosureConverter:
         """
         function_type = cast(FunctionType, annotated_type(apply.function))
         _closed_function_type(
-            function_type, "applies a function", owner.name, apply.origin
+            function_type,
+            "applies a function",
+            owner.name,
+            apply.origin,
+            self.registry.instance_names,
         )
         family = self.family(function_type)
         argument = apply.argument
@@ -2404,6 +2412,7 @@ def _closed_function_type(
     what: str,
     computation: str,
     origin: SourceOrigin,
+    names: Mapping[EffectInstanceId, str],
 ) -> None:
     """Refuse a function type that mentions a static variable.
 
@@ -2417,6 +2426,8 @@ def _closed_function_type(
         The computation, for the refusal.
     origin : SourceOrigin
         Where the function or the application is written.
+    names : Mapping[EffectInstanceId, str]
+        The source name of each lexical instance, for the refusal.
 
     Raises
     ------
@@ -2427,7 +2438,7 @@ def _closed_function_type(
     """
     if _static_variables(function_type):
         raise EliminationError(
-            f"{what} of type {render_static(function_type)}, which mentions a "
+            f"{what} of type {render_named_static(function_type, names)}, which mentions a "
             "static variable bound by a pattern; a closure family exists only "
             "for a closed function type",
             computation,

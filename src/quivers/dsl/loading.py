@@ -32,7 +32,7 @@ from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
 from quivers.qiec.holes import HoleError, refuse_holes
 
-from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.module import NamedComputation, QiecModule, instance_names
 from quivers.qiec.types import TypeExpr, render_static
 
 
@@ -1222,6 +1222,7 @@ def _checked(
                     checking,
                     action="compilation to PyTorch",
                     write=name_writer((flat.checking or flat.module).spellings),
+                    names=instance_names(checking),
                 )
             except HoleError as error:
                 raise CompileError(str(error), 0, 0) from error

@@ -8,6 +8,7 @@ other QVR declarations in the same source module with their compiler.
 
 from __future__ import annotations
 
+from functools import partial
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
@@ -25,7 +26,7 @@ from quivers.dsl._string_graph_members import (
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes.module import Spellings
-from quivers.dsl.modules.elaborate import written_refusal
+from quivers.dsl.modules.elaborate import name_writer, written_refusal
 from quivers.dsl.modules.parsed import interpret_parsed
 from quivers.qiec._relation_layout import relation_layout
 from quivers.dsl.ast_nodes import LetExprLambda, Module, ProgramDecl, Statement
@@ -84,14 +85,20 @@ from quivers.dsl.qiec_lowering import (
 )
 from quivers.qiec import QiecModule
 from quivers.qiec.builtins import BUILTIN_EFFECTS
-from quivers.qiec.effects import EffectDef, OperationDef
+from quivers.qiec.checking import KernelRegistry
+from quivers.qiec.effects import (
+    EffectDef,
+    OperationDef,
+    render_named_static,
+    render_row,
+)
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.invariants import InternalInvariantError
+from quivers.qiec.module import inferred_computation_type
 from quivers.qiec.names import member_name
 from quivers.qiec.types import (
     FunctionType,
     TypeExpr,
-    render_static,
     render_telescope,
 )
 
@@ -1276,7 +1283,7 @@ def render_operation(operation: OperationDef) -> str:
         when it is one, since the first arrow ends the arguments.
     """
     head = f"{operation.name}{render_telescope(operation.telescope)}"
-    result = render_static(operation.result_type)
+    result = render_named_static(operation.result_type)
     if not operation.arguments:
         return f"{head} : {_arity_entry(operation.result_type)}"
     arguments = ", ".join(
@@ -1298,8 +1305,46 @@ def _arity_entry(type_: TypeExpr) -> str:
     str
         The type, parenthesized when it is a function type.
     """
-    rendered = render_static(type_)
+    rendered = render_named_static(type_)
     return f"({rendered})" if isinstance(type_, FunctionType) else rendered
+
+
+def render_inferred_row(
+    module: QiecModule,
+    registry: KernelRegistry,
+    name: str,
+    spellings: Spellings | None,
+) -> str:
+    """The row a computation's body performs, as its source would write it.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    registry : KernelRegistry
+        The registry the module validates against.
+    name : str
+        The computation's name.
+    spellings : Spellings | None
+        How the program's scopes write names; None for a module read alone.
+
+    Returns
+    -------
+    str
+        The row, after every call in the body is expanded to its callee's
+        signature, with each name written as at the computation's line.
+
+    Raises
+    ------
+    KeyError
+        If the module has no computation of that name.
+    """
+    inferred = inferred_computation_type(module, registry, name)
+    (line,) = (
+        item.origin.line or 0 for item in module.computations if item.name == name
+    )
+    spell = partial(name_writer(spellings), line=line)
+    return render_row(inferred.effects, registry.instance_names, spell=spell)
 
 
 def render_effect(effect: EffectDef) -> str:

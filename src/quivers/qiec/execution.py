@@ -84,7 +84,6 @@ from quivers.qiec.effects import (
     EffectRequest,
     HandlerDef,
     ResumptionGrade,
-    render_instance,
     render_row,
 )
 from quivers.qiec._boolean_chart import boolean_chart_handler
@@ -154,6 +153,7 @@ from quivers.qiec.module import (
     _recheck_bodies,
     _value_functions,
     declaration_registry,
+    instance_names,
     validate_module,
 )
 from quivers.qiec.numbers import (
@@ -3888,14 +3888,15 @@ def _unhandled_message(
         computation's row and the two ways to serve it when the instance
         is one the row leaves to the caller.
     """
-    names = {item.entry.instance: item.name for item in module.instances}
+    names = instance_names(module)
     operations = {
         operation.id: f"{effect.ref.name}.{operation.name}"
         for effect in (*BUILTIN_EFFECTS, *module.effects)
         for operation in effect.operations
     }
     operation = operations.get(request.operation, str(request.operation))
-    instance = render_instance(request.instance, names)
+    # an instance with no name in source is named by its interface
+    instance = names.get(request.instance, operation.rpartition(".")[0])
     stated = f"computation {selected.name!r} requests {operation} on the instance "
     open_entry = next(
         (

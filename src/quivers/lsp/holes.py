@@ -33,7 +33,6 @@ from quivers.qiec.types import (
     STRING,
     UNIT,
     TypeApplication,
-    render_static,
 )
 
 _GOALS: weakref.WeakKeyDictionary[QiecModule, tuple[HoleGoal, ...]] = (
@@ -218,14 +217,14 @@ def render_goal(goal: HoleGoal, write: Callable[[str, int], str]) -> str:
     """
     spell = partial(write, line=goal.origin.line or 0)
     lines = [
-        f"**Goal** `{HOLE_SIGIL}{spell(goal.name)} : {render_static(goal.type, spell)}`",
+        f"**Goal** `{HOLE_SIGIL}{spell(goal.name)} : {goal.written_type(goal.type, spell)}`",
         "",
         f"in `{spell(goal.declaration)}`",
     ]
     if goal.bindings:
         lines += ["", "**In scope**", ""]
         lines += [
-            f"- `{local.name} : {render_static(local.type, spell)}`"
+            f"- `{local.name} : {goal.written_type(local.type, spell)}`"
             for local in goal.bindings
         ]
     else:
