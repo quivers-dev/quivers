@@ -503,6 +503,18 @@ def test_a_hashed_tuple_is_settled_when_its_items_are() -> None:
     assert not _is_settled(HashedTuple(("f", HashedTuple(("g", [1])))))
 
 
+def test_a_hashed_tuple_reads_back_as_the_object_given() -> None:
+    term = HashedTuple(("f", HashedTuple(("g", 1)), 2))
+    node = _Node(label="a", children=term)
+    first = node.children
+    # kept by the first read, so the second does not reach the reader
+    assert node.__dict__["children"] is first
+    assert node.children is first is term
+    # the kept object leaves the node equal to one given the plain tuple
+    plain = _Node(label="a", children=("f", ("g", 1), 2))
+    assert node == plain and hash(node) == hash(plain)
+
+
 def test_equal_hashes_do_not_make_hashed_tuples_equal() -> None:
     left, right = _hashed(0, 3), _hashed(2**61 - 1, 3)
     assert hash(left) == hash(right)
