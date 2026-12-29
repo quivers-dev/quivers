@@ -118,6 +118,9 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - `:effects` in the REPL and the hover of the language server write an inferred row's names as the source at the computation does (`!{L.world : L.World}` under `import worlds as L`).
 - `G.goals` and `G.closure` list what every lexical deduction derives. They were unknown computations on a deduction whose derivations a search bounds. Naming one has the chart run the deduction, `G.run` included, with the same values. A unary rule that grows its own premise without end is refused there unless the deduction states a `depth`.
 - A judgment over an extended syntax uses judgments over the syntax it extends. A premise whose sorts all come from the base was refused as a judgment that is not declared. A premise over an unrelated syntax is refused with the sorts that no one syntax has.
+- `qvr migrate` from 0.97.0 migrates a program with a doc comment and a finite domain parameter, and a documented abstract `family` item that an axis ranges over. It refused both.
+- `qvr migrate` from 0.97.0 writes a skipped comment that opens the body of a documented declaration as an ordinary comment. Before, a program with `#{ ... }# let x = ...` there migrated to one that read the `let`.
+- `qvr migrate` from 0.97.0 leaves a name bound to a list that sums to one as written, and a `softmax` that an `experiment` binds.
 
 ### Added
 
