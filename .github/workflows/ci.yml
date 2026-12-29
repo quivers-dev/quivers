@@ -231,9 +231,11 @@ jobs:
   # Reading a published package written at an earlier language surface migrates
   # it, and locking checks every record behind it. These jobs do both once for the
   # examples with the same dependencies, and the jobs that use the packages
-  # unpack what they stored.
+  # unpack what they stored. A stored copy is read only where the same
+  # distributions are installed, so the environment of the comparison with the
+  # previous release has copies of its own.
   gallery-packages:
-    name: Read gallery packages (${{ join(matrix.group, ', ') }})
+    name: Read gallery packages (${{ join(matrix.group, ', ') }}; ${{ matrix.environment }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -241,30 +243,41 @@ jobs:
       fail-fast: false
       matrix:
         group: ${{ fromJSON(needs.plan.outputs.gallery-groups) }}
+        environment: [tests, comparison]
     env:
       EXAMPLES: ${{ join(matrix.group, ' ') }}
-      ARCHIVE: ${{ strategy.job-index }}.tar.gz
+      ARCHIVE: ${{ matrix.environment }}-${{ matrix.group[0] }}.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-environment
+        if: matrix.environment == 'tests'
         with:
+          dependencies: ${{ env.DEPENDENCIES }}
+      - uses: ./.github/actions/setup-environment
+        if: matrix.environment == 'comparison'
+        with:
+          extras: arcweight,data,formulas,layers
           dependencies: ${{ env.DEPENDENCIES }}
       - name: Fetch the packages of these examples
         run: |
           read -ra examples <<< "$EXAMPLES"
           python tools/fetch_gallery_packages.py "${examples[@]}"
-      # The migrated copies, and what the examples were locked to and fetched.
+      # The migrated copies, the identity of the engine that can read them, and
+      # what the examples were locked to and fetched.
       - name: Pack the packages
         run: |
           read -ra examples <<< "$EXAMPLES"
           mkdir -p ~/.cache/quivers/surfaces
+          python -c 'from quivers.incremental.engine import engine_identity
+          print(engine_identity())' > "$RUNNER_TEMP/engine"
           tar -czf "$ARCHIVE" -C ~/.cache/quivers surfaces \
+            -C "$RUNNER_TEMP" engine \
             -C "$GITHUB_WORKSPACE/docs/examples/source" \
             "${examples[@]/%//.qvr}" "${examples[@]/%//qvr.lock}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gallery-packages-${{ strategy.job-index }}
-          path: ${{ strategy.job-index }}.tar.gz
+          name: gallery-packages-${{ matrix.environment }}-${{ matrix.group[0] }}
+          path: ${{ env.ARCHIVE }}
           retention-days: 7
 
   # One job to an entry of the plan: the buckets of ordinary tests and the
@@ -687,6 +700,7 @@ jobs:
       - name: Restore the gallery packages read at this surface
         uses: ./.github/actions/gallery-packages
         with:
+          environment: comparison
           groups: ${{ needs.plan.outputs.gallery-groups }}
       - uses: ./.github/actions/previous-release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
