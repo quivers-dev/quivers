@@ -95,6 +95,24 @@ DOCUMENTED = frozenset(
 """The released rules whose declaration takes a doc comment."""
 
 
+_HELD = frozenset(
+    {
+        "block_comment",
+        "doc_comment",
+        "lexicon_pragma",
+        "line_comment",
+        "pragma_inner",
+        "pragma_outer",
+        "string",
+    }
+)
+"""The released rules that hold a ``#`` as their own text.
+
+A declaration with docs starts with a ``#`` too, and it holds none of the
+lines of its body.
+"""
+
+
 def _skipped_lines(view: SchemaView) -> list[int]:
     """The offsets of the ``#`` of each richer comment v0.97.0 skipped.
 
@@ -112,8 +130,7 @@ def _skipped_lines(view: SchemaView) -> list[int]:
     held = [
         view.span(vertex.id)
         for vertex in view.schema.vertices
-        if view.kind(vertex.id) in ("string", "block_comment")
-        or view.text(vertex.id).startswith("#")
+        if view.kind(vertex.id) in _HELD
     ]
     found: list[int] = []
     start = 0

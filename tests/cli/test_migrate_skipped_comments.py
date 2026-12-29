@@ -135,3 +135,17 @@ def test_a_word_that_opens_a_new_clause_is_still_a_name(
     assert names[hop.SOURCE_REVISION] == names[hop.TARGET_REVISION]
     assert len(names[hop.SOURCE_REVISION]) == _POSITIONS[position].count("WORD")
     assert hop.migrate(source) == source
+
+
+@pytest.mark.parametrize("line", ["#! a step", "#[note = 1]", "#{ off }# let x = 5.0"])
+def test_a_documented_declaration_keeps_no_skipped_line(line: str) -> None:
+    """The docs start the declaration with a ``#`` and hold none of its body."""
+    source = f"""#! Adds one.
+define f(x : Real) : Real !{{}} =
+    {line}
+    let y = x + 1.0
+    return y
+"""
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated == source.replace(line, "# " + line[1:])
+    assert loads(at_head(migrated)).run("f", 0.5).value == 1.5
