@@ -48,11 +48,11 @@ from __future__ import annotations
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
     Edit,
     Feature,
     IdentityProbe,
     insert_at,
-    line_column,
 )
 from quivers.cli.migrations._unit import FileContext, LocatedCodomain
 from quivers.dsl.program_elaboration import CodomainElement
@@ -579,11 +579,7 @@ def retargeted_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     # A report changes what the next program can name, so one program is
     # retargeted at a time; the row runs again on the result.
     first = min(factor.program_line for factor in pending)
-    program = next(
-        vid
-        for vid in programs
-        if line_column(view.source, view.span(vid)[0])[0] == first
-    )
+    program = next(vid for vid in programs if declaration_line(view, vid) == first)
     headers = _shared_headers(view, program)
     stated = view.kind(program) == "program_spec" or bool(headers)
     objects = _Objects(view, program, shared=stated)

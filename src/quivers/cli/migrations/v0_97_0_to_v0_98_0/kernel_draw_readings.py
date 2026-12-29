@@ -74,6 +74,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
     Edit,
     Feature,
     IdentityProbe,
@@ -680,8 +681,7 @@ def _declared_at(view: SchemaView, item: LocatedElementParameter) -> str:
         # binding at the program's own declaration.
         if (
             header is not None
-            # A documented declaration starts, for the compiler too, at its docs.
-            and line_column(view.source, view.span(vertex.id)[0])[0] == item.line
+            and declaration_line(view, vertex.id) == item.line
             and (
                 item.name in names or (not names and view.text(header) == item.program)
             )

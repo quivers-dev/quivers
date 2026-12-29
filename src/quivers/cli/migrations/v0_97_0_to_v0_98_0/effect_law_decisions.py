@@ -29,6 +29,8 @@ from pathlib import Path
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
+    written_start,
     Cut,
     Edit,
     Feature,
@@ -187,7 +189,7 @@ def decided_laws(view: SchemaView, context: FileContext) -> list[Edit]:
     if retried.failure is None or (
         _refused_law(view, laws, retried, context.path) != law
     ):
-        start = view.span(law)[0]
+        start = written_start(view, law)
         declaration = assumed[start:].split(b"\n", 1)[0].decode("utf-8")
         raise MigrationError(
             f"line {line}, column {column}: {kind} is now decided when its "
@@ -231,7 +233,7 @@ def _refused_law(
     if Path(checked.failure_file).resolve(strict=False) != here:
         return None
     for vid in laws:
-        if line_column(view.source, view.span(vid)[0])[0] == checked.failure_line:
+        if declaration_line(view, vid) == checked.failure_line:
             return vid
     return None
 

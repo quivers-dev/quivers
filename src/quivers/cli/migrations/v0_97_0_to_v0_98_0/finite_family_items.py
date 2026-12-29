@@ -28,6 +28,7 @@ from pathlib import Path
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
     Cut,
     Edit,
     Feature,
@@ -77,7 +78,7 @@ def _specifications(view: SchemaView) -> dict[int, str]:
         name = view.field(vertex.id, "name")
         if name is None or view.field(vertex.id, "definition") is not None:
             continue
-        found[line_column(view.source, view.span(vertex.id)[0])[0]] = vertex.id
+        found[declaration_line(view, vertex.id)] = vertex.id
     return found
 
 

@@ -39,6 +39,7 @@ from pathlib import Path
 
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
     Edit,
     Feature,
     IdentityProbe,
@@ -735,7 +736,7 @@ def finite_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
         (edit.start, edit.end): edit for edit in unfixed.values()
     }
     for program, factors in pending:
-        line = line_column(view.source, view.span(program)[0])[0]
+        line = declaration_line(view, program)
         first = factors[min(factors)]
         reported = tuple(factors.values())
         others = _shared_headers(view, program)

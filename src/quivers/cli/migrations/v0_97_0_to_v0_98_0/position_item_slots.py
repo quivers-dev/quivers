@@ -52,10 +52,11 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
+    named_declaration_lines,
     Edit,
     Feature,
     RewriteExample,
-    line_column,
     replace_span,
 )
 from quivers.cli.migrations._findings import (
@@ -421,11 +422,18 @@ class _ItemSlots(UnitReading):
 
 
 def _declarations(graph: ModuleGraph) -> dict[tuple[str, int], _Declaration]:
-    """The deductions and signatures of a module graph, by file and line."""
+    """The deductions and signatures of a module graph, by file and line.
+
+    The line is the one the compiler reports for the declaration, and the
+    place of a `_Declaration` is that of its name.
+    """
     found: dict[tuple[str, int], _Declaration] = {}
     for identity, loaded in graph.loaded.items():
         regions = {region.vid: region for region in loaded.names.regions}
         public = graph.checked[identity].interface
+        lines = named_declaration_lines(
+            SchemaView(loaded.tree.schema, loaded.tree.source)
+        )
         for item in (*loaded.names.declarations, *loaded.names.nested_declarations):
             if item.kind not in _DEDUCTIONS:
                 continue
@@ -435,7 +443,7 @@ def _declarations(graph: ModuleGraph) -> dict[tuple[str, int], _Declaration]:
                 region = regions[enclosing]
                 names.insert(0, region.name)
                 enclosing = region.parent
-            found[loaded.source.label, item.line] = _Declaration(
+            found[loaded.source.label, lines[item.start]] = _Declaration(
                 file=loaded.source.label,
                 names=tuple(names),
                 line=item.line,
@@ -761,7 +769,7 @@ def _integer_slot_vertices(view: SchemaView) -> Iterator[tuple[int, str, int, st
             continue
         name = view.field(vertex.id, "name")
         assert name is not None
-        line, _column = line_column(view.source, view.span(vertex.id)[0])
+        line = declaration_line(view, vertex.id)
         for index, slot in enumerate(view.fields(vertex.id, "slots")):
             if view.text(slot) == _RELEASED_SLOT:
                 yield line, view.text(name), index, slot

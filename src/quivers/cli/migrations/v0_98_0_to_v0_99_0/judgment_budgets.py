@@ -30,12 +30,12 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.cli.migrations._common import MigrationError, SchemaView
 from quivers.cli.migrations._features import (
+    declaration_line,
     Edit,
     Feature,
     IdentityProbe,
     RewriteExample,
     insert_at,
-    line_column,
     token_edit,
 )
 from quivers.cli.migrations._unit import (
@@ -172,7 +172,7 @@ def _state_budgets(view: SchemaView, context: FileContext) -> Iterator[Edit]:
     places = context.unit.reading(_Unbounded, lambda: _read(context.unit)).places
     lines = {line for path, line in places if path == here}
     for declaration in _judgments(view):
-        if line_column(view.source, view.span(declaration)[0])[0] not in lines:
+        if declaration_line(view, declaration) not in lines:
             continue
         options = view.field(declaration, "options")
         if options is not None:

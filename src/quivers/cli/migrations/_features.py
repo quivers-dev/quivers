@@ -372,6 +372,76 @@ def line_column(source: bytes, position: int) -> tuple[int, int]:
     return line, column
 
 
+def declaration_line(view: SchemaView, vid: str) -> int:
+    """The line the compiler reports for a declaration.
+
+    A declaration's docs are part of it, so a documented one is reported on
+    the first line of its docs. Docs above ``export`` belong to the exporting
+    declaration, and the exported one is reported on its own line.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the declaration's file.
+    vid : str
+        The declaration's vertex.
+
+    Returns
+    -------
+    int
+        The 1-based line.
+    """
+    return line_column(view.source, view.span(vid)[0])[0]
+
+
+def named_declaration_lines(view: SchemaView) -> dict[int, int]:
+    """The line the compiler reports for the declaration of each name.
+
+    The compiler's table of a file's names holds where each name is written,
+    which is below the docs of its declaration.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+
+    Returns
+    -------
+    dict[int, int]
+        The `declaration_line` of each vertex with a name, by the byte
+        offset of the name.
+    """
+    return {
+        view.span(name)[0]: declaration_line(view, vertex.id)
+        for vertex in view.schema.vertices
+        for name in view.fields(vertex.id, "name")
+    }
+
+
+def written_start(view: SchemaView, vid: str) -> int:
+    """The byte offset a declaration's own text starts at, below its docs.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the declaration's file.
+    vid : str
+        The declaration's vertex.
+
+    Returns
+    -------
+    int
+        The offset.
+    """
+    start, end = view.span(vid)
+    docs = view.field(vid, "docs")
+    if docs is None:
+        return start
+    below = view.span(docs)[1]
+    text = view.source[below:end]
+    return below + len(text) - len(text.lstrip())
+
+
 def refusal(
     view: SchemaView, position: int, message: str, replacement: str
 ) -> MigrationError:
@@ -1980,6 +2050,7 @@ __all__ = [
     "collect_edits",
     "collect_unit_edits",
     "discover_features",
+    "declaration_line",
     "file_collectors_of",
     "insert_at",
     "is_identifier_kind",
