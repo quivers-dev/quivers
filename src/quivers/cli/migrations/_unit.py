@@ -294,7 +294,7 @@ def _distinct_directories(directories: Iterable[Path]) -> tuple[Path, ...]:
 
 def _same_file(label: str, path: str) -> bool:
     """Whether a compiler's file label names a unit's file."""
-    if label == path:
+    if label in (path, _read_from(path)):
         return True
     left, right = Path(label), Path(path)
     return left.exists() and right.exists() and left.resolve() == right.resolve()
@@ -1198,14 +1198,14 @@ class MigrationUnit(ValueModel):
                         for site in tensor_sites(
                             flat,
                             module_name=flat.root_name,
-                            file_path=path,
+                            file_path=_read_from(path),
                             checking=checking,
                         )
                     )
             except COMPILER_REFUSALS as error:
                 raise MigrationError(
                     f"{path}: the hop reads what the source's types denote, and the "
-                    f"source does not resolve: {error}"
+                    f"source does not resolve: {_labelled(str(error), path)}"
                 ) from error
             self.memo[path] = found
         return found
@@ -1569,13 +1569,18 @@ class MigrationUnit(ValueModel):
                 else nullcontext(),
             ):
                 check_past_codomains(
-                    flat, refusals, module_name=flat.root_name, file_path=path
+                    flat,
+                    refusals,
+                    module_name=flat.root_name,
+                    file_path=_read_from(path),
                 )
         except COMPILER_REFUSALS as error:
             refused = refusal_at(self.revision, error, refusals)
             if refused is not None:
-                failure = str(refused)
+                failure = _labelled(str(refused), path)
                 code, failed_in, failed_at, failed_column = _diagnostic(refused, flat)
+                if failed_in == _read_from(path):
+                    failed_in = path
                 misplaced = _misplaced_constructor(refused)
                 shared_index_value = _shared_index_value(refused)
             if (
@@ -2199,6 +2204,56 @@ def _file_of(path: str) -> Path:
         The file, which need not exist.
     """
     return Path(path.split("#", 1)[0])
+
+
+_BLOCK = "#block"
+"""What follows a document's path in the label of one of its blocks."""
+
+
+def _read_from(path: str) -> str:
+    """The file the compiler is told a file of a unit is read from.
+
+    A document's check reads each of its blocks as source of the document
+    (`quivers.literate.documents.compile_unit`), so a path a block writes is
+    relative to the document's directory. A block that is a file of a package
+    the document spells (``compile: file``) is read under a label of its own
+    there, and stands under its own path here.
+
+    Parameters
+    ----------
+    path : str
+        A path of the unit.
+
+    Returns
+    -------
+    str
+        The document, for a block of one; else the path itself.
+    """
+    return path.removesuffix(_BLOCK)
+
+
+def _labelled(message: str, path: str) -> str:
+    """A diagnostic of a block with its places given in the block.
+
+    The lines of a block's source are its own, not the document's, so a place
+    the compiler gives in the document is written under the block's label.
+
+    Parameters
+    ----------
+    message : str
+        The compiler's diagnostic of the program rooted at the path.
+    path : str
+        The path of the unit.
+
+    Returns
+    -------
+    str
+        The diagnostic.
+    """
+    read = _read_from(path)
+    if read == path:
+        return message
+    return re.sub(rf"{re.escape(read)}(?=:\d)", lambda _: path, message)
 
 
 def _host_workspace(path: str) -> Workspace | None:

@@ -22,6 +22,7 @@ from quivers.cli.migrations._unit import (
 )
 from quivers.dsl import load
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.literate.documents import compile_unit, document_units
 
 _LIBRARY = """object Row : FinSet 3
 
@@ -265,3 +266,45 @@ def test_a_file_already_written_for_the_target_is_a_success(
     assert migrate_cli.main(_command(source)) == 0
     assert "refuses" not in capsys.readouterr().err
     assert source.read_text(encoding="utf-8") == text
+
+
+_TABLE_PAGE = """A relation that reads its entries from a table beside the page.
+
+```qvr
+object Sigma : {{a, b}}
+relation pieces [algebra=markov] from "data/{table}"
+    output Sigma
+    entries [words=(piece), weight=count, normalize=true]
+```
+"""
+
+
+def _page_with_a_table(folder: Path, table: str) -> Path:
+    """Write a page that reads ``data/TABLE``, and the table ``pieces.tsv``."""
+    (folder / "data").mkdir()
+    (folder / "data/pieces.tsv").write_text(
+        "piece\tcount\na b\t3\nb\t1\n", encoding="utf-8"
+    )
+    page = folder / "page.qvr.md"
+    page.write_text(_TABLE_PAGE.format(table=table), encoding="utf-8")
+    return page
+
+
+def test_a_document_s_block_reads_a_path_relative_to_the_document(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = _page_with_a_table(tmp_path, "pieces.tsv")
+    for unit in document_units(page):
+        compile_unit(unit)
+    assert migrate_cli.main(_command(page)) == 0
+    assert "refuses" not in capsys.readouterr().err
+
+
+def test_a_document_s_block_that_reads_a_missing_table_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = _page_with_a_table(tmp_path, "gone.tsv")
+    assert migrate_cli.main(_command(page)) == 1
+    report = capsys.readouterr().err
+    assert "cannot read 'data/gone.tsv'" in report
+    assert "refuses 1 of 1 file(s)" in report
