@@ -6,10 +6,14 @@ instead of from the signature alone. The instance is ordinary QIEC code:
 one computation per production tries the production's template against a
 term (case analysis on its constructors, the generated ``occurs`` and
 ``subst`` operations to strengthen a subterm past a binder the template
-introduces, and ``eq`` for a hole the template uses twice), and one
-computation per sort tries the productions most specific first and falls
-back to the constructor application ``Op(...)``. Parentheses follow the
-precedence DAG exactly as the host printer's do. A bound variable is named
+introduces, and ``eq`` for a hole the template uses twice). The printer of
+a sort is one computation per production, most specific first, each of which
+calls the next when its production does not fit, and the last writes the
+constructor application ``Op(...)``. Parentheses follow the precedence DAG
+exactly as the host printer's do: an operand is printed in a position, a
+constructor of a generated family, and a production is wrapped by a case on
+the position. The nesting of the generated source does not depend on the
+number of productions. A bound variable is named
 ``x`` followed by the number of variables of every sort bound around it, so
 names are fresh by construction, and each printer takes the names in scope,
 one list per variable sort, innermost first, since a variable counts the
@@ -54,6 +58,10 @@ string literals cannot contain; it is replaced after parsing."""
 
 _NAMES, _NIL, _CONS = "__NotationNames", "__NotationNil", "__NotationCons"
 """The generated family of lists of names in scope and its constructors."""
+
+_POSITION, _ANYWHERE = "__NotationPosition", "__NotationAnywhere"
+"""The generated family of positions an operand is printed in, and the
+position where no production needs parentheses."""
 
 _QUOTE = f'"{_QUOTE_TEXT}"'
 
@@ -103,6 +111,23 @@ class _Generator:
                     self.sorts[(info.name, sort.name)] = len(self.sorts)
         self.productions = list(table.productions)
         self.fresh = 0
+        # Two edges that admit the same productions are one position.
+        rows = {
+            (index, side): tuple(
+                self.allowed(parent, side, child) for child in self.productions
+            )
+            for index, parent in enumerate(self.productions)
+            for side in ("lead", "trail")
+        }
+        free = tuple(True for _ in self.productions)
+        self.admitted: dict[str, tuple[bool, ...]] = {_ANYWHERE: free}
+        names = {free: _ANYWHERE}
+        self.positions: dict[tuple[int, str], str] = {}
+        for edge, row in rows.items():
+            if row not in names:
+                names[row] = f"__NotationEdge_{len(names)}"
+                self.admitted[names[row]] = row
+            self.positions[edge] = names[row]
 
     # -- naming ----------------------------------------------------------
 
@@ -148,8 +173,9 @@ class _Generator:
     # -- source ----------------------------------------------------------
 
     def source(self) -> str:
-        parts = [self.names_family(), self.parens(), self.name_function()]
+        parts = [self.names_family(), self.position_family(), self.name_function()]
         for index, production in enumerate(self.productions):
+            parts.append(self.parens(index))
             parts.append(self.attempt(index, production))
         for (syntax, sort), _ in self.sorts.items():
             parts.append(self.printer(self.table.syntax(syntax), sort))
@@ -157,7 +183,7 @@ class _Generator:
                 f"define {self.operation(syntax, sort, 'show')}"
                 f"(t : {self.family(syntax, sort)}) : String !{{}} =\n"
                 f"{_PAD}let s <- {self.show(syntax, sort)}"
-                f"({', '.join(['t', *self.empty(syntax), '0', '0'])})\n"
+                f"({', '.join(['t', *self.empty(syntax), '0', _ANYWHERE])})\n"
                 f"{_PAD}return s\n"
             )
         for info in self.table.syntaxes:
@@ -172,20 +198,43 @@ class _Generator:
                     )
         return "\n".join(parts)
 
-    def parens(self) -> str:
-        conditions: list[str] = []
-        for parent_index, parent in enumerate(self.productions):
-            for side, code in (
-                ("lead", 2 * parent_index + 1),
-                ("trail", 2 * parent_index + 2),
-            ):
-                for child_index, child in enumerate(self.productions):
-                    if not self.allowed(parent, side, child):
-                        conditions.append(f"(ctx == {code} && child == {child_index})")
-        body = " || ".join(conditions) if conditions else "false"
+    def position_family(self) -> str:
+        """The family of positions, one constructor per set of admitted productions.
+
+        Returns
+        -------
+        str
+            The declaration.
+        """
+        constructors = "".join(
+            f"{_PAD}constructor {name} : {_POSITION}\n" for name in self.admitted
+        )
+        return f"family {_POSITION} : Type\n{constructors}"
+
+    def parens(self, index: int) -> str:
+        """The computation that decides whether a production is wrapped.
+
+        Parameters
+        ----------
+        index : int
+            The production.
+
+        Returns
+        -------
+        str
+            A case on the position, with a row for each position that admits
+            the production without parentheses.
+        """
+        admitting = [name for name, row in self.admitted.items() if row[index]]
+        lines = [f"{_PAD}case position"]
+        for name in admitting:
+            lines += [f"{_PAD * 2}{name} =>", f"{_PAD * 3}return false"]
+        if len(admitting) < len(self.admitted):
+            lines += [f"{_PAD * 2}_ =>", f"{_PAD * 3}return true"]
         return (
-            "define __notation_parens(ctx : Int, child : Int) : Bool !{} =\n"
-            f"{_PAD}return {body}\n"
+            f"define __notation_parens_{index}(position : {_POSITION}) : Bool !{{}} =\n"
+            + "\n".join(lines)
+            + "\n"
         )
 
     def allowed(self, parent: Production, side: str, child: Production) -> bool:
@@ -294,7 +343,8 @@ class _Generator:
         family = self.family(production.syntax, production.sort)
         header = (
             f"define __notation_try_{index}(t : {family}, "
-            f"{self.parameters(production.syntax)}depth : Int, ctx : Int) "
+            f"{self.parameters(production.syntax)}depth : Int, "
+            f"position : {_POSITION}) "
             ": Bool * String !{} =\n"
         )
         holes: dict[str, tuple[str, tuple[str, ...]]] = {}
@@ -537,11 +587,11 @@ class _Generator:
                     pieces.append(f"string({field})")
             else:
                 field, visible = holes[item.text]
-                code = 0
+                place = _ANYWHERE
                 if position == 0:
-                    code = 2 * index + 1
+                    place = self.positions[index, "lead"]
                 elif position == count - 1:
-                    code = 2 * index + 2
+                    place = self.positions[index, "trail"]
                 printed = self.local("printed")
                 scope = self.extended(
                     production.syntax,
@@ -556,12 +606,12 @@ class _Generator:
                 lines.append(
                     f"{pad}let {printed} <- {self.show(production.syntax, item.sort)}"
                     f"({', '.join([field, *self.passed(production.syntax, item.sort, scope)])}, "
-                    f"depth + {len(visible)}, {code})"
+                    f"depth + {len(visible)}, {place})"
                 )
                 pieces.append(printed)
         text = " + ".join(pieces) if pieces else '""'
         wrap = self.local("wrap")
-        lines.append(f"{pad}let {wrap} <- __notation_parens(ctx, {index})")
+        lines.append(f"{pad}let {wrap} <- __notation_parens_{index}(position)")
         lines.append(f"{pad}if {wrap} then")
         lines.append(f'{pad}{_PAD}return (true, "(" + {text} + ")")')
         lines.append(f"{pad}else")
@@ -575,12 +625,24 @@ class _Generator:
     # -- one sort --------------------------------------------------------
 
     def printer(self, info: SyntaxInfo, sort: str) -> str:
+        """The computations that print a sort.
+
+        Parameters
+        ----------
+        info : SyntaxInfo
+            The signature that declares the sort.
+        sort : str
+            The sort.
+
+        Returns
+        -------
+        str
+            One computation per production of the sort, most specific first,
+            each calling the next when its production does not fit, then the
+            one that writes the constructor application.
+        """
         family = self.family(info.name, sort)
-        header = (
-            f"define {self.show(info.name, sort)}(t : {family}, "
-            f"{self.parameters(info.name)}depth : Int, ctx : Int) "
-            ": String !{} =\n"
-        )
+        first = self.show(info.name, sort)
         ranked = sorted(
             (
                 (index, production)
@@ -590,19 +652,25 @@ class _Generator:
             ),
             key=lambda pair: (-_size(pair[1].template), pair[1].order),
         )
-        lines: list[str] = []
-        depth = 1
-        for index, _ in ranked:
-            result = self.local("attempt")
-            pad = _PAD * depth
-            passed = ", ".join(["t", *self.extended(info.name, ()), "depth", "ctx"])
-            lines.append(f"{pad}let {result} <- __notation_try_{index}({passed})")
-            lines.append(f"{pad}if {result}[0] then")
-            lines.append(f"{pad}{_PAD}return {result}[1]")
-            lines.append(f"{pad}else")
-            depth += 1
-        lines.extend(self.fallback(info, sort, depth))
-        return header + "\n".join(lines) + "\n"
+        names = [first, *(f"{first}_{rank + 1}" for rank in range(len(ranked)))]
+        passed = ", ".join(["t", *self.extended(info.name, ()), "depth", "position"])
+        bodies = [
+            [
+                f"{_PAD}let attempt <- __notation_try_{index}({passed})",
+                f"{_PAD}if attempt[0] then",
+                f"{_PAD * 2}return attempt[1]",
+                f"{_PAD}else",
+                f"{_PAD * 2}let printed <- {following}({passed})",
+                f"{_PAD * 2}return printed",
+            ]
+            for (index, _), following in zip(ranked, names[1:], strict=True)
+        ]
+        bodies.append(self.fallback(info, sort, 1))
+        return "\n".join(
+            f"define {name}(t : {family}, {self.parameters(info.name)}depth : Int, "
+            f"position : {_POSITION}) : String !{{}} =\n" + "\n".join(body) + "\n"
+            for name, body in zip(names, bodies, strict=True)
+        )
 
     def fallback(self, info: SyntaxInfo, sort: str, depth: int) -> list[str]:
         pad = _PAD * depth
@@ -659,7 +727,7 @@ class _Generator:
                 lines.append(
                     f"{inner}let {printed} <- {self.show(info.name, argument_sort)}"
                     f"({', '.join([field, *self.passed(info.name, argument_sort, scope)])}, "
-                    f"depth + {len(bound)}, 0)"
+                    f"depth + {len(bound)}, {_ANYWHERE})"
                 )
                 if bound:
                     names = ' + " " + '.join(
