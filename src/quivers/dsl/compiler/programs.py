@@ -494,13 +494,35 @@ def _plated(family: ContinuousMorphism, batch: tuple[int, ...]) -> ContinuousMor
     return PlateDraw(math.prod(batch), family, domain=family.domain, index_shape=batch)
 
 
+def _argument_prefix(step: SampleStep | ObserveStep | MarginalizeStep) -> str:
+    """The prefix of the names of a draw's hoisted arguments.
+
+    It holds the name the draw binds, which one program binds once. A program
+    drawn in place binds each of its names under the draw's own, so each
+    instance of a draw has its own prefix.
+
+    Parameters
+    ----------
+    step : SampleStep | ObserveStep | MarginalizeStep
+        The draw.
+
+    Returns
+    -------
+    str
+        The prefix, a function of the draw alone. Its ``$`` is in no name a
+        source can write.
+    """
+    bound = step.var if isinstance(step, MarginalizeStep) else step.vars[0]
+    return f"__draw_argument${bound}$"
+
+
 def _hoist_value_calls(steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...]:
     """Bind the value calls in each draw's arguments to lets before the draw.
 
     A draw argument such as ``loc=[complex(0.0, 1.0), complex(1.0, 0.0)]``
     holds calls of pure builtins, which the inline families read only as
     let-bound values; each such argument becomes a let step named for its
-    draw's position, and the draw reads that name.
+    draw (`_argument_prefix`), and the draw reads that name.
 
     Parameters
     ----------
@@ -516,9 +538,7 @@ def _hoist_value_calls(steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...
     out: list[ProgramStep] = []
     for step in steps:
         if isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
-            lets, step = hoist_value_calls(
-                step, f"__draw_argument_{step.line}_{step.col}_"
-            )
+            lets, step = hoist_value_calls(step, _argument_prefix(step))
             out.extend(lets)
         out.append(step)
     return tuple(out)
@@ -565,9 +585,7 @@ def _hoisted_arguments(
     for step in steps:
         if not isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
             continue
-        lets, drawn = hoist_value_calls(
-            step, f"__draw_argument_{step.line}_{step.col}_"
-        )
+        lets, drawn = hoist_value_calls(step, _argument_prefix(step))
         names = {item.name for item in lets}
         bound = step.var if isinstance(step, MarginalizeStep) else step.vars[0]
         written = drawn.morphism == "Normalize"
@@ -4682,19 +4700,9 @@ class _ProgramsMixin:
                     call_site.line,
                     call_site.col,
                 )
-        # Collect all locally-bound names in the template body (latents
-        # drawn, plate-draws, lets, observe loop-vars). These are
-        # α-renamed to live in the caller's namespace.
-        local_names = self._collect_template_local_names(tmpl)
         # The return variable (if a single identifier) receives the
         # call's binding name directly; other locals are namespaced.
         return_var = tmpl.return_vars[0] if len(tmpl.return_vars) == 1 else None
-        rename: dict[str, str] = {}
-        for nm in local_names:
-            if nm == return_var:
-                rename[nm] = bind_name
-            else:
-                rename[nm] = f"{bind_name}${nm}"
         # Expand the template body's BindStep IR into the
         # compiler's internal step shapes first (so the rename pass
         # operates on a uniform IR).
@@ -4703,6 +4711,18 @@ class _ProgramsMixin:
             _specialize_terms(tmpl.draws, substitution)
         )
         self._refuse_computation_calls(tmpl.name, expanded_body)
+        # The names the body binds (latents drawn, plate draws, lets, observe
+        # loop variables) are α-renamed to live in the caller's namespace. The
+        # lets the expansion adds for computed draw arguments are among them.
+        local_names = self._collect_template_local_names(tmpl) | {
+            step.name for step in expanded_body if isinstance(step, LetStep)
+        }
+        rename: dict[str, str] = {}
+        for nm in local_names:
+            if nm == return_var:
+                rename[nm] = bind_name
+            else:
+                rename[nm] = f"{bind_name}${nm}"
         # Walk the expanded body, applying parameter substitution +
         # α-renaming step by step.
         return tuple(
