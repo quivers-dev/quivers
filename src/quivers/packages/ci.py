@@ -129,6 +129,8 @@ from quivers.packages.release import (
     publish_record,
     release_content_differences,
 )
+from quivers.packages import _pin_reads
+from quivers.packages._pin_reads import PinReads, PinRequest, StagedPin
 from quivers.packages.surface import SURFACE_DIRECTORY_VARIABLE
 from quivers.packages.versions import Version, VersionError, parse_requirement
 from quivers.packages.workspace_versions import diff_workspace_members
@@ -2116,14 +2118,93 @@ def parts_of_share(parts: Sequence[CheckPart], share: Share) -> tuple[CheckPart,
     return tuple(part for part in parts if placed[part.path] == share.number)
 
 
-def _check_environment(
-    config: CiConfig, packages: Mapping[str, Path], source_root: Path | None
-) -> dict[str, str]:
-    """The environment of a source check's commands."""
-    environment = {
+def _command_environment(config: CiConfig) -> dict[str, str]:
+    """The environment of every command of a source check."""
+    return {
         **os.environ,
         **config.source.environment,
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+    }
+
+
+def _packages_as_read(
+    stage: Path, packages: Mapping[str, Path], environment: Mapping[str, str]
+) -> dict[str, Path]:
+    """The directories a check finds the staged packages in.
+
+    A sibling is read as written, at its staged directory. A pinned package
+    is read as a build reads a git dependency on its staged commit, at the
+    running compiler's language surface (`quivers.packages._pin_reads`).
+
+    Parameters
+    ----------
+    stage : Path
+        The directory `stage_sources` staged in.
+    packages : Mapping[str, Path]
+        What it returned.
+    environment : Mapping[str, str]
+        The environment to read the pinned packages in.
+
+    Returns
+    -------
+    dict[str, Path]
+        The directory of each package by name. A member of a pinned workspace
+        that no package of the repository reaches is not staged as a
+        dependency, and is left out.
+
+    Raises
+    ------
+    CiError
+        If a pinned package cannot be read at the running surface.
+    """
+    root = (stage / "pins").resolve()
+    found = {
+        name: directory
+        for name, directory in packages.items()
+        if not directory.is_relative_to(root)
+    }
+    pins = tuple(
+        StagedPin(
+            name=name,
+            directory=str(packages[name]),
+            url=checkout.as_uri(),
+            commit=commit,
+        )
+        for checkout in (sorted(root.iterdir()) if root.is_dir() else ())
+        for name, commit in _staged_commits(checkout).items()
+    )
+    if not pins:
+        return found
+    request, answer = stage / "pins.json", stage / "pin-reads.json"
+    request.write_text(
+        PinRequest(cache=str(root), pins=pins).model_dump_json(), encoding="utf-8"
+    )
+    run_command(
+        [sys.executable, "-m", _pin_reads.__name__, str(request), str(answer)],
+        stage,
+        environment,
+    )
+    reads = PinReads.model_validate_json(answer.read_text(encoding="utf-8"))
+    return {**found, **{read.name: Path(read.directory) for read in reads.packages}}
+
+
+def _staged_commits(checkout: Path) -> dict[str, str]:
+    """The commit of each package `_commit_package` made a branch of a checkout for."""
+    listed = _git(
+        checkout,
+        "for-each-ref",
+        "--format=%(refname:short) %(objectname)",
+        "refs/heads",
+    )
+    return dict(line.split() for line in listed.splitlines())
+
+
+def _check_environment(
+    config: CiConfig, packages: Mapping[str, Path], source_root: Path | None
+) -> dict[str, str]:
+    """The environment of the commands that lock, build, and test a package."""
+    environment = {
+        **_command_environment(config),
         PACKAGES_VARIABLE: json.dumps(
             {name: str(path) for name, path in sorted(packages.items())}
         ),
@@ -2278,7 +2359,8 @@ def _source(
     stage: Path,
     share: Share | None,
 ) -> tuple[str, ...]:
-    packages = stage_sources(root, config, stage)
+    staged = stage_sources(root, config, stage)
+    packages = _packages_as_read(stage, staged, _command_environment(config))
     for name in selected:
         print(f"checking {name} from source", flush=True)
         check_package(packages[name], config, packages, source_root=root, share=share)
@@ -2355,8 +2437,12 @@ def prepare_source(
     if stage.exists() and (not stage.is_dir() or any(stage.iterdir())):
         raise CiError(f"{directory} is not an empty directory")
     stage.mkdir(parents=True, exist_ok=True)
-    packages = stage_sources(root, config, stage)
     print(f"preparing {member} from source", flush=True)
+    packages = _packages_as_read(
+        stage,
+        stage_sources(root, config, stage),
+        {**_command_environment(config), **_surfaces_in(stage)},
+    )
     _build_package(
         packages[member], _prepared_environment(root, config, packages, stage)
     )
@@ -2385,8 +2471,13 @@ def _prepared_environment(
     """
     return {
         **_check_environment(config, packages, root),
-        SURFACE_DIRECTORY_VARIABLE: str(stage / ".surfaces"),
+        **_surfaces_in(stage),
     }
+
+
+def _surfaces_in(stage: Path) -> dict[str, str]:
+    """The variable that keeps the migrated copies in a prepared directory."""
+    return {SURFACE_DIRECTORY_VARIABLE: str(stage / ".surfaces")}
 
 
 def check_prepared(

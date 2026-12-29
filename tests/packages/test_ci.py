@@ -23,6 +23,7 @@ import pytest
 
 from quivers.cli import main
 from quivers.packages import atindex, ci
+from quivers.packages._pin_reads import PinRead, PinReads, PinRequest
 from quivers.packages.atnames import (
     COLLECTION,
     ENTRY_COLLECTION,
@@ -35,7 +36,7 @@ from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, IndexRequirement
 from quivers.packages.lockfile import LockedModule, LockedPackage, read_lockfile
 from quivers.packages.release import content_entry, record_pin
-from quivers.packages.surface import running_surface
+from quivers.packages.surface import SurfaceError, running_surface
 from quivers.packages.versions import Version
 from quivers.packages.workspace import Workspace
 
@@ -1335,11 +1336,19 @@ def test_a_prepared_directory_is_tested_on_another_machine(
     checks = root / "packages" / "app" / "checks"
     checks.mkdir()
     (checks / "test_app.py").write_text(
-        "import json\nimport os\nfrom pathlib import Path\n\n\n"
+        "import json\nimport os\nimport subprocess\nimport sys\n"
+        "from pathlib import Path\n\n\n"
         "def test_the_packages_are_here():\n"
         '    packages = json.loads(os.environ["QVR_CI_PACKAGES"])\n'
         '    assert Path(packages["app"]) == Path.cwd()\n'
         '    assert Path(packages["pairs"], "qvr.toml").is_file()\n'
+        "    roots = [part for path in packages.values() for part in"
+        ' ("--root", path)]\n'
+        '    command = [sys.executable, "-m", "quivers.cli", "run", "--json"]\n'
+        '    ran = subprocess.run([*command, *roots, "app.qvr.md", "main"],\n'
+        "                         capture_output=True, text=True)\n"
+        "    assert ran.returncode == 0, ran.stdout + ran.stderr\n"
+        '    assert json.loads(ran.stdout)["value"] == 3.0\n'
         '    source = Path(os.environ["QVR_CI_SOURCE_ROOT"])\n'
         '    assert (source / "qvr-workspace.toml").is_file()\n'
     )
@@ -1367,6 +1376,110 @@ def test_a_prepared_directory_is_tested_on_another_machine(
     assert sorted(ran) == [("app.qvr.md",), ("checks",)]
     assert (moved / lock).read_bytes() == locked
     assert not user_cache.exists()
+
+
+def test_a_check_finds_a_pin_where_its_build_reads_it(
+    tmp_path: Path, user_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`QVR_CI_PACKAGES` names the directory that the member's own build reads
+    each pin from, whether or not the pin is migrated, and the staged directory
+    of a sibling."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", PAIRS)
+    _module(upstream, "wrap", WRAP, {"pairs": '"1.0.0"'})
+    current = _module(
+        upstream, "units", "export define one() : Real !{} =\n    return 1.0\n"
+    )
+    manifest = current / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "modules =", f'language = "{running_surface()}"\nmodules =', 1
+        )
+    )
+    commit = commit_all(upstream, "upstream")
+    names = ("pairs", "wrap", "units")
+    root = _application(tmp_path, {name: '"1.0.0"' for name in names})
+    _add_pins(
+        root,
+        upstream.resolve().as_uri(),
+        commit,
+        {name: f"packages/{name}" for name in names},
+    )
+    given: list[dict[str, str]] = []
+    run = ci.run_command
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if ci.PACKAGES_VARIABLE in (env or {}):
+            given.append(json.loads((env or {})[ci.PACKAGES_VARIABLE]))
+        else:
+            run(arguments, cwd, env)
+
+    monkeypatch.setattr(ci, "run_command", record)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    ci.source(root, _config(root), stage=stage)
+    assert len(given) == 4 and all(packages == given[0] for packages in given)
+    found = {name: Path(directory) for name, directory in given[0].items()}
+    app = (stage / "source" / "packages" / "app").resolve()
+    assert found.pop("app") == app
+    assert set(found) == set(names)
+
+    copies = set(user_cache.glob("*/tree"))
+    workspace = Workspace(app)
+    build = workspace.resolve()
+    for name in ("pairs", "wrap"):
+        package = build.package(name)
+        assert package is not None
+        assert found[name] == Path(workspace.read_package(package, build).directory)
+    assert copies == {found["pairs"], found["wrap"]}
+    assert set(user_cache.glob("*/tree")) == copies
+    assert "Real, Real" in (found["pairs"] / "pairs.qvr.md").read_text()
+    assert (found["units"] / "units.qvr.md").read_bytes() == (
+        current / "units.qvr.md"
+    ).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("source", "quivers", "message"),
+    [
+        (PAIRS, "<1", "does not say which QVR surface it is written at"),
+        ("export define one( : Real\n", ">=0.97", "does not parse there"),
+    ],
+)
+def test_a_pin_that_a_build_refuses_is_refused_before_the_check(
+    tmp_path: Path,
+    user_cache: Path,
+    capfd: pytest.CaptureFixture[str],
+    source: str,
+    quivers: str,
+    message: str,
+) -> None:
+    """The refusal is the one that `qvr lock` gives, of each pin the repository
+    reaches, also when the member under test does not."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", source, quivers=quivers)
+    commit = commit_all(upstream, "upstream")
+    root = _application(
+        tmp_path, {}, "export define main() : Real !{} =\n    return 1.0\n"
+    )
+    _module(root, "other", APP, {"pairs": '"1.0.0"'})
+    (root / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/app", "packages/other"]\n'
+    )
+    _add_pins(root, upstream.resolve().as_uri(), commit, {"pairs": "packages/pairs"})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match="_pin_reads"):
+        ci.source(root, _config(root), "app", stage=stage)
+    printed = capfd.readouterr().err
+    assert message in printed and "Traceback" not in printed
+    other = Workspace(stage / "source" / "packages" / "other")
+    with pytest.raises(SurfaceError, match=message) as refused:
+        other.lock()
+    assert message in str(refused.value)
+    assert not (stage / "source" / "packages" / "app" / "qvr.lock").exists()
 
 
 def test_a_sibling_at_an_earlier_surface_is_read_as_written(
@@ -1583,6 +1696,37 @@ def test_workspace_pin_links_every_member(grammars: Path, tmp_path: Path) -> Non
         assert "clocks = {git = " in staged and "observation = {git = " in staged
     assert "clocks = {git = " in (packages["observation"] / "qvr.toml").read_text()
     assert "[workspaces]" not in (stage / "source" / "qvr-workspace.toml").read_text()
+
+
+def test_a_check_finds_the_pinned_members_the_repository_depends_on(
+    grammars: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, commit = _pinned_workspace_repository(tmp_path)
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'clocks = "0.3.0"\n')
+    _pin_workspace(grammars, url, commit)
+    given: list[dict[str, str]] = []
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if ci.PACKAGES_VARIABLE in (env or {}):
+            given.append(json.loads((env or {})[ci.PACKAGES_VARIABLE]))
+            return
+        request = PinRequest.model_validate_json(Path(arguments[3]).read_text())
+        assert [pin.name for pin in request.pins] == ["clocks"]
+        reads = PinReads(packages=(PinRead(name="clocks", directory="/read/clocks"),))
+        Path(arguments[4]).write_text(reads.model_dump_json())
+
+    monkeypatch.setattr(ci, "run_command", record)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    ci.source(grammars, _config(grammars), "ccg", stage=stage)
+    staged = (stage / "source" / "packages").resolve()
+    assert given[-1] == {
+        "clocks": "/read/clocks",
+        **{name: str(staged / name) for name in ("grammar", "categorial", "ccg")},
+    }
 
 
 def test_pinned_members_inherit_their_workspace_requirements(
