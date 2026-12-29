@@ -8371,30 +8371,53 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 raise _JointWeight(weight_scope.latent)
             elif not batch:
                 weight = density
-            elif (
-                len(batch) == 1
-                and step.index is not None
-                and weight_scope.grouping is not None
-                and reads_by_identity(
-                    step.index, weight_scope.grouping, self._nominal_factors_of
-                )
-            ):
-                weight = density
             else:
-                self._fail(
-                    step,
-                    identity_refusal(
-                        name,
-                        object_text(step.index)
-                        if step.index is not None
-                        else " * ".join(axis.name for axis in batch),
-                        weight_scope.grouping_text,
-                    ),
-                    code="qiec-program",
-                )
+                self._refuse_other_plate(step, batch, weight_scope)
+                weight = density
         assert weight_scope.weight_instance_cell[0] is not None
         self._add_weight(
             weight_scope.weight_instance_cell[0], weight, scope, state, step
+        )
+
+    def _refuse_other_plate(
+        self: _Elaborator,
+        step: ObserveStep,
+        batch: tuple[PlateAxis, ...],
+        block: _Scope,
+    ) -> None:
+        """Refuse an observation with no index map whose rows are no group's.
+
+        Parameters
+        ----------
+        step : ObserveStep
+            The observation.
+        batch : tuple[PlateAxis, ...]
+            The axes of its rows, at least one.
+        block : _Scope
+            The scope of the grouped marginalization it is inside.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If its plate is not the grouping object.
+        """
+        if (
+            len(batch) == 1
+            and step.index is not None
+            and block.grouping is not None
+            and reads_by_identity(step.index, block.grouping, self._nominal_factors_of)
+        ):
+            return
+        self._fail(
+            step,
+            identity_refusal(
+                step.vars[0],
+                object_text(step.index)
+                if step.index is not None
+                else " * ".join(axis.name for axis in batch),
+                block.grouping_text,
+            ),
+            code="qiec-program",
         )
 
     def _weighs_entries(
@@ -14375,6 +14398,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 for name, value in arguments
             ]
         if named:
+            block = _weight_scope(scope)
+            if (
+                isinstance(step, ObserveStep)
+                and via is None
+                and block is not None
+                and block.group is not None
+                and plate.batch
+            ):
+                # The block fixes what the rows are over, so a plate that is
+                # not the grouping object is refused before a parameter is
+                # matched to it.
+                self._refuse_other_plate(step, plate.batch, block)
             arguments = align_arguments(
                 self, record, arguments, plate, scope, state.axis_objects, step
             )
