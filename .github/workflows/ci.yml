@@ -228,8 +228,9 @@ jobs:
         run: python tools/release_wheel_smoke.py .
 
   # Reading a published package written at an earlier language surface migrates
-  # it. These jobs do that once for the examples with the same dependencies, and
-  # the jobs that use the packages unpack the copies they stored.
+  # it, and locking checks every record behind it. These jobs do both once for the
+  # examples with the same dependencies, and the jobs that use the packages
+  # unpack what they stored.
   gallery-packages:
     name: Read gallery packages (${{ join(matrix.group, ', ') }})
     needs: plan
@@ -251,10 +252,14 @@ jobs:
         run: |
           read -ra examples <<< "$EXAMPLES"
           python tools/fetch_gallery_packages.py "${examples[@]}"
-      - name: Pack the copies
+      # The migrated copies, and what the examples were locked to and fetched.
+      - name: Pack the packages
         run: |
+          read -ra examples <<< "$EXAMPLES"
           mkdir -p ~/.cache/quivers/surfaces
-          tar -czf "$ARCHIVE" -C ~/.cache/quivers surfaces
+          tar -czf "$ARCHIVE" -C ~/.cache/quivers surfaces \
+            -C "$GITHUB_WORKSPACE/docs/examples/source" \
+            "${examples[@]/%//.qvr}" "${examples[@]/%//qvr.lock}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gallery-packages-${{ strategy.job-index }}
@@ -292,13 +297,6 @@ jobs:
         uses: ./.github/actions/gallery-packages
         with:
           groups: ${{ needs.plan.outputs.gallery-groups }}
-      - name: Fetch gallery package dependencies
-        if: >-
-          startsWith(matrix.job.name, 'languages ') ||
-          startsWith(matrix.job.name, 'library ') ||
-          startsWith(matrix.job.name, 'gallery ') ||
-          startsWith(matrix.job.name, 'documentation blocks')
-        run: python tools/fetch_gallery_packages.py
       - name: Run tests
         run: python tools/verification.py run '${{ matrix.job.name }}'
         env:
@@ -362,8 +360,6 @@ jobs:
         uses: ./.github/actions/gallery-packages
         with:
           groups: ${{ needs.plan.outputs.gallery-groups }}
-      - name: Fetch gallery package dependencies
-        run: python tools/fetch_gallery_packages.py
       - uses: ./.github/actions/probe-image
         with: { image: bugs, images: "${{ matrix.job.images }}" }
       - uses: ./.github/actions/probe-image

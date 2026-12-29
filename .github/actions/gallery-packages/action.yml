@@ -1,8 +1,8 @@
 name: Restore the gallery packages
 description: >-
-  Unpack the copies of the gallery's published packages that the "Read gallery
-  packages" jobs of this run migrated. Migrating them takes longer than a job
-  has, so the step fails unless the copies of every group are there.
+  Unpack the gallery's published packages as the "Read gallery packages" jobs of
+  this run locked, fetched and migrated them. Migrating them takes longer than a
+  job has, so the step fails unless the packages of every group are there.
 
 inputs:
   groups:
@@ -25,5 +25,12 @@ runs:
         mkdir -p ~/.cache/quivers
         wanted=$(jq length <<< "$GROUPS_WANTED")
         for ((group = 0; group < wanted; group++)); do
-          tar -xzf "$RUNNER_TEMP/gallery-packages/$group.tar.gz" -C ~/.cache/quivers
+          archive="$RUNNER_TEMP/gallery-packages/$group.tar.gz"
+          tar -xzf "$archive" -C ~/.cache/quivers surfaces
+          tar -xzf "$archive" -C docs/examples/source --exclude surfaces
+        done
+        # Every example that depends on a package is locked now.
+        for example in $(jq -r '.[][]' <<< "$GROUPS_WANTED"); do
+          test -s "docs/examples/source/$example/qvr.lock"
+          test -d "docs/examples/source/$example/.qvr"
         done
