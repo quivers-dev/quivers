@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -13,10 +15,14 @@ from quivers.cli.migrations._common import (
     SchemaView,
     parse_validated_source,
 )
+from quivers.cli.migrations._features import apply_edits
 from quivers.cli.migrations._grammar import parse as parse_at
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.skipped_comments import (
-    NO_LINE_BEFORE,
     DOCUMENTED,
+    NO_LINE_BEFORE,
+    _body,
+    _skipped_lines,
+    _written_as_comments,
 )
 from quivers.dsl import loads
 from tests.cli._chain_support import at_head
@@ -300,3 +306,91 @@ def test_the_bodies_with_no_line_before_are_the_target_grammar_s() -> None:
             for follows in _after_indents(rules, rule, frozenset(), frozenset())
         )
     }
+
+
+_HANDLER = (
+    "handler h for State[Int] : Int -> Int "
+    "[coverage=total, implementation=authored]\n"
+    "    return x =>\n        return x\n    get resumes 1 =>\n        resume(0)\n"
+)
+_NARROW_BODIES = (
+    "define f(x : Real) : Real !{} =\n    return x\n",
+    "loss recon\n    mse(x, y)\n",
+    "define f(n : Int) : Int !{} =\n    if n <= 0 then\n        return 0\n"
+    "    else\n        return n\n",
+    "define f(n : Int) : Int !{} =\n    case n\n        m =>\n            return m\n",
+    "define f(n : Int) : Int !{} =\n    handle c with h in\n        return n\n",
+    "define f(n : Int) : Int !{} =\n    with instance c : State[Int] in\n"
+    "        return n\n",
+    _HANDLER,
+)
+"""A source with each body of `NO_LINE_BEFORE`."""
+
+
+def _released_corpus() -> Iterator[str]:
+    """The sources of the released grammar's own tests."""
+    corpus = (
+        Path(__file__).parents[2]
+        / "grammars/qvr/vcs/parsers"
+        / hop.SOURCE_REVISION
+        / "source/test/corpus"
+    )
+    for path in sorted(corpus.glob("*.txt")):
+        for case in re.finditer(
+            r"^=+\n.*?\n=+\n(.*?)^---+$",
+            path.read_text(encoding="utf-8"),
+            re.MULTILINE | re.DOTALL,
+        ):
+            yield case[1].strip("\n") + "\n"
+
+
+def _opened_with(source: str, line: str) -> Iterator[bytes]:
+    """A source with a line put at each place its indentation deepens."""
+    lines = source.split("\n")
+    written = [
+        index
+        for index, text in enumerate(lines)
+        if text.strip() and not text.lstrip().startswith("#")
+    ]
+    for above, below in zip(written, written[1:], strict=False):
+        indent = lines[below][: len(lines[below]) - len(lines[below].lstrip())]
+        if len(indent) > len(lines[above]) - len(lines[above].lstrip()):
+            yield "\n".join(
+                [*lines[: above + 1], indent + line, *lines[above + 1 :]]
+            ).encode()
+
+
+def _parses(revision: str, source: bytes) -> bool:
+    """Whether a release parses a source."""
+    try:
+        parse_validated_source(revision, source)
+    except MigrationError:
+        return False
+    return True
+
+
+def test_the_target_reads_each_line_written_at_the_opening_of_a_body() -> None:
+    """A body the row takes for one that reads a block comment does read it."""
+    reached: set[str] = set()
+    for source in (*_NARROW_BODIES, *_released_corpus()):
+        if not all(
+            _parses(revision, source.encode())
+            for revision in (hop.SOURCE_REVISION, hop.TARGET_REVISION)
+        ):
+            continue
+        for line in ("#{ off }#", "#{ off }# let x = 5.0"):
+            for opened in _opened_with(source, line):
+                if not _parses(hop.SOURCE_REVISION, opened):
+                    continue
+                view = SchemaView(
+                    parse_validated_source(hop.SOURCE_REVISION, opened), opened
+                )
+                skipped = _skipped_lines(view)
+                if not skipped:
+                    continue
+                kinds = _body(view, skipped[0])
+                migrated = apply_edits(opened, _written_as_comments(view))
+                assert _parses(hop.TARGET_REVISION, migrated), (kinds, migrated)
+                reached |= kinds
+    assert reached >= NO_LINE_BEFORE
+    assert len(reached - NO_LINE_BEFORE) > 20
