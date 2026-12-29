@@ -286,8 +286,13 @@ class TraceHandler(EffectHandler):
         del output
         # Zero contributions (including every let) must not widen a run
         # to the ambient default. Subsequent scores promote in trace order.
-        if self._score_dtype is None and run.contributions:
-            self._score_dtype = run.contributions[0].weight.dtype
+        # A total of none is a number of the run's own precision.
+        if self._score_dtype is None:
+            self._score_dtype = (
+                run.contributions[0].weight.dtype
+                if run.contributions
+                else run.literal_dtype
+            )
         events = self._recorder.events
         draws = [event for event in events if event.operation == RANDOM_SAMPLE]
         recorded = [self._record_site(run, event) for event in draws]

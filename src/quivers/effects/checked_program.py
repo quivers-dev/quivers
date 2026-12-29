@@ -1272,6 +1272,7 @@ class CheckedProgram(MonadicProgram):
             kernel=self._kernel_at(statics),
             validator=machine_value_admitted,
             observations=dict(sites),
+            literal_dtype=numbers.real_dtype,
             run_index=row,
             runs=runs,
             select_run=partial(_at_run, row=row, runs=runs),

@@ -1434,6 +1434,8 @@ class _HostSteps:
         The run.
     x : torch.Tensor
         The program input.
+    axis : _RunAxis
+        The classification of the run's bindings.
     """
 
     def __init__(self, run: RunContext, x: torch.Tensor, axis: _RunAxis) -> None:
@@ -1441,17 +1443,8 @@ class _HostSteps:
         self.program = run.kernel.program
         self.x = x
         self.axis = axis
-        # A constant let is an exact double-precision number, built at the
-        # run's working precision: the promotion of the input's floating
-        # dtype with those of the values given to the run.
-        self.literal_dtype = literal_dtype_for(
-            x.dtype,
-            *(
-                value.dtype
-                for value in run.observations.values()
-                if isinstance(value, torch.Tensor)
-            ),
-        )
+        assert run.literal_dtype is not None
+        self.literal_dtype = run.literal_dtype
         self._given_observations = frozenset(run.observations)
 
     def _one_run(
@@ -3686,8 +3679,13 @@ def _run_once(
     for label, value in sites.items():
         if "@" not in label:
             axis.given(program, label, _site_carries(kernel, label, value))
+    given = (*sites.values(), *supplied.values(), *data.values())
     run = RunContext(
         kernel=kernel,
+        literal_dtype=literal_dtype_for(
+            x.dtype,
+            *(value.dtype for value in given if isinstance(value, torch.Tensor)),
+        ),
         validator=host_value,
         observations=_observations_in_visit_order(kernel, dict(sites)),
         supplied=supplied,

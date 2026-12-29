@@ -48,6 +48,7 @@ import torch
 from quivers._lazy import lazy_module
 from quivers._positions import evaluating
 from quivers._traced import GraphCache, replay_layout
+from quivers.continuous.inline import literal_dtype_for
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
     ParameterParts,
@@ -188,6 +189,24 @@ def joint_signature(
         If the input or a site value is not a tensor.
     """
     return _joint_signature(x, values, fixed_site_values() or {})
+
+
+def signature_precision(signature: JointSignature) -> torch.dtype:
+    """The working precision of a run of one layout.
+
+    Parameters
+    ----------
+    signature : JointSignature
+        The layout.
+
+    Returns
+    -------
+    torch.dtype
+        The promotion of the input's floating dtype with those of every
+        value given.
+    """
+    given, values, _ = signature
+    return literal_dtype_for(given[1], *(layout[1] for _, layout in values))
 
 
 def _joint_signature(
@@ -1136,6 +1155,7 @@ class JointPlan:
         self._instructions = tuple(instructions)
         self._slots = slots
         self._signature = signature
+        self._literal_dtype = signature_precision(signature)
         self._value_names = tuple(name for name, _ in signature[1])
         self._fixed_names = tuple(name for name, _ in signature[2])
         self._sites = sites
@@ -1315,6 +1335,7 @@ class JointPlan:
             validator=host_value,
             observations=dict(run_sites),
             supplied={name: values[name] for name in self._supplied},
+            literal_dtype=self._literal_dtype,
             run_index=0,
             runs=1,
             slice_value=lambda label, value: _run_slice(kernel, label, value, 1, 0),

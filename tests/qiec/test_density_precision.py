@@ -26,7 +26,7 @@ from quivers.continuous.literal_precision import literal_precision, run_literal_
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler import programs as compiler_programs
-from quivers.effects import interpreter
+from quivers.effects import joint_plan
 from quivers.effects.interpreter import REFERENCE_EVALUATOR
 from quivers.inference import trace
 from quivers.qiec import reference_families as rf
@@ -1181,7 +1181,7 @@ def test_a_float32_constant_let_is_outside_the_tolerance(monkeypatch):
     program = loads(_LET_PROGRAM.format(expression="0.05"))
     expected = _let_exact(mp.mpf("0.05"))
     monkeypatch.setattr(
-        interpreter, "literal_dtype_for", lambda *dtypes, absent=None: torch.float32
+        joint_plan, "signature_precision", lambda signature: torch.float32
     )
     rounded = float(
         _monadic(program)

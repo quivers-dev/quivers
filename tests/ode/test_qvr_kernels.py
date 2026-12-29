@@ -32,6 +32,7 @@ from quivers.ode.solvers import (
 )
 from quivers.ode.tableaus import RK4
 from quivers.qiec import QiecModule, invoke_entry
+from quivers.qiec._scalar_field import ScalarFieldProgram
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.kernel_functions import FlatField
@@ -509,3 +510,50 @@ where
         rtol=1e-13,
         atol=1e-13,
     )
+
+
+def test_a_scalar_field_with_literals_runs_in_the_native_recurrence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program = loads("""import std.ode as O
+
+object One : FinSet 1
+
+define growth(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
+    return x * (1.0 - x) + 0.0 * t
+
+define final(ts : Real[Fin 5], x0 : Real[Fin 1]) : Real !{} =
+    let xs <- O.rk4[1, 5](growth, x0, ts)
+    return xs[4, 0]
+
+program p(ts : Real[Fin 5], x0 : Real[Fin 1]) : One -> Int
+    let v <- final(ts, x0)
+    score s = v
+    let point = 0
+    return point
+
+export p
+""").morphism
+    assert isinstance(program, MonadicProgram)
+    native: list[bool] = []
+    scalar = ode_kernels.scalar_rk4
+
+    def recorded(
+        field: ScalarFieldProgram,
+        initial: torch.Tensor,
+        times: torch.Tensor,
+        parameters: Parameters,
+        checked: Field,
+    ) -> torch.Tensor | None:
+        path = scalar(field, initial, times, parameters, checked)
+        native.append(path is not None)
+        return path
+
+    monkeypatch.setattr(ode_kernels, "scalar_rk4", recorded)
+    times = torch.arange(5, dtype=torch.float64) * 0.05
+    actual = program.log_joint(
+        torch.zeros(1, 1), {"ts": times, "x0": torch.tensor([0.1], dtype=torch.float64)}
+    )
+    exact = 1.0 / (1.0 + 9.0 * math.exp(-0.2))
+    assert native == [True]
+    assert float(actual[0]) == pytest.approx(exact, abs=1e-9)

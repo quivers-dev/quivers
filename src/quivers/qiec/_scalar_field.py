@@ -168,13 +168,15 @@ def scalar_field_program(
                 coordinate = operand(value)
                 return emit(_NEGATE, coordinate, coordinate)
             case ast.Call(
-                func=ast.Attribute(value=ast.Name(id="torch"), attr="add"),
-                args=[left, right],
-                keywords=[ast.keyword(arg="alpha", value=alpha)],
+                func=ast.Name(id="_at_least" | "_as_entry"), args=[value, *_]
             ):
+                # Neither changes a value of the one precision and the one
+                # entry the native recurrence computes in.
+                return operand(value)
+            case ast.Call(func=ast.Name(id="_add_scaled"), args=[left, scale, right]):
                 multiplier = (
-                    ast.literal_eval(alpha)
-                    if isinstance(alpha, ast.Constant | ast.UnaryOp)
+                    ast.literal_eval(scale)
+                    if isinstance(scale, ast.Constant | ast.UnaryOp)
                     else None
                 )
                 if type(multiplier) not in (int, float) or multiplier not in (-1, 0, 1):
@@ -206,6 +208,9 @@ def scalar_field_program(
     try:
         for statement in function.body[:-1]:
             match statement:
+                case ast.Assign(value=ast.Attribute(attr="real_dtype")):
+                    # The working precision, which `_at_least` reads.
+                    continue
                 case ast.Assign(targets=[ast.Name(id=name)], value=value):
                     names[name] = operand(value)
                 case _:

@@ -304,6 +304,10 @@ class RunContext(QiecModel):
     subsamples
         The rows of each subsampled plate the run scores, by plate name,
         as the `SubsampleHandler` entries on the stack register them.
+    literal_dtype
+        The run's working precision, at which a number that has none of its
+        own is built: the promotion of the input's floating dtype with those
+        of every value given to the run. ``None`` for a run that fixes none.
     run_entry
         This run's entry of a value a handler holds for every run of the
         call along a leading axis of length ``runs`` of the call, with a
@@ -337,6 +341,9 @@ class RunContext(QiecModel):
     )
     occurrences: SiteOccurrences = dx.field(
         default_factory=SiteOccurrences, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    literal_dtype: torch.dtype | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     run_index: int = 0
     runs: int = 1
