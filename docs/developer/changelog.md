@@ -151,7 +151,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - An unrestricted handler clause can resume for each element of a list. The checker distinguishes a closure's captured resources from other bindings in scope.
 - The axis reduction `median` computes the middle order statistic or the average of the middle pair exactly on rational inputs.
 - A declared clock on `extended_positive` can assign probability to never finishing. The generated checks include the atom at infinity.
-- A program can end in a case analysis or a binding that matches a record or constructor. An unhandled abort gives a replayed trace zero density.
+- A program can end in a case analysis or a binding that matches a record or constructor. Another program that draws it, as in `let t <- program part(p)`, and a definition that calls it, as in `define out = part(v)`, receive the result of that final computation, as the body written in place gives it. A draw of such a program over a plate is refused with its reason. An unhandled abort gives a replayed trace zero density.
 - A distribution value can carry a batch of parameters through a module interface. An observation can score the batch in one operation.
 
 ### Migration
