@@ -21,6 +21,7 @@ from functools import cache
 from types import MappingProxyType
 
 import torch
+from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints
 
 from quivers._domain_errors import ParameterDomainError
@@ -39,7 +40,11 @@ from quivers.continuous._complex import (
     complex_symmetric,
     hermitian_positive_definite,
 )
-from quivers.continuous.param_transforms import category_logits, record_check
+from quivers.continuous.param_transforms import (
+    category_logits,
+    record_check,
+    recorded_checks,
+)
 from quivers.core.exact import RationalTensor
 from quivers.qiec.families import ParameterConstraint
 from quivers.qiec.numbers import NumberDomain
@@ -451,6 +456,77 @@ def demand_parameters(
         given = tuple(value for value in related if isinstance(value, torch.Tensor))
         if len(given) == len(related):
             demand_condition(family, condition, given)
+
+
+def demand_scored(
+    family: str,
+    constraints: tuple[tuple[str, str], ...],
+    conditions: tuple[str, ...],
+    proved: tuple[tuple[str, str], ...],
+    arguments: Mapping[str, torch.Tensor],
+    score: Callable[[], torch.Tensor],
+) -> torch.Tensor:
+    """Score a law, refusing what `demand_parameters` refuses of its arguments.
+
+    A finite density proves some parameters of some laws to be in their sets
+    (`quivers.continuous.family_spec.density_proves`). Those are checked only
+    when the density leaves them open: when it is infinite or NaN, when it
+    reads no entry, or when it varies along a mapped axis and so has no one
+    truth value. Whatever else scoring refuses, an argument outside its set is
+    refused before it, with the first such parameter named.
+
+    Parameters
+    ----------
+    family : str
+        The family.
+    constraints : tuple[tuple[str, str], ...]
+        Each parameter's name and its constraint.
+    conditions : tuple[str, ...]
+        The conditions the family's record states on several parameters.
+    proved : tuple[tuple[str, str], ...]
+        The members of ``constraints`` a finite density proves.
+    arguments : Mapping[str, torch.Tensor]
+        The arguments given, by parameter name.
+    score : Callable[[], torch.Tensor]
+        Builds the law from the arguments and scores its point. Its checks of
+        the arguments are recorded as made.
+
+    Returns
+    -------
+    torch.Tensor
+        The density.
+
+    Raises
+    ------
+    ValueError
+        If an argument is outside its parameter's set, the arguments fail a
+        condition, or the law cannot score the point.
+    """
+    if not proved or any(map(is_functorch_wrapped_tensor, arguments.values())):
+        with recorded_checks():
+            demand_parameters(family, constraints, conditions, arguments)
+            return score()
+    try:
+        with recorded_checks():
+            if len(proved) < len(constraints) or conditions:
+                rest = tuple(item for item in constraints if item not in proved)
+                demand_parameters(family, rest, conditions, arguments)
+            for name, constraint in proved:
+                for implied in IMPLIED_CONSTRAINTS.get(constraint, ()):
+                    record_check(arguments[name], implied)
+            density = score()
+    except Exception:
+        demand_parameters(family, constraints, conditions, arguments)
+        raise
+    # A sum with an infinite or NaN term is not finite. One that overflows
+    # leaves the parameters to their own checks, which members pass.
+    if (
+        density.numel() == 0
+        or is_functorch_wrapped_tensor(density)
+        or not bool(torch.isfinite(density.detach().sum()))
+    ):
+        demand_parameters(family, proved, (), arguments)
+    return density
 
 
 def _low_rank_covariance(factor: torch.Tensor, diagonal: torch.Tensor) -> torch.Tensor:

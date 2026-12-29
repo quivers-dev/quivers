@@ -4852,6 +4852,10 @@ _register_family(
         dist_class=_ValidatedCategorical,
         params=(ParamSpec(name="probs", transform="id", kind="vector"),),
         support=stated_support("Categorical"),
+        # The mass of category k is computed as x[k] - max(x) - log(sum(exp(x - max(x)))).
+        # A NaN or a positive infinity anywhere in x, or no finite entry, makes a
+        # term NaN or infinite whichever category is scored.
+        finite_proves=frozenset({"logits"}),
         discrete=True,
         output_kind="categorical",
         docstring="Conditional Categorical(probs(x)) over {0, ..., k-1}.",
@@ -4909,6 +4913,7 @@ _register_family(
         dist_class=ClosedOneHotCategorical,
         params=(ParamSpec(name="logits", transform="id", kind="vector"),),
         support=stated_support("OneHotCategorical"),
+        finite_proves=frozenset({"logits"}),
         discrete=False,  # vector output, not integer-scalar
         output_kind="vector",
         docstring="Conditional OneHotCategorical(logits(x)) — one-hot vector output.",

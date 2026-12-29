@@ -413,12 +413,13 @@ class FamilySpec(ValueModel):
     as a ``where`` on the point does, is not listed."""
 
     finite_proves: frozenset[str] = frozenset()
-    """The parameters `log_density` proves to be in their sets by being finite.
+    """The parameters the log density proves to be in their sets by being finite.
 
     A sum with an infinite or NaN term is never a finite number. A parameter
     is listed when every value outside the set its family's record names makes
-    some term of `log_density`, as it is computed, infinite or NaN at every
-    point; the formula states the argument, term by term. A finite density
+    some term of the density, as `log_density` and the class's ``log_prob``
+    compute it, infinite or NaN at every point; the formula states the
+    argument, term by term. A finite density
     then answers the parameter's check, and one that is not finite answers
     nothing: the check runs before the density is used."""
 
@@ -518,6 +519,24 @@ class FamilySpec(ValueModel):
 # Global mutable registry.  Populated by `register` at import time.
 FAMILY_REGISTRY: dict[str, FamilySpec] = {}
 """Every registered family specification, keyed by its DSL name."""
+
+
+def density_proves(family: str) -> frozenset[str]:
+    """The parameters of a family that a finite log density proves.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+
+    Returns
+    -------
+    frozenset[str]
+        `FamilySpec.finite_proves` of its specification; empty for a family
+        that has none.
+    """
+    spec = FAMILY_REGISTRY.get(family)
+    return frozenset() if spec is None else spec.finite_proves
 
 
 _CLOSED_DENSITIES: dict[type, FamilySpec] = {}

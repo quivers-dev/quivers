@@ -111,7 +111,12 @@ def test_the_table_names_every_law_scored_before_its_checks() -> None:
         for name, spec in FAMILY_REGISTRY.items()
         if spec.finite_proves
     }
-    assert stated == {law: frozenset(names) for law, names in _LAWS.items()}
+    # The laws scored by category are run in tests/qiec/test_prepared_densities.py.
+    by_category = dict.fromkeys(("Categorical", "OneHotCategorical"), {"logits"})
+    assert stated == {
+        **{law: frozenset(names) for law, names in _LAWS.items()},
+        **by_category,
+    }
 
 
 @pytest.mark.parametrize(("law", "name"), _PAIRS)

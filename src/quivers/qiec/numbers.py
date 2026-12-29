@@ -416,6 +416,15 @@ def complex_dtype(real: torch.dtype) -> torch.dtype:
     return _COMPLEX_DTYPES[real]
 
 
+_REAL_NAMES: dict[torch.dtype, RealDtype] = {
+    torch.float16: "float16",
+    torch.bfloat16: "bfloat16",
+    torch.float32: "float32",
+    torch.float64: "float64",
+}
+"""The floating dtypes a run carries reals in, and their names."""
+
+
 def _dtype_name(dtype: torch.dtype) -> RealDtype:
     """The name of a floating dtype.
 
@@ -434,15 +443,9 @@ def _dtype_name(dtype: torch.dtype) -> RealDtype:
     TypeError
         If the dtype is not one a run carries reals in.
     """
-    names: dict[torch.dtype, RealDtype] = {
-        torch.float16: "float16",
-        torch.bfloat16: "bfloat16",
-        torch.float32: "float32",
-        torch.float64: "float64",
-    }
-    if dtype not in names:
+    if dtype not in _REAL_NAMES:
         raise TypeError(f"{dtype} is not a real dtype of the machine")
-    return names[dtype]
+    return _REAL_NAMES[dtype]
 
 
 def number_kind(type_: TypeExpr) -> NumberKind | None:

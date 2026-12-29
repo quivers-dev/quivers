@@ -33,8 +33,9 @@ FamilySpec entry.
 from __future__ import annotations
 
 from typing import Literal
-from functools import partial
+from functools import cache, partial
 from numbers import Integral, Real
+from types import MappingProxyType
 import math
 from collections.abc import Callable, Mapping, Sequence
 import torch
@@ -102,6 +103,7 @@ from quivers.continuous.family_spec import (
     FamilySpec,
     closed_log_prob,
     deferred_checks,
+    density_proves,
 )
 import quivers.continuous.param_transforms as parameter_domains
 from quivers.continuous.bijectors import Bijector, ComposeBijector, SigmoidBijector
@@ -119,6 +121,7 @@ from quivers.qiec.families import (
     DistributionFamily,
     ParameterConstraint,
     constraint_element,
+    family as semantic_family,
 )
 from quivers.qiec.family_shapes import (
     SCALAR_FILLABLE_CONSTRAINTS,
@@ -1673,7 +1676,12 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             As `log_prob` returns it.
         """
-        dist = _validated_build(self._build_scored, params, defer=True)
+        try:
+            dist = _validated_build(self._build_scored, params, defer=True)
+        except ValueError:
+            # The law's own check of a discharged parameter names no site.
+            self._demand(params, self._discharged)
+            raise
         # A discrete value is scored at its support's dtype: floating
         # for a Boolean or one-hot support, integer otherwise, whether
         # it is observed data or a draw of the site.
@@ -4644,6 +4652,25 @@ def _custom_event_shape(codomain: AnySpace, rank: int) -> tuple[int, ...]:
     return shape
 
 
+@cache
+def _parameter_ranks(family: str) -> Mapping[str, int]:
+    """The tensor rank of each parameter of a registered family.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+
+    Returns
+    -------
+    Mapping[str, int]
+        The ranks, by parameter name.
+    """
+    return MappingProxyType(
+        {item.name: item.rank for item in semantic_family(family).parameters}
+    )
+
+
 def _raw_distribution_value(
     family: str,
     arguments: Mapping[str, object],
@@ -4677,10 +4704,11 @@ def _raw_distribution_value(
     """
     values = dict(arguments)
     if plate_shape:
-        from quivers.qiec.families import family as semantic_family
-
-        record = families[family] if families is not None else semantic_family(family)
-        ranks = {parameter.name: parameter.rank for parameter in record.parameters}
+        ranks = (
+            _parameter_ranks(family)
+            if families is None
+            else {item.name: item.rank for item in families[family].parameters}
+        )
         for name, value in tuple(values.items()):
             if isinstance(value, D.Distribution):
                 continue
@@ -4694,7 +4722,8 @@ def _raw_distribution_value(
                 tensor = torch.as_tensor(value)
                 rank = ranks.get(name, 0)
                 intrinsic = tuple(tensor.shape[-rank:]) if rank else ()
-                values[name] = tensor.expand(*plate_shape, *intrinsic)
+                full = (*plate_shape, *intrinsic)
+                values[name] = tensor if tensor.shape == full else tensor.expand(full)
     if families is not None and families.is_custom(family):
         return families.build(
             family,
@@ -5193,9 +5222,7 @@ def make_inline_distribution(
         discharged=frozenset(
             position
             for position, name in enumerate(param_names)
-            if not custom
-            and family in FAMILY_REGISTRY
-            and name in FAMILY_REGISTRY[family].finite_proves
+            if not custom and name in density_proves(family)
         ),
         param_constraints=tuple(
             families[family].parameter(name).constraint for name in param_names

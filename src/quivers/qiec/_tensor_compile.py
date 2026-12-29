@@ -24,16 +24,13 @@ from torch.utils._python_dispatch import is_in_torch_dispatch_mode
 
 from quivers._instances import InstanceReference
 from quivers._lazy import lazy_module
-from quivers._parameter_domains import demand_parameters
 from quivers._positions import demand
 from quivers.qiec._tensor_contraction import _operands
 from quivers.qiec._distribution_axes import distribution_axes
-from quivers.continuous.param_transforms import recorded_checks
 from quivers.qiec._models import QiecModel
 from quivers.qiec._tensor_operands import _gather_chain, _tabulation
 from quivers.qiec.canonical import sampled_element, tensor_shape
 from quivers.qiec.discharge import discharge_first_order
-from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.elimination import free_locals
 from quivers.qiec.evaluator import _instantiate_computation
 from quivers.qiec.execution import (
@@ -43,7 +40,7 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.module import QiecModule, declaration_registry, validate_module
-from quivers.qiec.numbers import NumberDomain, static_shape
+from quivers.qiec.numbers import NumberDomain, _dtype_name, static_shape
 from quivers.qiec.primitives import (
     _real_sqrt,
     _refuse_zero_divisor,
@@ -857,61 +854,61 @@ _POINTWISE = {
 }
 
 
-def _density(
-    like: torch.Tensor,
-    name: str,
-    parameters: tuple[str, ...],
-    batch: Shape,
-    event: Shape,
-    natural: Shape,
-    *operands: torch.Tensor | float | int | bool,
-) -> torch.Tensor:
-    """Score a point under a family with its torch density.
+def _density(law: _Law) -> Callable[..., torch.Tensor]:
+    """Prepare the scoring of points under one law of a tensor graph.
 
     Parameters
     ----------
-    like
-        A floating operand that fixes the dtype and device of scalars.
-    name
-        The family's source name.
-    parameters
-        The names of the parameters given.
-    batch, event, natural
-        The plate's batch and event extents and the family's own event.
-    *operands
-        The parameters in order, then the point.
+    law
+        The static part of the distribution.
 
     Returns
     -------
-    torch.Tensor
-        The log density at each batch position, differentiable in the
+    Callable[..., torch.Tensor]
+        A function of a floating operand, which fixes the dtype and device of
+        scalars, then the law's parameters in order, then the point. It
+        returns the log density at each batch position, differentiable in the
         parameters and the point.
     """
-    *given, point = (
-        item
-        if isinstance(item, torch.Tensor)
-        else like.new_tensor(item, dtype=_element(item, like))
-        for item in operands
+    score = tensor_backend.prepared_density(
+        law.family, law.parameters, law.batch, law.event, law.natural
     )
-    record = FAMILIES[name]
-    arguments = dict(zip(parameters, given, strict=True))
-    with recorded_checks():
-        demand_parameters(
-            name,
-            ((item.name, item.constraint) for item in record.parameters),
-            record.conditions,
-            arguments,
+
+    def density(
+        like: torch.Tensor, *operands: torch.Tensor | float | int | bool
+    ) -> torch.Tensor:
+        """Score a point.
+
+        Parameters
+        ----------
+        like
+            A floating operand that fixes the dtype and device of scalars.
+        *operands
+            The parameters in order, then the point.
+
+        Returns
+        -------
+        torch.Tensor
+            The log density at each batch position, in the dtype of ``like``.
+
+        Raises
+        ------
+        TypeError
+            If the dtype of ``like`` is not one a run carries reals in.
+        ValueError
+            If a parameter is outside its set, or the law cannot score the
+            point.
+        """
+        _dtype_name(like.dtype)
+        *given, point = (
+            item
+            if isinstance(item, torch.Tensor)
+            else like.new_tensor(item, dtype=_element(item, like))
+            for item in operands
         )
-        return RuntimeDistribution(
-            backend=tensor_backend.TensorBackend(),
-            numbers=NumberDomain.of(like),
-            family=name,
-            arguments=arguments,
-            batch=batch,
-            event=event,
-            ranks={item.name: item.rank for item in record.parameters},
-            natural=natural,
-        ).log_prob(point, keep_batch=True)
+        return score(given, point).to(like.dtype)
+
+    return density
 
 
 def _lift_density(n: int, body: _Expr, lifted: tuple[_Expr, ...]) -> _Expr:
@@ -1907,16 +1904,7 @@ def _emit(
             node = graph.call_function(_position, (args[0], x.number))
         elif x.op == "density" and x.law is not None:
             node = graph.call_function(
-                _density,
-                (
-                    nodes[inputs[real_input]],
-                    x.law.family,
-                    x.law.parameters,
-                    x.law.batch,
-                    x.law.event,
-                    x.law.natural,
-                    *args,
-                ),
+                _density(x.law), (nodes[inputs[real_input]], *args)
             )
         elif x.op in ("mean", "sum", "prod", "sum_axis", "amin", "amax"):
             node = graph.call_method(
@@ -1980,12 +1968,20 @@ def _emit(
         Returns
         -------
         fx.Node or float or int
-            As `emit` gives it, except that the literal of one tensor, unless
-            already assembled, is a view of that tensor.
+            As `emit` gives it, except that the literal of one tensor and the
+            tabulation of a tensor that does not vary, unless already
+            assembled, are views of that tensor.
         """
-        if x in nodes or x.op != "stack" or len(x.args) != 1 or not x.args[0].shape:
+        if (
+            x in nodes
+            or not (x.op == "repeat" or x.op == "stack" and len(x.args) == 1)
+            or not x.args[0].shape
+        ):
             return emit(x)
-        return graph.call_method("unsqueeze", (emit(x.args[0]), x.number))
+        view = graph.call_method("unsqueeze", (emit(x.args[0]), x.number))
+        if x.shape[int(x.number)] == 1:
+            return view
+        return graph.call_method("expand", (view, x.shape))
 
     for operand in strict:
         emit(operand)

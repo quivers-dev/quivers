@@ -46,12 +46,16 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
 
-from quivers._positions import demand
+from quivers._positions import demand, evaluating
 from quivers._simplex import demand_simplex
 from quivers._count_capacity import _MAX_EXACT_COUNT, _check_scalar_count_capacity
 from quivers.continuous._bernoulli_score import _qvr_bernoulli_log_score
 from quivers.continuous._count_cdf import _CountCDF
-from quivers.continuous.param_transforms import already_checked, category_logits
+from quivers.continuous.param_transforms import (
+    already_checked,
+    category_logits,
+    record_check,
+)
 
 
 class _ValidatedCategorical(_CountCDF, D.Categorical):
@@ -112,8 +116,11 @@ class _ValidatedCategorical(_CountCDF, D.Categorical):
         # Rows whose greatest weight is finite normalize to log probabilities, so
         # torch's own check of the parameter cannot fail. It runs otherwise, and
         # for a mapped parameter, which has no truth to read here.
+        known = already_checked(logits, category_logits)
+        if known:
+            record_check(self.logits, _constraints.real_vector)
         settled = checked and (
-            already_checked(logits, category_logits)
+            known
             or self._num_events > 0
             and not is_functorch_wrapped_tensor(logits)
             and bool(category_logits.check(logits.detach()).all())
@@ -138,9 +145,31 @@ class _ValidatedCategorical(_CountCDF, D.Categorical):
         """
         if self._validate_args:
             self._validate_sample(value)
+            if not evaluating() and not is_functorch_wrapped_tensor(value):
+                # Every entry is a category, or the check had raised.
+                return self._mass(value)
         valid = self.support.check(value)
         point = torch.where(valid, value, 0)
-        return torch.where(valid, super().log_prob(point), -torch.inf)
+        return torch.where(valid, self._mass(point), -torch.inf)
+
+    def _mass(self, category: Tensor) -> Tensor:
+        """Read the log mass of each category.
+
+        Parameters
+        ----------
+        category : Tensor
+            Categories within the support, broadcastable to the batch.
+
+        Returns
+        -------
+        Tensor
+            Their log masses.
+        """
+        index, masses = category.long().unsqueeze(-1), self.logits
+        if index.shape[:-1] != masses.shape[:-1]:
+            index, masses = torch.broadcast_tensors(index, masses)
+            index = index[..., :1]
+        return masses.gather(-1, index).squeeze(-1)
 
     @lazy_property
     def logits(self):
