@@ -276,7 +276,7 @@ def test_a_program_tensor_parameter_retains_its_nominal_coordinates(
 object Dept : FinSet 2
 object Kind : FinSet 3
 
-program tensor_mean(grid : Real[{shape}]) : Trial -> Trial
+program tensor_mean(grid : Real[{shape}]) : Trial -> Real 1
     let mu = {location}
     observe y : Trial <- Normal(loc=mu, scale=1.0)
     return y
@@ -323,7 +323,7 @@ def test_a_program_count_observation_scales_with_exposure(law: str) -> None:
     }[law]
     source = f"""object Trial : FinSet 6
 
-program unit_count : Trial -> Trial
+program unit_count : Trial -> Int
     let mu <- sample Beta(concentration1=2.0, concentration0=3.0)
     observe y : Trial <- {constructor}
     return y
