@@ -45,7 +45,7 @@ import noise
 
 object Obs : FinSet 4
 
-export program regression : Obs -> Obs
+export program regression : Obs -> Real 1
     let s <- Priors.scale()
     let e <- noise.noise()
     let a <- sample Normal(loc=0.0, scale=s)
@@ -73,7 +73,7 @@ define scale() : Real !{{}} =
 define noise() : Real !{{}} =
     return 0.5
 
-export program regression : Obs -> Obs
+export program regression : Obs -> Real 1
     let s <- scale()
     let e <- noise()
     let a <- sample Normal(loc=0.0, scale=s)

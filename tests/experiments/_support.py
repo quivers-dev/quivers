@@ -12,7 +12,7 @@ DATA = "[0.1, 0.2, 0.3, 0.4]\n"
 
 PROGRAM = """object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+export program regression(scale : Real) : Obs -> Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

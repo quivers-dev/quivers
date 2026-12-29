@@ -28,7 +28,7 @@ from tests.experiments._support import at, pin_of, store_of
 
 MODULE = """object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+export program regression(scale : Real) : Obs -> Real 1 * Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     let b <- sample Normal(loc=0.0, scale=1.0)
     let mu = a + b
@@ -37,13 +37,13 @@ export program regression(scale : Real) : Obs -> Obs
     observe y : Obs <- Normal(loc=mu, scale=0.5)
     return (effect: a, location: mu)
 
-export program plain(scale : Real) : Obs -> Obs
+export program plain(scale : Real) : Obs -> Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     let shifted = a + 1.0
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return shifted
 
-export program site_only(scale : Real) : Obs -> Obs
+export program site_only(scale : Real) : Obs -> Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a
@@ -214,7 +214,7 @@ DOCUMENT = """# Reported
 ```qvr
 object Obs : FinSet 4
 
-export program regression(scale : Real) : Obs -> Obs
+export program regression(scale : Real) : Obs -> Real 1
     let a <- sample Normal(loc=0.0, scale=scale)
     report doubled = a * 2.0
     observe y : Obs <- Normal(loc=a, scale=0.5)
