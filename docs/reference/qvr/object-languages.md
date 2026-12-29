@@ -421,6 +421,9 @@ Two options can follow the argument list, separated by a comma.
 | `lexicon=G` | every lexical entry of the deduction `G` is typed in the empty context at compile time, and an entry without a typing fails `qvr check` at the entry |
 | `budget=n` | the greatest height of a derivation, a positive integer, where an axiom or a `lookup` fact has height 1 |
 
+A premise may be any judgment over the same syntax or over one that syntax `extends`. The sorts of a
+judgment and of the judgments its rules use must all belong to one syntax.
+
 A judgment needs a `budget` only if some cycle of its premises makes no input smaller
 ([the criterion](../../semantics/judgments.md#6-guarantees-and-limits)). Without one, a call of the
 judgment, or a lexicon it checks, is refused with the cycle. A search that ends at the budget makes

@@ -353,32 +353,71 @@ def _require_reflection(
     )
 
 
-def judgment_signature(
-    declaration: surface.JudgmentDecl, signatures: Mapping[str, Signature]
-) -> Signature:
-    """The one signature whose sorts a judgment's arguments use.
+def _reached_declarations(
+    declaration: surface.JudgmentDecl,
+    declarations: Mapping[str, surface.JudgmentDecl],
+) -> tuple[surface.JudgmentDecl, ...]:
+    """A judgment and those its rules use, directly or through others.
 
     Parameters
     ----------
     declaration : JudgmentDecl
         The judgment.
+    declarations : Mapping of str to JudgmentDecl
+        The module's judgments by name.
+
+    Returns
+    -------
+    tuple of JudgmentDecl
+        The judgment first, each of the others once.
+    """
+    reached = {declaration.name: declaration}
+    pending = [declaration]
+    while pending:
+        for rule in pending.pop().rules:
+            for premise in rule.premises:
+                used = declarations.get(premise.name)
+                if used is not None and used.name not in reached:
+                    reached[used.name] = used
+                    pending.append(used)
+    return tuple(reached.values())
+
+
+def judgment_signature(
+    declaration: surface.JudgmentDecl,
+    declarations: Mapping[str, surface.JudgmentDecl],
+    signatures: Mapping[str, Signature],
+) -> Signature:
+    """The signature a judgment is derived over.
+
+    Its rules use the terms of its own arguments and of its premises'
+    arguments, so the signature has the sorts of every judgment it reaches.
+
+    Parameters
+    ----------
+    declaration : JudgmentDecl
+        The judgment.
+    declarations : Mapping of str to JudgmentDecl
+        The module's judgments by name.
     signatures : Mapping of str to Signature
         The module's signatures.
 
     Returns
     -------
     Signature
-        The signature that has every argument sort, and of a signature and
-        its extensions the one the others extend.
+        The signature that has every such sort, and of a signature and its
+        extensions the one the others extend.
 
     Raises
     ------
     CompileError
-        If no signature, or more than one, has every argument sort.
+        If no signature, or more than one, has every such sort.
     """
+    reached = _reached_declarations(declaration, declarations)
     wanted = {
         argument.argument if argument.sort == "Context" else argument.sort
-        for argument in declaration.arguments
+        for item in reached
+        for argument in item.arguments
     }
     having = [
         signature for signature in signatures.values() if wanted <= set(signature.sorts)
@@ -393,8 +432,11 @@ def judgment_signature(
     ]
     if len(owners) != 1:
         found = sorted(s.name for s in owners)
+        used = ", ".join(repr(item.name) for item in reached[1:])
         raise CompileError(
-            f"judgment {declaration.name!r}: its sorts {sorted(s for s in wanted if s)} "
+            f"judgment {declaration.name!r}: its sorts"
+            f"{f' and those of {used}, which its rules use,' if used else ''} "
+            f"{sorted(s for s in wanted if s)} "
             f"must all belong to one signature, found {found or 'none'}",
             declaration.line,
             declaration.col,
@@ -502,8 +544,10 @@ def compile_judgments(
 ) -> dict[str, JudgmentSystem]:
     """Build and mode-check the judgment systems of a module.
 
-    Judgments over one signature form one system, so a rule of one may use
-    another as a premise.
+    The system of a signature holds the judgments over it and those over the
+    signatures it extends, so a rule of one may use another as a premise. An
+    inherited sort has the same terms in the extension, and a judgment over it
+    the same derivations.
 
     Parameters
     ----------
@@ -523,12 +567,22 @@ def compile_judgments(
         If a judgment is ill-formed or ill-moded, located at its rule or
         declaration.
     """
-    groups: dict[str, list[surface.JudgmentDecl]] = {}
     owners: dict[str, Signature] = {}
+    own: dict[str, str] = {}
+    by_name = {declaration.name: declaration for declaration in declarations}
     for declaration in declarations:
-        signature = judgment_signature(declaration, signatures)
+        signature = judgment_signature(declaration, by_name, signatures)
         owners[signature.name] = signature
-        groups.setdefault(signature.name, []).append(declaration)
+        own[declaration.name] = signature.name
+    groups = {
+        name: [
+            declaration
+            for declaration in declarations
+            if own[declaration.name]
+            in {name, *(item.owner for item in signature.inherited)}
+        ]
+        for name, signature in owners.items()
+    }
     systems: dict[str, JudgmentSystem] = {}
     for name, group in groups.items():
         signature = owners[name]
@@ -552,7 +606,8 @@ def compile_judgments(
                 str(error), located[0], located[1], code="qiec-kind"
             ) from error
         for declaration in group:
-            systems[declaration.name] = system
+            if own[declaration.name] == name:
+                systems[declaration.name] = system
     return systems
 
 
