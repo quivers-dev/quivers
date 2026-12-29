@@ -25,9 +25,10 @@ examples, are left out.
 The migrated copy is a function of the package's files, the surface they are
 written at, the compiler that migrates them, and the dependencies they are
 read with. The digest of these is its key in the user's cache
-(``$XDG_CACHE_HOME/quivers/surfaces``, or ``~/.cache/quivers/surfaces``), so
-every project that uses the package shares one copy. A process whose code may
-differ from that compiler (`quivers._engine_files`) makes a copy of its own.
+(``$XDG_CACHE_HOME/quivers/surfaces``, or ``~/.cache/quivers/surfaces``), or in
+the directory ``$QVR_SURFACE_DIR`` names, so every project that uses the package
+shares one copy. A process whose code may differ from that compiler
+(`quivers._engine_files`) makes a copy of its own.
 """
 
 from __future__ import annotations
@@ -71,6 +72,9 @@ else:
     _migrate = lazy_module("quivers.cli.migrate")
     _migrations = lazy_module("quivers.cli.migrations")
     _engine = lazy_module("quivers.incremental.engine")
+
+SURFACE_DIRECTORY_VARIABLE = "QVR_SURFACE_DIR"
+"""The variable that names the directory of the migrated copies."""
 
 FETCHED_SOURCES = ("git", "index", "atproto")
 """The kinds of package a build fetches from outside the project."""
@@ -417,7 +421,10 @@ _OWN = uuid.uuid4().hex
 
 
 def _store() -> Path:
-    """The directory of the user's migrated copies."""
+    """The directory of the migrated copies: the one named, or the user's."""
+    named = os.environ.get(SURFACE_DIRECTORY_VARIABLE)
+    if named:
+        return Path(named)
     base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     return base / "quivers" / "surfaces"
 

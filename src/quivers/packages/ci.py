@@ -54,6 +54,9 @@ The modes, one function each:
 - `source`: stage a copy of the repository in which every sibling is a path
   dependency and every pinned dependency a git dependency, then lock, fetch,
   build offline, and test one source check (or all of them).
+  `prepare_source` and `check_prepared` divide it among jobs: one stages,
+  locks, fetches and builds into a directory, and each of the others tests
+  a share of the package from that directory.
 - `require_main_ci`: require that every source check passed on the
   release commit's push to the release branch.
 - `plan`, `publish`, `verify`: plan a release from a stable GitHub release
@@ -66,6 +69,7 @@ Every refusal raises `CiError`, whose message says what to change.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import graphlib
 import hashlib
@@ -80,11 +84,15 @@ import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date, datetime, time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import didactic.api as dx
 import tomlkit
 
+from quivers import __version__
+from quivers._lazy import lazy_module
 from quivers.dsl.modules.loader import MODULE_SUFFIXES
+from quivers.dsl.parser import ParseError
 from quivers.packages import atindex
 from quivers.packages._grant_requests import request_grant
 from quivers.packages._workspace_release import publish_workspace
@@ -121,8 +129,14 @@ from quivers.packages.release import (
     publish_record,
     release_content_differences,
 )
+from quivers.packages.surface import SURFACE_DIRECTORY_VARIABLE
 from quivers.packages.versions import Version, VersionError, parse_requirement
 from quivers.packages.workspace_versions import diff_workspace_members
+
+if TYPE_CHECKING:
+    from quivers.testing import runner as _runner
+else:
+    _runner = lazy_module("quivers.testing.runner")
 
 CONFIG_PATH = Path(".github") / "qvr-ci.toml"
 """Where a repository keeps its CI configuration, relative to its root."""
@@ -139,7 +153,17 @@ PACKAGES_VARIABLE = "QVR_CI_PACKAGES"
 DEFAULT_SYSTEMS: tuple[str, ...] = ("ubuntu-latest",)
 """The runners the source checks run on when ``[checks]`` names none."""
 
+CHECKS_DIRECTORY = "checks"
+"""A package's directory of pytest checks, which a source check runs."""
+
+PREPARED_RECORD = "prepared.json"
+"""The file that says what a prepared directory holds."""
+
+TESTS_PER_SHARE = 12
+"""The declared tests a share of a source check is sized for."""
+
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
+_SHARE = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 _VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _SHA = re.compile(r"[a-f0-9]{40}")
 _SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -1902,12 +1926,252 @@ def _links(
     return tuple(links)
 
 
+class CheckPart(dx.Model):
+    """One part of a package's tests, which a single share runs.
+
+    Attributes
+    ----------
+    path : str
+        A module file the package owns, or its ``checks`` directory, relative
+        to the package.
+    tests : int
+        The tests it declares.
+    """
+
+    path: str
+    tests: int
+
+
+class Share(dx.Model):
+    """One share of a source check's tests.
+
+    Attributes
+    ----------
+    number : int
+        Which share, from 1 to ``count``.
+    count : int
+        The number of shares.
+    """
+
+    number: int
+    count: int
+
+
+class StagedPackage(dx.Model):
+    """A package of a prepared directory.
+
+    Attributes
+    ----------
+    name : str
+        The package.
+    path : str
+        Its directory, relative to the prepared directory.
+    """
+
+    name: str
+    path: str
+
+
+class PreparedCheck(dx.Model):
+    """What a prepared directory holds, its ``prepared.json``.
+
+    Attributes
+    ----------
+    commit : str
+        The repository commit it was prepared from.
+    member : str
+        The source check it is of.
+    quivers : str
+        The Quivers version that locked and built it.
+    packages : tuple[StagedPackage, ...]
+        Every staged package, by name.
+    parts : tuple[CheckPart, ...]
+        The parts of the member's tests.
+    """
+
+    commit: str
+    member: str
+    quivers: str
+    packages: tuple[StagedPackage, ...]
+    parts: tuple[CheckPart, ...] = ()
+
+
+def parse_share(text: str) -> Share:
+    """Read a share written ``K/N``.
+
+    Parameters
+    ----------
+    text : str
+        The share, such as ``2/6``.
+
+    Returns
+    -------
+    Share
+        Share K of N.
+
+    Raises
+    ------
+    CiError
+        If the text is not two positive integers, or K is greater than N.
+    """
+    found = _SHARE.fullmatch(text)
+    share = None if found is None else Share(number=int(found[1]), count=int(found[2]))
+    if share is None or share.number > share.count:
+        raise CiError(
+            f"{text!r} is not a share: write K/N with K from 1 to N, such as 2/6"
+        )
+    return share
+
+
+def check_parts(directory: Path) -> tuple[CheckPart, ...]:
+    """The parts of a package's tests, each with the tests it declares.
+
+    Parameters
+    ----------
+    directory : Path
+        The package's directory.
+
+    Returns
+    -------
+    tuple[CheckPart, ...]
+        Every module file the package owns (`package_modules`), whether or
+        not it declares a test, then its ``checks`` directory when it has
+        one, whose tests are the ``test`` functions of its Python files.
+
+    Raises
+    ------
+    CiError
+        If a file does not parse, naming it.
+    """
+    parts: list[CheckPart] = []
+    for module in package_modules(directory):
+        try:
+            count = _runner.declared_tests(directory / module)
+        except (ParseError, ValueError) as error:
+            raise CiError(f"{directory / module}: {error}") from error
+        parts.append(CheckPart(path=module.as_posix(), tests=count))
+    checks = directory / CHECKS_DIRECTORY
+    if checks.is_dir():
+        count = 0
+        for file in sorted(checks.rglob("*.py")):
+            try:
+                tree = ast.parse(file.read_bytes(), filename=str(file))
+            except SyntaxError as error:
+                raise CiError(f"{file}: {error}") from error
+            count += sum(
+                isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                and node.name.startswith("test")
+                for node in ast.walk(tree)
+            )
+        parts.append(CheckPart(path=CHECKS_DIRECTORY, tests=count))
+    return tuple(parts)
+
+
+def share_count(parts: Sequence[CheckPart]) -> int:
+    """The number of shares to divide a source check's tests into.
+
+    Parameters
+    ----------
+    parts : Sequence[CheckPart]
+        The parts of the tests.
+
+    Returns
+    -------
+    int
+        One for each `TESTS_PER_SHARE` declared tests, and no more than there
+        are parts, so that no share is empty; 1 when there is nothing to test.
+    """
+    total = sum(part.tests for part in parts)
+    return max(1, min(len(parts), -(-total // TESTS_PER_SHARE)))
+
+
+def parts_of_share(parts: Sequence[CheckPart], share: Share) -> tuple[CheckPart, ...]:
+    """The parts one share runs.
+
+    The parts with the most tests are placed first, each in the share with the
+    fewest tests so far, and of those in the one with the fewest parts. The
+    division depends on the parts and the number of shares alone, so jobs that
+    each compute their own share together run every part once.
+
+    Parameters
+    ----------
+    parts : Sequence[CheckPart]
+        The parts of the tests.
+    share : Share
+        The share.
+
+    Returns
+    -------
+    tuple[CheckPart, ...]
+        Its parts, in the order of ``parts``; none when there are fewer parts
+        than shares and no part falls to it.
+    """
+    loads = [(0, 0)] * share.count
+    placed: dict[str, int] = {}
+    for part in sorted(parts, key=lambda part: (-part.tests, part.path)):
+        least = min(range(share.count), key=lambda index: (loads[index], index))
+        tests, held = loads[least]
+        loads[least] = (tests + part.tests, held + 1)
+        placed[part.path] = least + 1
+    return tuple(part for part in parts if placed[part.path] == share.number)
+
+
+def _check_environment(
+    config: CiConfig, packages: Mapping[str, Path], source_root: Path | None
+) -> dict[str, str]:
+    """The environment of a source check's commands."""
+    environment = {
+        **os.environ,
+        **config.source.environment,
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        PACKAGES_VARIABLE: json.dumps(
+            {name: str(path) for name, path in sorted(packages.items())}
+        ),
+    }
+    if source_root is not None:
+        environment[SOURCE_ROOT_VARIABLE] = str(source_root.resolve())
+    return environment
+
+
+def _build_package(directory: Path, environment: Mapping[str, str]) -> None:
+    """Lock, fetch, and build offline one staged package."""
+    run_command(_qvr("lock", "--package", "."), directory, environment)
+    run_command(_qvr("fetch", "--package", "."), directory, environment)
+    run_command(
+        _qvr("build", "--offline", "--package", "."),
+        directory,
+        {**environment, "GIT_ALLOW_PROTOCOL": ""},
+    )
+
+
+def _test_package(
+    directory: Path, environment: Mapping[str, str], paths: Sequence[str]
+) -> None:
+    """Test module files of a built package, and its ``checks`` if among the paths."""
+    offline = {**environment, "GIT_ALLOW_PROTOCOL": ""}
+    modules = [path for path in paths if path != CHECKS_DIRECTORY]
+    if modules:
+        run_command(_qvr("test", "--no-cache", *modules), directory, offline)
+    if CHECKS_DIRECTORY in paths:
+        run_command(
+            [sys.executable, "-m", "pytest", "-q", CHECKS_DIRECTORY], directory, offline
+        )
+
+
+def _test_paths(directory: Path) -> tuple[str, ...]:
+    """The module files a package owns, and its ``checks`` when it has one."""
+    modules = tuple(path.as_posix() for path in package_modules(directory))
+    has_checks = (directory / CHECKS_DIRECTORY).is_dir()
+    return (*modules, CHECKS_DIRECTORY) if has_checks else modules
+
+
 def check_package(
     directory: Path,
     config: CiConfig,
     packages: Mapping[str, Path],
     *,
     source_root: Path | None = None,
+    share: Share | None = None,
 ) -> None:
     """Lock, fetch, build offline, and test one staged package.
 
@@ -1933,37 +2197,23 @@ def check_package(
         Every staged package's directory, by name.
     source_root : Path | None
         The original checkout from which the source check was staged.
+    share : Share | None
+        The share of the tests to run; all of them when ``None``.
 
     Raises
     ------
     CiError
-        If a command fails.
+        If a command fails, or a share is asked for and a file with tests
+        does not parse.
     """
-    environment = {
-        **os.environ,
-        **config.source.environment,
-        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-        PACKAGES_VARIABLE: json.dumps(
-            {name: str(path) for name, path in sorted(packages.items())}
-        ),
-    }
-    if source_root is not None:
-        environment[SOURCE_ROOT_VARIABLE] = str(source_root.resolve())
-    offline = {**environment, "GIT_ALLOW_PROTOCOL": ""}
-    run_command(_qvr("lock", "--package", "."), directory, environment)
-    run_command(_qvr("fetch", "--package", "."), directory, environment)
-    run_command(_qvr("build", "--offline", "--package", "."), directory, offline)
-    modules = package_modules(directory)
-    if modules:
-        run_command(
-            _qvr("test", "--no-cache", *(path.as_posix() for path in modules)),
-            directory,
-            offline,
-        )
-    if (directory / "checks").is_dir():
-        run_command(
-            [sys.executable, "-m", "pytest", "-q", "checks"], directory, offline
-        )
+    environment = _check_environment(config, packages, source_root)
+    _build_package(directory, environment)
+    paths = (
+        _test_paths(directory)
+        if share is None
+        else tuple(part.path for part in parts_of_share(check_parts(directory), share))
+    )
+    _test_package(directory, environment, paths)
 
 
 def source(
@@ -1972,6 +2222,7 @@ def source(
     member: str | None = None,
     *,
     stage: Path | None = None,
+    share: Share | None = None,
 ) -> tuple[str, ...]:
     """Run ``qvr ci source``: check members against their path-linked siblings.
 
@@ -1986,6 +2237,8 @@ def source(
         ``None``.
     stage : Path | None
         An empty directory to stage in; a temporary one when ``None``.
+    share : Share | None
+        The share of each check's tests to run; all of them when ``None``.
 
     Returns
     -------
@@ -1998,27 +2251,208 @@ def source(
         If the member name is invalid or unknown, staging is refused, or a
         check fails.
     """
+    selected = _selected_checks(root, config, member)
+    if stage is None:
+        with tempfile.TemporaryDirectory(prefix="qvr-ci-") as directory:
+            return _source(root, config, selected, Path(directory), share)
+    return _source(root, config, selected, stage, share)
+
+
+def _selected_checks(
+    root: Path, config: CiConfig, member: str | None
+) -> tuple[str, ...]:
+    """The source check of a name, or every one when it is ``None``."""
     checks = source_checks(root, config)
     if member is not None and (not _NAME.fullmatch(member) or member not in checks):
         raise CiError(
             f"{member!r} is not a source check of this repository; choose one of "
             + ", ".join(checks)
         )
-    selected = checks if member is None else (member,)
-    if stage is None:
-        with tempfile.TemporaryDirectory(prefix="qvr-ci-") as directory:
-            return _source(root, config, selected, Path(directory))
-    return _source(root, config, selected, stage)
+    return checks if member is None else (member,)
 
 
 def _source(
-    root: Path, config: CiConfig, selected: tuple[str, ...], stage: Path
+    root: Path,
+    config: CiConfig,
+    selected: tuple[str, ...],
+    stage: Path,
+    share: Share | None,
 ) -> tuple[str, ...]:
     packages = stage_sources(root, config, stage)
     for name in selected:
         print(f"checking {name} from source", flush=True)
-        check_package(packages[name], config, packages, source_root=root)
+        check_package(packages[name], config, packages, source_root=root, share=share)
     return selected
+
+
+def _committed(root: Path) -> str:
+    """The commit a repository's tracked files are at.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+
+    Returns
+    -------
+    str
+        The commit.
+
+    Raises
+    ------
+    CiError
+        If a tracked file differs from it, or the root is in no repository.
+    """
+    commit = _git(root, "rev-parse", "HEAD")
+    if changed := _git(root, "status", "--porcelain", "--untracked-files=no"):
+        raise CiError(
+            f"a prepared directory is of a commit, and tracked files differ from "
+            f"{commit[:12]}:\n{changed}\ncommit them first"
+        )
+    return commit
+
+
+def prepare_source(
+    root: Path, config: CiConfig, member: str, directory: Path
+) -> tuple[str, ...]:
+    """Run ``qvr ci source --prepare``: all of a source check but its tests.
+
+    The directory then holds everything `check_prepared` reads: the staged
+    repository and pins, the lock, the fetched sources, and the copies of the
+    dependencies migrated to the running language surface. It may be moved,
+    to another machine too. Checked modules the build stored are signed with
+    a key of the user, so another user's run checks those modules again.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        Its configuration.
+    member : str
+        The source check.
+    directory : Path
+        Where to prepare it: a directory that is absent or empty, outside the
+        repository.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The shares to divide the tests into, each as ``K/N`` (`share_count`).
+
+    Raises
+    ------
+    CiError
+        If the member is no source check, tracked files have uncommitted
+        changes, the directory is inside the repository or not empty, staging
+        is refused, a command fails, or a file with tests does not parse.
+    """
+    _selected_checks(root, config, member)
+    commit = _committed(root)
+    stage = directory.resolve()
+    if stage.is_relative_to(root.resolve()):
+        raise CiError(f"{directory} is inside the repository; prepare outside it")
+    if stage.exists() and (not stage.is_dir() or any(stage.iterdir())):
+        raise CiError(f"{directory} is not an empty directory")
+    stage.mkdir(parents=True, exist_ok=True)
+    packages = stage_sources(root, config, stage)
+    print(f"preparing {member} from source", flush=True)
+    _build_package(
+        packages[member], _prepared_environment(root, config, packages, stage)
+    )
+    record = PreparedCheck(
+        commit=commit,
+        member=member,
+        quivers=__version__,
+        packages=tuple(
+            StagedPackage(name=name, path=path.relative_to(stage).as_posix())
+            for name, path in sorted(packages.items())
+        ),
+        parts=check_parts(packages[member]),
+    )
+    (stage / PREPARED_RECORD).write_text(record.model_dump_json(), encoding="utf-8")
+    count = share_count(record.parts)
+    return tuple(f"{number}/{count}" for number in range(1, count + 1))
+
+
+def _prepared_environment(
+    root: Path, config: CiConfig, packages: Mapping[str, Path], stage: Path
+) -> dict[str, str]:
+    """The environment of the commands that write or read a prepared directory.
+
+    The migrated copies of the dependencies are kept in the directory. No
+    package's directory has a name that starts with a period.
+    """
+    return {
+        **_check_environment(config, packages, root),
+        SURFACE_DIRECTORY_VARIABLE: str(stage / ".surfaces"),
+    }
+
+
+def check_prepared(
+    root: Path,
+    config: CiConfig,
+    member: str,
+    directory: Path,
+    share: Share | None = None,
+) -> tuple[str, ...]:
+    """Run ``qvr ci source --prepared``: the tests of a prepared source check.
+
+    Nothing is staged, resolved, or fetched.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root, at the commit the directory was prepared from.
+    config : CiConfig
+        Its configuration.
+    member : str
+        The source check.
+    directory : Path
+        What `prepare_source` wrote, wherever it is now.
+    share : Share | None
+        The share of the tests to run; all of them when ``None``.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The parts of the tests that ran.
+
+    Raises
+    ------
+    CiError
+        If the directory was not prepared to its end, or was prepared for
+        another commit, member, or Quivers version, tracked files have
+        uncommitted changes, or a test fails.
+    """
+    _selected_checks(root, config, member)
+    stage = directory.resolve()
+    path = stage / PREPARED_RECORD
+    if not path.is_file():
+        raise CiError(
+            f"{directory} has no {PREPARED_RECORD}: `qvr ci source --prepare` did "
+            "not write it, or did not finish"
+        )
+    record = PreparedCheck.model_validate_json(path.read_text(encoding="utf-8"))
+    for what, prepared, wanted in (
+        ("commit", record.commit, _committed(root)),
+        ("member", record.member, member),
+        ("Quivers version", record.quivers, __version__),
+    ):
+        if prepared != wanted:
+            raise CiError(
+                f"{directory} was prepared for the {what} {prepared}, and this run "
+                f"is of {wanted}; prepare it again"
+            )
+    packages = {item.name: stage / item.path for item in record.packages}
+    parts = record.parts if share is None else parts_of_share(record.parts, share)
+    paths = tuple(part.path for part in parts)
+    named = "" if share is None else f"share {share.number}/{share.count} of "
+    print(f"checking {named}{member}: {', '.join(paths) or 'no part'}", flush=True)
+    _test_package(
+        packages[member], _prepared_environment(root, config, packages, stage), paths
+    )
+    return paths
 
 
 def _event_release(environ: Mapping[str, str]) -> JsonObject:

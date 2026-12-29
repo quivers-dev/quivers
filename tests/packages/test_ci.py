@@ -5,7 +5,8 @@ directory, a member named unlike its directory, a sibling declared by short
 name or by another publisher, an unsatisfied sibling minimum, a cycle, an
 understated workspace version, a member tag or another version's tag on the
 release, a bootstrap path naming another package, an unused pin, and a
-required-job set missing one member or one system. The release functions
+required-job set missing one member or one system. A source check divided
+among jobs is shown to test what the undivided one tests. The release functions
 run against an in-memory record repository; nothing reaches the network.
 """
 
@@ -14,11 +15,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
 
+from quivers.cli import main
 from quivers.packages import atindex, ci
 from quivers.packages.atnames import (
     COLLECTION,
@@ -834,6 +837,243 @@ def test_source_runs_the_package_procedure(
         ci.source(grammars, _config(grammars), "mg")
 
 
+# A source check divided among jobs -----------------------------------------
+
+
+def _parts(*tests: int) -> tuple[ci.CheckPart, ...]:
+    return tuple(
+        ci.CheckPart(path=f"part{index}", tests=count)
+        for index, count in enumerate(tests)
+    )
+
+
+@pytest.fixture
+def divided(grammars: Path) -> Path:
+    """The workspace, committed, with a member of four modules and checks."""
+    package = grammars / "packages" / "ccg"
+    for name, count in (("many", 5), ("some", 2), ("none", 0)):
+        declared = "".join(
+            f'\ntest "case {index}" =\n    expect 1.0 == 1.0 exactly\n'
+            for index in range(count)
+        )
+        (package / "ccg" / f"{name}.qvr.md").write_text(
+            f"# {name}\n\n```qvr\nexport define unit() : Real !{{}} =\n"
+            f"    return 1.0\n{declared}```\n"
+        )
+    manifest = package / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'modules = ["ccg"]',
+            'modules = ["ccg", "ccg.many", "ccg.none", "ccg.some"]',
+        )
+    )
+    (package / "checks").mkdir()
+    (package / "checks" / "test_ccg.py").write_text(
+        "def test_one():\n    pass\n\n\nclass TestMore:\n"
+        "    def test_two(self):\n        pass\n\n\ndef helper():\n    pass\n"
+    )
+    commit_all(grammars, "grammars")
+    return grammars
+
+
+@pytest.fixture
+def tested(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the test commands were given; no command runs."""
+    given: list[str] = []
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if arguments[2:5] == ["quivers.cli", "test", "--no-cache"]:
+            assert arguments[5:]
+            given.extend(arguments[5:])
+        elif arguments[2:4] == ["pytest", "-q"]:
+            given.extend(arguments[4:])
+
+    monkeypatch.setattr(ci, "run_command", record)
+    return given
+
+
+@pytest.mark.parametrize("count", [1, 2, 5, 9])
+def test_shares_together_test_what_the_undivided_check_tests(
+    divided: Path, tested: list[str], count: int
+) -> None:
+    config = _config(divided)
+    ci.source(divided, config, "ccg")
+    whole = sorted(tested)
+    assert whole == [
+        "ccg.qvr.md",
+        "ccg/many.qvr.md",
+        "ccg/none.qvr.md",
+        "ccg/some.qvr.md",
+        "checks",
+    ]
+    tested.clear()
+    for number in range(1, count + 1):
+        ci.source(divided, config, "ccg", share=ci.Share(number=number, count=count))
+    assert sorted(tested) == whole
+
+
+def test_parts_state_the_tests_they_declare(divided: Path) -> None:
+    parts = ci.check_parts(divided / "packages" / "ccg")
+    assert {part.path: part.tests for part in parts} == {
+        "ccg.qvr.md": 0,
+        "ccg/many.qvr.md": 5,
+        "ccg/none.qvr.md": 0,
+        "ccg/some.qvr.md": 2,
+        "checks": 2,
+    }
+
+
+def test_shares_are_balanced_by_declared_tests() -> None:
+    parts = _parts(1, 9, 1, 8, 1, 0)
+    shares = [
+        ci.parts_of_share(parts, ci.Share(number=number, count=2)) for number in (1, 2)
+    ]
+    assert [sum(part.tests for part in share) for share in shares] == [10, 10]
+    assert [[part.path for part in share] for share in shares] == [
+        [part.path for part in parts if part in share] for share in shares
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tests", "count"),
+    [
+        ((), 1),
+        ((0, 0, 0), 1),
+        ((12,), 1),
+        ((13,), 1),
+        ((12, 1), 2),
+        ((30, 0, 0, 0), 3),
+        ((200, 0), 2),
+    ],
+)
+def test_the_number_of_shares_leaves_none_empty(
+    tests: tuple[int, ...], count: int
+) -> None:
+    parts = _parts(*tests)
+    assert ci.share_count(parts) == count
+    if parts:
+        assert all(
+            ci.parts_of_share(parts, ci.Share(number=number, count=count))
+            for number in range(1, count + 1)
+        )
+
+
+@pytest.mark.parametrize("text", ["0/3", "4/3", "1/0", "-1/3", "1", "1/3/5", "a/b", ""])
+def test_a_share_out_of_range_is_refused(text: str) -> None:
+    with pytest.raises(ci.CiError, match="is not a share"):
+        ci.parse_share(text)
+
+
+def test_a_prepared_directory_is_of_one_commit_member_and_version(
+    divided: Path, tmp_path: Path, tested: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(divided)
+    directory = tmp_path / "prepared"
+    assert ci.prepare_source(divided, config, "ccg", directory) == ("1/1",)
+    assert tested == []
+    whole = ci.check_prepared(divided, config, "ccg", directory)
+    assert sorted(tested) == sorted(whole) and len(whole) == 5
+    tested.clear()
+
+    with pytest.raises(ci.CiError, match="is not an empty directory"):
+        ci.prepare_source(divided, config, "ccg", directory)
+    with pytest.raises(ci.CiError, match="for the member ccg, and .* of grammar"):
+        ci.check_prepared(divided, config, "grammar", directory)
+    with monkeypatch.context() as patch:
+        patch.setattr(ci, "__version__", "0.0.1")
+        with pytest.raises(ci.CiError, match="for the Quivers version .* of 0.0.1"):
+            ci.check_prepared(divided, config, "ccg", directory)
+    readme = divided / "packages" / "ccg" / "README.md"
+    readme.write_text("changed\n")
+    with pytest.raises(ci.CiError, match="tracked files differ"):
+        ci.check_prepared(divided, config, "ccg", directory)
+    with pytest.raises(ci.CiError, match="tracked files differ"):
+        ci.prepare_source(divided, config, "ccg", tmp_path / "second")
+    commit_all(divided, "later")
+    with pytest.raises(ci.CiError, match="was prepared for the commit"):
+        ci.check_prepared(divided, config, "ccg", directory)
+    with pytest.raises(ci.CiError, match="inside the repository"):
+        ci.prepare_source(divided, config, "ccg", divided / "prepared")
+    assert tested == []
+
+
+def test_an_unfinished_preparation_is_refused(
+    divided: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        if "build" in arguments:
+            raise ci.CiError("the build failed")
+
+    monkeypatch.setattr(ci, "run_command", fail)
+    config = _config(divided)
+    with pytest.raises(ci.CiError, match="the build failed"):
+        ci.prepare_source(divided, config, "ccg", tmp_path / "prepared")
+    with pytest.raises(ci.CiError, match="did not finish"):
+        ci.check_prepared(divided, config, "ccg", tmp_path / "prepared")
+
+
+def test_the_divided_check_on_the_command_line(
+    divided: Path,
+    tmp_path: Path,
+    tested: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(ci, "TESTS_PER_SHARE", 4)
+    output = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    directory = str(tmp_path / "prepared")
+    command = ["ci", "source", "--root", str(divided)]
+    member = [*command, "--member", "ccg"]
+    assert main([*member, "--prepare", directory]) == 0
+    assert output.read_text() == 'shares=["1/3", "2/3", "3/3"]\n'
+    assert capsys.readouterr().out.splitlines()[-1] == '["1/3", "2/3", "3/3"]'
+    for share in json.loads(output.read_text().removeprefix("shares=")):
+        assert main([*member, "--prepared", directory, "--share", share]) == 0
+    assert len(tested) == len(set(tested)) == 5
+    tested.clear()
+
+    assert main([*member, "--share", "4/3"]) == 1
+    assert main([*command, "--share", "1/3"]) == 2
+    assert main(["ci", "layout", "--root", str(divided), "--prepare", directory]) == 2
+    assert main([*member, "--prepare", directory, "--prepared", directory]) == 2
+    assert main([*member, "--prepare", directory, "--share", "1/3"]) == 2
+    assert tested == []
+
+
+def test_a_release_accepts_the_result_job_of_a_called_workflow(grammars: Path) -> None:
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text() + "\n[checks]\n"
+        'source_job = "Check {member} ({system}) / Result"\n'
+        'source_step = "Require every share"\n'
+    )
+    config = _config(grammars)
+    checks = ci.source_checks(grammars, config)
+    commit = "f" * 40
+    jobs = _jobs(config, checks, commit)
+
+    def api(path: str) -> JsonObject:
+        if path == f"repos/{SLUG}":
+            return {"private": False}
+        if "/workflows/" in path:
+            return {"workflow_runs": [_run(commit)]}
+        return {"jobs": jobs}
+
+    identity = _identity(config, commit)
+    ci.require_main_ci(identity, config, checks, api)
+    for job in jobs:
+        assert isinstance(job, dict)
+        if job["name"] == "Check ccg (ubuntu-latest) / Result":
+            job["name"] = "Check ccg (ubuntu-latest) / Share 1/2"
+    with pytest.raises(ci.CiError, match=r"missing: Check ccg \(ubuntu-latest\) / Res"):
+        ci.require_main_ci(identity, config, checks, api)
+
+
 # A package at the workspace root -------------------------------------------
 
 
@@ -1074,6 +1314,59 @@ def test_a_pin_is_locked_and_checked_as_the_same_package_fetched_by_git(
         assert staged[name].with_(**place) == fetched[name].with_(**place)
     held = (stage / "pins" / "0" / "packages" / "pairs" / "pairs.qvr.md").read_text()
     assert PAIRS in held
+
+
+def test_a_prepared_directory_is_tested_on_another_machine(
+    tmp_path: Path, user_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The directory is moved, the pinned repository and the first machine's
+    caches and signing key are gone, and the shares still run from the lock."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", PAIRS)
+    commit = commit_all(upstream, "upstream")
+    root = _application(
+        tmp_path,
+        {"pairs": '"1.0.0"'},
+        "import pairs as P\n\nexport define main() : Real !{} =\n"
+        "    let t <- P.total(P.Both(1.0, 2.0))\n    return t\n\n"
+        'test "sum" =\n    expect main() == 3.0 exactly\n',
+    )
+    _add_pins(root, upstream.resolve().as_uri(), commit, {"pairs": "packages/pairs"})
+    checks = root / "packages" / "app" / "checks"
+    checks.mkdir()
+    (checks / "test_app.py").write_text(
+        "import json\nimport os\nfrom pathlib import Path\n\n\n"
+        "def test_the_packages_are_here():\n"
+        '    packages = json.loads(os.environ["QVR_CI_PACKAGES"])\n'
+        '    assert Path(packages["app"]) == Path.cwd()\n'
+        '    assert Path(packages["pairs"], "qvr.toml").is_file()\n'
+        '    source = Path(os.environ["QVR_CI_SOURCE_ROOT"])\n'
+        '    assert (source / "qvr-workspace.toml").is_file()\n'
+    )
+    commit_all(root, "app")
+    config = _config(root)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "first-configuration"))
+    ci.prepare_source(root, config, "app", tmp_path / "prepared")
+    lock = Path("source") / "packages" / "app" / "qvr.lock"
+    locked = (tmp_path / "prepared" / lock).read_bytes()
+    assert _locked((tmp_path / "prepared" / lock).parent)["pairs"].language == EARLIER
+    assert not user_cache.exists()
+
+    moved = tmp_path / "elsewhere" / "prepared"
+    moved.parent.mkdir()
+    (tmp_path / "prepared").rename(moved)
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "--quiet", str(root), str(clone))
+    for gone in (upstream, root, tmp_path / "first-configuration"):
+        shutil.rmtree(gone)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "second-configuration"))
+    ran = [
+        ci.check_prepared(clone, config, "app", moved, ci.Share(number=number, count=2))
+        for number in (1, 2)
+    ]
+    assert sorted(ran) == [("app.qvr.md",), ("checks",)]
+    assert (moved / lock).read_bytes() == locked
+    assert not user_cache.exists()
 
 
 def test_a_sibling_at_an_earlier_surface_is_read_as_written(

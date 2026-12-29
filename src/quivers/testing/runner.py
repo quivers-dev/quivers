@@ -48,6 +48,7 @@ from quivers.dsl import (
     LawReport,
     ParseError,
     check_flat_program,
+    parse,
 )
 from quivers.dsl.loading import located_error
 from quivers.dsl.modules.interpret import refuse_unfilled
@@ -1500,6 +1501,34 @@ def discover(paths: Sequence[Path]) -> tuple[Path, ...]:
         if item not in unique:
             unique.append(item)
     return tuple(unique)
+
+
+def declared_tests(path: Path) -> int:
+    """The number of tests a module file declares.
+
+    Parameters
+    ----------
+    path : Path
+        The module file.
+
+    Returns
+    -------
+    int
+        Its test, property and example declarations, with the tests its file
+        format carries beyond the source. A test a meta declaration generates
+        is not counted, since the file is read and not expanded.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be read.
+    ParseError
+        If it does not parse.
+    ValueError
+        If the file is not a module the loaders read.
+    """
+    source, extra = _LOADERS.get(_suffix_of(path), _plain_loader)(path)
+    return len(parse(source.decode("utf-8")).tests) + len(extra)
 
 
 def load_program(path: Path, *, roots: tuple[Path, ...] | None = None) -> FlatProgram:
