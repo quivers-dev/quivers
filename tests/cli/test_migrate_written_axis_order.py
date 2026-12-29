@@ -16,9 +16,17 @@ from quivers.cli.migrations._features import (
     RewriteExample,
     migrate_unit_with,
 )
-from quivers.cli.migrations._unit import MigrationUnit, UnitMigration
-from quivers.cli.migrations.v0_97_0_to_v0_98_0.written_axis_order import FEATURE
+from quivers.cli.migrations._unit import (
+    FileContext,
+    MigrationUnit,
+    UnitMigration,
+)
+from quivers.cli.migrations.v0_97_0_to_v0_98_0.written_axis_order import (
+    FEATURE,
+    _alphabets,
+)
 from quivers.dsl import Compiler, loads, parse
+from quivers.dsl.modules.errors import ModuleError
 from quivers.qiec import run_named
 from quivers.qiec.entries import invoke_entry
 
@@ -294,3 +302,163 @@ def test_a_migrated_relation_reads_its_released_weights(
     value = invoke_entry(module, "one", (x, y)).value
     assert isinstance(value, torch.Tensor)
     assert value.item() == pytest.approx(expected, rel=1e-12)
+
+
+_ALPHABET = """\
+signature Model
+    alphabet Component
+    define rest() : Real[Component] !{}
+
+module Path(M : Model)
+    export define table[m : Nat](times : Real[Fin m]) : Real[Fin m, M.Component] !{} =
+        let start <- M.rest()
+        return for i : Fin m, k : M.Component. times[i] + start[k]
+"""
+_INSTANCE = """
+object Part : {neural, venous}
+
+module Linear : Model
+    export object Component : Part
+    export define rest() : Real[Component] !{} =
+        return [10.0, 20.0]
+
+module P = Path(Linear)
+
+export define main(times : Real[Fin 3]) : Real[Fin 3, Part] !{} =
+    let value <- P.table[3](times)
+    return value
+"""
+_ALPHABET_LED = _ALPHABET.replace(
+    "Real[Fin m, M.Component]", "Real[M.Component, Fin m]"
+).replace("for i : Fin m, k : M.Component.", "for k : M.Component, i : Fin m.")
+
+
+def test_an_alphabet_s_axis_is_written_first_as_every_instance_laid_it_out(
+    tmp_path: Path,
+) -> None:
+    """The migrated program returns the tensor v0.97.0 stored, entry for entry."""
+    result = _run(tmp_path / "path.qvr", (_ALPHABET + _INSTANCE).encode())
+    migrated = result.files[0].source.decode("utf-8")
+    assert migrated == _ALPHABET_LED + _INSTANCE.replace(
+        "Real[Fin 3, Part]", "Real[Part, Fin 3]"
+    )
+    assert result.notes == ()
+    module = Compiler(parse(migrated)).qiec_module
+    assert module is not None
+    value = run_named(module, "main", (torch.tensor([1.0, 2.0, 3.0], dtype=_D),)).value
+    assert isinstance(value, torch.Tensor)
+    assert value.tolist() == [[11.0, 12.0, 13.0], [21.0, 22.0, 23.0]]
+
+
+def test_an_alphabet_s_axis_is_written_first_without_an_instance(
+    tmp_path: Path,
+) -> None:
+    result = _run(tmp_path / "path.qvr", _ALPHABET.encode())
+    assert result.files[0].source == _ALPHABET_LED.encode()
+    assert result.notes == ()
+
+
+def test_an_alphabet_beside_another_named_axis_keeps_its_written_order(
+    tmp_path: Path,
+) -> None:
+    """An alphabet's type may sort before ``Bool`` or after it."""
+    text = _ALPHABET.replace("Real[Fin m, M.Component]", "Real[M.Component, Bool]")
+    text = text.replace("[m : Nat](times : Real[Fin m])", "(times : Real[Bool])")
+    text = text.replace(
+        "for i : Fin m, k : M.Component. times[i]",
+        "for k : M.Component, i : Bool. times[i]",
+    )
+    result = _run(tmp_path / "path.qvr", text.encode())
+    assert result.files[0].source == text.encode()
+    assert [note.line for note in result.notes] == [6, 8]
+    assert all("no instance in the unit reads" in note.message for note in result.notes)
+
+
+@pytest.mark.parametrize(
+    ("fill", "refusal"),
+    [
+        ("object Component : FinSet 2", "'Component' must enumerate its symbols"),
+        ("object Component : Real 2", "'Component' must enumerate its symbols"),
+        ("family Component : Type = Fin 2", "'Component' is a family"),
+        ("family Component : Type = Bool", "'Component' is a family"),
+    ],
+)
+def test_only_an_enumerated_type_fills_an_alphabet(fill: str, refusal: str) -> None:
+    """The layout of a table over an alphabet rests on this refusal.
+
+    v0.97.0 refused each of these modules with this text (recorded with the
+    released package) and accepted ``object Component : {neural, venous}``,
+    an object named for one, and ``index Component = Neural | Venous``, whose
+    axes are named.
+    """
+    text = _ALPHABET + _INSTANCE.replace("object Component : Part", fill)
+    with pytest.raises(ModuleError, match=refusal):
+        loads(text)
+
+
+def test_a_family_beside_a_fin_axis_keeps_its_written_order(tmp_path: Path) -> None:
+    """A ``Fin`` type may fill a family, and v0.97.0 left its axis in place."""
+    text = _SHAPE.replace("index Item = Easy | Hard\n\n", "").replace(
+        "Real[S.Rows, Item]", "Real[Fin 3, S.Rows]"
+    )
+    instance = (
+        "\nmodule Pair : Shape\n"
+        "    export family Rows : Type = Fin 2\n\n"
+        "module P = Spread(Pair)\n"
+    )
+    result = _run(tmp_path / "filled.qvr", (text + instance).encode())
+    written = (text + instance).replace("Rows : Type\n", "Rows : FinSet\n")
+    assert result.files[0].source == written.encode()
+
+
+_OBJECT_ITEM = """\
+signature Shape
+    object Rows : {ROWS}
+    alphabet Component
+    define rest() : Real[Component] !{}
+
+module Path(M : Shape)
+    export define table[m : Nat](times : Real[Fin m]) : Real[Fin m, M.Component] !{} =
+        let start <- M.rest()
+        return for i : Fin m, k : M.Component. times[i] + start[k]
+
+object Part : {neural, venous}
+
+module Linear : Shape
+    export object Rows : {FILL}
+    export object Component : Part
+    export define rest() : Real[Component] !{} =
+        return [10.0, 20.0]
+
+module P = Path(Linear)
+"""
+
+
+@pytest.mark.parametrize(
+    ("rows", "fill"),
+    [
+        ("FinSet 2", "{a, b}"),
+        ("FinSet 2", "FinSet 3"),
+        ("{a, b}", "FinSet 2"),
+        ("{a, b}", "{z, y}"),
+    ],
+)
+def test_an_object_of_a_signature_is_filled_as_declared(rows: str, fill: str) -> None:
+    """A signature's object names its axis, or not, in every instance alike.
+
+    v0.97.0 refused each of these modules with this text, recorded with the
+    released package, so an instance never named an axis that the signature
+    declares by its size.
+    """
+    text = _OBJECT_ITEM.replace("{ROWS}", rows).replace("{FILL}", fill)
+    with pytest.raises(ModuleError, match="object 'Rows' differs from the signature's"):
+        loads(text)
+
+
+def test_only_alphabets_are_read_as_alphabets(tmp_path: Path) -> None:
+    """The objects a signature or a file declares otherwise are not alphabets."""
+    path = tmp_path / "items.qvr"
+    text = _OBJECT_ITEM.replace("{ROWS}", "{a, b}").replace("{FILL}", "{a, b}")
+    unit = MigrationUnit.of(((str(path), text.encode()),), revision=hop.TARGET_REVISION)
+    (name,) = _alphabets(FileContext(unit=unit, path=str(path), notes=[]))
+    assert name.endswith("Component")
