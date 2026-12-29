@@ -1650,8 +1650,7 @@ def substitute(term: Term, substitution: Substitution, signature: Signature) -> 
     """Apply a substitution to the free variables of a term.
 
     It goes under binders by lifting the substitution, so a replacement is
-    never captured. The identity gives the term itself back without
-    visiting it. An argument at an index-sorted position names a
+    never captured. An argument at an index-sorted position names a
     variable and may only be renamed. The cost is the size of the term
     times the cost of weakening each replacement used under binders; the
     traversal uses an explicit stack.
@@ -1677,8 +1676,6 @@ def substitute(term: Term, substitution: Substitution, signature: Signature) -> 
         term that is not a variable, or an argument's kind does not match
         its position.
     """
-    if not substitution.sorts:
-        return term
     frames: list[
         tuple[Term, Substitution, tuple[tuple[str, tuple[str, ...]], ...]]
     ] = []

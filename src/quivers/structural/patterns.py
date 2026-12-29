@@ -846,7 +846,33 @@ def _abstract(
         },
         Counter(binders),
     )
-    return Solution(binders=binders, body=substitute(term, renaming, signature))
+    return Solution(binders=binders, body=_moved(term, renaming, signature))
+
+
+def _moved(term: Term, substitution: Substitution, signature: Signature) -> Term:
+    """A matched term under a substitution, itself under the identity.
+
+    A search matches a part of its input at every step, and most of these
+    parts keep their variables where they are. Such a part is shared, so a
+    step costs the size of the rule and not that of the input.
+
+    Parameters
+    ----------
+    term : Term
+        A term of the signature.
+    substitution : Substitution
+        The substitution.
+    signature : Signature
+        The signature.
+
+    Returns
+    -------
+    Term
+        The substituted term.
+    """
+    if not substitution.sorts:
+        return term
+    return substitute(term, substitution, signature)
 
 
 def instantiate_pattern(
@@ -958,7 +984,7 @@ def instantiate_pattern(
             images.append(value)
         moving = Substitution.weakening(passed).lift(solution.binders, signature)
         sorts = tuple(sort_of(image, signature) for image in images)
-        return substitute(
+        return _moved(
             solution.body,
             moving.then(Substitution.instantiating(sorts, images), signature),
             signature,
