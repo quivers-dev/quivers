@@ -62,6 +62,7 @@ from quivers.dsl.ast_nodes import (
     LetExprRecord,
     LetExprVar,
     LetFactorBinder,
+    LetFactorCase,
     LetStep,
     MarginalizeStep,
     ObserveStep,
@@ -111,6 +112,8 @@ from quivers.qiec.terms import (
     DistributionValue,
     FromOrdinal,
     Gather,
+    Projection,
+    TupleValue,
     Handle,
     HandlerReturnAddress,
     If,
@@ -1735,7 +1738,7 @@ def _reads_path(node: LetExprNode) -> bool:
 
 
 def _reads_records(expr: LetExprNode, heads: frozenset[str]) -> bool:
-    """Whether an expression builds a record or reads a field of a local.
+    """Whether an expression builds a record or reads a field of one.
 
     The compiled runtime holds a record as the product of its fields in
     declared order, which only the checked program knows, so such an
@@ -1751,11 +1754,12 @@ def _reads_records(expr: LetExprNode, heads: frozenset[str]) -> bool:
     Returns
     -------
     bool
-        Whether a record literal, or a path ``x.l`` of fields of a bound
-        name ``x``, occurs in the expression.
+        Whether a record literal, a path ``x.l`` of fields of a bound name
+        ``x``, or a field ``e.l`` of any other expression, such as
+        ``eigh(a).values``, occurs in the expression.
     """
     return any(
-        isinstance(node, LetExprRecord)
+        isinstance(node, LetExprRecord | LetExprProjection)
         or (
             isinstance(node, LetExprVar)
             and "." in node.name
@@ -3572,6 +3576,13 @@ class CallLowering:
             declared=self.declared,
         )
         item_type: TypeExpr | None = None
+        iterated = binding[1] if binding is not None else None
+        shared: dict[Local, Value] = {}
+        written: tuple[Local, Value] | None = None
+        if isinstance(iterated, Bind) and isinstance(iterated.first, Return):
+            # a source that is not a name is bound ahead of the calls
+            written = iterated.binder, iterated.first.value
+            iterated = iterated.then
         if isinstance(source, LetExprVar) and "." not in source.name:
             source_name = source.name
             source_type = self.local_types.get(source.name)
@@ -3587,7 +3598,15 @@ class CallLowering:
                     step.line,
                     step.col,
                 )
+            elif written is not None:
+                source_type = written[0].type
+                if _reads_records(source, frozenset()):
+                    source = lowering.expression(self.held(written[1]))
             source_name = _fresh(f"{step.name}_source", self.occupied)
+            if written is not None:
+                shared[written[0]] = Var(
+                    local=Local(name=source_name, type=written[0].type)
+                )
             lowering.steps.append(
                 LetStep(name=source_name, value=source, line=step.line, col=step.col)
             )
@@ -3608,10 +3627,92 @@ class CallLowering:
                 f"passes {len(function.body.args)} argument(s) to "
                 f"`{callee.name}`, which takes {len(callee.parameters)}"
             )
+        binders = (LetFactorBinder(var=index.name, index=TypeName(name=axis)),)
+
+        def tabulated(hint: str, type_: TypeExpr, entries: LetExprFactor) -> Value:
+            """Bind one entry per item and read the entry of the current one.
+
+            Parameters
+            ----------
+            hint : str
+                The preferred name.
+            type_ : TypeExpr
+                The type of one entry.
+            entries : LetExprFactor
+                The entries over the items.
+
+            Returns
+            -------
+            Value
+                The bound tensor at the item's index.
+            """
+            name = _fresh(hint, self.occupied)
+            lowering.steps.append(
+                LetStep(name=name, value=entries, line=step.line, col=step.col)
+            )
+            return Gather(
+                value=Var(local=Local(name=name, type=plate.lifted_type(type_))),
+                index=Var(local=index),
+                result_type=type_,
+            )
+
+        def stated(hint: str, type_: TypeExpr, values: tuple[Value, ...]) -> Value:
+            """The argument whose checked values the calls state.
+
+            Parameters
+            ----------
+            hint : str
+                The preferred name.
+            type_ : TypeExpr
+                The type of one item's argument.
+            values : tuple[Value, ...]
+                Each item's value, in order.
+
+            Returns
+            -------
+            Value
+                The value at the item's index; a product is the product of
+                its components, each tabulated by itself.
+            """
+            components = product_components(type_)
+            if components is not None:
+                return TupleValue(
+                    items=tuple(
+                        stated(
+                            f"{hint}_{position}",
+                            component,
+                            tuple(
+                                value.items[position]
+                                if isinstance(value, TupleValue)
+                                else Projection(
+                                    value=value,
+                                    position=position,
+                                    result_type=component,
+                                )
+                                for value in values
+                            ),
+                        )
+                        for position, component in enumerate(components)
+                    ),
+                    result_type=type_,
+                )
+            return tabulated(
+                hint,
+                type_,
+                LetExprFactor(
+                    binders=binders,
+                    cases=tuple(
+                        LetFactorCase(label=label, value=lowering.expression(value))
+                        for label, value in enumerate(values)
+                    ),
+                ),
+            )
+
         arguments: list[Value] = []
-        for parameter, argument in zip(
-            callee.parameters, function.body.args, strict=True
+        for position, (parameter, argument) in enumerate(
+            zip(callee.parameters, function.body.args, strict=True)
         ):
+            hint = f"{step.name}_{parameter.name}"
             applied = self.item_fields(
                 substitute_let_expr(argument, {function.param: item}),
                 item,
@@ -3619,26 +3720,28 @@ class CallLowering:
                 step.line,
                 step.col,
             )
-            lifted = plate.lifted_type(parameter.type)
-            name = _fresh(f"{step.name}_{parameter.name}", self.occupied)
-            lowering.steps.append(
-                LetStep(
-                    name=name,
-                    value=LetExprFactor(
-                        binders=(
-                            LetFactorBinder(var=index.name, index=TypeName(name=axis)),
-                        ),
-                        body=applied,
-                    ),
-                    line=step.line,
-                    col=step.col,
+            if not _reads_records(applied, frozenset()):
+                arguments.append(
+                    tabulated(
+                        hint,
+                        parameter.type,
+                        LetExprFactor(binders=binders, body=applied),
+                    )
                 )
-            )
+                continue
+            # a record built in place, or a field of one, is held in the
+            # declared order the checked call's argument states
+            values = _stated_arguments(iterated, callee, position, extent)
+            if values is None:
+                raise CallNotLowered(
+                    f"passes a record or a field of one to `{callee.name}`, "
+                    "and the checked call is unavailable"
+                )
             arguments.append(
-                Gather(
-                    value=Var(local=Local(name=name, type=lifted)),
-                    index=Var(local=index),
-                    result_type=parameter.type,
+                stated(
+                    hint,
+                    parameter.type,
+                    tuple(self.held(replace_locals(value, shared)) for value in values),
                 )
             )
         result = lowering.call(
@@ -3658,6 +3761,49 @@ class CallLowering:
             return tuple(lowering.steps)
         lowering.let(step.name, laws, result_type)
         return tuple(lowering.steps)
+
+
+def _stated_arguments(
+    iterated: Computation | None,
+    callee: NamedComputation,
+    position: int,
+    extent: int,
+) -> tuple[Value, ...] | None:
+    """The checked argument a traverse's calls pass at one position.
+
+    Parameters
+    ----------
+    iterated : Computation or None
+        The checked traverse, its source's binding removed: one call per
+        item in sequence.
+    callee : NamedComputation
+        The computation called.
+    position : int
+        The argument's position.
+    extent : int
+        The number of items.
+
+    Returns
+    -------
+    tuple[Value, ...] or None
+        The argument of each item's call in order; ``None`` when the
+        checked traverse is not one call per item.
+    """
+    calls: list[Call] = []
+    pending: list[Computation] = [] if iterated is None else [iterated]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Bind):
+            pending.extend((node.then, node.first))
+        elif isinstance(node, WithTraceAddresses):
+            pending.append(node.body)
+        elif isinstance(node, Call):
+            calls.append(node)
+        elif not isinstance(node, Return):
+            return None
+    if len(calls) != extent or any(call.callee != callee.id for call in calls):
+        return None
+    return tuple(call.arguments[position] for call in calls)
 
 
 def lower_calls(

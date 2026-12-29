@@ -172,6 +172,7 @@ from quivers.dsl.ast_nodes import (
     GroupedObserveEntry,
     LetExprBinOp,
     LetExprBool,
+    LetExprCaseValue,
     LetExprCall,
     LetExprIndex,
     LetExprLambda,
@@ -180,6 +181,7 @@ from quivers.dsl.ast_nodes import (
     LetFactorCase,
     LetExprLiteral,
     LetExprImaginary,
+    LetExprInjection,
     LetExprMethodCall,
     LetExprProjection,
     LetExprNode,
@@ -274,6 +276,7 @@ from quivers.dsl.composite_lets import (
     refuse_standalone_cell,
     scan_let_call,
 )
+from quivers.dsl.emit import let_expr_to_source
 from quivers.dsl.let_expr_traversal import (
     call_binding_name,
     positional_application,
@@ -1362,6 +1365,23 @@ def _uses_checked_tensors(
     )
 
 
+_CHECKED_FORMS = (
+    LetExprRecord,
+    LetExprProjection,
+    LetExprInjection,
+    LetExprCaseValue,
+    LetExprTabulation,
+    LetExprReduction,
+    QiecConstructorValue,
+)
+"""The let expressions evaluated from their checked types alone.
+
+The let compiler has no case for them: their values depend on a record's
+declared field order, a variant's alternatives, or the elements of an axis,
+which the text does not state. Every other variant it evaluates as written.
+"""
+
+
 def _writes_checked_tensors(
     decl: ProgramDecl,
     *,
@@ -1385,17 +1405,28 @@ def _writes_checked_tensors(
     Returns
     -------
     bool
-        True for a tabulation, a reduction over named axes, the element at a
-        position (``from_int``), a selection whose indices read the axes out
-        of their order, or an operation on finite arrows.
+        True for a tabulation, a reduction over named axes, a case, a draw
+        argument read from its checked type, the element at a position
+        (``from_int``), a selection whose indices read the axes out of their
+        order, or an operation on finite arrows.
     """
     for node in _authored_nodes(decl):
         # A local function can be called in a draw argument. The host step
         # interface only passes data, so keep the closure on the machine.
         # Hoisting a distribution argument can also produce a record
         # binding. Only the checked program knows the declared field order.
-        if isinstance(node, LetExprRecord) or (
+        # A case is a function wherever it is written.
+        if isinstance(node, LetExprRecord | LetExprCaseValue) or (
             isinstance(node, LetStep) and isinstance(node.value, LetExprLambda)
+        ):
+            return True
+        # A let is lowered from its checked form; a draw's argument is not.
+        if isinstance(node, DrawArgValue | DrawArgIndex) and any(
+            isinstance(item, _CHECKED_FORMS)
+            for expression in (
+                node.indices if isinstance(node, DrawArgIndex) else (node.value,)
+            )
+            for item in walk_let_expr(expression)
         ):
             return True
         if isinstance(node, LetExprTabulation | LetExprReduction):
@@ -12674,6 +12705,11 @@ class _ProgramsMixin:
         * `LetExprCall`: built-in or constructor mode.
         * `LetExprIndex`: tensor gather.
         * `QiecAnnotatedValue`: the value at its annotated type.
+
+        A record, a field of one, an injection, a case, a tabulation, a
+        reduction over named axes and a constructor are lowered from their
+        checked forms before a program's step is compiled here. In a body
+        that has none they are refused where they are written.
         """
         if isinstance(node, LetExprLiteral):
             # An integral literal is an integer tensor, so integer
@@ -13586,6 +13622,13 @@ class _ProgramsMixin:
                 return tensor[long_idx]
 
             return _index
+        if isinstance(node, _CHECKED_FORMS):
+            raise CompileError(
+                f"`{let_expr_to_source(node)}` is evaluated from its checked type, "
+                "which a step of a program has and this expression does not",
+                node.line,
+                node.col,
+            )
         raise CompileError(f"unknown let expression node: {type(node).__name__}")
 
     def _compile_define(self, decl: DefineDecl) -> None:
