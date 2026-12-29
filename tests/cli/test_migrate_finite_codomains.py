@@ -309,6 +309,69 @@ def test_a_documented_declaration_is_read_as_its_declaration(
     assert _migrated(source) == source.replace("-> Row", "-> Flagged")
 
 
+_GENERIC = f"""{_ROW}
+program same[A : Type](x : A) : Row -> Row
+    return x
+
+"""
+_AT_A_DEFINITION = "define applied = same[{}](v)\nexport applied\n"
+_AT_A_DRAW = """program main(v : {}) : Row -> Real 1
+    let y <- program same[{}](v)
+    return y
+
+export main
+"""
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        _AT_A_DEFINITION.format("Real[Fin 3]"),
+        _AT_A_DRAW.format("Real", "Real"),
+        _AT_A_DRAW.format("Real[Fin 3]", "Real[Fin 3]").replace("Real 1", "Real 3"),
+    ],
+    ids=["definition", "draw", "array-at-a-draw"],
+)
+def test_a_program_over_a_type_is_rewritten_where_it_is_written(use: str) -> None:
+    """Its return has a type only where the program is instantiated."""
+    source = _GENERIC + use
+    assert _migrated(source) == source.replace("-> Row", "-> Real 1")
+
+
+def test_an_instance_at_another_programs_parameter_is_refused() -> None:
+    """No codomain holds the values of a type parameter of the caller."""
+    source = _GENERIC + (
+        "program outer[B : Type](z : B) : Row -> Row\n"
+        "    let w <- program same[B](z)\n    return w\n\n"
+        "define applied = outer[Real](v)\nexport applied\n"
+    )
+    _refused(source, "line 3, column 1: .* of type B where line 7 instantiates it")
+
+
+def test_two_instances_that_return_one_element_share_a_codomain() -> None:
+    source = (
+        _GENERIC
+        + _AT_A_DRAW.format("Real", "Real")
+        + "\ndefine applied = same[Real[Fin 3]](v)\nexport applied\n"
+    )
+    assert _migrated(source) == source.replace("-> Row", "-> Real 1")
+
+
+@pytest.mark.parametrize("other", ["Bool", "Fin 4"])
+def test_two_instances_no_codomain_holds_are_refused(other: str) -> None:
+    """The second instance may fit the written set, and a rewrite would lose it."""
+    source = (
+        _GENERIC
+        + "define first = same[Real](v)\n"
+        + f"define second = same[{other}](w)\nexport first\nexport second\n"
+    )
+    _refused(
+        source,
+        rf"line 3, column 1: .* of type Real where line 6 .* of type {other} "
+        "where line 7 does",
+    )
+
+
 def test_a_table_of_tuples_is_returned_at_their_product() -> None:
     source = f"""{_ROW}program p : Row -> Row
     let k = for i : Fin 4. ((1.0, true), 3)
@@ -345,16 +408,6 @@ program p(x : Real) : Row -> Row * Row
     return (k, b)
 """
     assert _migrated(source) == source.replace("Row * Row", "Pair * Box[2]")
-
-
-def test_a_program_over_a_type_is_refused_at_the_instance() -> None:
-    source = f"""{_ROW}program s[T : Type](x : T) : Row -> Row
-    return x
-program p : Row -> Real 1
-    let y <- program s[Real](1.0)
-    return y
-"""
-    _refused(source, "<source>:5:4: .*program 's', instantiated here")
 
 
 _MODULE = f"""{_ROW}

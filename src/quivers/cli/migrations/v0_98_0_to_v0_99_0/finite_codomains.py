@@ -626,6 +626,78 @@ def _lengths(
     return found
 
 
+def _compared(
+    view: SchemaView, codomains: Sequence[LocatedCodomain]
+) -> list[tuple[str, dict[int, LocatedCodomain]]]:
+    """The comparison to rewrite each program's codomain factors for.
+
+    A program is compared at its own header, and a functor's then in each
+    application at the types of the arguments; its header's comparison has the
+    types its own scope writes. A program over a type parameter is compared
+    only where it is instantiated, which may be a definition, a draw or
+    another instance.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    codomains : Sequence[LocatedCodomain]
+        Every comparison of the file's finite factors.
+
+    Returns
+    -------
+    list[tuple[str, dict[int, LocatedCodomain]]]
+        Each program with a factor the return does not fit, in document
+        order, with such a comparison by the factor's position.
+
+    Raises
+    ------
+    MigrationError
+        If two instances of one program return values of different types at
+        the factor, since one codomain cannot hold both.
+    """
+    programs = {program: view.span(program) for program in _programs(view)}
+    places = {
+        program: tuple(line_column(view.source, offset) for offset in span)
+        for program, span in programs.items()
+    }
+    compared: dict[tuple[str, int], list[LocatedCodomain]] = {}
+    for factor in codomains:
+        written = (factor.factor_line, factor.factor_column + 1)
+        header = max(
+            (
+                program
+                for program, (start, end) in places.items()
+                if start <= written < end
+            ),
+            key=lambda program: programs[program],
+        )
+        compared.setdefault((header, factor.position), []).append(factor)
+    found: dict[str, dict[int, LocatedCodomain]] = {}
+    for (header, position), factors in compared.items():
+        line, column = places[header][0]
+        own = [factor for factor in factors if factor.program_line == line]
+        pending = [
+            factor for factor in own or factors if not (factor.fits or factor.counted)
+        ]
+        if not pending:
+            continue
+        chosen = pending[0]
+        other = next(
+            (factor for factor in factors if factor.elements != chosen.elements), None
+        )
+        if not own and other is not None:
+            raise MigrationError(
+                f"line {line}, column {column}: this program returns values of type "
+                f"{chosen.returned_type} where line {chosen.program_line} "
+                f"instantiates it and of type {other.returned_type} where line "
+                f"{other.program_line} does, and one codomain cannot hold both; "
+                "write a program for each type"
+            )
+        found.setdefault(header, {})[position] = chosen
+    return sorted(found.items(), key=lambda item: programs[item[0]])
+
+
 def finite_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
     """Write the space of the values each finite codomain factor receives.
 
@@ -650,31 +722,19 @@ def finite_codomains(view: SchemaView, context: FileContext) -> list[Edit]:
         write.
     """
     checked = context.unit.checked(context.path)
-    pending = [
-        factor
-        for factor in checked.codomains
-        if factor.finite and not factor.fits and not factor.counted
-    ]
+    pending = _compared(
+        view,
+        [item for item in (*checked.codomains, *checked.instances) if item.finite],
+    )
     unfixed = _unfixed_lengths(view, checked.draws)
     if not pending:
         return list(unfixed.values())
-    headers = {
-        line_column(view.source, view.span(program)[0])[0]: program
-        for program in _programs(view)
-    }
     declared: dict[str, tuple[int, str]] = {}
     edits: dict[tuple[int, int], Edit] = {
         (edit.start, edit.end): edit for edit in unfixed.values()
     }
-    for line in sorted({factor.program_line for factor in pending}):
-        program = headers[line]
-        # A functor's program is compared at its parameters' signatures, and
-        # then in each application at the types of the arguments. The first
-        # comparison has the types its own scope writes.
-        factors: dict[int, LocatedCodomain] = {}
-        for factor in pending:
-            if factor.program_line == line:
-                factors.setdefault(factor.position, factor)
+    for program, factors in pending:
+        line = line_column(view.source, view.span(program)[0])[0]
         first = factors[min(factors)]
         reported = tuple(factors.values())
         others = _shared_headers(view, program)

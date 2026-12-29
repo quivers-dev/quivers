@@ -773,6 +773,10 @@ class CheckedFile(ValueModel):
     codomains : tuple[LocatedCodomain, ...]
         Every program codomain factor of the file the compiler compared
         with its program's return, accepted or not.
+    instances : tuple[LocatedCodomain, ...]
+        Every such factor that does not hold what an instance of its program,
+        drawn in another program, returns there; ``program_line`` is the
+        draw's.
     codomain_draws : tuple[LocatedCodomainDraw, ...]
         Every draw the compiler binds at another type than its family's
         own, in the programs the check elaborated.
@@ -823,6 +827,9 @@ class CheckedFile(ValueModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     codomains: tuple[LocatedCodomain, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    instances: tuple[LocatedCodomain, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     codomain_draws: tuple[LocatedCodomainDraw, ...] = dx.field(
@@ -1527,39 +1534,30 @@ class MigrationUnit(ValueModel):
             TABULATION_OBSERVER.reset(tabulation_token)
             AXIS_OBSERVER.reset(token)
             FAMILY_ITEM_AXIS_OBSERVER.reset(item_token)
-        codomains: list[LocatedCodomain] = []
-        for factor in compared:
-            if accepts_codomain(self.revision, factor):
-                continue
-            program_place = flat.source_map.locate(
-                factor.program_line, factor.program_col
-            )
-            factor_place = flat.source_map.locate(factor.factor_line, factor.factor_col)
-            if (
-                program_place is None
-                or factor_place is None
-                or not _same_file(program_place.file, path)
-                or not _same_file(factor_place.file, path)
-            ):
-                continue
-            codomains.append(
-                LocatedCodomain(
-                    program_line=program_place.line,
-                    position=factor.position,
-                    factor_line=factor_place.line,
-                    factor_column=factor.factor_col,
-                    object_name=factor.object_name,
-                    elements=factor.element_tree,
-                    coordinate=factor.coordinate is not None,
-                    fits=factor.fits,
-                    returned=factor.returned,
-                    counted=factor.counted,
-                    finite=factor.finite,
-                    unpaired=factor.unpaired,
-                    program=factor.program,
-                    returned_type=factor.returned_type,
+        codomains = self._located_codomains(
+            flat,
+            path,
+            (
+                (item, place.file, place.line)
+                for item in compared
+                if (
+                    place := flat.source_map.locate(item.program_line, item.program_col)
                 )
-            )
+                is not None
+            ),
+        )
+        instances = self._located_codomains(
+            flat,
+            path,
+            (
+                (item, file, line)
+                for kept in refusals
+                for _, file, line, _ in [_diagnostic(kept.error)]
+                if file is not None
+                for item in kept.factors
+                if item not in compared
+            ),
+        )
         codomain_draws: list[LocatedCodomainDraw] = []
         for draw in drawn:
             place = flat.source_map.locate(draw.step_line, draw.step_col)
@@ -1609,7 +1607,8 @@ class MigrationUnit(ValueModel):
         return CheckedFile(
             observations=tuple(located),
             tabulations=tuple(tabulations),
-            codomains=tuple(codomains),
+            codomains=codomains,
+            instances=instances,
             codomain_draws=tuple(codomain_draws),
             element_parameters=tuple(element_parameters),
             draws=_located_draws(flat, path, reported),
@@ -1881,6 +1880,60 @@ class MigrationUnit(ValueModel):
                         f"{path}: a module body does not resolve: {error}"
                     ) from error
                 found.extend(checked.resolutions)
+        return tuple(found)
+
+    def _located_codomains(
+        self,
+        flat: FlatProgram,
+        path: str,
+        compared: Iterable[tuple[CodomainFactor, str, int]],
+    ) -> tuple[LocatedCodomain, ...]:
+        """The compared factors a file writes and compares, at their places.
+
+        Parameters
+        ----------
+        flat : FlatProgram
+            The checked program.
+        path : str
+            The checked file.
+        compared : Iterable[tuple[CodomainFactor, str, int]]
+            Each factor, with the file and line at which it was compared.
+
+        Returns
+        -------
+        tuple[LocatedCodomain, ...]
+            The factors the unit's revision compared too, in order. One
+            written or compared in another file is left to that file.
+        """
+        found: list[LocatedCodomain] = []
+        for factor, file, line in compared:
+            if accepts_codomain(self.revision, factor):
+                continue
+            written = flat.source_map.locate(factor.factor_line, factor.factor_col)
+            if (
+                written is None
+                or not _same_file(file, path)
+                or not _same_file(written.file, path)
+            ):
+                continue
+            found.append(
+                LocatedCodomain(
+                    program_line=line,
+                    position=factor.position,
+                    factor_line=written.line,
+                    factor_column=factor.factor_col,
+                    object_name=factor.object_name,
+                    elements=factor.element_tree,
+                    coordinate=factor.coordinate is not None,
+                    fits=factor.fits,
+                    returned=factor.returned,
+                    counted=factor.counted,
+                    finite=factor.finite,
+                    unpaired=factor.unpaired,
+                    program=factor.program,
+                    returned_type=factor.returned_type,
+                )
+            )
         return tuple(found)
 
     def holds(self, file: str) -> bool:
