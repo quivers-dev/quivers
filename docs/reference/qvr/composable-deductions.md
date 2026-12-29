@@ -1314,9 +1314,7 @@ define target(t : Same.Item) : Same.Item !{} =
 ```
 
 The check is sound and incomplete: a guard that calls a recursive computation the check
-does not prove total is refused even when the computation terminates. A recursive
-computation with static parameters is refused too, since a guard calls it at one closed
-type.
+does not prove total is refused even when the computation terminates.
 
 A signature states a member's type and not that it terminates, so a functor's body cannot
 prove its guard total on its own. The [checking program](../../semantics/functors.md), which
@@ -1432,10 +1430,50 @@ keyed by those variables.
 An expression in a conclusion is checked as a [guard](#inline-rule-guards) is, except
 that its result has the type of the slot it fills. It thus reads every variable at the
 type of the slots that variable fills, may call a member of a module parameter, and may
-call a recursive computation that Quivers proves total. In a `Nat` slot the value is a
+call a recursive computation that Quivers proves total, one defined by a derived `fold`
+among them. In a `Nat` slot the value is a
 position, and an instance whose expression is negative concludes nothing. A name the
 deduction declares as an atom or a constructor stands for that symbol, even where a
 computation in scope has the same name.
+
+Below, `mirror` exchanges the subtrees of every node with the fold that `deriving`
+generates, and the rule concludes the mirror image of the tree it matched:
+
+```qvr
+import std.semiring
+
+object Token : FinSet 1
+
+family Tree : Type deriving (Eq, Fold)
+    constructor Leaf : Tree
+    constructor Node : Tree, Tree -> Tree
+
+define mirror(t : Tree) : Tree !{} =
+    Tree.fold[Tree](leaf, node, t)
+where
+    define leaf(nothing : Unit) : Tree !{} =
+        return Leaf
+    define node(left : Tree, right : Tree) : Tree !{} =
+        return Node(right, left)
+
+deduction Flip[W = std.semiring.Boolean] : Token -> Token
+    constructor have : Tree -> Item
+    constructor got : Tree -> Item
+    rule tree : |- have(Node(Node(Leaf, Leaf), Leaf))
+    rule flip : have(T) |- got(mirror(T))
+
+define derives(goal : Flip.Item) : Bool !{} =
+    let result <- Flip.Certificate.search(Flip.weighted_nil, goal, 20, 1000)
+    case result
+        Flip.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "the mirror image is derived" =
+    expect derives(Flip.got(Node(Leaf, Node(Leaf, Leaf))))
+    expect not derives(Flip.got(Node(Node(Leaf, Leaf), Leaf)))
+```
 
 A premise matches values and computes none, so an expression in a premise is refused. A
 rule that relates a premise's value to a computed one binds the value to a variable and

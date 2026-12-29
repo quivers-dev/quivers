@@ -109,6 +109,7 @@ from quivers.dsl.meta.rule_sets import reflect_rules
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
 from quivers.dsl.compiler._deduction_presentation import DeductionPresentationError
 from quivers.dsl.compiler.structural import constant_type_expressions
+from quivers.dsl._postulates import postulated
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -2409,7 +2410,7 @@ class _MetaPhase:
             code="qiec-deriving",
         )
         return [
-            item.with_(statement=_postulate(item.statement))
+            item.with_(statement=postulated(item.statement))
             if self._stands_in(item.name)
             and isinstance(item.statement, QiecComputationDecl)
             else item
@@ -3419,40 +3420,6 @@ def _referenced_name(node: HeldValue) -> str | None:
     if isinstance(node, QiecConstructorValue | QiecConstructorPattern):
         return node.constructor
     return None
-
-
-def _postulate(declaration: QiecComputationDecl) -> QiecComputationDecl:
-    """A computation of the same type that is stated and never run.
-
-    Parameters
-    ----------
-    declaration : QiecComputationDecl
-        The computation.
-
-    Returns
-    -------
-    QiecComputationDecl
-        The computation with a call of itself as its body.
-    """
-    return declaration.with_(
-        body=QiecCallComputation(
-            callee=declaration.name,
-            static_arguments=tuple(
-                QiecTypeName(name=binder.name)
-                for binder in declaration.binders
-                if isinstance(binder, QiecTypeBinder)
-            ),
-            arguments=tuple(
-                LetExprVar(
-                    name=parameter.name, line=declaration.line, col=declaration.col
-                )
-                for parameter in declaration.parameters
-            ),
-            line=declaration.line,
-            col=declaration.col,
-        ),
-        locals=(),
-    )
 
 
 def _called_name(node: HeldValue) -> str | None:

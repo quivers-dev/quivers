@@ -89,6 +89,7 @@ from quivers.qiec._deduction_guards import (
     check_total_callees,
     inline_guard_calls,
     reached_callees,
+    reached_declarations,
 )
 from quivers.qiec.rules import RuleError
 from quivers.qiec.canonical import (
@@ -237,6 +238,7 @@ from quivers.qiec.index_sort_types import finite_index_sort, static_element
 from quivers.qiec.invariants import InternalInvariantError
 from quivers.qiec.terms import (
     Apply,
+    ApplyPure,
     FieldProjection,
     FromOrdinal,
     StaticElement,
@@ -257,7 +259,13 @@ from quivers.qiec.hefty import (
     elaborator_obstacle,
 )
 from quivers.qiec.tunneling import tunnel_body
-from quivers.qiec.elimination import annotated_type
+from quivers.qiec.elimination import (
+    EliminationError,
+    annotated_type,
+    eliminate,
+    higher_order_computations,
+    rewrite,
+)
 from quivers.qiec.types import (
     COMPLEX,
     SCALAR_TYPES,
@@ -267,6 +275,8 @@ from quivers.qiec.types import (
     VariantType,
     fin_extent,
 )
+from quivers.qiec.names import member_name
+from quivers.dsl._postulates import with_rules_postulated
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -803,23 +813,27 @@ def names_beside(module: surface.Module) -> frozenset[str]:
     )
 
 
-def written_callees(body: surface.QiecComputation) -> frozenset[str]:
-    """The computations a body calls, as it writes their names.
+def written_callees(declaration: surface.QiecComputationDecl) -> frozenset[str]:
+    """The computations a declaration calls, as it writes their names.
+
+    A call its local definitions make is its own, and a name it defines
+    locally names that definition in its body and in every other one.
 
     Parameters
     ----------
-    body : surface.QiecComputation
-        A computation's body.
+    declaration : surface.QiecComputationDecl
+        A computation's declaration.
 
     Returns
     -------
     frozenset of str
-        The callee of every call step of the body.
+        The callee of every call step of its body and of its local
+        definitions, without the names of those definitions.
     """
     found: set[str] = set()
     # each visited node is kept alive, so a later node cannot reuse its id
     seen: dict[int, dx.Model] = {}
-    pending: list[_SyntaxField] = [body]
+    pending: list[_SyntaxField] = [declaration.body]
     while pending:
         value = pending.pop()
         if isinstance(value, tuple | list | frozenset):
@@ -834,7 +848,10 @@ def written_callees(body: surface.QiecComputation) -> frozenset[str]:
         if isinstance(value, surface.QiecCallComputation):
             found.add(value.callee)
         pending.extend(getattr(value, name) for name in type(value).__field_specs__)
-    return frozenset(found)
+    return frozenset(
+        found.union(*(written_callees(local) for local in declaration.locals))
+        - {local.name for local in declaration.locals}
+    )
 
 
 class _GuardClosure(ValueModel):
@@ -854,6 +871,33 @@ class _GuardClosure(ValueModel):
     reached: frozenset[str]
     declarations: dict[str, surface.QiecComputationDecl] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
+RULE_FORM_MEMBER = "rule_form"
+"""The member of a computation that is its first-order copy for rules."""
+
+
+class _RuleBodies(ValueModel):
+    """The computations a module's rules evaluate.
+
+    Parameters
+    ----------
+    bodies : tuple of NamedComputation
+        The guards and views, and every computation they reach.
+    sources : dict of str to str
+        For each computation made in place of one the source declares, its
+        name and the name the source gives what it came from.
+    abstract : frozenset of ComputationId
+        Those a checking program states and does not define.
+    """
+
+    bodies: tuple[NamedComputation, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    sources: dict[str, str] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    abstract: frozenset[ComputationId] = dx.field(
+        default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -1913,6 +1957,8 @@ def declared_families(
 ) -> DeclaredFamilies:
     """Declare a module's families without checking any computation body.
 
+    What a rule evaluates is held at its type (`with_rules_postulated`).
+
     Parameters
     ----------
     module : surface.Module
@@ -1942,7 +1988,7 @@ def declared_families(
     """
     _refuse_module_statements(module, file_path)
     source = QvrQiecSource(
-        syntax=qiec_projection(module),
+        syntax=qiec_projection(with_rules_postulated(module)),
         module_name=module_name if module_name is not None else _module_name(file_path),
         file_path=file_path,
         elaborate_programs=False,
@@ -1999,7 +2045,7 @@ def declared_payloads(
     """
     _refuse_module_statements(prefix, file_path)
     source = QvrQiecSource(
-        syntax=qiec_projection(prefix),
+        syntax=qiec_projection(with_rules_postulated(prefix)),
         module_name=module_name,
         file_path=file_path,
         elaborate_programs=False,
@@ -3338,6 +3384,13 @@ class _Elaborator(
         # The computations a guard calls, lowered with the guards before the
         # module's other computations and kept as they were lowered.
         self._guard_callee_bodies: dict[str, NamedComputation] = {}
+        # The computations the bodies of the guards call, by identity, in the
+        # form the rules evaluate.
+        self._rule_callees: dict[ComputationId, NamedComputation] = {}
+        # The first-order copies rules call of computations that pass, take or
+        # return functions, which no declaration names, and the abstract ones.
+        self._rule_forms: tuple[NamedComputation, ...] = ()
+        self._abstract_rule_forms: tuple[ComputationId, ...] = ()
         # The abstract computations of a checking program that guards call,
         # by identity: members of module parameters, stated and not defined.
         self._abstract_guard_callees: dict[ComputationId, NamedComputation] = {}
@@ -3639,7 +3692,7 @@ class _Elaborator(
         text_relation_queries = declare_text_relation_queries(self)
         string_graph_queries = declare_string_graph_queries(self)
         programs = self._declare_programs()
-        computations = self._declare_computations()
+        computations = (*self._declare_computations(), *self._rule_forms)
         bodies = (
             *deductions,
             *outcome_keys,
@@ -3673,10 +3726,13 @@ class _Elaborator(
                 declared_families=tuple(self.declared_families),
                 declared_bijectors=tuple(self.declared_bijectors),
                 checking=self.source.syntax.checking,
-                abstract=tuple(
-                    body.id
-                    for body in bodies
-                    if body.name in frozenset(self.source.syntax.abstract)
+                abstract=(
+                    *(
+                        body.id
+                        for body in bodies
+                        if body.name in frozenset(self.source.syntax.abstract)
+                    ),
+                    *self._abstract_rule_forms,
                 ),
             )
         )
@@ -4855,7 +4911,7 @@ class _Elaborator(
         reached = set(guards & declarations.keys())
         pending = list(reached)
         while pending:
-            for callee in written_callees(declarations[pending.pop()].body):
+            for callee in written_callees(declarations[pending.pop()]):
                 if callee in declarations and callee not in reached:
                     reached.add(callee)
                     pending.append(callee)
@@ -4892,11 +4948,23 @@ class _Elaborator(
             for view in rule.views
         }
         self._declare_computation_signatures(only=closure.reached)
-        bodies = self._declare_computations(only=closure.reached)
+        lowered = self._declare_computations(only=closure.reached)
+        for body in lowered:
+            if body.name not in closure.guards:
+                self._guard_callee_bodies[body.name] = body
+        read = self._without_functions(lowered, closure)
+        bodies = read.bodies
         by_id = {body.id: body for body in bodies}
-        abstract = frozenset(self.source.syntax.abstract)
+        self._rule_callees = {
+            body.id: body for body in bodies if body.name not in closure.guards
+        }
+        # A refusal names a computation as the source does.
+        named = {
+            identity: body.with_(name=read.sources.get(body.name, body.name))
+            for identity, body in by_id.items()
+        }
         self._abstract_guard_callees = {
-            body.id: body for body in bodies if body.name in abstract
+            body.id: body for body in bodies if body.id in read.abstract
         }
         # Lowering a body may generate families (the selector of a `case`
         # without a motive), so the carriers are read after it.
@@ -4905,10 +4973,9 @@ class _Elaborator(
         )
         for body in bodies:
             if body.name not in closure.guards:
-                self._guard_callee_bodies[body.name] = body
                 continue
             try:
-                guard = inline_guard_calls(body, by_id, self._abstract_guard_callees)
+                guard = inline_guard_calls(body, named, self._abstract_guard_callees)
                 total = {
                     item.id: item
                     for item in reached_callees(
@@ -4932,6 +4999,155 @@ class _Elaborator(
                     code=error.code or "qiec-deduction-rule-guard",
                 )
             self._deduction_guard_bodies[body.name] = guard
+
+    def _without_functions(
+        self, bodies: tuple[NamedComputation, ...], closure: _GuardClosure
+    ) -> _RuleBodies:
+        """The computations guards reach, with no function value left in them.
+
+        A guard is decided on first-order values by readers that hold no
+        closure, and its totality is proved from the calls its computations
+        make. Of each computation a guard reaches that passes, takes or
+        returns a function, the rules therefore call a copy of their own in
+        first-order form (`quivers.qiec.elimination.eliminate`), where a call
+        that passes a function calls its callee specialized to it, and each
+        call an application would make is a call the proof reads. The
+        computation itself stays as it is for the module's other callers.
+
+        Parameters
+        ----------
+        bodies : tuple of NamedComputation
+            The guards and every computation they reach, as lowered.
+        closure : _GuardClosure
+            Their declarations.
+
+        Returns
+        -------
+        _RuleBodies
+            What the rules evaluate. A computation that performs effects is
+            left as it is, since no guard may reach one.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            With code ``qiec-deduction-rule-guard`` if a computation has no
+            first-order form.
+        """
+        stated = frozenset(self.source.syntax.abstract)
+        abstract = frozenset(body.id for body in bodies if body.name in stated)
+        higher = higher_order_computations(bodies)
+        if not higher or any(body.type.effects.entries for body in bodies):
+            return _RuleBodies(bodies=bodies, abstract=abstract)
+        registry = self.registry
+        copies: dict[ComputationId, tuple[ComputationId, str]] = {}
+        written: dict[str, str] = {}
+        for body in bodies:
+            if body.id in higher and body.name not in closure.guards:
+                name = member_name(body.name, RULE_FORM_MEMBER)
+                copies[body.id] = (ComputationId.derive("rule-form", body.id), name)
+                written[name] = body.name
+
+        def redirected(original: object, node: object) -> object:
+            """Call a copy where its original is called.
+
+            Parameters
+            ----------
+            original : object
+                The node before its children were rewritten.
+            node : object
+                The node after its children were rewritten.
+
+            Returns
+            -------
+            object
+                The call of the copy, or the incoming node.
+            """
+            if isinstance(node, Call) and node.callee in copies:
+                callee, name = copies[node.callee]
+                return node.with_(callee=callee, name=name)
+            if isinstance(node, ApplyPure) and node.callee in copies:
+                return node.with_(callee=copies[node.callee][0])
+            return node
+
+        read = tuple(
+            rewrite(body, redirected)
+            if body.id not in copies
+            else rewrite(body, redirected).with_(
+                id=copies[body.id][0], name=copies[body.id][1]
+            )
+            for body in bodies
+        )
+        families, constructors = reached_declarations(
+            read[0],
+            {item.type_constructor: item for item in registry.families.values()},
+            registry.constructors,
+            bodies=read[1:],
+        )
+        module = QiecModule(
+            module=self.source.module_name,
+            source_protocol=QVR_SOURCE_VERSION,
+            index_sorts=tuple(self.index_sorts.values()),
+            families=families,
+            constructors=constructors,
+            computations=read,
+            checking=self.source.syntax.checking,
+            abstract=tuple(
+                copies[identity][0] if identity in copies else identity
+                for identity in sorted(abstract)
+            ),
+        )
+        try:
+            translated = eliminate(module)
+        except EliminationError as error:
+            name = written.get(error.computation, error.computation)
+            self._fail(
+                closure.declarations.get(name, self.source.syntax),
+                f"computation {name!r}, which a rule evaluates, {error.reason}",
+                code="qiec-deduction-rule-guard",
+            )
+        blamed = closure.declarations[bodies[0].name]
+        declared = {family.id for family in families}
+        for family in translated.module.families:
+            if family.id not in declared:
+                self._register_generated(
+                    family,
+                    tuple(
+                        constructor
+                        for constructor in translated.module.constructors
+                        if constructor.family == family.id
+                    ),
+                    blamed,
+                )
+        present = {body.id for body in bodies}
+        made = tuple(
+            body for body in translated.module.computations if body.id not in present
+        )
+        for body in made:
+            signature = ComputationSignature(
+                id=body.id,
+                name=body.name,
+                telescope=body.telescope,
+                parameters=tuple(parameter.type for parameter in body.parameters),
+                result=body.type.result,
+                effects=body.type.effects,
+            )
+            self.registry.register_computation(signature)
+            self.computation_signatures[body.name] = signature
+        self._rule_forms = made
+        self._abstract_rule_forms = tuple(
+            identity
+            for identity in translated.module.abstract
+            if identity not in present
+        )
+        return _RuleBodies(
+            bodies=translated.module.computations,
+            sources={
+                body.name: written.get(source, source)
+                for body in made
+                for source in (translated.source_name(body.name),)
+            },
+            abstract=frozenset(translated.module.abstract),
+        )
 
     def _computation_id(self, name: str) -> ComputationId:
         """The identity of a computation of the program.

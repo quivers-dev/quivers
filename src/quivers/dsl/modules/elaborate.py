@@ -71,6 +71,7 @@ from quivers.dsl.ast_nodes import (
     LetExprCall,
     LetExprNode,
     LetExprVar,
+    ObjectEffectApply,
     QiecCallComputation,
     QiecComputationDecl,
     QiecComputationSpec,
@@ -4737,9 +4738,22 @@ class ModuleSystem:
             if isinstance(part, DeductionSignatureDecl | DeductionDecl)
             for item in part.item_constructors
         )
+        computations = self._rule_computations(
+            part
+            for part in (*parts, deduction)
+            if isinstance(part, DeductionSignatureDecl | DeductionDecl)
+        )
         try:
             module = compose_deductions(
-                Module(statements=(*sorts.values(), *data, *parts, deduction))
+                Module(
+                    statements=(
+                        *sorts.values(),
+                        *data,
+                        *computations,
+                        *parts,
+                        deduction,
+                    )
+                )
             )
         except CompositionError as error:
             raise module_error(
@@ -4818,6 +4832,49 @@ class ModuleSystem:
         statement = self.declaration(symbol, "checking")
         if statement is not None:
             found[identity] = statement
+
+    def _rule_computations(
+        self, parts: Iterable[DeductionSignatureDecl | DeductionDecl]
+    ) -> tuple[QiecComputationDecl, ...]:
+        """The declarations of the computations that rules call.
+
+        A rule's conclusion and its guard may call computations, which
+        composing the rule tells from the deduction's symbols by their
+        declarations.
+
+        Parameters
+        ----------
+        parts : Iterable[DeductionSignatureDecl | DeductionDecl]
+            The deduction and what it extends, with flat names.
+
+        Returns
+        -------
+        tuple[QiecComputationDecl, ...]
+            Each computation a rule applies, once.
+        """
+        names: dict[str, None] = {}
+        for part in parts:
+            names.update(dict.fromkeys(item.reference for item in part.opened))
+            for rule in part.rules:
+                stack: list[dx.Model] = [rule.conclusion]
+                if rule.guard is not None:
+                    stack.append(rule.guard)
+                while stack:
+                    current = stack.pop()
+                    if isinstance(current, ObjectEffectApply):
+                        names[current.effect] = None
+                    elif isinstance(current, LetExprCall):
+                        names[current.func] = None
+                    stack.extend(ast_children(current))
+        found: dict[str, QiecComputationDecl] = {}
+        for name in names:
+            symbol = self._named.get(name)
+            if symbol is None:
+                continue
+            declaration = self.declaration(symbol, "checking")
+            if isinstance(declaration, QiecComputationDecl):
+                found[declaration.name] = declaration
+        return tuple(found.values())
 
     def _slot_data(
         self, constructors: Iterable[DeductionItemConstructor]

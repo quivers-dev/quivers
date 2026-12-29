@@ -91,7 +91,7 @@ class SchemaCalls:
         needed = {name}
         pending = [name]
         while pending:
-            for child in written_callees(declarations[pending.pop()].body):
+            for child in written_callees(declarations[pending.pop()]):
                 if child in declarations and child not in needed:
                     needed.add(child)
                     pending.append(child)

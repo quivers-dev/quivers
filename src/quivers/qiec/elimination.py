@@ -118,6 +118,7 @@ from quivers.qiec.kinds import (
     TypeBinder,
 )
 from quivers.qiec.module import (
+    called_computations,
     NamedComputation,
     QiecModule,
     _WeakenedComputation,
@@ -585,6 +586,41 @@ def is_first_order(module: QiecModule) -> bool:
         _higher(item)
         for item in (*module.constructors, *module.effects, *module.handlers)
     )
+
+
+def higher_order_computations(
+    computations: tuple[NamedComputation, ...],
+) -> frozenset[ComputationId]:
+    """The computations whose first-order form is another computation.
+
+    Parameters
+    ----------
+    computations : tuple[NamedComputation, ...]
+        Computations of one module.
+
+    Returns
+    -------
+    frozenset[ComputationId]
+        Each that holds a row, a record, a variant, or a function, or states
+        a row predicate, and each that calls such a one among them, directly
+        or through others.
+    """
+    callers: dict[ComputationId, set[ComputationId]] = {}
+    for computation in computations:
+        for callee in called_computations(computation.body):
+            callers.setdefault(callee, set()).add(computation.id)
+    pending = [
+        computation.id
+        for computation in computations
+        if computation.predicates or _higher(computation)
+    ]
+    found: set[ComputationId] = set()
+    while pending:
+        identity = pending.pop()
+        if identity not in found:
+            found.add(identity)
+            pending.extend(callers.get(identity, ()))
+    return frozenset(found)
 
 
 # ---------------------------------------------------------------------------
@@ -1955,7 +1991,8 @@ class _ClosureConverter:
     sources : list[tuple[str, str]]
         The generated-name table, extended in place.
     registry : KernelRegistry
-        The module's declarations, which give each case branch's givens.
+        The module's declarations, which give each case branch's givens, and
+        whose families a closure family's name may not repeat.
     """
 
     def __init__(
@@ -1970,6 +2007,7 @@ class _ClosureConverter:
         self.sources = sources
         self.registry = registry
         self.families: dict[FunctionType, _ClosureFamily] = {}
+        self.taken = {family.name for family in registry.families.values()}
         self.lifted: list[NamedComputation] = []
         self.serial = 0
 
@@ -1989,10 +2027,10 @@ class _ClosureConverter:
         existing = self.families.get(function_type)
         if existing is not None:
             return existing
-        name = f"__Closure_{len(self.families) + 1}"
+        name = _fresh_name("__Closure", self.taken)
         created = _ClosureFamily(
             family=FamilyDecl(
-                id=FamilyId.derive(self.module, "closure", function_type),
+                id=FamilyId.derive(self.module, "closure", name, function_type),
                 name=name,
                 parameters=(),
                 indices=(),
@@ -3674,6 +3712,7 @@ def eliminate(
         entries=tuple(eraser.term(item) for item in module.entries),
         declared_families=tuple(eraser.law(item) for item in module.declared_families),
     )
+    present = {family.id for family in declared.families}
     families, constructors = _used_families(
         (
             *computations,
@@ -3693,6 +3732,8 @@ def eliminate(
             *(
                 (family.family, family.constructors)
                 for family in eraser.variants.values()
+                # one a translated part of the module already declares
+                if family.family.id not in present
             ),
         ),
         closure_constructors,

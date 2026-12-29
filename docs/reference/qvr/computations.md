@@ -540,8 +540,16 @@ is unrelated to its arguments.
 The check is sound and incomplete. It proves no recursion on an `Int`, so `triangle`
 cannot be called from a guard even though it stops, and a decrease that only the body of
 a called computation shows, such as recurring on the result of a helper that removes a
-constructor, is not seen. A recursive computation with static parameters is refused
-where totality is required, since a guard calls it at one closed type.
+constructor, is not seen. A recursive computation with static parameters is checked at
+the static arguments a guard calls it at.
+
+A computation that takes, returns or builds functions, such as the `fold` a
+[`deriving`](meta-and-deriving.md#fold) clause generates, is checked in its first-order
+form: a call that passes a known function calls the computation specialized to that
+function, and an application of a function chosen at run time is a `case` on the functions
+it may be. Each application is thereby a call the check reads, and a cycle that passes
+through a function, held in a constructor's field or passed as an argument, is refused as
+any other cycle is.
 
 ## Entry points
 
