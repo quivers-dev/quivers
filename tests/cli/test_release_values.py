@@ -418,6 +418,7 @@ _INSIDE_AND_OUTSIDE: dict[str, tuple[HeldValue, HeldValue]] = {
     "real": (-1.0, float("inf")),
     "extended_real": (float("inf"), float("nan")),
     "simplex": (torch.tensor([0.25, 0.75]), torch.tensor([1.25, -0.25])),
+    "simplex_open": (torch.tensor([0.25, 0.75]), torch.tensor([0.0, 1.0])),
     "unit_interval": (1.0, 1.5),
     "unit_interval_half_open": (0.0, 1.0),
     "unit_interval_open": (0.5, 0.0),
