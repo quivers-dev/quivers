@@ -710,10 +710,10 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
 
 
 _NAMED_LAWS = "_quivers_named_laws"
-"""Where a body keeps the family and bijector names `_named_laws` found in it."""
+"""Where a body keeps the family and bijector names `named_laws` found in it."""
 
 
-def _named_laws(body: Computation) -> frozenset[str]:
+def named_laws(body: Computation) -> frozenset[str]:
     """The distribution families and bijectors a body constructs.
 
     A body is immutable, so it is walked once and keeps what was found.
@@ -935,7 +935,7 @@ def _execution_reachability(
         body = bodies.pop()
         pending.extend(called_computations(body))
         if members:
-            for name in _named_laws(body):
+            for name in named_laws(body):
                 pending.extend(members.get(name, ()))
         for handler in installed_handlers(body):
             if handler in found:

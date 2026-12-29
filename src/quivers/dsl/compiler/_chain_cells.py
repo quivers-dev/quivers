@@ -22,7 +22,7 @@ from quivers.dsl.ast_nodes import (
     ProgramDecl,
     ProgramStep,
 )
-from quivers.dsl.compiler._call_lowering import FirstOrderForms, lower_calls
+from quivers.dsl.compiler._call_lowering import ProgramForms, lower_calls
 from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.markov_chains import (
     GaussianChain,
@@ -190,7 +190,7 @@ def lower_chain_cell(
     cell: MarkovCell,
     gaussian: GaussianChain | None,
     row: ChainRow | None,
-    forms: FirstOrderForms | None,
+    forms: ProgramForms | None,
     cards: dict[str, int],
     occupied: set[str],
     extents: dict[str, tuple[int, ...]],
@@ -207,8 +207,8 @@ def lower_chain_cell(
         The transition and observations of a chain with Gaussian messages.
     row : ChainRow | None
         The chain's checked row.
-    forms : FirstOrderForms | None
-        The forms of the checked module holding the callees.
+    forms : ProgramForms | None
+        The forms of the chain's row program.
     cards : dict[str, int]
         The cardinality of every finite object.
     occupied : set[str]

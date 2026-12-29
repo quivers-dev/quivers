@@ -53,7 +53,7 @@ from quivers.dsl.deduction_composition import CompositionError, compose_deductio
 from quivers.dsl.latent_weights import LatentWeightsError, expand_latent_weights
 from quivers.dsl.theories import TheoryError, TheoryLayer
 from quivers.dsl.compiler._axis_layouts import LawArgument
-from quivers.dsl.compiler._call_lowering import FirstOrderForms, holds_positions
+from quivers.dsl.compiler._call_lowering import FirstOrderForms, ProgramForms
 from quivers.dsl.compiler._deduction_positions import position_slots
 from quivers.dsl.semirings import (
     SEMIRING_THEORY,
@@ -147,7 +147,7 @@ from quivers.continuous.declared_bijections import declared_bijector_catalog_ent
 from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
-from quivers.qiec.elimination import first_order_module, nodes
+from quivers.qiec.elimination import nodes
 from quivers.qiec.numbers import number_kind
 from quivers.qiec.terms import PlateAxis
 from quivers.qiec.programs import ProgramEntry
@@ -231,13 +231,13 @@ def _output_types(
     return tuple(zip(names, factors, strict=True))
 
 
-def _held_types(module: QiecModule, entry: ProgramEntry) -> dict[str, TypeExpr]:
+def _held_types(forms: ProgramForms, entry: ProgramEntry) -> dict[str, TypeExpr]:
     """The types a program's compiled steps hold its structured data at.
 
     Parameters
     ----------
-    module : QiecModule
-        The checked module.
+    forms : ProgramForms
+        The program's forms.
     entry : ProgramEntry
         The program's entry in it.
 
@@ -258,8 +258,7 @@ def _held_types(module: QiecModule, entry: ProgramEntry) -> dict[str, TypeExpr]:
     if not structured:
         return {}
     held = program_computation(
-        first_order_module(module, elements=holds_positions(module, entry.name)),
-        entry.name,
+        forms.translated(forms.holds_positions(entry.name)), entry.name
     )
     return {
         parameter.name: parameter.type
@@ -1819,10 +1818,13 @@ class Compiler(
     ) -> None:
         from quivers.dsl._data_inference import external_index_bounds
 
+        forms = self._forms
+        assert forms is not None and forms.module is module, "the module compiled"
         target.input_contract = entry
         if isinstance(target, MonadicProgram):
             target.host_output_types = _output_types(module, entry)
-            target.host_held_types = _held_types(module, entry)
+            if not isinstance(target, CheckedProgram):
+                target.host_held_types = _held_types(forms.of(entry.name), entry)
         target.host_index_bounds = external_index_bounds(module, entry)
         target.host_data_types = {
             parameter.name: parameter.type

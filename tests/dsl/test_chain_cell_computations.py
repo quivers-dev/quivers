@@ -366,7 +366,7 @@ program law[n : Nat](xs : Real[Fin n]) : Row -> Real 1
 """
     module = parse(source)
     (program,) = [item for item in module.statements if isinstance(item, ProgramDecl)]
-    forms = FirstOrderForms(lower_qvr_to_qiec(module))
+    forms = FirstOrderForms(lower_qvr_to_qiec(module)).of("law")
     given = StaticSubstitution(indices=(("n", IndexLiteral(value=3, sort=NAT)),))
     for statics, lowers in ((StaticSubstitution(), False), (given, True)):
         steps, refusal, _, _ = lower_calls(

@@ -4791,10 +4791,23 @@ class _ProgramsMixin:
             for name, obj in self._objects.items()
             if isinstance(obj, FinSet)
         }
+        applied = self._instantiated_program_contracts.get(program)
+        if applied is not None and applied[0].name != program:
+            # A template's application compiles the body lowered when the
+            # template was declared, after `_compile_program_template_call`
+            # refused any call left in it, so no step of it is lowered here.
+            # The checked module has no program of its generated name to
+            # lower one from.
+            raise CompileError(
+                f"the application of program {applied[0].name!r} has a step "
+                "that was not lowered with its declaration",
+                decl.line,
+                decl.col,
+            )
         lowered, refusal, site_plates, extents = lower_calls(
             program,
             steps,
-            forms,
+            forms.of(program),
             cards,
             _names_in(steps) | parameters,
         )
@@ -7984,7 +7997,11 @@ class _ProgramsMixin:
                 cell,
                 gaussian,
                 row,
-                None if module is None else self._forms,
+                (
+                    None
+                    if row is None or module is None or self._forms is None
+                    else self._forms.of(row.program)
+                ),
                 cards,
                 _names_in((*cell.prefix, cell.block)),
                 extents,

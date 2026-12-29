@@ -3664,8 +3664,27 @@ def eliminate(
         copies.update(function_specializer.copies)
     original = {computation.id for computation in module.computations}
     computations = _reachable(computations, original, enumeration.of((), handlers))
+    # Erasing a declaration can generate a family of its own, so every
+    # declaration is erased before the generated families are listed.
+    declared = module.with_(
+        families=tuple(eraser.term(item) for item in module.families),
+        constructors=tuple(eraser.term(item) for item in module.constructors),
+        effects=tuple(eraser.term(item) for item in module.effects),
+        instances=tuple(eraser.term(item) for item in module.instances),
+        entries=tuple(eraser.term(item) for item in module.entries),
+        declared_families=tuple(eraser.law(item) for item in module.declared_families),
+    )
     families, constructors = _used_families(
-        (*computations, *handlers),
+        (
+            *computations,
+            *handlers,
+            *declared.families,
+            *declared.constructors,
+            *declared.effects,
+            *declared.instances,
+            *declared.entries,
+            *declared.declared_families,
+        ),
         (
             *(
                 (family.family, tuple(item for item, _, _ in family.constructors))
@@ -3677,21 +3696,12 @@ def eliminate(
             ),
         ),
         closure_constructors,
-        module,
-        eraser,
     )
-    draft = module.with_(
-        families=(*(eraser.term(item) for item in module.families), *families),
-        constructors=(
-            *(eraser.term(item) for item in module.constructors),
-            *constructors,
-        ),
-        effects=tuple(eraser.term(item) for item in module.effects),
-        instances=tuple(eraser.term(item) for item in module.instances),
+    draft = declared.with_(
+        families=(*declared.families, *families),
+        constructors=(*declared.constructors, *constructors),
         handlers=handlers,
         computations=computations,
-        entries=tuple(eraser.term(item) for item in module.entries),
-        declared_families=tuple(eraser.law(item) for item in module.declared_families),
         abstract=module.abstract_among(computations, copies),
         # The closures' families are not erased, so a module that held
         # elements as ordinals has only its axes erased.
@@ -3787,26 +3797,20 @@ def _reachable(
 
 
 def _used_families(
-    declarations: tuple[NamedComputation | HandlerDef, ...],
+    declarations: tuple[QiecModel, ...],
     generated: tuple[tuple[FamilyDecl, tuple[ConstructorDecl, ...]], ...],
     closure_constructors: Mapping[ConstructorId, ConstructorDecl],
-    module: QiecModule,
-    eraser: _Eraser,
 ) -> tuple[tuple[FamilyDecl, ...], tuple[ConstructorDecl, ...]]:
     """The generated families the translation still mentions.
 
     Parameters
     ----------
-    declarations : tuple[NamedComputation | HandlerDef, ...]
-        The surviving computations and handlers.
+    declarations : tuple[QiecModel, ...]
+        Everything the translation declares, erased.
     generated : tuple[tuple[FamilyDecl, tuple[ConstructorDecl, ...]], ...]
         Each generated family and its constructors.
     closure_constructors : Mapping[ConstructorId, ConstructorDecl]
         The erased closure constructors.
-    module : QiecModule
-        The source module, whose declarations may mention a family.
-    eraser : _Eraser
-        The erasure, for the source declarations.
 
     Returns
     -------
@@ -3815,29 +3819,27 @@ def _used_families(
         and their constructors.
     """
     by_type = {
-        family.type_constructor.id: (family, items) for family, items in generated
+        family.type_constructor.id: tuple(
+            closure_constructors.get(item.id, item) for item in items
+        )
+        for family, items in generated
     }
     used: set[object] = set()
-    pending: list[object] = [
-        *declarations,
-        *(eraser.term(item) for item in (*module.constructors, *module.effects)),
-    ]
+    pending: list[object] = list(declarations)
     while pending:
         root = pending.pop()
         for node in nodes(root):
             if isinstance(node, TypeApplication) and node.constructor.id in by_type:
                 if node.constructor.id not in used:
                     used.add(node.constructor.id)
-                    pending.extend(by_type[node.constructor.id][1])
+                    pending.extend(by_type[node.constructor.id])
     families: list[FamilyDecl] = []
     constructors: list[ConstructorDecl] = []
-    for family, items in generated:
+    for family, _ in generated:
         if family.type_constructor.id not in used:
             continue
         families.append(family)
-        constructors.extend(
-            closure_constructors.get(item.id, eraser.term(item)) for item in items
-        )
+        constructors.extend(by_type[family.type_constructor.id])
     return tuple(families), tuple(constructors)
 
 

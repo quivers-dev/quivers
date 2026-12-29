@@ -149,7 +149,7 @@ from quivers.qiec.holes import holes_in
 from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
-    _named_laws,
+    named_laws,
     _recheck_bodies,
     _value_functions,
     declaration_registry,
@@ -2450,7 +2450,7 @@ def _check_expression(module: QiecModule, term: NamedComputation) -> bool:
         or term.type.effects.tail is not None
         or module.checking
         or _value_functions(term.body)
-        or _named_laws(term.body)
+        or named_laws(term.body)
         or holes_in(term.body)
         or any(
             old.name == term.name or old.id == term.id for old in module.computations

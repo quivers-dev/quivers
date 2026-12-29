@@ -102,16 +102,26 @@ def _checking(form: str) -> QiecModule:
 def test_a_module_checked_through_signatures_reaches_state_specialization(
     form: str,
 ) -> None:
-    """The specialization checks the erased module it is given."""
+    """The specialization checks the erased module it is given.
+
+    The load translates only what a compiled program reaches, and that
+    specializes no state here, so the test translates the whole module and
+    discharges its handlers.
+    """
     with CallCounter({"specialize": state_specialization._specialize_state}) as calls:
         module = _checking(form)
-    assert calls.counts["specialize"] > 0
+    assert calls.counts["specialize"] == 0
     for elements in (False, True):
         erased = first_order_module(module, elements=elements)
         assert erased.checking and erased.erasure is not None
         assert erased.erasure.elements is elements
         validate_module(erased)
-        validate_module(discharge_first_order(erased).module)
+        with CallCounter(
+            {"specialize": state_specialization._specialize_state}
+        ) as calls:
+            discharged = discharge_first_order(erased).module
+        assert calls.counts["specialize"] > 0
+        validate_module(discharged)
 
 
 @_FORMS

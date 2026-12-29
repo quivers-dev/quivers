@@ -2519,7 +2519,7 @@ programs = [
 ]
 
 [[uncompiled]]
-cause = "its module has no first-order form"
+cause = "it reaches a computation with no first-order form"
 reason = "A computation of the module takes a function over a row of effects that stays open, so no first-order form of it exists. Its values and the reference machine's density are compared."
 programs = [
     "embedded/tests/qiec/test_elimination_line_687_3.qvr composed",

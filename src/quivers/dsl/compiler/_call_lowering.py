@@ -100,6 +100,7 @@ from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.erasure import FiniteLayout, module_layout
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec._program_scope import program_scope
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -1326,41 +1327,14 @@ def _program_computation(module: QiecModule, program: str) -> NamedComputation |
     )
 
 
-def holds_positions(module: QiecModule, program: str) -> bool:
-    """Whether a program's compiled steps hold finite elements as positions.
-
-    They do, except in a program whose own static parameters decide which
-    types are finite: ``x : Opt[T]`` is a position at ``Bool`` and a value of
-    its own at ``Real``. Each application of such a program has a form with
-    positions; the program itself, which no application has fixed, holds
-    every element as the value it is.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The checked module.
-    program : str
-        The program's name.
-
-    Returns
-    -------
-    bool
-        Whether the erased module keeps the program's computation.
-    """
-    return (
-        _program_computation(module, program) is None
-        or _program_computation(first_order_module(module), program) is not None
-    )
-
-
 class FirstOrderForms:
-    """The first-order forms of one checked module, each derived once.
+    """The first-order forms of one checked module's programs.
 
-    Every program of a module is compiled from the same forms: the module
-    translated to first order, with elements of finite types held as
-    positions or as themselves, and the discharge of its handlers. A
-    compiler makes one of these per checked module and hands it to the
-    lowering of each program.
+    A program is compiled from the first-order form of what it reaches, and
+    of nothing else: a computation it does not reach, such as another program
+    or a fixture of an imported module's tests, may have no first-order form,
+    which says nothing of this one. A compiler makes one of these per checked
+    module and hands each program its own forms (`of`).
 
     Parameters
     ----------
@@ -1370,10 +1344,77 @@ class FirstOrderForms:
 
     def __init__(self, module: QiecModule) -> None:
         self.module = module
+        self._programs: dict[str, ProgramForms] = {}
+
+    def of(self, program: str) -> ProgramForms:
+        """One program's first-order forms.
+
+        Parameters
+        ----------
+        program : str
+            The program's name in the module.
+
+        Returns
+        -------
+        ProgramForms
+            Its forms, the same object for the same program.
+        """
+        found = self._programs.get(program)
+        if found is None:
+            found = ProgramForms(self.module, program)
+            self._programs[program] = found
+        return found
+
+
+class ProgramForms:
+    """The first-order forms of what one program reaches, each derived once.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module the program is of.
+    program : str
+        The program's name in it.
+    """
+
+    def __init__(self, module: QiecModule, program: str) -> None:
+        self.module = module
+        self.program = program
         self._forms: dict[bool, tuple[QiecModule, Callees]] = {}
 
+    @cached_property
+    def scope(self) -> QiecModule:
+        """What the program reaches (`quivers.qiec._program_scope.program_scope`).
+
+        Returns
+        -------
+        QiecModule
+            The module without every other computation, handler and law.
+        """
+        return program_scope(self.module, self.program)
+
+    def translated(self, elements: bool) -> QiecModule:
+        """What the program reaches, translated to first order.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        QiecModule
+            The first-order module.
+
+        Raises
+        ------
+        EliminationError
+            If a computation the program reaches has no first-order form.
+        """
+        return first_order_module(self.scope, elements=elements)
+
     def at(self, elements: bool) -> tuple[QiecModule, Callees]:
-        """The module's form at one choice of how elements are held.
+        """What the program is compiled from, at one choice of elements.
 
         Parameters
         ----------
@@ -1383,20 +1424,50 @@ class FirstOrderForms:
         Returns
         -------
         tuple[QiecModule, Callees]
-            The first-order module, and the computations its programs call,
+            The first-order module, and the computations the program calls,
             their handlers discharged.
 
         Raises
         ------
         EliminationError
-            If the module has no first-order form.
+            If a computation the program reaches has no first-order form.
         """
         found = self._forms.get(elements)
         if found is None:
-            form = first_order_module(self.module, elements=elements)
+            form = self.translated(elements)
             found = (form, Callees(discharge_first_order(form), form))
             self._forms[elements] = found
         return found
+
+    def holds_positions(self, compiled: str) -> bool:
+        """Whether a program's compiled steps hold finite elements as positions.
+
+        They do, except in a program whose own static parameters decide
+        which types are finite: ``x : Opt[T]`` is a position at ``Bool`` and
+        a value of its own at ``Real``. Each application of such a program
+        has a form with positions; the program itself, which no application
+        has fixed, holds every element as the value it is.
+
+        Parameters
+        ----------
+        compiled : str
+            The name of what is compiled: the program, or an application of
+            it, which is no program of the module.
+
+        Returns
+        -------
+        bool
+            Whether it is an application, or the translated module keeps the program's computation.
+
+        Raises
+        ------
+        EliminationError
+            If a computation the program reaches has no first-order form.
+        """
+        return (
+            _program_computation(self.module, compiled) is None
+            or _program_computation(self.translated(True), compiled) is not None
+        )
 
 
 def _block_computation(
@@ -2266,8 +2337,8 @@ class CallLowering:
     ----------
     program : str
         The program's name.
-    forms : FirstOrderForms
-        The forms of the checked module.
+    forms : ProgramForms
+        The forms of the program, or of the one this is an application of.
     cards : dict[str, int]
         The cardinality of every finite object.
     occupied : set[str]
@@ -2283,7 +2354,7 @@ class CallLowering:
     def __init__(
         self,
         program: str,
-        forms: FirstOrderForms,
+        forms: ProgramForms,
         cards: dict[str, int],
         occupied: set[str],
         statics: StaticSubstitution = StaticSubstitution(),
@@ -2297,7 +2368,8 @@ class CallLowering:
         self.local_types = _local_types(
             _at_statics(_program_computation(module, program), statics)
         )
-        self.positions = holds_positions(module, program)
+        self.forms = forms
+        self.positions = forms.holds_positions(program)
         module, self.computations = forms.at(self.positions)
         self.module = module
         self.families = {
@@ -3214,7 +3286,7 @@ class CallLowering:
             The layout the module's elements are erased by.
         """
         return module_layout(
-            eliminate(self.typed_module, elements=self.positions).module
+            eliminate(self.forms.scope, elements=self.positions).module
         )
 
     @cached_property
@@ -3809,7 +3881,7 @@ def _stated_arguments(
 def lower_calls(
     program: str,
     steps: tuple[ProgramStep, ...],
-    forms: FirstOrderForms,
+    forms: ProgramForms,
     cards: dict[str, int],
     occupied: set[str],
     statics: StaticSubstitution = StaticSubstitution(),
@@ -3828,8 +3900,8 @@ def lower_calls(
         The program's name.
     steps : tuple[ProgramStep, ...]
         Its body.
-    forms : FirstOrderForms
-        The forms of the checked module holding its callees.
+    forms : ProgramForms
+        The forms of the program, or of the one this is an application of.
     cards : dict[str, int]
         The cardinality of every finite object.
     occupied : set[str]
@@ -3848,8 +3920,8 @@ def lower_calls(
         is kept in the body, or ``None`` when every call lowers; the
         checked plate of each site the lowered calls draw, by its name
         in the program; and the extents of each tensor the lowering
-        binds by a let, by name. When the module has no first-order
-        form no call lowers: the body is returned as it is, with the
+        binds by a let, by name. When a computation the program
+        reaches has no first-order form no call lowers: the body is returned as it is, with the
         elimination's refusal located at its first step.
     """
     try:
@@ -3866,8 +3938,8 @@ def lower_calls(
             steps,
             CompileError(
                 f"program {program!r} cannot be fit on the compiled runtime: "
-                f"its module has no first-order form, since {error}. The "
-                "program still runs on the reference machine",
+                "it reaches a computation with no first-order form, since "
+                f"{error}. The program still runs on the reference machine",
                 line,
                 col,
             ),
