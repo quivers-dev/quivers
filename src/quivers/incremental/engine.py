@@ -10,6 +10,10 @@ build, or its absence), the Python version, and the platform, and every
 cache key that depends on the engine includes it. The files it is read from are
 recorded, so that a process whose code may differ from them uses no stored
 entry (`quivers._engine_files`).
+
+[`compiler_identity`][quivers.incremental.engine.compiler_identity] is the part
+of it that parsing, checking, and migrating read: it leaves out the packages of
+Quivers' extras, and ArcWeight among them.
 """
 
 from __future__ import annotations
@@ -164,7 +168,9 @@ def source_fingerprint() -> str:
     return _tree_digest("engine-sources", _SOURCE_ROOT)
 
 
-def required_distributions() -> dict[str, metadata.Distribution | None]:
+def required_distributions(
+    *, optional: bool = True
+) -> dict[str, metadata.Distribution | None]:
     """The distributions Quivers runs on, found from what each one declares.
 
     A distribution is required by the metadata of the installed Quivers, or by
@@ -175,6 +181,11 @@ def required_distributions() -> dict[str, metadata.Distribution | None]:
     requirement asks for are included. A requirement whose marker excludes this
     environment is not.
 
+    Parameters
+    ----------
+    optional : bool
+        Whether the packages of the extras of Quivers are included.
+
     Returns
     -------
     dict[str, Distribution or None]
@@ -182,7 +193,7 @@ def required_distributions() -> dict[str, metadata.Distribution | None]:
         not installed. Quivers itself is left out.
     """
     root = metadata.distribution(_DISTRIBUTION)
-    extras = root.metadata.get_all("Provides-Extra") or []
+    extras = (root.metadata.get_all("Provides-Extra") or []) if optional else []
     found: dict[str, metadata.Distribution | None] = {}
     pending = [(_DISTRIBUTION, extra) for extra in ("", *extras)]
     reached = set(pending)
@@ -287,8 +298,13 @@ def _distribution_identity(distribution: metadata.Distribution) -> str:
 
 
 @functools.cache
-def dependency_identities() -> dict[str, str]:
+def dependency_identities(*, optional: bool = True) -> dict[str, str]:
     """The identity of every distribution Quivers runs on, read once per process.
+
+    Parameters
+    ----------
+    optional : bool
+        Whether the packages of the extras of Quivers are included.
 
     Returns
     -------
@@ -298,7 +314,7 @@ def dependency_identities() -> dict[str, str]:
     """
     return {
         name: "absent" if item is None else _distribution_identity(item)
-        for name, item in sorted(required_distributions().items())
+        for name, item in sorted(required_distributions(optional=optional).items())
     }
 
 
@@ -339,6 +355,55 @@ def backend_identities() -> dict[str, str]:
     }
 
 
+def _engine_parts(dependencies: dict[str, str]) -> dict[str, CoreJson]:
+    """What identifies an engine that runs on some distributions.
+
+    Parameters
+    ----------
+    dependencies : dict[str, str]
+        The identity of each distribution.
+
+    Returns
+    -------
+    dict[str, CoreJson]
+        Each part by name.
+    """
+    return {
+        "quivers": __version__,
+        "qiec_abi": QIEC_ABI,
+        "qiec_evaluator": "finite-torch-row-reduction/v2",
+        "content_hash": CONTENT_HASH_FORMAT,
+        "wire": QIEC_WIRE_FORMAT,
+        "grammar": GRAMMAR_ASSETS["HEAD"].compiled_inputs_sha256,
+        "sources": source_fingerprint(),
+        "dependencies": dict[str, CoreJson](dependencies),
+        "python": f"{platform.python_implementation()} {platform.python_version()}",
+        "system": platform.system(),
+        "machine": platform.machine(),
+    }
+
+
+def compiler_identity() -> str:
+    """The digest of what a module's parse, check, and migration can read.
+
+    An installation without extras compiles every module, so no package of an
+    extra is part of what the compiler reads. ArcWeight is the one a relation
+    may use when it is there: a result kept under this identity is computed
+    within `without_arcweight`, which refuses the question.
+
+    Returns
+    -------
+    str
+        The digest of the parts of `engine_identity` other than the numerical
+        backends and the packages of the extras. The whole source of Quivers is
+        one of them, since the migrations run its checker. torch and NumPy are
+        required distributions, so their builds are too.
+    """
+    return tagged_digest(
+        "compiler", _engine_parts(dependency_identities(optional=False))
+    )
+
+
 def engine_identity() -> str:
     """The digest of the engine that computes cached artifacts.
 
@@ -355,28 +420,14 @@ def engine_identity() -> str:
         results may differ.
     """
     backends: dict[str, CoreJson] = dict(backend_identities())
-    dependencies: dict[str, CoreJson] = dict(dependency_identities())
     return tagged_digest(
-        "engine",
-        {
-            "quivers": __version__,
-            "qiec_abi": QIEC_ABI,
-            "qiec_evaluator": "finite-torch-row-reduction/v2",
-            "content_hash": CONTENT_HASH_FORMAT,
-            "wire": QIEC_WIRE_FORMAT,
-            "grammar": GRAMMAR_ASSETS["HEAD"].compiled_inputs_sha256,
-            "sources": source_fingerprint(),
-            "dependencies": dependencies,
-            "backends": backends,
-            "python": f"{platform.python_implementation()} {platform.python_version()}",
-            "system": platform.system(),
-            "machine": platform.machine(),
-        },
+        "engine", {**_engine_parts(dependency_identities()), "backends": backends}
     )
 
 
 __all__ = [
     "backend_identities",
+    "compiler_identity",
     "dependency_identities",
     "engine_identity",
     "required_distributions",

@@ -21,6 +21,7 @@ from quivers.core.relations.engine.interchange import SCHEMA_VERSION
 from quivers.incremental import engine
 from quivers.incremental.engine import (
     backend_identities,
+    compiler_identity,
     dependency_identities,
     engine_identity,
     source_fingerprint,
@@ -524,3 +525,50 @@ def test_every_distribution_the_package_imports_is_in_the_identity() -> None:
         "jax": "transpile/runtime_numpyro.py",
         "numpyro": "transpile/runtime_numpyro.py",
     }
+
+
+def test_the_compiler_identity_leaves_out_the_packages_of_the_extras(
+    environment: Path,
+) -> None:
+    """A package that only an extra asks for is no part of what compiles a module."""
+    _install(
+        environment,
+        "quivers",
+        requires=("checker", 'model ; extra == "models"'),
+        extras=("models",),
+    )
+    _install(environment, "checker", requires=("deep",), record="first")
+    _install(environment, "deep", record="first")
+    compiler, whole = compiler_identity(), engine_identity()
+
+    _install(environment, "model")
+    dependency_identities.cache_clear()
+    assert compiler_identity() == compiler
+    assert engine_identity() != whole
+
+    for name in ("checker", "deep"):
+        dependency_identities.cache_clear()
+        before = compiler_identity()
+        (environment / f"{name}-1.0.dist-info" / "RECORD").write_text(
+            f"{name}.py,sha256=second,10\n"
+        )
+        dependency_identities.cache_clear()
+        assert compiler_identity() != before
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["compiler.py", "cli/migrations/hop.py", "_grammar_manifest.py"],
+    ids=["checker", "hop", "grammar snapshot pins"],
+)
+def test_the_compiler_identity_covers_what_a_migration_runs(
+    source_tree: Path, path: str
+) -> None:
+    file = source_tree.parent / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("VALUE = 1\n")
+    source_fingerprint.cache_clear()
+    before = compiler_identity()
+    file.write_text("VALUE = 2\n")
+    source_fingerprint.cache_clear()
+    assert compiler_identity() != before

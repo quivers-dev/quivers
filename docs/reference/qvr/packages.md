@@ -505,7 +505,10 @@ refuses the lockfile as `package-lock-stale` and asks for `qvr lock`.
 A migrated copy is stored in the directory `$QVR_SURFACE_DIR` names, else in
 `$XDG_CACHE_HOME/quivers/surfaces` (`~/.cache/quivers/surfaces` by default), under the digest of
 the package's modules, the two surfaces, the compiler, and its
-dependencies, so each package is migrated once for every project on a machine. `qvr fetch` stores
+dependencies, so each package is migrated once for every project on a machine. The compiler is the
+source of Quivers and the distributions it requires
+([`compiler_identity`][quivers.incremental.engine.compiler_identity]), so environments that differ
+only in the packages of its extras share a copy. `qvr fetch` stores
 the copies an offline build needs. The first read of a large package may take several minutes.
 
 Publishing needs a released Quivers: a development compiler whose surface no release names refuses

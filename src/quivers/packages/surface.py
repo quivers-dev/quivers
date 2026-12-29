@@ -24,7 +24,10 @@ examples, are left out.
 
 The migrated copy is a function of the package's files, the surface they are
 written at, the compiler that migrates them, and the dependencies they are
-read with. The digest of these is its key in the user's cache
+read with. The compiler is Quivers and what it requires
+(`quivers.incremental.engine.compiler_identity`): environments that differ in
+the packages of its extras share a copy, and a migration that asks for
+ArcWeight fails. The digest of these is its key in the user's cache
 (``$XDG_CACHE_HOME/quivers/surfaces``, or ``~/.cache/quivers/surfaces``), or in
 the directory ``$QVR_SURFACE_DIR`` names, so every project that uses the package
 shares one copy. A process whose code may differ from that compiler
@@ -51,6 +54,7 @@ from quivers._atomic import exclusive_file_lock
 from quivers._engine_files import store_usable
 from quivers._grammar_manifest import SCHEMA_COMMITS
 from quivers._lazy import lazy_module
+from quivers.core.relations.engine.arcweight_backend import without_arcweight
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.literate.tangle import read_module_text
 from quivers.dsl.modules.errors import ModuleError
@@ -410,7 +414,7 @@ def _copy_key(package: Package, written: str, dependencies: tuple[Package, ...])
             "package": described(package),
             "written": written,
             "read": running_surface(),
-            "engine": _engine.engine_identity(),
+            "compiler": _engine.compiler_identity(),
             "dependencies": [described(item) for item in dependencies],
         },
     )
@@ -498,7 +502,7 @@ def read_copy(
                 # A new context: what the reader observes and records of its
                 # own check does not include the making of a copy.
                 Context().run(
-                    _migrate_copy,
+                    without_arcweight()(_migrate_copy),
                     package,
                     written,
                     dependencies,
