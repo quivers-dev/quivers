@@ -747,11 +747,19 @@ def _walk(root: QiecDatum) -> Iterator[QiecDatum]:
     Yields
     ------
     QiecDatum
-        Each value reached, in an unspecified order.
+        Each value reached, in an unspecified order. A record or a tuple
+        that occurs at several places is one object there, and it is yielded
+        and entered once.
     """
+    # each entered value is kept alive, so a later one cannot have its id
+    entered: dict[int, QiecDatum] = {}
     pending: list[QiecDatum] = [root]
     while pending:
         value = pending.pop()
+        if isinstance(value, dx.Model | tuple):
+            if id(value) in entered:
+                continue
+            entered[id(value)] = value
         yield value
         pending.extend(_children(value))
 
@@ -1167,6 +1175,12 @@ def _components(edges: tuple[tuple[int, ...], ...]) -> list[list[int]]:
 # ---------------------------------------------------------------------------
 
 
+type _SetField = tuple[tuple[QiecDatum, ...], list[CoreJson], tuple[str, ...], int]
+"""A ``set`` field met while its declaration is encoded: its elements, the
+list in the core form that is to hold theirs, the locals in scope at it, and
+how many references into the component come before it."""
+
+
 class _Encoder:
     """Builds the core form of the declarations of one component.
 
@@ -1217,7 +1231,7 @@ class _Encoder:
         self._bound: dict[str, int] = {}
         self._binder_names: frozenset[str] = frozenset()
         self._locals: list[str] = []
-        self._skip_sets = False
+        self._sets: list[_SetField] | None = None
 
     def declaration(self, index: int) -> CoreJson:
         """The core form of one declaration of the component.
@@ -1244,38 +1258,74 @@ class _Encoder:
             parts = tuple(_without_elaborated_fields(part) for part in parts)
         self._binder_names = _static_binder_names(parts)
         self._bound = {}
-        self._allocate(parts)
         form: dict[str, CoreJson] = {
             "kind": declaration.kind,
-            "parts": [self.encode(part) for part in parts],
+            "parts": self._whole(parts),
         }
         if elaboration is not None:
             form["elaboration"] = self._reference(_Target(declaration=elaboration))
         return form
 
-    def _allocate(self, value: QiecDatum) -> None:
-        """Allocate ordinals in traversal order before encoding.
+    def _whole(self, value: QiecDatum) -> CoreJson:
+        """The core form of a declaration's records, or of a value on its own.
 
         Parameters
         ----------
         value : QiecDatum
-            The declaration or value about to be encoded.
+            The records or the value.
+
+        Returns
+        -------
+        CoreJson
+            The core form.
+
+        Raises
+        ------
+        ContentHashError
+            If the value has no core form, or a ``set`` field in it does not
+            hold a tuple.
 
         Notes
         -----
-        The pass encodes the value with every ``set`` field skipped and
-        discards the result, so every name that occurs outside a set takes its
-        ordinal from the ordered structure. The elements of a set, whose order
-        the kernel derives from names, are then sorted by core forms that use
-        those ordinals.
+        The elements of a set, whose order the kernel derives from names, are
+        sorted by their core forms, which use the ordinals of the names in
+        them. So the value is encoded with every ``set`` field left open, and
+        every name that occurs outside a set takes its ordinal from the
+        ordered structure; then the open fields are filled in the order they
+        were met. ``internal`` lists the references into the component in
+        the order they occur in the value, so those of a set go where the set
+        is.
         """
-        internal = len(self.internal)
-        self._skip_sets = True
+        internal = self.internal
+        outside: list[int] = []
+        fields: list[_SetField] = []
+        self.internal, self._sets, self._locals = outside, fields, []
+        form = self.encode(value)
+        self.internal, self._sets = internal, None
+        done = 0
+        for elements, encoded, scope, before in fields:
+            internal.extend(outside[done:before])
+            done = before
+            self._locals = list(scope)
+            encoded.extend(self._set(elements))
+        internal.extend(outside[done:])
         self._locals = []
-        self.encode(value)
-        self._skip_sets = False
-        self._locals = []
-        del self.internal[internal:]
+        return form
+
+    def _set(self, elements: tuple[QiecDatum, ...]) -> list[CoreJson]:
+        """The core forms of a set's elements, in the order of their text.
+
+        Parameters
+        ----------
+        elements : tuple[QiecDatum, ...]
+            The elements.
+
+        Returns
+        -------
+        list[CoreJson]
+            Their core forms, sorted.
+        """
+        return sorted((self.encode(item) for item in elements), key=canonical_json)
 
     def standalone(self, value: QiecDatum) -> CoreJson:
         """The core form of a value outside the module's declarations.
@@ -1299,8 +1349,7 @@ class _Encoder:
         """
         self._binder_names = _static_binder_names(value)
         self._bound = {}
-        self._allocate(value)
-        return self.encode(value)
+        return self._whole(value)
 
     def _free(self, key: tuple[str, ...]) -> int:
         """The ordinal of a free name, allocating it on first occurrence.
@@ -1584,14 +1633,14 @@ class _Encoder:
                 )
             return {"$t": self._token((value.namespace, value.digest))}
         if role == "set":
-            if self._skip_sets:
-                return None
             if not isinstance(value, tuple):
                 raise ContentHashError(f"a set field holds {type(value).__qualname__}")
-            return sorted(
-                (self.encode(item) for item in value),
-                key=canonical_json,
-            )
+            if self._sets is None:
+                return self._set(value)
+            encoded: list[CoreJson] = []
+            scope = tuple(self._locals)
+            self._sets.append((value, encoded, scope, len(self.internal)))
+            return encoded
         if role == "family-name" and isinstance(value, str):
             declaration = self._distributions.get(value)
             if declaration is not None:
