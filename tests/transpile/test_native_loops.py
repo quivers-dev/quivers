@@ -61,7 +61,7 @@ def _source(program: str, steps: int) -> str:
         return f"""
 object One : FinSet 1
 
-program likelihood(start : Real[Fin 4], transition : Real[Fin 4, Fin 4], emissions : Real[Fin {steps}, Fin 4]) : One -> One
+program likelihood(start : Real[Fin 4], transition : Real[Fin 4, Fin 4], emissions : Real[Fin {steps}, Fin 4]) : One -> Real 1
     let s <- sample Normal(loc=0.0, scale=1.0)
     let alpha = fold(emissions, start, message -> emission -> map(transition, column -> logsumexp(message + column)) + s * emission)
     score evidence = logsumexp(alpha)
@@ -72,7 +72,7 @@ export likelihood
     return f"""
 object One : FinSet 1
 
-program path(shocks : Real[Fin {steps}], target : Real[Fin {steps}]) : One -> One
+program path(shocks : Real[Fin {steps}], target : Real[Fin {steps}]) : One -> Real 1
     let a <- sample Normal(loc=0.5, scale=0.2)
     let xs = scan(shocks, 0.0, x -> u -> a * x + u)
     score fit = -0.5 * sum((xs - target) * (xs - target))
