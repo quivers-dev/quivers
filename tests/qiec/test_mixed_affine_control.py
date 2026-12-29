@@ -98,9 +98,9 @@ handler replay for Random : Real -> Real [coverage=total, implementation=foreign
 """
 _EXPORT = """
 object UnitInput : FinSet 1
-object Answer : Real 1
+object Answer : FinSet 1
 
-program measured(p : Real, q : Real, c : Real, s : Real) : UnitInput -> Answer
+program measured(p : Real, q : Real, c : Real, s : Real) : UnitInput -> Real 1
     let result <- subject(p, q, c, s)
     return result
 
