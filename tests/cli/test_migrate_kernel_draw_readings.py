@@ -26,10 +26,7 @@ from quivers.cli.migrations._features import (
     apply_edits,
 )
 from quivers.cli.migrations._unit import (
-    CheckedFile,
     FileContext,
-    LocatedCodomainDraw,
-    LocatedObservation,
     MigrationUnit,
 )
 from quivers.cli.migrations.v0_97_0_to_v0_98_0.kernel_draw_readings import (
@@ -38,10 +35,15 @@ from quivers.cli.migrations.v0_97_0_to_v0_98_0.kernel_draw_readings import (
     site_bound,
 )
 from quivers.dsl import load, loads
+from quivers.dsl.program_elaboration import (
+    CODOMAIN_DRAW_OBSERVER,
+    DRAW_BUNDLE_OBSERVER,
+    CodomainDraw,
+    DrawBundle,
+)
 from quivers.dsl.pure_builtins import _BINARY_PRIMITIVES, BUILTIN_REGISTRY
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import HeldValue
-from quivers.qiec.types import INT, NAT, IndexLiteral, fin_type
 from tests.cli._chain_support import at_head
 
 HEAD = """object In : Real 2
@@ -53,62 +55,17 @@ program prog(v : Real[Fin Out], k0 : Int) : In -> Out
     let x <- sample kernel
 """
 
-DRAW = LocatedCodomainDraw(
-    program="prog",
-    line=7,
-    column=4,
-    binder="x",
-    element=INT,
-    read=fin_type(IndexLiteral(value=4, sort=NAT)),
-    kind="sample",
-    extent=4,
-)
-"""The compiler's report of the draw in ``HEAD``."""
-
 
 def _text(body: str) -> str:
     return HEAD + body + "    return x\n"
 
 
-def _place(text: str, needle: str) -> tuple[int, int]:
-    """The 1-based line and 0-based column of a needle's first occurrence."""
-    offset = text.index(needle)
-    line = text.count("\n", 0, offset) + 1
-    return line, offset - (text.rfind("\n", 0, offset) + 1)
-
-
-def _checked(
-    text: str,
-    at: str | None = None,
-    code: str = "qiec-primitive",
-    path: str = "",
-    observations: tuple[LocatedObservation, ...] = (),
-    draws: tuple[LocatedCodomainDraw, ...] = (DRAW,),
-) -> CheckedFile:
-    """A check reporting the draw, refused at a needle when one is given."""
-    if at is None:
-        return CheckedFile(observations=observations, codomain_draws=draws)
-    line, column = _place(text, at)
-    return CheckedFile(
-        observations=observations,
-        codomain_draws=draws,
-        failure="refused",
-        failure_code=code,
-        failure_file=path,
-        failure_line=line,
-        failure_column=column,
-    )
-
-
-def _run(tmp_path: Path, text: str, checked: CheckedFile) -> str:
-    """Run the row once over a file whose check is given."""
+def _run(tmp_path: Path, text: str) -> str:
+    """Run the row once over a file, read by the target's check of it."""
     path = tmp_path / "draws.qvr"
     path.write_text(text, encoding="utf-8")
     source = text.encode("utf-8")
-    unit = MigrationUnit.of(((str(path), source),))
-    if checked.failure is not None:
-        checked = checked.with_(failure_file=str(path))
-    unit.reads[str(path)] = checked
+    unit = MigrationUnit.of(((str(path), source),), revision=hop.TARGET_REVISION)
     view = SchemaView(parse_validated_source("HEAD", source), source)
     edits = released_values(view, FileContext(unit=unit, path=str(path), notes=[]))
     return apply_edits(source, edits).decode("utf-8")
@@ -116,7 +73,7 @@ def _run(tmp_path: Path, text: str, checked: CheckedFile) -> str:
 
 def test_every_read_in_scope_reads_the_released_value(tmp_path: Path) -> None:
     text = _text("    let k = x + 1\n    let r = v[x] + real(k) + real(x)\n")
-    assert _run(tmp_path, text, _checked(text)) == _text(
+    assert _run(tmp_path, text) == _text(
         "    let x_position = int(x)\n"
         "    let k = x_position + 1\n"
         "    let r = v[x_position] + real(k) + real(x_position)\n"
@@ -125,17 +82,17 @@ def test_every_read_in_scope_reads_the_released_value(tmp_path: Path) -> None:
 
 def test_a_draw_only_returned_is_left_alone(tmp_path: Path) -> None:
     text = _text("")
-    assert _run(tmp_path, text, _checked(text)) == text
+    assert _run(tmp_path, text) == text
 
 
 def test_the_rewrite_leaves_its_own_result_alone(tmp_path: Path) -> None:
     text = _text("    let x_position = int(x)\n    let k = x_position + 1\n")
-    assert _run(tmp_path, text, _checked(text)) == text
+    assert _run(tmp_path, text) == text
 
 
 def test_the_new_name_is_one_the_file_does_not_use(tmp_path: Path) -> None:
     text = _text("    let x_position = 2\n    let k = x + x_position\n")
-    assert _run(tmp_path, text, _checked(text)) == _text(
+    assert _run(tmp_path, text) == _text(
         "    let x_position_2 = int(x)\n"
         "    let x_position = 2\n"
         "    let k = x_position_2 + x_position\n"
@@ -144,7 +101,7 @@ def test_the_new_name_is_one_the_file_does_not_use(tmp_path: Path) -> None:
 
 def test_a_lambda_parameter_shadows_the_draw(tmp_path: Path) -> None:
     text = _text("    let k = sum(map(v, x -> x * 2.0)) + real(x)\n")
-    assert _run(tmp_path, text, _checked(text)) == _text(
+    assert _run(tmp_path, text) == _text(
         "    let x_position = int(x)\n"
         "    let k = sum(map(v, x -> x * 2.0)) + real(x_position)\n"
     )
@@ -152,7 +109,7 @@ def test_a_lambda_parameter_shadows_the_draw(tmp_path: Path) -> None:
 
 def test_a_draw_s_arguments_read_the_released_value(tmp_path: Path) -> None:
     text = _text("    let w <- sample Binomial(total_count=x, probs=0.5)\n")
-    assert _run(tmp_path, text, _checked(text)) == _text(
+    assert _run(tmp_path, text) == _text(
         "    let x_position = int(x)\n"
         "    let w <- sample Binomial(total_count=x_position, probs=0.5)\n"
     )
@@ -162,30 +119,187 @@ def test_a_comment_after_the_step_stays_on_its_line(tmp_path: Path) -> None:
     text = _text("    let k = x + 1\n").replace(
         "sample kernel\n", "sample kernel  # a class\n"
     )
-    assert _run(tmp_path, text, _checked(text)) == text.replace(
+    assert _run(tmp_path, text) == text.replace(
         "# a class\n", "# a class\n    let x_position = int(x)\n"
     ).replace("x + 1", "x_position + 1")
 
 
 def test_a_file_without_retyped_draws_is_left_alone(tmp_path: Path) -> None:
-    text = _text("    let k = x + 1\n")
-    assert _run(tmp_path, text, _checked(text, draws=())) == text
+    """A kernel into a coordinate space draws a number, as it did."""
+    text = (
+        "object In : Real 2\n\nmorphism kernel : In -> In ~ Normal\n\n"
+        "program prog : In -> In\n    let x <- sample kernel\n"
+        "    let k = sum(x) + 1.0\n    return x\n"
+    )
+    assert _run(tmp_path, text) == text
 
 
-def test_a_report_that_does_not_match_the_source_is_refused(tmp_path: Path) -> None:
-    text = _text("")
-    with pytest.raises(MigrationError, match="no drawing step binding it"):
-        _run(tmp_path, text, _checked(text, draws=(DRAW.with_(line=8),)))
+_COMPOSITES = """object Symbol : FinSet 2
+object State : FinSet 2
+object Three : FinSet 3
+object Hid : Real 1
+object Num : Real 1
+
+morphism e : Symbol -> State [role=kernel] ~ Categorical
+morphism g : State -> State [role=kernel] ~ Categorical
+morphism t : Symbol -> Three [role=kernel] ~ Categorical
+morphism h : State -> Hid [role=kernel] ~ Normal
+
+define both = DEFINITION
+
+program two : Symbol -> Num
+    let BOUND <- apply both
+    let k = EXPRESSION
+    return k
+
+export two
+"""
+
+
+def _composite(definition: str, expression: str, bound: str = "a") -> str:
+    """A program that draws a composite and reads its value."""
+    return (
+        _COMPOSITES.replace("DEFINITION", definition)
+        .replace("EXPRESSION", expression)
+        .replace("BOUND", bound)
+    )
+
+
+_TABLES = {
+    "e_param_table": [[0.2, 0.8], [0.7, 0.3]],
+    "g_param_table": [[0.1, 0.9], [0.6, 0.4]],
+    "h_param_table": [[0.3, 0.0], [1.7, 0.0]],
+}
+"""The parameters of each kernel, one row per class it is drawn at."""
+
+
+def _composite_value(
+    source: str, kernels: str, sites: dict[str, float | list[float]]
+) -> float:
+    """The value of a migrated composite program at given draws."""
+    tables = {f"{name}_param_table": _TABLES[f"{name}_param_table"] for name in kernels}
+    run = loads(at_head(source)).run("two", data={"symbol": 1, **tables}, sites=sites)
+    return float(run.value)
+
+
+def test_a_composite_s_name_holds_its_last_draw() -> None:
+    """The inner class of ``e >> h`` has no name in the source."""
+    source = _composite("e >> h", "a / 2.0")
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated == source
+    value = _composite_value(migrated, "eh", {"a_chain_1": 1, "a": [1.7]})
+    assert value == pytest.approx(1.7 / 2.0)
+
+
+@pytest.mark.parametrize(
+    ("definition", "expression", "read", "kernels", "sites", "value"),
+    [
+        (
+            "e >> g",
+            "real(a + 1)",
+            "real(a_position + 1)",
+            "eg",
+            {"a_chain_1": 0, "a": 1},
+            2.0,
+        ),
+        (
+            "fan(e, e)",
+            "real(a[0] + 2 * a[1])",
+            "real(a_position[0] + 2 * a_position[1])",
+            "e",
+            {"a_par_0_1": 0, "a_par_1_2": 1},
+            2.0,
+        ),
+    ],
+    ids=["chain", "fan"],
+)
+def test_a_composite_ending_in_classes_is_read_by_position(
+    definition: str,
+    expression: str,
+    read: str,
+    kernels: str,
+    sites: dict[str, float | list[float]],
+    value: float,
+) -> None:
+    source = _composite(definition, expression)
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated == source.replace(
+        f"    let k = {expression}",
+        f"    let a_position = int(a)\n    let k = {read}",
+    )
+    assert _composite_value(migrated, kernels, sites) == pytest.approx(value)
+
+
+@pytest.mark.parametrize(
+    ("definition", "bound", "reason"),
+    [
+        ("fan(e, e)", "(a, b)", "this step binds `a`, `b` to the value of one draw"),
+        ("fan(e, t)", "a", "one an element of `Fin 2` and one of `Fin 3`"),
+    ],
+    ids=["taken-apart", "two-sets"],
+)
+def test_a_composite_whose_value_has_no_reading_is_refused_at_its_step(
+    definition: str, bound: str, reason: str
+) -> None:
+    source = _composite(definition, "1.0", bound)
+    line = source[: source.index("    let k")].count("\n")
+    with pytest.raises(MigrationError) as caught:
+        hop.migrate(source.encode())
+    assert f"line {line}, column 5: " in str(caught.value)
+    assert reason in str(caught.value)
+
+
+@pytest.mark.parametrize("definition", ["e >> h", "e >> g", "fan(e, e)"])
+def test_reporting_the_draws_leaves_the_program_as_it_is(definition: str) -> None:
+    """A check with the observers attached elaborates the same module."""
+    source = _composite(definition, "1.0")
+    alone = loads(source).qiec
+    draws: list[CodomainDraw] = []
+    bundles: list[DrawBundle] = []
+    draw_token = CODOMAIN_DRAW_OBSERVER.set(draws.append)
+    bundle_token = DRAW_BUNDLE_OBSERVER.set(bundles.append)
+    try:
+        observed = loads(source).qiec
+    finally:
+        DRAW_BUNDLE_OBSERVER.reset(bundle_token)
+        CODOMAIN_DRAW_OBSERVER.reset(draw_token)
+    assert draws
+    assert bool(bundles) == definition.startswith("fan")
+    assert observed == alone
+
+
+def test_a_list_of_draws_the_source_writes_is_read_by_its_entries() -> None:
+    """The list's name is bound by no draw, though the compiler reports it."""
+    source = """object In : FinSet 2
+object Num : Real 1
+
+program prog : In -> Num
+    let x <- sample Categorical(probs=[0.25, 0.25, 0.25, 0.25])
+    let y <- sample Categorical(probs=[0.25, 0.25, 0.25, 0.25])
+    let pair = [x, y]
+    let k = pair[0] + 2 * pair[1]
+    let w = real(k) / 2.0
+    return w
+
+export prog
+"""
+    program = loads(at_head(hop.migrate(source.encode()).decode()))
+    for first, second, expected in ((3, 1, 2.5), (0, 2, 2.0)):
+        run = program.run("prog", sites={"x": first, "y": second}, seed=1)
+        assert float(run.value) == expected
 
 
 def test_a_draw_of_a_program_drawn_in_place_is_read_by_its_own_name(
     tmp_path: Path,
 ) -> None:
     """The compiler's name for the draw is the drawing program's."""
-    text = _text("    let k = x + 1\n")
-    for reported in ("z$x", "z"):
-        checked = _checked(text, draws=(DRAW.with_(program="o", binder=reported),))
-        assert "let k = x_position + 1" in _run(tmp_path, text, checked)
+    text = _text("    let k = x + 1\n") + (
+        "\nprogram outer(v : Real[Fin Out], k0 : Int) : In -> Out\n"
+        "    let z <- program prog(v, k0)\n    return z\n"
+    )
+    assert _run(tmp_path, text) == text.replace(
+        "sample kernel\n", "sample kernel\n    let x_position = int(x)\n"
+    ).replace("x + 1", "x_position + 1")
 
 
 def test_the_site_bound_counts_the_names_and_arguments_of_the_draws() -> None:

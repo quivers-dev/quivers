@@ -965,6 +965,34 @@ class CodomainDraw(ValueModel):
     extent: int | None
 
 
+class DrawBundle(ValueModel):
+    """A name bound to a list of values the program names.
+
+    A composite whose last part runs branches side by side binds the list of
+    the branches' values, so its entries are read as the branches' draws are.
+
+    Parameters
+    ----------
+    program
+        The program's name in the elaborated program.
+    binder
+        The name bound to the list.
+    items
+        The names of the entries, in order.
+    step_line
+        The step's line in the elaborated program, from one. The list a
+        composite binds stands at the step that draws the composite.
+    step_col
+        Its column, from zero.
+    """
+
+    program: str
+    binder: str
+    items: tuple[str, ...]
+    step_line: int
+    step_col: int
+
+
 class ElementParameter(ValueModel):
     """A program's domain parameter that is an element of a finite object.
 
@@ -989,6 +1017,15 @@ class ElementParameter(ValueModel):
     type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     line: int
     col: int
+
+
+DrawBundleObserver = Callable[[DrawBundle], None]
+"""Called with each name bound to a list of named values."""
+
+DRAW_BUNDLE_OBSERVER: ContextVar[DrawBundleObserver | None] = ContextVar(
+    "DRAW_BUNDLE_OBSERVER", default=None
+)
+"""The observer of every name bound to a list of named values, if any."""
 
 
 class ReportedDraw(ValueModel):
@@ -2685,6 +2722,42 @@ def _scan_step_inputs(
         )
     )
     return passed, positional, step_statics, substitution
+
+
+def _report_bundle(
+    step: LetStep, paired: tuple[str, ...] | None, state: _ProgramState
+) -> None:
+    """Tell the observer, if any, about a name bound to a list of names.
+
+    Parameters
+    ----------
+    step : LetStep
+        The step.
+    paired : tuple[str, ...] | None
+        The names the step pairs position by position, if it does.
+    state : _ProgramState
+        The program's accumulating state.
+    """
+    observer = DRAW_BUNDLE_OBSERVER.get()
+    if observer is None:
+        return
+    items = paired
+    if isinstance(step.value, LetExprList):
+        items = tuple(
+            item.name for item in step.value.items if isinstance(item, LetExprVar)
+        )
+        if len(items) != len(step.value.items):
+            return
+    if items:
+        observer(
+            DrawBundle(
+                program=state.declaration.name,
+                binder=step.name,
+                items=items,
+                step_line=step.line,
+                step_col=step.col,
+            )
+        )
 
 
 def _record_scan_bindings(scan: ScanCall, state: _ProgramState, node: LetStep) -> None:
@@ -8627,6 +8700,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._bind_step(scope, step.name, call.result_type, call, step)
             return
         paired = positions_let_call(step.value)
+        _report_bundle(step, paired, state)
         if paired is not None:
             value = _positions_value(self, paired, scope, step)
             self._bind_step(

@@ -27,6 +27,7 @@ imports among the unit's files and then beside itself.
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
@@ -65,10 +66,12 @@ from quivers.dsl.modules.errors import ModuleError, SourceLocation
 from quivers.dsl.modules.identity import HoleModule, parse_module_path
 from quivers.dsl.program_elaboration import (
     CODOMAIN_DRAW_OBSERVER,
+    DRAW_BUNDLE_OBSERVER,
     ELEMENT_PARAMETER_OBSERVER,
     CODOMAIN_OBSERVER,
     DRAW_OBSERVER,
     CodomainDraw,
+    DrawBundle,
     ElementParameter,
     CodomainElement,
     CodomainFactor,
@@ -1432,6 +1435,28 @@ class MigrationUnit(ValueModel):
         compared: list[CodomainFactor] = []
         refusals: list[CodomainRefusal] = []
         drawn: list[CodomainDraw] = []
+
+        def bundled(bundle: DrawBundle) -> None:
+            """Read a list of draws bound at one type as such a draw."""
+            entries = [
+                [
+                    draw
+                    for draw in drawn
+                    if draw.program == bundle.program and draw.binder == item
+                ]
+                for item in bundle.items
+            ]
+            if not all(entries):
+                return
+            for draw in itertools.chain.from_iterable(entries):
+                bound = draw.with_(
+                    binder=bundle.binder,
+                    step_line=bundle.step_line,
+                    step_col=bundle.step_col,
+                )
+                if bound not in drawn:
+                    drawn.append(bound)
+
         reported: list[ReportedDraw] = []
         entered: list[ElementParameter] = []
         ranged: set[str] = set()
@@ -1441,6 +1466,7 @@ class MigrationUnit(ValueModel):
         token = AXIS_OBSERVER.set(seen.append)
         codomain_token = CODOMAIN_OBSERVER.set(compared.append)
         draw_token = CODOMAIN_DRAW_OBSERVER.set(drawn.append)
+        bundle_token = DRAW_BUNDLE_OBSERVER.set(bundled)
         entry_token = ELEMENT_PARAMETER_OBSERVER.set(entered.append)
         site_token = DRAW_OBSERVER.set(reported.append)
         tabulation_token = TABULATION_OBSERVER.set(
@@ -1495,6 +1521,7 @@ class MigrationUnit(ValueModel):
         finally:
             DRAW_OBSERVER.reset(site_token)
             ELEMENT_PARAMETER_OBSERVER.reset(entry_token)
+            DRAW_BUNDLE_OBSERVER.reset(bundle_token)
             CODOMAIN_DRAW_OBSERVER.reset(draw_token)
             CODOMAIN_OBSERVER.reset(codomain_token)
             TABULATION_OBSERVER.reset(tabulation_token)

@@ -581,6 +581,13 @@ def _bindings(
             return
         if first.read != binding.read:
             line, column = line_column(view.source, view.span(binding.step or key)[0])
+            if binding.role != "datum":
+                raise MigrationError(
+                    f"line {line}, column {column}: `{binding.name}` is a list of "
+                    f"draws, one an element of `{render_static(first.read)}` and one "
+                    f"of `{render_static(binding.read)}`, and the entries of a list "
+                    "share one type; draw each branch in a step of its own"
+                )
             raise MigrationError(
                 f"line {line}, column {column}: `{binding.name}` is observed here as an "
                 f"element of `{render_static(binding.read)}` and in an earlier step as "
@@ -607,7 +614,8 @@ def _bindings(
             ),
         )
     for draw in checked.codomain_draws:
-        places = [_drawn_at(view, draw)] if draw.line else []
+        at = _drawn_at(view, draw) if draw.line else None
+        places = [] if at is None else [at]
         held = _held_by(view, draw, parents)
         if held is not None and held not in places:
             places.append(held)
@@ -980,13 +988,16 @@ def _is_element(
     )
 
 
-def _drawn_at(view: SchemaView, draw: LocatedCodomainDraw) -> tuple[str, str]:
+def _drawn_at(view: SchemaView, draw: LocatedCodomainDraw) -> tuple[str, str] | None:
     """The step a reported draw is made at, and the name the source binds it to.
 
-    The compiler renames the locals of a program it draws in place, so that
-    ``x`` of a program drawn as ``z`` is reported as ``z$x``, or as ``z`` when
-    the program returns it. The step's place identifies it, and the source's
-    own name is the one its reads are written with.
+    The step's place identifies it, and the source's own name is the one its
+    reads are written with. The compiler renames the locals of a program it
+    draws in place, so that ``x`` of a program drawn as ``z`` is reported as
+    ``z$x``, or as ``z`` when the program returns it; it reports the program
+    by itself too, with the draw under its own name. A step that draws a
+    composite makes the draws of all its parts, and the source names the last
+    part's value only.
 
     Parameters
     ----------
@@ -997,32 +1008,39 @@ def _drawn_at(view: SchemaView, draw: LocatedCodomainDraw) -> tuple[str, str]:
 
     Returns
     -------
-    tuple[str, str]
-        The step, and the name it binds the draw to.
+    tuple[str, str] | None
+        The step, and the name it binds the draw to; ``None`` when the step
+        does not name the draw, or the value is a list a ``let`` writes,
+        whose entries are read by their own names.
 
     Raises
     ------
     MigrationError
-        If no drawing step starts there, or one binding several names
-        starts there and none of them is the reported one.
+        If the step binds several names and the draw is none of them.
+    RuntimeError
+        If no step starts at the reported place.
     """
     place = (draw.line, draw.column + 1)
     for vid in _steps(view):
-        if (
-            view.kind(vid) not in _ROLES
-            or line_column(view.source, view.span(vid)[0]) != place
-        ):
+        if line_column(view.source, view.span(vid)[0]) != place:
             continue
+        if view.kind(vid) not in _ROLES:
+            return None
         names = step_bindings(view, vid)
         written = draw.binder.rpartition("$")[2]
         if written in names:
             return vid, written
-        if len(names) == 1:
-            return vid, names.pop()
-    raise MigrationError(
-        f"line {draw.line}, column {draw.column + 1}: the compiler reports a draw "
-        f"bound to `{draw.binder}` here, and the source has no drawing step "
-        "binding it"
+        if len(names) > 1:
+            raise MigrationError(
+                f"line {draw.line}, column {draw.column + 1}: this step binds "
+                f"{', '.join(f'`{name}`' for name in sorted(names))} to the value of "
+                "one draw, which has no parts to bind; bind one name and read its "
+                "entries by position"
+            )
+        return None
+    raise RuntimeError(
+        f"line {draw.line}, column {draw.column + 1}: the draw `{draw.binder}` is "
+        "reported where no step starts, and every draw is made by a step"
     )
 
 
