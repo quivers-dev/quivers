@@ -111,6 +111,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - A deduction can quote a lexical span even when no rule mentions that span. Quoted constructor names resolve through arguments captured by local functions.
 - Deduction closure rejects negative variable indices in scoped rule inputs, including inputs that do not occur in the conclusion.
 - A notation nested deep no longer exhausts memory. The parser's memory grew about fourfold with each level of a notation's template, so one nine calls deep ran out of memory. A pattern of depth 13 took 3.7 seconds and 4.5 GiB, and now takes 0.0001 seconds and 1,629 stored characters. Relation operands, equality witnesses and typeclass theories that hold their own kind had the same fault.
+- A notation with eight or more infix productions loads. The generated printer nested deeper with each production and exceeded the parser's nesting limit; its nesting no longer depends on their number.
 
 ### Added
 
