@@ -683,7 +683,9 @@ empty span. Combining this span with another leaves the other span's width uncha
 so the search cannot count on smaller yields. The search by yields derives an item
 from its head symbol and its positions alone, so unary rules whose heads form a cycle,
 as `span(I, J, np) |- cat(I, J)` and `cat(I, J) |- span(I, J, S)` do, keep the yield
-around the cycle, and the chart computes the deduction. In rounded arithmetic the chart
+around the cycle, and the chart computes the deduction. A program that names `D.goals` or
+`D.closure` asks for every derived item, which the search does not visit, so the chart computes
+that deduction too. In rounded arithmetic the chart
 stops on agreeing weights only once a cycle is shown, so an acyclic
 deduction always settles with a round that adds nothing. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops

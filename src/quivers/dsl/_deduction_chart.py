@@ -261,6 +261,28 @@ def fact_listings(elaborator: _Elaborator, system: _System) -> tuple[str, ...]:
     )
 
 
+def demanded_listings(elaborator: _Elaborator, system: _System) -> tuple[str, ...]:
+    """The queries over facts the program names, as it names them.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder, with the program's demanded members.
+    system : _System
+        The deduction.
+
+    Returns
+    -------
+    tuple[str, ...]
+        ``G.goals`` and ``G.closure``, those demanded, in that order.
+    """
+    return tuple(
+        f"{system.decl.name}.{query}"
+        for query, listing in FACT_QUERIES.items()
+        if listing in fact_listings(elaborator, system)
+    )
+
+
 def names_weighted_items(elaborator: _Elaborator, system: _System) -> bool:
     """Whether the program needs the deduction's list of weighted facts.
 

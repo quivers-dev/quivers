@@ -1164,7 +1164,8 @@ This search bounds every derivation when the following hold:
 
 A span-shaped search likewise needs no premise over its conclusion's whole span beside other
 premises. When a search does not bound a lexical system, the system is computed by its chart, which
-reads its axioms off the sentence through the lexicon (see the charts below). Goal spans cover the
+reads its axioms off the sentence through the lexicon (see the charts below). So is one whose
+program names `<name>.goals` or `<name>.closure`, since a listing holds every derived item. Goal spans cover the
 whole sentence, as the agenda algorithm's do.
 
 **The lexical run entry.** `<name>.run` handles the weight instance with the collecting handler

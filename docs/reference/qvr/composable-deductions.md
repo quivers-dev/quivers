@@ -738,6 +738,12 @@ deduction takes the tokens first, as `String[Fin n]`, and then the facts as
 `G.WeightedItems`; a deduction without a lexicon takes the facts alone, so
 `G.goals(facts)` and `G.closure(facts)` settle its rules over the facts.
 
+A lexical deduction whose derivations a search bounds is run by the search, which derives only
+what a start item rests on. A program that names `G.goals` or `G.closure` has the whole deduction run
+by the chart, `G.run` and `parse` included, and their values are those of the search. A chart holds
+every derived item, so a deduction with infinitely many is refused where such a query is named: a
+unary rule such as `span(I, J, X) |- span(I, J, F(X))` needs the deduction's `depth`.
+
 Both list items in one order. An item comes by the height of its shortest
 derivation, with the axioms, the facts and the conclusions of premise-free
 rules first. Items of one height follow their structure: constructors in the

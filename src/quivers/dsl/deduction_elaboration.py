@@ -82,6 +82,7 @@ from quivers.dsl._deduction_chart import (
     declare_chart,
     declare_quotient,
     elaborate_chart,
+    demanded_listings,
     fact_listings,
 )
 from quivers.dsl.deduction_data import variable_sorts
@@ -1792,6 +1793,128 @@ def _unbounded_span_search(system: _System) -> str | None:
     return None
 
 
+def _growing_rule(system: _System) -> _Rule | None:
+    """A unary rule that derives infinitely many items from a word, if any.
+
+    A rule whose every conclusion is again its premise, with a variable
+    standing for a larger term each time, never stops. The check is sound
+    and incomplete: it reads one rule at a time, and only where a lexicon
+    entry starts it and no guard may stop it.
+
+    Parameters
+    ----------
+    system : _System
+        A system whose rules all relate span items.
+
+    Returns
+    -------
+    _Rule or None
+        The first such rule, ``None`` when none is found or the deduction
+        bounds the depth of its items.
+    """
+    if system.depth_cell[0] is not None:
+        return None
+    for index in system.closure:
+        rule = system.rules[index]
+        (premise,) = rule.premises
+        bound: dict[str, Pattern] = {}
+        if (
+            not rule.views
+            and all(option.key != "guard" for option in rule.source.options)
+            and _matches(premise, rule.conclusion, bound)
+            and any(
+                isinstance(term, _App) and _holds_variable(term, name)
+                for name, term in bound.items()
+            )
+            and any(
+                _unifiable(premise, _entry_item(system, entry))
+                for entry in system.entries
+            )
+        ):
+            return rule
+    return None
+
+
+def _entry_item(system: _System, entry: _Entry) -> Pattern:
+    """The span a lexicon entry yields, at any position.
+
+    Parameters
+    ----------
+    system : _System
+        The system.
+    entry : _Entry
+        One of its entries.
+
+    Returns
+    -------
+    Pattern
+        ``span(I, J, category)``, with the entry's form when spans carry one.
+    """
+    held: tuple[Pattern, ...] = (entry.category,)
+    if system.uses_forms_cell[0]:
+        assert entry.form is not None
+        held = (entry.category, entry.form)
+    return _App(symbol=SPAN, args=(_Wild(name="I"), _Wild(name="J"), *held))
+
+
+def _matches(general: Pattern, special: Pattern, bound: dict[str, Pattern]) -> bool:
+    """Whether every instance of one pattern is an instance of another.
+
+    Parameters
+    ----------
+    general : Pattern
+        The pattern whose variables are bound.
+    special : Pattern
+        The pattern they are bound to parts of.
+    bound : dict of str to Pattern
+        The bindings, extended here.
+
+    Returns
+    -------
+    bool
+        ``True`` only when some substitution of ``general`` gives ``special``.
+    """
+    pending = [(general, special)]
+    while pending:
+        left, right = pending.pop()
+        if isinstance(left, _Wild):
+            if bound.setdefault(left.name, right) != right:
+                return False
+        elif isinstance(left, _App) and isinstance(right, _App):
+            if left.symbol != right.symbol or len(left.args) != len(right.args):
+                return False
+            pending.extend(zip(left.args, right.args, strict=True))
+        elif left != right or not isinstance(left, _Atom | _Lit | _Text):
+            return False
+    return True
+
+
+def _holds_variable(pattern: Pattern, name: str) -> bool:
+    """Whether a pattern has a variable outside every binder's body.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        The pattern.
+    name : str
+        The variable.
+
+    Returns
+    -------
+    bool
+        ``True`` when the variable stands in it under applied symbols alone.
+    """
+    pending = [pattern]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, _Wild):
+            if part.name == name:
+                return True
+        elif isinstance(part, _App):
+            pending.extend(part.args)
+    return False
+
+
 def _head(pattern: Pattern) -> str:
     """The head symbol of an item pattern.
 
@@ -3243,6 +3366,30 @@ class _DeductionElaboration:
             # not read off the rules; the chart normalizes what each builds.
             system.unsearchable_cell[0] = (
                 "its item slots read terms by normal form, which the chart computes"
+            )
+        elif (
+            system.entries
+            and system.unsearchable_cell[0] is None
+            and (listed := demanded_listings(self, system))
+        ):
+            # A search derives an item from the items it needs, so it meets
+            # only what the start item rests on, and a listing holds every
+            # item. One route runs the whole deduction, so its entry reads
+            # the same chart the listing does.
+            if (growing := _growing_rule(system)) is not None:
+                self._fail(
+                    growing.source,
+                    f"deduction {declaration.name!r} cannot provide "
+                    f"{' and '.join(repr(name) for name in listed)}: a chart "
+                    "would hold every derived item, and there are infinitely "
+                    f"many, since what rule {growing.source.name!r} concludes is "
+                    "a larger premise of the same rule; bound the items with "
+                    "the deduction's `depth`",
+                    code="qiec-program",
+                )
+            system.unsearchable_cell[0] = (
+                f"the program names {' and '.join(listed)}, which list every "
+                "derived item, and only the chart holds them all"
             )
         return system
 
