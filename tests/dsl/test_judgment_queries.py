@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from quivers._values import HeldValue
 from quivers.dsl import loads
 from quivers.dsl.meta import expand_meta
 from quivers.dsl.modules import MappingLoader, interpret_source
@@ -313,3 +314,65 @@ define label() : String !{} =
     module = _compile(source)
     assert invoke_entry(module, "check", ()).value
     assert all(c.name not in {"Ty.infer", "Ty.check"} for c in module.computations)
+
+
+POLYMORPHIC = """syntax Poly
+    sorts
+        Term : object
+        Type : object
+        Kind : object
+    constructors
+        Star : Kind
+        Unit : Type
+        All : (a : Type).Type -> Type
+        Lam : (x : Term).Term -> Term
+
+judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
+    rule var : lookup(ctx, i, A) |- Ty(ctx, Term.var(i), A)
+
+judgment Kinded(ctx : Context[Kind] in, a : Type in, k : Kind out)
+    rule var : lookup(ctx, i, K) |- Kinded(ctx, Type.var(i), K)
+    rule all : Kinded((ctx, x : Star), B[x], K) |- Kinded(ctx, All(x. B[x]), K)
+
+judgment Same(a : Type in, b : Type out)
+    rule same : |- Same(A, A)
+"""
+
+
+def test_a_negative_index_is_outside_every_context():
+    """One entry is not read from the other end for an index below zero."""
+    module = _compile(
+        "import std.data as D\n\n"
+        + POLYMORPHIC
+        + """
+define term(i : Int) : Bool !{} =
+    Ty.check(D.Cons(Unit, D.Nil), Poly.Term.var(i), Unit)
+
+define type_is(i : Int) : Bool !{} =
+    Kinded.check(D.Cons(Star, D.Nil), All(Poly.Type.var(i)), Star)
+
+define inferred(i : Int) : Bool !{} =
+    let r <- Kinded.infer(D.Cons(Star, D.Nil), Poly.Type.var(i))
+    case r
+        Ok(_) =>
+            return true
+        Err(_) =>
+            return false
+
+define kept(i : Int) : Int !{} =
+    let r <- Same.infer(All(Poly.Type.var(i)))
+    case r
+        Ok(All(Poly.Type.var(j))) =>
+            return j
+        _ =>
+            return 99
+"""
+    )
+
+    def at(name: str, index: int) -> HeldValue:
+        return invoke_entry(module, name, (index,)).value
+
+    assert [at("term", i) for i in (-2, -1, 0, 1)] == [False, False, True, False]
+    assert [at("type_is", i) for i in (-1, 0, 1, 2)] == [False, True, True, False]
+    assert [at("inferred", i) for i in (-1, 0, 1)] == [False, True, False]
+    assert [at("kept", i) for i in (-1, 0, 5)] == [-1, 0, 5]

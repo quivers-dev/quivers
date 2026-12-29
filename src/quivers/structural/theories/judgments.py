@@ -931,7 +931,7 @@ class JudgmentSystem:
             failure.note(depth, "lookup takes a variable index")
             return
         _, position = variable_of(index)
-        if position >= len(context.entries):
+        if not 0 <= position < len(context.entries):
             failure.note(
                 depth,
                 f"variable {position} is outside a context of {len(context.entries)}",

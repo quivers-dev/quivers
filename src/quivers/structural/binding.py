@@ -883,12 +883,14 @@ def to_named(
         Returns
         -------
         str
-            Its name.
+            Its name; ``#k`` for the ``k``-th variable outside the scope,
+            and ``#`` with the index for a negative one, which names none.
         """
         own = [name for name, of in scope if of == sort]
-        if index < len(own):
+        if 0 <= index < len(own):
             return own[-1 - index]
-        return f"{sort if several else ''}#{index - len(own)}"
+        beyond = index if index < 0 else index - len(own)
+        return f"{sort if several else ''}#{beyond}"
 
     def visit(node: Term, scope: tuple[Binding, ...]) -> NamedTerm | Name:
         """Name one subterm.

@@ -968,12 +968,17 @@ class Normalizer:
         Raises
         ------
         NormalizationError
-            If a non-structural constructor binds variables.
+            If a non-structural constructor binds variables, or a variable
+            is outside the environment.
         """
         term = derivation.goal.arguments[1]
         assert isinstance(term, Term)
         if term.op == BOUND_VAR:
             _, index = variable_of(term)
+            if not 0 <= index < len(environment):
+                raise NormalizationError(
+                    f"variable {index} is outside an environment of {len(environment)}"
+                )
             return environment[-1 - index]
         role = self.roles.get(term.op)
         premises = [p for p in derivation.premises if p.goal.judgment == self.judgment]

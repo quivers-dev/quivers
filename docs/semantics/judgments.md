@@ -41,7 +41,8 @@ of is *scoped* by the context: its free variable with [de Bruijn index](https://
 context, counted from the innermost, as its $T$. The context extension $(\Gamma, x : A)$ is the
 context of a body that binds $x$; the built-in judgment $\mathtt{lookup}(\Gamma, i, A)$, with modes
 `in`, `in`, `out`, reads an entry; and the pattern `S.var(i)` matches a variable of the scoped sort
-$S$.
+$S$. An index that names no entry, a negative one included, is a failure of `lookup`: the judgment
+does not hold of the term.
 
 A rule
 
