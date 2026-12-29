@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+import torch
 
 from quivers.dsl import loads, parse
 from quivers.dsl.compiler import Compiler
@@ -368,6 +369,105 @@ def test_a_host_application_is_compared() -> None:
     assert raised.value.message.startswith(
         "program 'sub', instantiated here, returns 'x' of type Bool at its codomain `Out`"
     )
+
+
+def _drawn_at_a_parameter(codomain: str) -> str:
+    """Three programs over a type, each drawing the last at its own parameter."""
+    return (
+        "object Row : FinSet 3\n\n"
+        f"program inner[A : Type](x : A) : Row -> {codomain}\n    return x\n\n"
+        f"program middle[B : Type](y : B) : Row -> {codomain}\n"
+        "    let v <- program inner[B](y)\n    return v\n\n"
+        f"program outer[C : Type](z : C) : Row -> {codomain}\n"
+        "    let w <- program middle[C](z)\n    return w\n\n"
+    )
+
+
+_USER = (
+    "program main(given : {0}) : Row -> {1}\n"
+    "    let r <- program outer[{0}](given)\n    return r\n\nexport main\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("codomain", "argument", "given"),
+    [
+        ("Real 1", "Real", 2.5),
+        ("Real 3", "Real[Fin 3]", [1.0, -2.0, 0.5]),
+        ("Row", "Fin 3", 2),
+        ("Bool", "Bool", True),
+    ],
+    ids=["line", "vector", "finite", "bool"],
+)
+def test_a_program_drawn_at_a_type_parameter_returns_its_value(
+    codomain: str, argument: str, given: float | int | bool | list[float]
+) -> None:
+    """The value passes through every program that is generic in its type."""
+    module = loads(_drawn_at_a_parameter(codomain) + _USER.format(argument, codomain))
+    returned = module.run("main", data={"given": given}).value
+    assert torch.as_tensor(returned).tolist() == given
+
+
+@pytest.mark.parametrize(
+    ("codomain", "argument", "written"),
+    [
+        ("Real 1", "Bool", "`Real[Fin 1]`"),
+        ("Row", "Real", "`Row`"),
+        ("Row", "Fin 4", "`Row`"),
+        ("Bool", "Int", "`Bool`"),
+    ],
+)
+def test_a_program_drawn_at_a_type_parameter_is_compared_at_each_instance(
+    codomain: str, argument: str, written: str
+) -> None:
+    """The programs are accepted, and an instance that does not fit is refused."""
+    generic = _drawn_at_a_parameter(codomain)
+    loads(generic + "export outer\n")
+    for use in (
+        _USER.format(argument, codomain),
+        f"define applied = outer[{argument}](given)\nexport applied\n",
+    ):
+        message = _refusal(generic + use)
+        assert message.startswith("program 'inner', instantiated here, returns ")
+        assert f"at its codomain {written}" in message
+
+
+def test_a_host_application_reaches_a_program_drawn_at_its_parameter() -> None:
+    module = loads(_drawn_at_a_parameter("Real 1") + "export outer\n")
+    module.outer(C="Real")
+    with pytest.raises(QiecDiagnosticError) as raised:
+        module.outer(C="Bool")
+    assert "of type Bool at its codomain `Real[Fin 1]`" in raised.value.message
+
+
+def test_a_draw_at_a_type_parameter_compares_its_determined_factors() -> None:
+    """A factor the caller's parameter does not reach is compared at the draw."""
+    source = (
+        "object Row : FinSet 3\n\n"
+        "program pair[A : Type, D : Type](x : A, k : D) : Row -> Real 1 * Real 1\n"
+        "    return (x, k)\n\n"
+        "program outer[B : Type](z : B, k : {0}) : Row -> Real 1 * Real 1\n"
+        "    let (x, y) <- program pair[B, {0}](z, k)\n    return (x, y)\n\n"
+        "export outer\n"
+    )
+    loads(source.format("Real"))
+    message = _refusal(source.format("Bool"))
+    assert message.startswith("program 'pair', instantiated here, returns 'y' of type ")
+
+
+def test_a_codomain_over_the_parameter_is_compared_in_the_drawing_program() -> None:
+    """`Opt[A]` at `A = B` is `Opt[B]`, which holds `Some(x)` for every `B`."""
+    source = (
+        "object Row : FinSet 3\n\n"
+        "family Opt[A : Type] : Type\n"
+        "    constructor None : Opt[A]\n    constructor Some : A -> Opt[A]\n\n"
+        "program wrap[A : Type](x : A) : Row -> Opt[A]\n"
+        "    let v = Some(x)\n    return v\n\n"
+        "program outer[B : Type](z : B) : Row -> {}\n"
+        "    let w <- program wrap[B](z)\n    return w\n\nexport outer\n"
+    )
+    loads(source.format("Opt[B]"))
+    assert "at its codomain `Opt[Opt[B]]`" in _refusal(source.format("Opt[Opt[B]]"))
 
 
 def test_the_determined_factors_of_a_generic_return_are_compared_at_once() -> None:

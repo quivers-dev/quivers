@@ -11992,11 +11992,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             if self._other_cardinality(paired, info):
                 self._refuse_other_cardinality(declaration, paired, info, value)
                 continue
-            if _mentions_type_binders(
-                paired.type_, declaration
-            ) and not names_static_parameter(paired.factor, declaration):
-                # A value of a type the program is generic in is compared
-                # where its binders are fixed (`_compare_instance_codomain`).
+            if _compared_at_instances(paired, declaration):
                 continue
             fits = self._returns_into(paired.type_, info, value, scope, state)
             factor = self._observe_codomain(declaration, paired, info, fits)
@@ -12778,6 +12774,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         the judgement `_compare_codomain` applies. A top-level application
         and a host application both elaborate such a draw.
 
+        A draw in a program that is itself generic may fix a binder at a type
+        that mentions the caller's own binders. Each instance of the caller
+        elaborates the draw again with those binders fixed, so the value is
+        compared there.
+
         Parameters
         ----------
         template : ProgramDecl
@@ -12818,6 +12819,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 continue
             value = self._object_element(info, node)
             if value is None:
+                continue
+            if _compared_at_instances(paired, state.declaration):
                 continue
             if not self._returns_into(paired.type_, info, value, scope, state):
                 self._refuse_codomain(
@@ -20743,6 +20746,34 @@ class _ReturnedFactor(QiecModel):
         if self.component is None:
             return repr(self.name)
         return f"component {self.component} of {self.name!r}"
+
+
+def _compared_at_instances(paired: _ReturnedFactor, program: ProgramDecl) -> bool:
+    """Whether a returned value is compared only where a program is instantiated.
+
+    A value whose type mentions a ``Type`` binder of the program being
+    elaborated has no determined type in it. Its codomain factor can hold it
+    at one argument of the binder and not at another, so the comparison
+    belongs to each instance (`_compare_instance_codomain`). A factor that is
+    itself applied at a static parameter states the type for every instance,
+    and is compared in the program.
+
+    Parameters
+    ----------
+    paired : _ReturnedFactor
+        The codomain factor and the value returned at it.
+    program : ProgramDecl
+        The program being elaborated.
+
+    Returns
+    -------
+    bool
+        True for a value of type ``A`` at ``Real 1`` in a program with the
+        parameter ``A : Type``.
+    """
+    return _mentions_type_binders(paired.type_, program) and not names_static_parameter(
+        paired.factor, program
+    )
 
 
 def _element_type(type_: TypeExpr) -> TypeExpr:

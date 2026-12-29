@@ -338,14 +338,34 @@ def test_a_program_over_a_type_is_rewritten_where_it_is_written(use: str) -> Non
     assert _migrated(source) == source.replace("-> Row", "-> Real 1")
 
 
-def test_an_instance_at_another_programs_parameter_is_refused() -> None:
-    """No codomain holds the values of a type parameter of the caller."""
-    source = _GENERIC + (
-        "program outer[B : Type](z : B) : Row -> Row\n"
-        "    let w <- program same[B](z)\n    return w\n\n"
-        "define applied = outer[Real](v)\nexport applied\n"
+_AT_A_PARAMETER = _GENERIC + (
+    "program outer[B : Type](z : B) : Row -> Row\n"
+    "    let w <- program same[B](z)\n    return w\n\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("argument", "codomain"), [("Real", "Real 1"), ("Bool", "Bool")]
+)
+def test_programs_drawn_at_a_parameter_take_the_codomain_of_the_instance(
+    argument: str, codomain: str
+) -> None:
+    """Both headers name the space of the type the outer program is given."""
+    source = (
+        _AT_A_PARAMETER + f"define applied = outer[{argument}](v)\nexport applied\n"
     )
-    _refused(source, "line 3, column 1: .* of type B where line 7 instantiates it")
+    assert _migrated(source) == source.replace("-> Row", f"-> {codomain}")
+
+
+def test_a_parameter_given_two_elements_is_refused() -> None:
+    source = _AT_A_PARAMETER + (
+        "define first = outer[Real](v)\ndefine second = outer[Bool](w)\n"
+        "export first\nexport second\n"
+    )
+    _refused(
+        source,
+        r"line 6, column 1: .* of type Real where line 10 .* of type Bool where line 11",
+    )
 
 
 def test_two_instances_that_return_one_element_share_a_codomain() -> None:

@@ -119,7 +119,12 @@ export two_rows
 ```
 
 A codomain that names a static parameter is compared with the returned value where the program is
-declared, for every value of the parameter. The program's options follow the codomain in a bracket
+declared, for every value of the parameter. A codomain that names none, such as `Real 1` in a
+program that returns its input `x : A`, is compared at each instance, where `A` is a type. A program
+over a type may draw another at its own parameter, as `same[B](x)`, and the instances of the
+outer program then decide the inner one as well.
+
+The program's options follow the codomain in a bracket
 of their own, `Weights[R, 3] [effects=[Pure]]`: a bracket that holds `key=value` entries holds
 options, and any other holds arguments. A morphism's header takes bare options, so the bracket
 after its codomain holds options in either case, and its codomain is an object without arguments.
