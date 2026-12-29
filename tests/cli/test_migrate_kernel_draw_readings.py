@@ -268,6 +268,37 @@ def test_reporting_the_draws_leaves_the_program_as_it_is(definition: str) -> Non
     assert observed == alone
 
 
+def test_a_generic_program_drawn_at_two_sizes_is_read_by_position() -> None:
+    """Each size reports the generic step's class at its own type."""
+    source = """object In : FinSet 2
+object Num : Real 1
+
+program pick[n : Nat](p : Real[Fin n]) : In -> Num
+    let x <- sample Categorical(probs=p)
+    let k = x + 1
+    let w = real(k)
+    return w
+
+program outer(q : Real[Fin 3], r : Real[Fin 2]) : In -> Num
+    let y <- program pick[3](q)
+    let z <- program pick[2](r)
+    let both = 10.0 * y + z
+    return both
+
+export outer
+"""
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated == source.replace("probs=p", "probs=normalize(p)").replace(
+        "    let k = x + 1", "    let x_position = int(x)\n    let k = x_position + 1"
+    )
+    run = loads(at_head(migrated)).run(
+        "outer",
+        data={"q": [0.2, 0.3, 0.5], "r": [0.4, 0.6]},
+        sites={"y$x": 2, "z$x": 0},
+    )
+    assert float(run.value) == 10.0 * 3.0 + 1.0
+
+
 def test_a_list_of_draws_the_source_writes_is_read_by_its_entries() -> None:
     """The list's name is bound by no draw, though the compiler reports it."""
     source = """object In : FinSet 2

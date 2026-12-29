@@ -565,9 +565,16 @@ def _bindings(
         two types.
     """
     found: dict[tuple[str, str], _Binding] = {}
+    reported: dict[tuple[str, str, str], _Binding] = {}
 
-    def add(key: str, binding: _Binding) -> None:
-        first = found.setdefault((key, binding.name), binding)
+    def add(key: str, program: str, binder: str, binding: _Binding) -> None:
+        """Keep a name's first reading, and hold each reported name to one type.
+
+        A step of a program with a static parameter is reported again, at the
+        parameter's value, for each program that draws it in place.
+        """
+        found.setdefault((key, binding.name), binding)
+        first = reported.setdefault((key, program, binder), binding)
         # A cell can score its own input using an open emission table.
         # Its domain fixes the input type. The inferred table width is
         # not a second declaration of the datum.
@@ -604,6 +611,8 @@ def _bindings(
         program = _declared_at(view, item)
         add(
             program,
+            item.program,
+            item.name,
             _Binding(
                 program=program,
                 name=item.name,
@@ -624,6 +633,8 @@ def _bindings(
             role = _ROLES[view.kind(step)]
             add(
                 program if role == "datum" else step,
+                draw.program,
+                draw.binder,
                 _Binding(
                     program=program,
                     name=name,
