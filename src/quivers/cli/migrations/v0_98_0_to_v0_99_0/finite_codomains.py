@@ -197,6 +197,29 @@ def _after(elements: Sequence[CodomainElement], index: int) -> int:
     return after
 
 
+def _defined_families(view: SchemaView) -> tuple[str, ...]:
+    """The families a file defines as another type.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The file's syntax tree.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Their names, in the order the file writes them.
+    """
+    found = [
+        (view.span(vertex.id), view.text(name))
+        for vertex in view.schema.vertices
+        if view.kind(vertex.id) == "family_spec"
+        and view.fields(vertex.id, "definition")
+        and (name := view.field(vertex.id, "name")) is not None
+    ]
+    return tuple(dict.fromkeys(name for _, name in sorted(found)))
+
+
 def _flat_name(named: DeclaredTypeName) -> str:
     """A declared type at its arguments, over the flat program's names."""
     if not named.arguments:
@@ -378,11 +401,15 @@ class _Spaces:
             if written is not None and _is_codomain(written):
                 name = written.split("[")[0].split(".")[-1]
                 return written, name, False
+        defined = ", ".join(f"`{name}`" for name in _defined_families(self.view))
+        listed = f" (this file defines {defined})" if defined else ""
         raise MigrationError(
             f"{self._place(factor)}: the program returns values of type "
-            f"{factor.returned_type}, and the scope of the program writes no space "
-            "of them; declare the object the returned values lie in and write it "
-            "as the codomain"
+            f"{factor.returned_type}, which the hop cannot name: the compiler reads a "
+            "`family` defined as a type as that type, and reports no `record` whose "
+            "name a codomain can hold; write the codomain as the type's name at its "
+            f"arguments, a `record` or a `family` defined as it{listed}, or declare "
+            "one"
         )
 
     def _product(

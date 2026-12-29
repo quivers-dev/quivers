@@ -624,5 +624,28 @@ program next(x : Real) : Row -> Row
     let k <- hit(x)
     return k
 """,
-        r"line \d+, column \d+: .* writes no space of them; declare the object",
+        r"line \d+, column \d+: .* which the hop cannot name: .* or declare one",
+    )
+
+
+def test_a_type_a_family_is_defined_as_is_refused_with_the_families() -> None:
+    """The compiler keeps no name of such a family, and the author can."""
+    _refused(
+        """object Row : FinSet 1
+
+family Moments[N : Nat] : Type = {mean : Real[Fin N], scale : Real}
+
+family Mask[N : Nat] : Type = {kept : Bool[Fin N]}
+
+signature Held
+    family Item : Type
+
+program prior[N : Nat](mean : Real[Fin N]) : Row -> Row
+    let deviation <- sample Normal(loc=0.0, scale=1.0)
+    let moments : Moments[N] = {mean = mean, scale = deviation}
+    return moments
+""",
+        r"line 10, column \d+: .* write the codomain as the type's name at its "
+        r"arguments, a `record` or a `family` defined as it \(this file defines "
+        r"`Moments`, `Mask`\), or declare one",
     )
