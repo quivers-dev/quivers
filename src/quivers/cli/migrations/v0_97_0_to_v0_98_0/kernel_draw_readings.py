@@ -37,6 +37,19 @@ observed name the header does not declare is a datum at each read, so its
 A header that declares an observed class ``v : Int`` declares it at the
 class's type, ``v : Fin 3``, and ``v : Int[Fin n]`` a table of them.
 
+An observed name a ``let`` binds to an integer, ``let v = codes[t]``, is bound
+to the element there, ``let v = from_int[Fin K](codes[t])``, so the program
+takes the integers it took. Reads of ``v`` as a number read the integer, bound
+before it. An observed integer that is no class had the log density ``-inf`` at
+v0.97.0 and is refused as the program runs at the target, which the row notes
+where it writes the element's type.
+
+A program run in place, as a scan runs its cell, can observe a class whose
+number only its caller knows. Such a program takes that number as one more
+static parameter ``K : Nat``, which a scan or a call infers from the weights. A
+draw lists every static argument of the program it draws, so one that draws such
+a program is refused, and its author adds the number of classes.
+
 The step keeps its binder, so a draw keeps its site, its law and its axes. A
 returned draw keeps its spelling, ``return x``: the program's result is the
 draw itself, and a program that draws this one in place names the draw's site
@@ -469,6 +482,10 @@ def released_values(view: SchemaView, context: FileContext) -> list[Edit]:
     edits: list[Edit] = []
     renamed: set[str] = set()
     for binding in bindings:
+        held = _refused_let(view, parents, checked, binding)
+        if held is not None:
+            edits.extend(_converted_let(view, context, parents, binding, held, taken))
+            continue
         conversion, meaning = _released_value(binding)
         edits.extend(_declared(view, context, binding))
         uses = _uses(view, parents, binding)
@@ -651,6 +668,26 @@ def _bindings(
     )
 
 
+def _declared_name(view: SchemaView, program: str) -> str:
+    """The name a program declaration gives the program.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    program : str
+        The declaration.
+
+    Returns
+    -------
+    str
+        The name.
+    """
+    name = view.field(program, "name")
+    assert name is not None
+    return view.text(name)
+
+
 def _declared_at(view: SchemaView, item: LocatedElementParameter) -> str:
     """The program declaration that has a reported domain parameter.
 
@@ -734,7 +771,316 @@ def _declared(view: SchemaView, context: FileContext, binding: _Binding) -> list
         )
     if text != "Int" and " " in element:
         element = f"({element})"
-    return [Edit(start=start, end=start + len("Int"), replacement=element)]
+    return [
+        Edit(
+            start=start,
+            end=start + len("Int"),
+            replacement=element,
+            note=_outside_note(binding.name, element),
+        )
+    ]
+
+
+def _outside_note(name: str, element: str) -> str:
+    """What becomes of an observed integer that is no class.
+
+    Parameters
+    ----------
+    name : str
+        The observed name.
+    element : str
+        The finite type it is read at.
+
+    Returns
+    -------
+    str
+        The note's message.
+    """
+    return (
+        f"`{name}` is read as an element of `{element}`, so an integer outside it is "
+        "refused as the program runs; v0.97.0 gave it the log density `-inf`"
+    )
+
+
+def static_draws(_view: SchemaView, context: FileContext) -> list[Edit]:
+    """Refuse a draw that lists fewer static arguments than its program takes.
+
+    v0.97.0 held a draw to the static parameters its program declares, so the
+    one it does not list is a number of classes the hop gave the program.
+
+    Parameters
+    ----------
+    _view : SchemaView
+        The target revision's parse of the migrated file, which the refusal's
+        place makes unneeded.
+    context : FileContext
+        The file's place in the unit.
+
+    Returns
+    -------
+    list[Edit]
+        Nothing.
+
+    Raises
+    ------
+    MigrationError
+        If the check is refused at such a draw; located at the draw.
+    """
+    checked = context.unit.checked(context.path)
+    if (
+        checked.failure is None
+        or checked.failure_code != "qiec-program"
+        or "static argument(s); the static application supplies" not in checked.failure
+        or checked.failure_file is None
+        or Path(checked.failure_file).resolve() != Path(context.path).resolve()
+    ):
+        return []
+    raise MigrationError(
+        f"line {checked.failure_line}, column {checked.failure_column + 1}: this "
+        "step draws a program that observes a class whose number it does not name, "
+        "and the program now takes that number as its last static parameter: "
+        f"{checked.failure}; list the number of classes after the step's other "
+        "static arguments"
+    )
+
+
+def _refused_let(
+    view: SchemaView, parents: dict[str, str], checked: CheckedFile, binding: _Binding
+) -> str | None:
+    """The ``let`` that binds an observed class to an integer.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    parents : dict[str, str]
+        Each vertex's parent.
+    checked : CheckedFile
+        The target compiler's report.
+    binding : _Binding
+        The name.
+
+    Returns
+    -------
+    str | None
+        The last ``let`` of the name whose scope holds the step that observes
+        it, when the check is refused at that step because the name holds an
+        integer; None otherwise.
+    """
+    step = binding.step
+    if (
+        step is None
+        or view.kind(step) != "observe_step"
+        or not _is_class(binding.element, binding.read)
+        or checked.failure is None
+        or checked.failure_code != "qiec-program"
+        or f"program input '{binding.name}' is read as " not in checked.failure
+        or " here but as Int elsewhere" not in checked.failure
+        or line_column(view.source, view.span(step)[0])
+        != (checked.failure_line, checked.failure_column + 1)
+    ):
+        return None
+    start = view.span(step)[0]
+    lets = [
+        vid
+        for vid in _steps(view)
+        if view.kind(vid) == "let_step"
+        and binding.name in step_bindings(view, vid)
+        and view.span(vid)[1] <= start
+        and _is_within(view, step, parents[vid])
+        and _is_within(view, vid, binding.program)
+    ]
+    return lets[-1] if lets else None
+
+
+def _converted_let(
+    view: SchemaView,
+    context: FileContext,
+    parents: dict[str, str],
+    binding: _Binding,
+    held: str,
+    taken: set[str],
+) -> list[Edit]:
+    """Bind an observed class to the element at the integer its ``let`` holds.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    context : FileContext
+        The file's place in the unit.
+    parents : dict[str, str]
+        Each vertex's parent.
+    binding : _Binding
+        The name.
+    held : str
+        The ``let`` that binds it.
+    taken : set[str]
+        The names the file uses, extended here.
+
+    Returns
+    -------
+    list[Edit]
+        The conversion of the bound value, or, when something else reads the
+        name, the integer's ``let`` and those reads under a name of their own
+        and the element's ``let`` after it; and the static parameter the
+        element's type names, when the program has no name for it.
+
+    Raises
+    ------
+    MigrationError
+        If the file has no name for the type.
+    """
+    value = view.field(held, "value")
+    assert value is not None
+    line, column = line_column(view.source, view.span(held)[0])
+    edits: list[Edit] = []
+    element = _element_of(view, context, binding, line)
+    if element is None and fin_extent(binding.read) is not None:
+        size = _fresh("K", _names_in(view, binding.program))
+        element = f"Fin {size}"
+        note = (
+            f"`{_declared_name(view, binding.program)}` takes the number of classes "
+            f"`{binding.name}` is one of as a static parameter `{size}`, which "
+            "scans and calls infer; a draw of it that lists its static arguments "
+            "lists this one after them"
+        )
+        edits.append(_static_parameter(view, binding.program, size).with_(note=note))
+    if element is None:
+        raise MigrationError(
+            f"line {line}, column {column}: `{binding.name}` is observed as an element "
+            f"of `{render_static(binding.read)}`, for which the file has no name"
+        )
+    note = _outside_note(binding.name, element)
+    stated = view.field(held, "type")
+    reads = _uses(view, parents, binding.with_(step=held))
+    if reads:
+        # The integer keeps its own `let`, and the element follows it.
+        bound = view.field(held, "name")
+        assert bound is not None
+        name = _fresh(f"{binding.name}_position", taken)
+        edits.extend(replace_span(view, use, name) for use in (bound, *reads))
+        written: dict[int, list[str]] = {}
+        _write(
+            view,
+            written,
+            held,
+            False,
+            f"let {binding.name} = from_int[{element}]({name})",
+        )
+        edits.extend(
+            insert_at(place, "".join(new)).with_(note=note)
+            for place, new in written.items()
+        )
+        return edits
+    if stated is not None:
+        edits.append(replace_span(view, stated, element))
+    start, end = view.span(value)
+    edits.append(insert_at(start, f"from_int[{element}](").with_(note=note))
+    edits.append(insert_at(end, ")"))
+    return edits
+
+
+def _element_of(
+    view: SchemaView, context: FileContext, binding: _Binding, line: int
+) -> str | None:
+    """The type of an observed class as its program writes it.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    context : FileContext
+        The file's place in the unit.
+    binding : _Binding
+        The name.
+    line : int
+        A 1-based line of the program.
+
+    Returns
+    -------
+    str | None
+        The type; None when nothing in scope names it, as when its size is a
+        variable of an instance of the program and not of the program.
+    """
+    extent = fin_extent(binding.read)
+    # A variable of a program that runs this one in place has a name no source
+    # writes, so a name the binders bind is this program's own.
+    if isinstance(extent, IndexVariable) and extent.name not in _static_names(
+        view, binding.program
+    ):
+        return None
+    return context.unit.spelled(context.path, line, render_static(binding.read))
+
+
+def _static_names(view: SchemaView, program: str) -> set[str]:
+    """The names a program's static binders bind.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    program : str
+        The program declaration.
+
+    Returns
+    -------
+    set[str]
+        The names.
+    """
+    return {
+        view.text(name)
+        for binder in view.fields(program, "binders")
+        for name in view.fields(binder, "name")
+    }
+
+
+def _names_in(view: SchemaView, program: str) -> set[str]:
+    """The names a new static parameter of a program could capture.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    program : str
+        The program declaration.
+
+    Returns
+    -------
+    set[str]
+        Every identifier the declaration writes.
+    """
+    return {
+        view.text(vid)
+        for vid in _subtree(view, program)
+        if view.kind(vid) == "identifier"
+    }
+
+
+def _static_parameter(view: SchemaView, program: str, name: str) -> Edit:
+    """Give a program one more static parameter, its last.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The parse of the file.
+    program : str
+        The program declaration.
+    name : str
+        The parameter, a natural number.
+
+    Returns
+    -------
+    Edit
+        The binder's insertion.
+    """
+    binders = view.fields(program, "binders")
+    if binders:
+        last = max(view.span(binder)[1] for binder in binders)
+        return insert_at(last, f", {name} : Nat")
+    header = view.field(program, "name")
+    assert header is not None
+    return insert_at(view.span(header)[1], f"[{name} : Nat]")
 
 
 def _parameter(view: SchemaView, binding: _Binding) -> str | None:
@@ -1134,7 +1480,8 @@ def _uses(view: SchemaView, parents: dict[str, str], binding: _Binding) -> list[
     arguments, or a returned name. The scope of a draw starts after its
     step, that of a marginalized name is its block, and that of a datum is
     the program. It ends at the next step that binds the name again, which
-    an observation of a datum does not, and a binding expression of the same
+    an observation of a datum does not, and a datum a ``let`` binds is read
+    from that ``let`` to the end of the block that holds it. A binding expression of the same
     name (a lambda parameter, a case binder, a factor variable, a tabulation
     or reduction binder) shadows it in its body.
 
@@ -1154,7 +1501,10 @@ def _uses(view: SchemaView, parents: dict[str, str], binding: _Binding) -> list[
     """
     program, binder = binding.program, binding.name
     limit = view.span(program)[1]
-    if binding.role == "datum":
+    if binding.step is not None and view.kind(binding.step) == "let_step":
+        end = view.span(binding.step)[1]
+        limit = view.span(parents[binding.step])[1]
+    elif binding.role == "datum":
         end = view.span(_first_step(view, program))[0]
     elif binding.role == "block":
         assert binding.step is not None
@@ -1226,6 +1576,7 @@ FEATURE = Feature(
     emits=("int", "from_int"),
     unit_collectors=(
         released_values,
+        static_draws,
         refused_at(
             NewRefusal(
                 kinds=("sample_step",),

@@ -48,6 +48,7 @@ from quivers.dsl.program_elaboration import (
 from quivers.dsl.pure_builtins import _BINARY_PRIMITIVES, BUILTIN_REGISTRY
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import HeldValue
+from quivers.qiec.execution import ExecutionFailure
 from tests.cli._chain_support import at_head
 
 HEAD = """object In : Real 2
@@ -1093,3 +1094,263 @@ def test_every_call_is_given_elements_at_the_domain_and_the_observed_table() -> 
     once = _evidence((0, 1), start, transition, emission) + math.log(0.5 * 0.3)
     assert float(torch.as_tensor(run.value[1])) == pytest.approx(2 * once, abs=1e-5)
     assert 2 * once == pytest.approx(-7.246183, abs=5e-7)
+
+
+OBSERVED_LET = """object Trial : Real 1
+
+program p[N : Nat, K : Nat](codes : Int[Fin N], law : Real[Fin K]) : Trial -> Int
+"""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "returned"),
+    [
+        (
+            """    let code = codes[1]
+    observe code <- Categorical(probs=law)
+    let v = 0
+    return v
+""",
+            """    let code = from_int[Fin K](codes[1])
+    observe code <- Categorical(probs=normalize(law))
+    let v = 0
+    return v
+""",
+            0,
+        ),
+        (
+            """    let code = codes[1]
+    observe code <- Categorical(probs=law)
+    return code
+""",
+            """    let code_position = codes[1]
+    let code = from_int[Fin K](code_position)
+    observe code <- Categorical(probs=normalize(law))
+    return code_position
+""",
+            2,
+        ),
+        (
+            """    let code = codes[1]
+    let w = code * 3
+    observe code <- Categorical(probs=law)
+    let v = w + code / 2
+    return v
+""",
+            """    let code_position = codes[1]
+    let code = from_int[Fin K](code_position)
+    let w = code_position * 3
+    observe code <- Categorical(probs=normalize(law))
+    let v = w + code_position / 2
+    return v
+""",
+            7,
+        ),
+    ],
+    ids=["observed", "returned", "read-as-a-number"],
+)
+def test_an_integer_a_let_binds_is_observed_as_the_class_at_it(
+    before: str, after: str, returned: int
+) -> None:
+    """The program takes the integers it took, and other reads keep them.
+
+    v0.97.0 gave each program the log joint -0.693147.
+    """
+    migrated = hop.migrate((OBSERVED_LET + before).encode()).decode()
+    assert migrated == OBSERVED_LET + after
+    assert hop.migrate(migrated.encode()).decode() == migrated
+    run = loads(at_head(migrated)).run(
+        "p", data={"trial": [0.0], "codes": [0, 2, 1], "law": [0.2, 0.3, 0.5]}
+    )
+    assert run.log_joint is not None
+    assert float(run.log_joint) == pytest.approx(math.log(0.5), abs=1e-6)
+    assert float(torch.as_tensor(run.value)) == returned
+
+
+CHAIN = """program cell[Time : Nat, S : Nat](t, before) : Time * S -> S
+    let code = codes[t]
+    marginalize now : S <- Categorical(probs=transition[before])
+        observe code <- Categorical(probs=emission[now])
+    return now
+
+define chain = scan(cell, init=start)
+
+export program p[S : Nat, K : Nat, Time : Nat](
+    codes : Int[Fin Time], start : Real[Fin S], transition : Real[Fin S, Fin S], emission : Real[Fin S, Fin K],
+) : Time -> Int
+    let path <- apply chain [codes, transition, emission, start]
+    let v = 0
+    return v
+"""
+CHAIN_DATA: dict[str, HostValue] = {
+    "time": [0, 1, 2],
+    "codes": [0, 2, 1],
+    "start": [0.4, 0.6],
+    "transition": [[0.9, 0.1], [0.2, 0.8]],
+    "emission": [[0.2, 0.3, 0.5], [0.1, 0.1, 0.8]],
+}
+CHAIN_EVIDENCE = _evidence(
+    (0, 2, 1), (0.4, 0.6), ((0.9, 0.1), (0.2, 0.8)), ((0.2, 0.3, 0.5), (0.1, 0.1, 0.8))
+)
+
+
+def _chain_log_joint(source: str, **data: HostValue) -> float:
+    """The log joint of a chain's program over the chain's data."""
+    run = loads(source).run("p", data={**CHAIN_DATA, **data})
+    assert run.log_joint is not None
+    return float(run.log_joint)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "size"),
+    [
+        ("let code = codes[t]", "let code = from_int[Fin K](codes[t])", "K"),
+        (
+            "let K = 0\n    let code = codes[t] + K",
+            "    let code = from_int[Fin K_2](codes[t] + K)",
+            "K_2",
+        ),
+    ],
+    ids=["named", "name-in-use"],
+)
+def test_a_cell_takes_the_number_of_classes_its_caller_knows(
+    before: str, after: str, size: str
+) -> None:
+    """A size the cell cannot name is a static parameter the scan infers.
+
+    v0.97.0 gave the log joint -3.948355.
+    """
+    result = _released(CHAIN.replace("let code = codes[t]", before))
+    migrated = result.files[0].source.decode()
+    assert f"program cell[Time : Nat, S : Nat, {size} : Nat](t, before)" in migrated
+    assert after in migrated
+    assert any(f"a static parameter `{size}`" in note.message for note in result.notes)
+    assert _chain_log_joint(migrated) == pytest.approx(CHAIN_EVIDENCE, abs=1e-6)
+    assert pytest.approx(-3.948355, abs=5e-7) == CHAIN_EVIDENCE
+
+
+FIXED_CHAIN = """object Time : FinSet 3
+object S : FinSet 2
+
+program cell(t, before) : Time * S -> S
+    let code = codes[t]
+    marginalize now : S <- Categorical(probs=transition[before])
+        observe code <- Categorical(probs=emission[now])
+    return now
+
+define chain = scan(cell, init=start)
+"""
+FIXED_PROGRAM = """
+export program {name}[N : Nat](
+    codes : Int[Fin 3], start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emission : Real[Fin 2, Fin {size}], other : Real[Fin N],
+) : Time -> Int
+    let path <- apply chain [codes, transition, emission, start]
+    let v = 0
+    return v
+"""
+
+
+def test_a_cell_run_at_one_number_of_classes_reads_that_number() -> None:
+    """v0.97.0 gave the log joint -3.948355."""
+    migrated = (
+        _released(FIXED_CHAIN + FIXED_PROGRAM.format(name="p", size=3))
+        .files[0]
+        .source.decode()
+    )
+    assert "program cell(t, before)" in migrated
+    assert "let code = from_int[Fin 3](codes[t_position])" in migrated
+    assert _chain_log_joint(migrated, other=[1.0]) == pytest.approx(
+        CHAIN_EVIDENCE, abs=1e-6
+    )
+
+
+def test_a_cell_run_at_two_numbers_of_classes_is_refused_at_its_observation() -> None:
+    """No one type names the class at both sizes, which v0.97.0 ran."""
+    source = (
+        FIXED_CHAIN
+        + FIXED_PROGRAM.format(name="p", size=3)
+        + FIXED_PROGRAM.format(name="q", size=4)
+    )
+    with pytest.raises(
+        MigrationError,
+        match=r"column 9: .*program input 'code' is read as Fin 4 here but as Fin 3",
+    ):
+        _released(source)
+
+
+def test_an_integer_outside_the_classes_is_noted_and_refused_as_it_runs() -> None:
+    """v0.97.0 gave both programs the log density -inf there."""
+    header = OBSERVED_LET.replace("codes : Int[Fin N]", "code : Int, w : Real[Fin N]")
+    declared = header + "    observe code <- Categorical(probs=law)\n    return code\n"
+    for source, data in (
+        (CHAIN, {**CHAIN_DATA, "codes": [0, 3, 1]}),
+        (declared, {"trial": [0.0], "code": 3, "w": [1.0], "law": [0.2, 0.3, 0.5]}),
+    ):
+        result = _released(source)
+        assert [
+            note.message
+            for note in result.notes
+            if "an integer outside it is refused as the program runs" in note.message
+        ] == [
+            "`code` is read as an element of `Fin K`, so an integer outside it is "
+            "refused as the program runs; v0.97.0 gave it the log density `-inf`"
+        ]
+        model = loads(result.files[0].source.decode())
+        with pytest.raises(ExecutionFailure, match="outside Fin 3"):
+            model.run("p", data=data)
+
+
+UNNAMED_SIZE = """import std.weights as Weights
+
+object Trial : FinSet 1
+
+program seen[N : Nat](codes : Int[Fin N]) : Trial -> Int
+    let code = codes[1]
+    observe code <- Categorical(probs=law)
+    let v = 0
+    return v
+"""
+
+
+@pytest.mark.parametrize("statics", ["", "[3, 3]"], ids=["inferred", "listed"])
+def test_a_call_of_a_program_given_a_static_parameter_still_checks(
+    statics: str,
+) -> None:
+    """A call lists the size of the program's input, where the parameter stands."""
+    source = (
+        UNNAMED_SIZE
+        + f"""
+define read(codes : Int[Fin 3], law : Real[Fin 3]) : Int * LogWeight !{{}} =
+    handle score with Weights.weigh in
+        seen{statics}(codes, law)
+"""
+    )
+    migrated = _released(source).files[0].source.decode()
+    assert "program seen[N : Nat, K : Nat](codes : Int[Fin N])" in migrated
+    assert f"seen{statics}(codes, law)" in migrated
+    run = loads(migrated).run(
+        "read", torch.tensor([0, 2, 1]), torch.tensor([0.2, 0.3, 0.5])
+    )
+    assert isinstance(run.value, tuple)
+    assert float(torch.as_tensor(run.value[1])) == pytest.approx(
+        math.log(0.5), abs=1e-6
+    )
+
+
+def test_a_draw_of_a_program_given_a_static_parameter_is_refused_at_the_draw() -> None:
+    """A draw lists each static argument, and the hop does not choose one."""
+    source = (
+        UNNAMED_SIZE
+        + """
+program outer[N : Nat](codes : Int[Fin N]) : Trial -> Int
+    let r <- program seen[N](codes) [law = law]
+    return r
+"""
+    )
+    with pytest.raises(
+        MigrationError, match="list the number of classes after"
+    ) as error:
+        _released(source)
+    place = source[: source.index("let r <-")].count("\n") + 1
+    assert re.search(r"line (\d+), column 5: this step draws", str(error.value))
+    assert f"line {place}, column 5" in str(error.value)
