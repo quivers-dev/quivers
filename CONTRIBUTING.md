@@ -185,7 +185,9 @@ programs of the previous release there and at the commit, on the same inputs and
 draws, and compare each value and log density
 (`tests/cli/release_values/compare_releases.py`). They read the programs of this
 repository, those its tests hold as text, and those of the published packages
-the gallery pins. Package workspaces are not among them. A program that the
+the gallery pins. Package workspaces are not among them. A program whose inputs
+are sentences alone is run on at most four words. The report counts those that
+no such sentence ran inside the domains of their laws. A program that the
 comparison does not reach fails unless
 `tests/cli/release_values/changes/<release>.toml` lists it with a reason, and a
 listed program that it does reach fails too. A job that fails prints the entries

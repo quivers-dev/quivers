@@ -160,6 +160,9 @@ class ProgramRecord(dx.Model):
     within
         The programs of the source whose computations call it, for one that no
         source declares.
+    limited
+        The inputs that were left out, for a program that no other input ran
+        inside the domains of its laws, or empty.
     """
 
     name: str
@@ -168,6 +171,7 @@ class ProgramRecord(dx.Model):
     reason: str = ""
     unfinished: bool = False
     within: tuple[str, ...] = ()
+    limited: str = ""
 
 
 class FileRecord(dx.Model):

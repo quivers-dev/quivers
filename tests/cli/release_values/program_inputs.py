@@ -138,6 +138,10 @@ STYLES: tuple[InputStyle, ...] = tuple(
 )
 """The plain styles, in the order a caller tries them."""
 
+LONGEST_SENTENCE = 4
+"""The most words a program is given whose inputs are sentences alone. Its search
+over a sentence can take ten times as long for each further word."""
+
 MIXED = 96
 """The number of styles of each further kind that are tried."""
 
@@ -214,6 +218,26 @@ def scan_extents(
     return {name: next(iter(given)) for name, given in sizes.items() if len(given) == 1}
 
 
+def takes_sentences_alone(entry: ProgramEntry) -> bool:
+    """Whether each input of a program is an array of strings.
+
+    Parameters
+    ----------
+    entry : ProgramEntry
+        The program.
+
+    Returns
+    -------
+    bool
+        Whether it has inputs, and each is one.
+    """
+    shapes = [tensor_shape(item.type) for item in entry.parameters]
+    return bool(shapes) and all(
+        shape is not None and bool(shape[1]) and _name(shape[0]) == "String"
+        for shape in shapes
+    )
+
+
 def program_plans(entry: ProgramEntry) -> Iterator[InputStyle]:
     """The ways to fill a program's inputs, in the order to try them.
 
@@ -231,7 +255,8 @@ def program_plans(entry: ProgramEntry) -> Iterator[InputStyle]:
         tensor its own way.
     """
     yield from STYLES
-    for extent in (1, 2, 3, 4, 5, 6):
+    longest = LONGEST_SENTENCE if takes_sentences_alone(entry) else 6
+    for extent in range(1, longest + 1):
         for integers in ("zeros", "steps", "positions"):
             yield InputStyle(reals="interval", integers=integers, extent=extent)
     axes = [item.name for item in entry.telescope if isinstance(item, IndexBinder)]

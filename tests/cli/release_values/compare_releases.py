@@ -45,6 +45,13 @@ present in both trees of this shard. Each release has 75 seconds to run their
 tests, properties, examples and closed pure scalar definitions. The two sets
 of outcomes must agree. They count separately from the program comparisons.
 
+The inputs have limits, so agreement is that of the inputs tried. A program whose
+inputs are sentences alone is given at most `program_inputs.LONGEST_SENTENCE`
+words, since a search over a sentence can take ten times as long for each
+further one. Where no sentence of that length ran inside the domains of the
+program's laws, a longer one might have, and the report names the program and
+counts it.
+
 The exit status is one when a program differs, when its time or its process
 ends before its runs do, or when a control goes unseen. Everything the
 comparison does not reach fails unless the release's file in `CHANGES` lists
@@ -293,6 +300,9 @@ class Finding(dx.Model):
         Whether the program is listed with these two distances.
     within
         The programs of the source that call it, for one the compiler makes.
+    limited
+        The inputs that were not tried of a program that none of the others
+        ran inside the domains of its laws, or empty.
     """
 
     path: str
@@ -312,6 +322,7 @@ class Finding(dx.Model):
     spread: float = 0.0
     rounding_listed: bool = False
     within: tuple[str, ...] = ()
+    limited: str = ""
 
 
 def source_files(root: Path) -> tuple[str, ...]:
@@ -1079,6 +1090,7 @@ def compare_file(
             apart=max((apart for apart, _ in rounded_runs(runs)), default=0.0),
             spread=max((spread for _, spread in rounded_runs(runs)), default=0.0),
             within=other.within if other is not None else (),
+            limited=program.limited,
         )
     old, new = before.generated, after.generated
     for name in sorted(old.keys() | new.keys()):
@@ -1536,8 +1548,9 @@ def report(findings: Sequence[Finding]) -> str:
     -------
     str
         One line for each program that does not agree, each input outside a
-        law's domain, each program whose runtimes disagree, and each program
-        with no density of a tensor program, then the number of each outcome and of
+        law's domain, each program whose runtimes disagree, each program with
+        no density of a tensor program, and each whose longer inputs were not
+        tried, then the number of each outcome and of
         each class.
     """
     lines = [
@@ -1562,6 +1575,11 @@ def report(findings: Sequence[Finding]) -> str:
         if item.uncompiled
     ]
     lines += [
+        f"inputs left out: {item.path} {item.program}: {item.limited}"
+        for item in findings
+        if item.limited
+    ]
+    lines += [
         f"agrees by rounding alone: {item.path} {item.program}: {item.apart:.1e} "
         f"apart where rounding moves the machine's density by {item.spread:.1e}"
         for item in findings
@@ -1579,6 +1597,9 @@ def report(findings: Sequence[Finding]) -> str:
         bool(finding.apart) for finding in findings
     )
     classes[DISAGREED] += sum(bool(finding.disagreed) for finding in findings)
+    classes["no input tried is inside its laws' domains, and longer ones were not"] += (
+        sum(bool(finding.limited) for finding in findings)
+    )
     for item in findings:
         if item.uncompiled:
             said = item.uncompiled.split(":")[0]

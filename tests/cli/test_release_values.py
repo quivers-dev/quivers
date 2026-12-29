@@ -1758,6 +1758,35 @@ program p : Row -> Out
     ] == [1, 0, 1, 0]
 
 
+def test_a_program_of_a_sentence_alone_is_tried_on_four_words_at_most() -> None:
+    header = "object N : FinSet 2\nobject Out : Real 1\n"
+    only = _entry(
+        header + "program p[n : Nat](w : String[Fin n]) : N -> Out\n    return 0.0\n"
+    )
+    beside = _entry(
+        header + "program p[n : Nat](w : String[Fin n], x : Real) : N -> Out\n"
+        "    return x\n"
+    )
+    assert {plan.extent for plan in program_plans(only)} == {1, 2, 3, 4}
+    assert {plan.extent for plan in program_plans(beside)} == {1, 2, 3, 4, 5, 6}
+
+
+def test_sentences_that_were_not_tried_are_counted() -> None:
+    left_out = "no sentence of more than 4 words was tried"
+    ran = RunRecord(style="interval, counts, 3", seed=0)
+    before = FileRecord(
+        path="a.qvr",
+        programs=(
+            ProgramRecord(name="short", runs=(ran,)),
+            ProgramRecord(name="long", runs=(ran,), limited=left_out),
+        ),
+    )
+    said = report(list(compare_file(before, before, None)))
+    assert f"inputs left out: a.qvr long: {left_out}" in said
+    assert "a.qvr short" not in said
+    assert "longer ones were not: 1" in said
+
+
 def test_partition_boundaries_start_at_zero_and_keep_event_times_in_range() -> None:
     entry = _entry("""object Out : Real 1
 program survival[n:Nat,s:Nat,k:Nat](

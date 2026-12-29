@@ -71,6 +71,7 @@ from tests.cli.release_values.law_domains import (
     satisfies,
 )
 from tests.cli.release_values.program_inputs import (
+    LONGEST_SENTENCE,
     STYLES,
     InputError,
     InputStyle,
@@ -78,6 +79,7 @@ from tests.cli.release_values.program_inputs import (
     program_plans,
     program_statics,
     scan_extents,
+    takes_sentences_alone,
     type_input,
 )
 from tests.cli.release_values.records import (
@@ -484,6 +486,11 @@ class ProgramReader:
         outside: list[RunRecord] = []
         aside: dict[str, RunRecord] = {}
         styles, seen, reason = 0, set[str](), "it has no runs"
+        limited = (
+            f"no sentence of more than {LONGEST_SENTENCE} words was tried"
+            if takes_sentences_alone(entry)
+            else ""
+        )
         declarations = ModuleDeclarations(self._module)
         try:
             with time_limit(seconds):
@@ -609,8 +616,8 @@ class ProgramReader:
                 name=entry.name, runs=tuple(accepted), aside=tuple(aside.values())
             )
         if outside:
-            return ProgramRecord(name=entry.name, runs=tuple(outside))
-        return ProgramRecord(name=entry.name, reason=reason)
+            return ProgramRecord(name=entry.name, runs=tuple(outside), limited=limited)
+        return ProgramRecord(name=entry.name, reason=reason, limited=limited)
 
     def repeated(self, record: ProgramRecord, seconds: int) -> ProgramRecord:
         """Run a program on recorded inputs and draws.
