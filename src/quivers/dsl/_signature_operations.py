@@ -116,6 +116,10 @@ if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
 
 
+CLASS_METHODS: tuple[str, ...] = ("eq", "ord", "hash", "show")
+"""The class methods an operation reads at the type of a constant."""
+
+
 def _is_type(argument: StaticArgument) -> TypeIs[TypeExpr]:
     """Whether a static argument is a type.
 
@@ -248,7 +252,8 @@ class SignatureOperations:
         self.module = elaborator.source.module_name
         self._serial = itertools.count()
         self.signatures: dict[str, ComputationSignature] = {}
-        self._bodies: list[Callable[[], NamedComputation]] = []
+        self._builders: dict[ComputationId, Callable[[], NamedComputation]] = {}
+        self._built: dict[ComputationId, NamedComputation] = {}
         self.binding = bool(self.signature.variable_sorts)
         self.constants: dict[str, TypeExpr] = dict(families.constants)
         self.printable = all(
@@ -1189,7 +1194,7 @@ class SignatureOperations:
                 self.origin_path("operation", name),
             )
 
-        self._bodies.append(build)
+        self._builders[signature.id] = build
 
     def written(self, constructor: str) -> str:
         """A constructor as the program's root module writes it.
@@ -1214,13 +1219,7 @@ class SignatureOperations:
         return local if module is None else f"{module}.{local}"
 
     def declare_all(self) -> None:
-        """Declare every operation of the signature."""
-        scoped = any(
-            rule.scopes
-            for system in self.elaborator._deductions.values()
-            if (presented := system.presentation_cell[0]) is not None
-            for rule in presented.presentation.rules
-        )
+        """Declare every operation of the signature that source may call."""
         for sort in self.sorts:
             if self.binding:
                 for variable_sort in self.signature.variable_sorts:
@@ -1228,8 +1227,6 @@ class SignatureOperations:
                     if self.kind(variable_sort) == "object":
                         self._declare_subst(sort, variable_sort)
                     self._declare_occurs(sort, variable_sort)
-                    if scoped:
-                        self._declare_occurs(sort, variable_sort, outside=True)
             if self.comparable:
                 self._declare_eq(sort)
             if self.orderable:
@@ -1243,6 +1240,62 @@ class SignatureOperations:
         for sort, extended in self.extending.items():
             self._declare_embed(sort, extended)
 
+    def declare_scope_checks(self) -> None:
+        """Declare the private scope predicates, which rules with scopes need.
+
+        A rule's scopes are known once its deduction's rules are read, so
+        these follow the operations source may call.
+        """
+        if not self.binding or not any(
+            rule.scopes
+            for system in self.elaborator._deductions.values()
+            if (presented := system.presentation_cell[0]) is not None
+            for rule in presented.presentation.rules
+        ):
+            return
+        for sort in self.sorts:
+            for variable_sort in self.signature.variable_sorts:
+                self._declare_occurs(sort, variable_sort, outside=True)
+
+    @property
+    def called_instances(self) -> frozenset[str]:
+        """The declared instance computations the operations may call.
+
+        Returns
+        -------
+        frozenset of str
+            The class methods declared or derived for the types of the
+            signature's constants and for the arguments of those types.
+        """
+        found: set[str] = set()
+        pending = list(self.constants.values())
+        while pending:
+            type_ = pending.pop()
+            if not isinstance(type_, TypeApplication):
+                continue
+            found.update(
+                member_name(type_.constructor.name, method) for method in CLASS_METHODS
+            )
+            pending.extend(item for item in type_.arguments if _is_type(item))
+        return self._instances & found
+
+    def body(self, identity: ComputationId) -> NamedComputation:
+        """Build and check one declared body, once.
+
+        Parameters
+        ----------
+        identity : ComputationId
+            A declared operation.
+
+        Returns
+        -------
+        NamedComputation
+            The operation.
+        """
+        if identity not in self._built:
+            self._built[identity] = self._builders[identity]()
+        return self._built[identity]
+
     def bodies(self) -> tuple[NamedComputation, ...]:
         """Build and check every declared body.
 
@@ -1251,7 +1304,7 @@ class SignatureOperations:
         tuple of NamedComputation
             The operations.
         """
-        return tuple(build() for build in self._bodies)
+        return tuple(map(self.body, self._builders))
 
     # -- shifting and substitution --------------------------------------
 

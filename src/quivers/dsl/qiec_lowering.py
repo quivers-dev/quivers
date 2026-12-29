@@ -39,6 +39,7 @@ from quivers._values import (
     HeldValue,
     ValueModel,
 )
+from quivers.qiec._deduction_witness import CERTIFICATE
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
 from quivers.dsl._fold_cases import fold_case
@@ -202,7 +203,10 @@ from quivers.dsl._deduction_outcomes import (
     check_outcome_key_bodies,
     declare_outcome_key_computations,
 )
-from quivers.dsl.structural_elaboration import _StructuralElaboration
+from quivers.dsl.structural_elaboration import (
+    _StructuralElaboration,
+    _declare_term_operations,
+)
 from quivers.structural.families import SignatureFamilies, VariableKey
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.patterns.unification import _StaticInference, unsolved
@@ -251,6 +255,7 @@ from quivers.qiec.terms import (
 from quivers.qiec.module import (
     _strict_closed_subrow,
     _WeakenedComputation,
+    called_computations,
     row_theory,
 )
 from quivers.qiec.hefty import (
@@ -814,10 +819,12 @@ def names_beside(module: surface.Module) -> frozenset[str]:
 
 
 def written_callees(declaration: surface.QiecComputationDecl) -> frozenset[str]:
-    """The computations a declaration calls, as it writes their names.
+    """The computations a declaration may call, as it writes their names.
 
     A call its local definitions make is its own, and a name it defines
-    locally names that definition in its body and in every other one.
+    locally names that definition in its body and in every other one. A
+    computation passed as a function is written as a value, so every name
+    written as a value is given, one a parameter or a step binds included.
 
     Parameters
     ----------
@@ -827,8 +834,9 @@ def written_callees(declaration: surface.QiecComputationDecl) -> frozenset[str]:
     Returns
     -------
     frozenset of str
-        The callee of every call step of its body and of its local
-        definitions, without the names of those definitions.
+        The callee of every call step and the name of every value of its
+        body and of its local definitions, without the names of those
+        definitions.
     """
     found: set[str] = set()
     # each visited node is kept alive, so a later node cannot reuse its id
@@ -847,6 +855,8 @@ def written_callees(declaration: surface.QiecComputationDecl) -> frozenset[str]:
         seen[id(value)] = value
         if isinstance(value, surface.QiecCallComputation):
             found.add(value.callee)
+        elif isinstance(value, surface.LetExprVar):
+            found.add(value.name)
         pending.extend(getattr(value, name) for name in type(value).__field_specs__)
     return frozenset(
         found.union(*(written_callees(local) for local in declaration.locals))
@@ -872,6 +882,52 @@ class _GuardClosure(ValueModel):
     declarations: dict[str, surface.QiecComputationDecl] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+
+
+_Handled = (
+    surface.JudgmentDecl
+    | surface.EncoderDecl
+    | surface.DecoderDecl
+    | surface.LossDecl
+    | surface.DeductionDecl
+    | surface.ProgramDecl
+    | surface.QiecRelationDecl
+    | surface.QiecStringGraphDecl
+)
+"""The declarations whose computations a handler answers."""
+
+_HANDLED_DECLARATIONS: Mapping[type[_Handled], str] = {
+    surface.JudgmentDecl: "judgment",
+    surface.EncoderDecl: "encoder",
+    surface.DecoderDecl: "decoder",
+    surface.LossDecl: "loss",
+    surface.DeductionDecl: "deduction",
+    surface.ProgramDecl: "program",
+    surface.QiecRelationDecl: "relation",
+    surface.QiecStringGraphDecl: "string graph",
+}
+"""What source calls each declaration whose computations a handler answers."""
+
+
+def _handled_kind(statement: surface.Statement) -> str | None:
+    """What source calls a declaration whose computations a handler answers.
+
+    Parameters
+    ----------
+    statement : Statement
+        A declaration.
+
+    Returns
+    -------
+    str or None
+        Its kind, or None when a handler answers none of its computations. A
+        definition that builds a parser is a parser.
+    """
+    if isinstance(statement, surface.DefineDecl):
+        return "parser" if isinstance(statement.expr, surface.ExprParser) else None
+    if isinstance(statement, _Handled):
+        return _HANDLED_DECLARATIONS[type(statement)]
+    return None
 
 
 RULE_FORM_MEMBER = "rule_form"
@@ -3380,6 +3436,8 @@ class _Elaborator(
             self.import_scope
         )
         self._explicit_judgments: dict[tuple[str, int], str] = {}
+        self._term_operations_declared = False
+        self._lowering_rules = False
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
         # The computations a guard calls, lowered with the guards before the
         # module's other computations and kept as they were lowered.
@@ -4903,23 +4961,38 @@ class _Elaborator(
             for name in deduction_guard_names(deduction)
             | deduction_view_names(deduction)
         )
+        reached, declarations = self._written_closure(guards)
+        return _GuardClosure(guards=guards, reached=reached, declarations=declarations)
+
+    def _written_closure(
+        self, roots: frozenset[str]
+    ) -> tuple[frozenset[str], dict[str, surface.QiecComputationDecl]]:
+        """The declared computations some names reach by the calls their source writes.
+
+        Parameters
+        ----------
+        roots : frozenset of str
+            The names; one the module declares no computation for reaches none.
+
+        Returns
+        -------
+        tuple of frozenset of str and dict of str to QiecComputationDecl
+            The computations reached, the roots included, and their
+            declarations.
+        """
         declarations = {
             item.name: item
             for item in self._items(surface.QiecComputationDecl)
             if isinstance(item, surface.QiecComputationDecl)
         }
-        reached = set(guards & declarations.keys())
+        reached = set(roots & declarations.keys())
         pending = list(reached)
         while pending:
             for callee in written_callees(declarations[pending.pop()]):
                 if callee in declarations and callee not in reached:
                     reached.add(callee)
                     pending.append(callee)
-        return _GuardClosure(
-            guards=guards,
-            reached=frozenset(reached),
-            declarations={name: declarations[name] for name in reached},
-        )
+        return frozenset(reached), {name: declarations[name] for name in reached}
 
     def _declare_deduction_guard_operations(self) -> None:
         """Prepare the closed guard bodies before declaring guarded rules.
@@ -4947,11 +5020,7 @@ class _Elaborator(
             for rule in deduction.rules
             for view in rule.views
         }
-        self._declare_computation_signatures(only=closure.reached)
-        lowered = self._declare_computations(only=closure.reached)
-        for body in lowered:
-            if body.name not in closure.guards:
-                self._guard_callee_bodies[body.name] = body
+        lowered = self._lower_guard_closure(closure)
         read = self._without_functions(lowered, closure)
         bodies = read.bodies
         by_id = {body.id: body for body in bodies}
@@ -4999,6 +5068,86 @@ class _Elaborator(
                     code=error.code or "qiec-deduction-rule-guard",
                 )
             self._deduction_guard_bodies[body.name] = guard
+
+    def _lower_guard_closure(
+        self, closure: _GuardClosure
+    ) -> tuple[NamedComputation, ...]:
+        """Lower the guards and every computation they reach.
+
+        A call may name a computation the source declares or an operation
+        generated for a `syntax`, whose body may in turn call the declared
+        class instances of the signature's constants.
+
+        Parameters
+        ----------
+        closure : _GuardClosure
+            The guards and the declared computations their source reaches.
+
+        Returns
+        -------
+        tuple of NamedComputation
+            The declared computations and then the generated ones, each once.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a body is rejected.
+        """
+        _declare_term_operations(self)
+        generated = {
+            signature.id: structural.operations
+            for structural in self._structural_signatures.values()
+            if structural.operations is not None
+            for signature in structural.operations.signatures.values()
+        }
+        bodies: dict[ComputationId, NamedComputation] = {}
+        lowered: set[str] = set()
+
+        def lower(names: frozenset[str]) -> tuple[NamedComputation, ...]:
+            """Lower declared computations that are not lowered yet."""
+            wanted = names - lowered
+            if not wanted:
+                return ()
+            lowered.update(wanted)
+            self._declare_computation_signatures(only=wanted)
+            found = tuple(
+                body
+                for body in self._declare_computations(only=wanted)
+                if body.id not in bodies
+            )
+            bodies.update((body.id, body) for body in found)
+            for body in found:
+                if body.name not in closure.guards:
+                    self._guard_callee_bodies[body.name] = body
+            return found
+
+        self._lowering_rules = True
+        try:
+            roots = tuple(
+                body for body in lower(closure.reached) if body.name in closure.guards
+            )
+            pending = list(bodies.values())
+            while pending:
+                for callee in sorted(called_computations(pending.pop().body), key=str):
+                    operations = generated.get(callee)
+                    if operations is None or callee in bodies:
+                        continue
+                    instances, _ = self._written_closure(operations.called_instances)
+                    pending.extend(lower(instances))
+                    bodies[callee] = operations.body(callee)
+                    pending.append(bodies[callee])
+        finally:
+            self._lowering_rules = False
+        # an operation reads some of the instances declared for its types, and a
+        # name written as a value may be a local's
+        reached = {body.id for body in roots}
+        pending = list(roots)
+        while pending:
+            for callee in called_computations(pending.pop().body):
+                if callee in bodies and callee not in reached:
+                    reached.add(callee)
+                    pending.append(bodies[callee])
+        return tuple(body for body in bodies.values() if body.id in reached)
 
     def _without_functions(
         self, bodies: tuple[NamedComputation, ...], closure: _GuardClosure
@@ -7421,6 +7570,13 @@ class _Elaborator(
         if refused is not None:
             return refused
         family, separator, member = name.rpartition(".")
+        handled = self._handled_owner(name) if self._lowering_rules else None
+        if handled is not None:
+            return (
+                f"unknown computation {name!r} where a rule evaluates it: "
+                f"{handled} runs under a handler, and a computation a rule "
+                "evaluates performs and handles no effect"
+            )
         if not separator or family not in self.families:
             return f"unknown computation {name!r}"
         if member in ("shift", "occurs"):
@@ -7443,6 +7599,37 @@ class _Elaborator(
             f"{member!r}; a class generates it for the family where one is "
             f"derived, as `deriving ({derived}) for {family}`"
         )
+
+    def _handled_owner(self, name: str) -> str | None:
+        """The declaration a computation belongs to that runs under a handler.
+
+        Parameters
+        ----------
+        name : str
+            The computation, as a call names it.
+
+        Returns
+        -------
+        str or None
+            The declaration's kind and name, or None when the name is of no
+            such declaration, or of a member of one of its families that a
+            class generates.
+        """
+        parts = name.split(".")
+        owners = {
+            statement.name: kind
+            for statement in self.statements
+            if (kind := _handled_kind(statement)) is not None
+        }
+        for length in range(len(parts), 0, -1):
+            owner = ".".join(parts[:length])
+            if owner not in owners:
+                continue
+            family = ".".join(parts[:-1])
+            if family in self.families and family != member_name(owner, CERTIFICATE):
+                return None
+            return f"{owners[owner]} {owner!r}"
+        return None
 
     def _static_element_sort(
         self,

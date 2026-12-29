@@ -49,7 +49,7 @@ generic reader of any extension observes, and the domain of the inclusion
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 
 
 from quivers.dsl.ast_nodes import (
@@ -145,6 +145,8 @@ from quivers.dsl.compiler._deduction_positions import (
 from quivers.dsl.deduction_data import (
     DataFamilies,
     DataTypeError,
+    called_members,
+    constructor_spellings,
     data_constructors,
     data_families,
     rule_variable_keys,
@@ -1329,7 +1331,9 @@ class _Composition:
         their item constructors' slots hold, and those of the codomains of
         the views the rule reads such data through; a deduction that
         extends the signature types each data pattern by its slot. A
-        conclusion's arguments may also call the program's computations.
+        conclusion's arguments may also call the program's computations, and
+        such a call may apply every constructor of the program's families,
+        since what it reads is no slot's.
 
         Parameters
         ----------
@@ -1371,16 +1375,36 @@ class _Composition:
             for item in signature.opened
             if item.reference in self.computations
         }
+        module = split_module(name)[0]
+        # what the signature's module declares is written bare there
+        called |= {
+            local
+            for owner, local in map(split_module, self.computations)
+            if owner == module
+        }
+        constructed = {
+            spelling
+            for family in self.data().families
+            for constructor in family.constructors
+            for spelling in constructor_spellings(constructor.name, family.name, module)
+        }
+        constructed |= {
+            item.name for item in signature.opened if item.reference in constructed
+        }
         for rule in signature.rules:
             parameters = {binder.name for binder in schema_parameters(rule)}
             for pattern, computes in (
                 *((premise, False) for premise in rule.premises),
                 (rule.conclusion, True),
             ):
-                for place, (head, line, col) in enumerate(_heads(pattern)):
+                for place, (head, line, col, read) in enumerate(
+                    _heads(pattern, called if computes else frozenset())
+                ):
                     if head in atoms or head in opened or head in parameters:
                         continue
                     if computes and place and head in called:
+                        continue
+                    if read and head in constructed:
                         continue
                     raise CompositionError(
                         f"deduction signature {name}: rule {rule.name!r} applies "
@@ -2386,18 +2410,36 @@ def _renamed(pattern: ObjectExpr, renaming: Mapping[str, str]) -> ObjectExpr:
     return pattern
 
 
-def _heads(pattern: ObjectExpr) -> Iterable[tuple[str, int, int]]:
-    """Every applied head of a pattern, and the slash of each spine."""
+def _heads(
+    pattern: ObjectExpr, called: Set[str], read: bool = False
+) -> Iterator[tuple[str, int, int, bool]]:
+    """Every applied head of a pattern, and the slash of each spine.
+
+    Parameters
+    ----------
+    pattern : ObjectExpr
+        The pattern.
+    called : Set[str]
+        The names of the computations the pattern may call.
+    read : bool
+        Whether a computation reads the pattern's value.
+
+    Yields
+    ------
+    tuple[str, int, int, bool]
+        Each head with its line and column, and whether it stands in an
+        argument of a call, at any depth.
+    """
     if isinstance(pattern, ObjectEffectApply):
-        yield pattern.effect, pattern.line, pattern.col
+        yield pattern.effect, pattern.line, pattern.col, read
         for argument in pattern.args:
-            yield from _heads(argument)
+            yield from _heads(argument, called, read or pattern.effect in called)
     elif isinstance(pattern, ObjectSpine):
-        yield pattern.slash, pattern.line, pattern.col
-        yield from _heads(pattern.head)
+        yield pattern.slash, pattern.line, pattern.col, read
+        yield from _heads(pattern.head, called, read)
     elif isinstance(pattern, ObjectCoproduct | ObjectNegated):
         for part in _parts(pattern):
-            yield from _heads(part)
+            yield from _heads(part, called, read)
 
 
 def _category_atoms(entry: LexiconEntry) -> tuple[str, ...]:
@@ -2422,23 +2464,33 @@ def _category_atoms(entry: LexiconEntry) -> tuple[str, ...]:
     return ()
 
 
-def _computation_names(module: Module) -> frozenset[str]:
-    """The flat names of a module's computations.
+def _computation_names(module: Module, families: DataFamilies) -> frozenset[str]:
+    """The flat names of the computations a module's rules may call.
 
     Parameters
     ----------
     module : Module
         A flat module.
+    families : DataFamilies
+        Its families.
 
     Returns
     -------
     frozenset[str]
-        The name of each computation it declares.
+        The name of each computation it declares, and of each member of a
+        family that a rule calls (`called_members`).
     """
     return frozenset(
         statement.name
         for statement in module.statements
         if isinstance(statement, QiecComputationDecl)
+    ) | called_members(
+        (
+            statement
+            for statement in module.statements
+            if isinstance(statement, DeductionDecl | DeductionSignatureDecl)
+        ),
+        families,
     )
 
 
@@ -2630,7 +2682,7 @@ def assemble_deductions(module: Module) -> Module:
         families = data_families(module.statements)
     except DataTypeError as error:
         raise CompositionError(str(error), error.line, error.col) from error
-    computations = _computation_names(module)
+    computations = _computation_names(module, families)
     for signature in signatures.values():
         _check_signature(
             signature,
@@ -2707,7 +2759,11 @@ def _described(module: Module) -> Module:
         If a data slot's type is not first-order data, or an expression has
         no value in the slot it fills.
     """
-    computations = _computation_names(module)
+    try:
+        families = data_families(module.statements)
+    except DataTypeError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
+    computations = _computation_names(module, families)
     statements: list[Statement] = []
     for statement in module.statements:
         if (

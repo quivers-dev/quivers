@@ -214,6 +214,7 @@ from quivers.qiec.names import (
     member_name,
     module_qualified,
     split_member,
+    split_module,
 )
 from quivers.qiec.foreign import KernelSemiring
 from quivers.qiec.types import as_stored, render_static
@@ -4732,16 +4733,21 @@ class ModuleSystem:
                         declaration = self.declaration(symbol, "checking")
                         if declaration is not None:
                             sorts[binder.sort.name] = declaration
-        data = self._slot_data(
-            item
-            for part in (*parts, deduction)
-            if isinstance(part, DeductionSignatureDecl | DeductionDecl)
-            for item in part.item_constructors
-        )
-        computations = self._rule_computations(
+        called = _called_names(
             part
             for part in (*parts, deduction)
             if isinstance(part, DeductionSignatureDecl | DeductionDecl)
+        )
+        computations = self._rule_computations(called)
+        data = self._slot_data(
+            (
+                item
+                for part in (*parts, deduction)
+                if isinstance(part, DeductionSignatureDecl | DeductionDecl)
+                for item in part.item_constructors
+            ),
+            computations,
+            called,
         )
         try:
             module = compose_deductions(
@@ -4834,7 +4840,7 @@ class ModuleSystem:
             found[identity] = statement
 
     def _rule_computations(
-        self, parts: Iterable[DeductionSignatureDecl | DeductionDecl]
+        self, called: Iterable[str]
     ) -> tuple[QiecComputationDecl, ...]:
         """The declarations of the computations that rules call.
 
@@ -4844,30 +4850,16 @@ class ModuleSystem:
 
         Parameters
         ----------
-        parts : Iterable[DeductionSignatureDecl | DeductionDecl]
-            The deduction and what it extends, with flat names.
+        called : Iterable[str]
+            The names the rules apply (`_called_names`).
 
         Returns
         -------
         tuple[QiecComputationDecl, ...]
             Each computation a rule applies, once.
         """
-        names: dict[str, None] = {}
-        for part in parts:
-            names.update(dict.fromkeys(item.reference for item in part.opened))
-            for rule in part.rules:
-                stack: list[dx.Model] = [rule.conclusion]
-                if rule.guard is not None:
-                    stack.append(rule.guard)
-                while stack:
-                    current = stack.pop()
-                    if isinstance(current, ObjectEffectApply):
-                        names[current.effect] = None
-                    elif isinstance(current, LetExprCall):
-                        names[current.func] = None
-                    stack.extend(ast_children(current))
         found: dict[str, QiecComputationDecl] = {}
-        for name in names:
+        for name in called:
             symbol = self._named.get(name)
             if symbol is None:
                 continue
@@ -4877,9 +4869,12 @@ class ModuleSystem:
         return tuple(found.values())
 
     def _slot_data(
-        self, constructors: Iterable[DeductionItemConstructor]
+        self,
+        constructors: Iterable[DeductionItemConstructor],
+        computations: Iterable[QiecComputationDecl],
+        called: Iterable[str],
     ) -> tuple[QiecFamilyDecl | SyntaxDecl, ...]:
-        """The declarations of the data that item constructors' slots hold.
+        """The declarations of the data a deduction's slots and calls hold.
 
         A slot's type is a declared family or an object sort of a term
         syntax, and the families its constructors' fields reach are data of
@@ -4890,11 +4885,16 @@ class ModuleSystem:
         ----------
         constructors : Iterable[DeductionItemConstructor]
             The item constructors, with flat names.
+        computations : Iterable[QiecComputationDecl]
+            The computations the rules call, whose arguments a rule may build.
+        called : Iterable[str]
+            The names the rules apply, among them members of families.
 
         Returns
         -------
         tuple[QiecFamilyDecl | SyntaxDecl, ...]
-            The families and syntaxes their data slots reach, each once.
+            The families and syntaxes that the data slots and the parameters
+            reach, each once.
         """
         pending = [
             name
@@ -4903,6 +4903,13 @@ class ModuleSystem:
             if isinstance(slot, DataSlot)
             for name in _qiec_type_names(slot.type)
         ]
+        pending.extend(
+            name
+            for computation in computations
+            for parameter in computation.parameters
+            for name in _qiec_type_names(parameter.type_expr)
+        )
+        pending.extend(name.rpartition(".")[0] for name in called if "." in name)
         found: dict[str, QiecFamilyDecl | SyntaxDecl] = {}
         seen: set[str] = set()
         while pending:
@@ -12029,6 +12036,51 @@ def _surface_environment(statement: Statement | TestDecl) -> dict[str, QiecTypeE
                 found.setdefault(binder.name, node.value.type_expr)
         stack.extend(ast_children(node))
     return found
+
+
+def _called_names(
+    parts: Iterable[DeductionSignatureDecl | DeductionDecl],
+) -> tuple[str, ...]:
+    """The names the conclusions and conditions of rules apply.
+
+    Parameters
+    ----------
+    parts : Iterable[DeductionSignatureDecl | DeductionDecl]
+        A deduction and what it extends, with flat names.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each head of a conclusion and each callee of a condition, as written
+        and as a name of the module that writes it, and what every bare name
+        an ``open`` reads there refers to, once.
+    """
+    names: dict[str, None] = {}
+    for part in parts:
+        names.update(dict.fromkeys(item.reference for item in part.opened))
+        module = split_module(part.name)[0]
+        applied: dict[str, None] = {}
+        for rule in part.rules:
+            stack: list[dx.Model] = [rule.conclusion]
+            if rule.guard is not None:
+                stack.append(rule.guard)
+            while stack:
+                current = stack.pop()
+                if isinstance(current, ObjectEffectApply):
+                    applied[current.effect] = None
+                elif isinstance(current, LetExprCall):
+                    applied[current.func] = None
+                stack.extend(ast_children(current))
+        names.update(applied)
+        if module is not None:
+            names.update(
+                dict.fromkeys(
+                    module_qualified(module, name)
+                    for name in applied
+                    if split_module(name)[0] is None
+                )
+            )
+    return tuple(names)
 
 
 def _qiec_type_names(node: dx.Model) -> frozenset[str]:

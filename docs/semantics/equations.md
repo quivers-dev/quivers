@@ -171,7 +171,7 @@ syntax `Σ`, beside the operations of
 | `Σ.s.rewrite` | `Σ.s -> Σ.s.Step` | contract the root by the first rule, in declaration order, that matches: `Σ.s.Step.some(u)`, or `Σ.s.Step.none` |
 | `Σ.s.step` | `Σ.s -> Σ.s.Step` | under `strategy=outermost`: contract the leftmost-outermost redex |
 | `Σ.s.normalize` | `Σ.s -> Σ.s` | the normal form under the declared strategy |
-| `Σ.s.build.C` | the fields of `C` `-> Σ.s` | under `strategy=nodewise`: build `C` from normal arguments and normalize at the root |
+| `Σ.s.build.C` | the fields of `C` `-> Σ.s` | under `strategy=nodewise`: for all arguments, a term equal to `C` of them modulo the equations; for arguments in normal form, the normal form of that node |
 | `Σ.s.equal_modulo` | `Σ.s, Σ.s -> Bool` | equality of normal forms |
 
 Matching compiles to nested case analysis on the left side. A repeated metavariable compares its
@@ -181,7 +181,18 @@ with `Σ.s.shift.v`. The right side instantiates a metavariable with `Σ.s.shift
 rule sets whose left-side metavariables take all of the binders around them, innermost last, or none
 of them, over a syntax whose data sorts each hold one type of value, so that terms can be compared. A
 syntax whose rules fall outside this fragment declares none of these computations, and its theory is
-decided on the host by `Program.theories`. They agree with the host normalizer on every term under each strategy, which the
+decided on the host by `Program.theories`.
+
+Under `strategy=nodewise`, `Σ.s.build.C` contracts the node by the first rule that matches and
+assembles that rule's right side with builders. A part of a normal term is normal, and so is its
+image under an injective renaming of variables, so a metavariable's solution is used as it is, unless
+the right side substitutes into it, when the instance is normalized. `Σ.s.normalize` builds each node with its
+builder. When no rule substitutes, and the arguments a right side gives its builders decrease
+from the fields of the left side, as they do for unit laws and for associativity, the
+[size-change check](../reference/qvr/computations.md#totality) proves both computations total, and the
+rules of a deduction may call them.
+
+The generated computations agree with the host normalizer on every term under each strategy, which the
 test suite checks differentially.
 
 ## 9. Extensions and inherited equality {#extensions}

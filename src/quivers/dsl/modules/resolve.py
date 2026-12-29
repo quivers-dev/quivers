@@ -1024,7 +1024,7 @@ def _guard_call(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     -------
     Resolution | None
         The computation the head names, or ``None`` for a head of the
-        deduction's language, which the compiler reads in its module.
+        deduction's language, which is read as a pattern's label is.
     """
     segments = occurrence.segments
     head, rest = segments[0], segments[1:]
@@ -1076,8 +1076,9 @@ def _argument_type(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
 def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     """Read a label of a deduction's or a view's own language.
 
-    A pattern's labels (`PATTERN_LABELS`), and the names in a condition on
-    the terms a rule schema's variables take, are the deduction's vocabulary,
+    A pattern's labels (`PATTERN_LABELS`), and the names in a rule's guard
+    and in a condition on the terms a rule schema's variables take, are the
+    deduction's vocabulary,
     its implicit variables and the data constructors its slots hold. A
     label is read where it is written, in the module that writes it:
 
@@ -1125,7 +1126,10 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     if (occurrence.parent_kind, occurrence.field) == GUARD_CALL and (
         occurrence.position == "value"
     ):
-        return _guard_call(scope, occurrence)
+        called = _guard_call(scope, occurrence)
+        if called is not None:
+            return called
+        occurrence = occurrence.with_(position="pattern")
     if (occurrence.parent_kind, occurrence.field) == CONSTRUCTOR_ARGUMENT:
         return _argument_type(scope, occurrence)
     if (

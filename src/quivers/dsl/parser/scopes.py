@@ -1504,11 +1504,11 @@ class _Walk:
             # resolver decides (`pattern_label`); the value position marks it,
             # as it marks an argument that may be a sort another module's
             # syntax declares.
-            # A name in a constraint on a schema's instances is a label of the
-            # terms the schema's patterns are written in.
-            guard_call = (kind, field) == ("let_call", "func") and self.in_rule_guard(
-                vid
-            )
+            # Any other name in a guard, and a name in a constraint on a
+            # schema's instances, is a label of the terms the rule's or the
+            # schema's patterns are written in.
+            in_guard = self.in_rule_guard(vid)
+            guard_call = in_guard and (kind, field) == ("let_call", "func")
             self.occurrences.append(
                 Occurrence(
                     role="label",
@@ -1516,7 +1516,7 @@ class _Walk:
                         "value"
                         if guard_call or argument == "undecided"
                         else "pattern"
-                        if self.in_schema_condition(vid)
+                        if in_guard or self.in_schema_condition(vid)
                         else "other"
                     ),
                     **common,

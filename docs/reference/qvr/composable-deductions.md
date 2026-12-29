@@ -1487,7 +1487,25 @@ call a recursive computation that Quivers proves total, one defined by a derived
 among them. In a `Nat` slot the value is a
 position, and an instance whose expression is negative concludes nothing. A name the
 deduction declares as an atom or a constructor stands for that symbol, even where a
-computation in scope has the same name.
+computation in scope has the same name. A data constructor is written in an
+expression, and in a `when` condition, by each name it has in a pattern
+([Data in item slots](#data-in-item-slots)): `have(X) |- got(Slash(X, Phrase))`
+concludes an item that holds the term.
+
+An expression may call the computations a declaration generates, by their own names or
+through a computation of the module:
+
+| Generated for | A rule may call | A rule may not call |
+| --- | --- | --- |
+| a [derived class](meta-and-deriving.md#deriving) of a family, or of the items of another deduction | `eq`, `ord`, `constructor_index`, `show`, `fold`, `map`, `traverse`, `quote`, `include` | `hash`, whose remainder by a number is not a total primitive; `show` of a family with an `Int` field, since `int_to_string` is not total either; `arbitrary`, whose recursion follows no part of its arguments |
+| a [`syntax`](object-languages.md#generated-term-operations) | `shift.V`, `subst.V`, `instantiate.V`, `occurs.V`, `eq`, `ord`, `show`, `embed` | `hash`, and `show` of a syntax that has an integer data sort or binds a variable, which prints a number |
+| the [equations](object-languages.md#equations) of a syntax | `rewrite`, `rewrite.r`, `step`; `build.C`, `normalize` and `equal_modulo` under `strategy=nodewise`, when the size-change check proves them total ([Equations and normalization §8](../../semantics/equations.md#8-generated-computations)) | `normalize` and `equal_modulo` under `innermost` and `outermost`, which normalize a contractum that is no part of the term they were given |
+| a [`judgment`](object-languages.md#judgments), an encoder, a decoder, a loss, a deduction's queries, a parser, a query of a relation, a program | none | all of them: they run under a handler, and an expression performs and handles no effect |
+
+The members of another deduction's items are called through a computation of the module.
+What a splice declares and what an application of a module exports is called as any other
+computation. Each refusal is located at the rule or at the call, and names the
+computation and the reason.
 
 Below, `mirror` exchanges the subtrees of every node with the fold that `deriving`
 generates, and the rule concludes the mirror image of the tree it matched:

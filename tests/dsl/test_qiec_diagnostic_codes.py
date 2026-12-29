@@ -503,7 +503,6 @@ STORED = {
     "dsl/_row_elaboration.py:_generic_instance",
     "dsl/compiler/_deduction_presentation.py:_computed",
     "dsl/compiler/_deduction_presentation.py:_offset",
-    "dsl/deduction_data.py:constructs",
     "dsl/deduction_elaboration.py:_term_pattern",
     "dsl/meta/phase.py:_derivation_key",
     "dsl/patterns/resolution.py:_type_name",

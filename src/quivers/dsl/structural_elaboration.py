@@ -834,24 +834,13 @@ class _StructuralElaboration:
         The generated term operations of each term signature are
         registered first, then the encoder, decoder, and loss components.
         """
-        for structural in getattr(self, "_structural_signatures", {}).values():
-            operations = structural.operations
-            if operations is None:
-                continue
-            if not self.source.phase_one:
-                self._check_constant_equality(structural.declaration, operations)
-            operations.declare_all()
-            if structural.normalizer is not None:
-                structural.normalizer.declare_all()
-            for signature in operations.signatures.values():
-                if signature.name in self.computation_signatures:
-                    self._fail(
-                        structural.declaration,
-                        f"generated operation {signature.name!r} is already declared",
-                        code="qiec-duplicate",
-                    )
-                self.registry.register_computation(signature)
-                self.computation_signatures[signature.name] = signature
+        _declare_term_operations(self)
+        for structural in self._structural_signatures.values():
+            if structural.operations is not None:
+                structural.operations.declare_scope_checks()
+                _register_term_operations(
+                    self, structural.declaration, structural.operations
+                )
 
         for component in getattr(self, "_structural_components", {}).values():
             signature = ComputationSignature(
@@ -1052,6 +1041,68 @@ class _StructuralElaboration:
                 )
             )
         return tuple(computations)
+
+
+def _declare_term_operations(elaborator: _Elaborator) -> None:
+    """Register the operations and the normalizer of each term signature, once.
+
+    A computation a rule evaluates may call them, so they are declared
+    before the first such computation is lowered.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator, whose term signatures are declared.
+    """
+    if elaborator._term_operations_declared:
+        return
+    elaborator._term_operations_declared = True
+    for structural in elaborator._structural_signatures.values():
+        operations = structural.operations
+        if operations is None:
+            continue
+        if not elaborator.source.phase_one:
+            elaborator._check_constant_equality(structural.declaration, operations)
+        operations.declare_all()
+        if structural.normalizer is not None:
+            structural.normalizer.declare_all()
+        _register_term_operations(elaborator, structural.declaration, operations)
+
+
+def _register_term_operations(
+    elaborator: _Elaborator,
+    declaration: surface.SyntaxDecl,
+    operations: SignatureOperations,
+) -> None:
+    """Register the declared operations of a signature not yet registered.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    declaration : surface.SyntaxDecl
+        The signature's source declaration.
+    operations : SignatureOperations
+        Its operations.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-duplicate`` if another computation has the name
+        of one.
+    """
+    for signature in operations.signatures.values():
+        known = elaborator.computation_signatures.get(signature.name)
+        if known is signature:
+            continue
+        if known is not None:
+            elaborator._fail(
+                declaration,
+                f"generated operation {signature.name!r} is already declared",
+                code="qiec-duplicate",
+            )
+        elaborator.registry.register_computation(signature)
+        elaborator.computation_signatures[signature.name] = signature
 
 
 __all__ = []

@@ -650,7 +650,8 @@ def substitute_let_expr(
     """Substitute expressions for free variables in ``expr`` without capture.
 
     A lambda parameter or factor binder that would capture a free name of a
-    replacement is renamed to a fresh name first.
+    replacement is renamed to a fresh name first. A replacement that is a
+    name without a position takes that of the name it replaces.
 
     Parameters
     ----------
@@ -748,6 +749,8 @@ def substitute_let_expr(
             table = active_indices if in_index_slot else active
             replaced = table.get(node.name)
             if replaced is not None:
+                if isinstance(replaced, surface.LetExprVar) and not replaced.line:
+                    return replaced.with_(line=node.line, col=node.col)
                 return replaced
             head, _, members = node.name.partition(".")
             if members and head in table:

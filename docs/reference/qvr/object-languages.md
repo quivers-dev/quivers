@@ -388,6 +388,10 @@ When the rules are in the supported fragment, the module also contains `Σ.S.rew
 `Σ.S.normalize`, `Σ.S.equal_modulo`, `Σ.S.step` under `strategy=outermost`, and the normalizing
 builders `Σ.S.build.C` under `strategy=nodewise`
 ([Equations and normalization §8](../../semantics/equations.md#8-generated-computations)).
+For all arguments, `build.C(args)` is equal to `C(args)` modulo the equations. For arguments in
+normal form, such as the results of other builders, it is in normal form too: it is
+`normalize(C(args))`. Quivers does not check that an argument is in normal form, so a caller that
+holds terms built in another way normalizes them first.
 
 ## Judgments
 
