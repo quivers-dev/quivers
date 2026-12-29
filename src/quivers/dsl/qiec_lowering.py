@@ -152,7 +152,7 @@ from quivers.qiec.phrases import (
 from quivers.qiec.digests import NameRecord
 from quivers.qiec.module_names import renamed
 import quivers.dsl.meta.phase as meta_phase
-from quivers.dsl.meta.provenance import GeneratedDeclaration
+from quivers.dsl.meta.provenance import GeneratedDeclaration, canonical_syntax
 from quivers.dsl.ast_nodes.notation import NameSpelling
 from quivers.dsl.notation.elaborate import expand_notation, name_spellings
 from quivers.transpile._pure_calls import (
@@ -5549,7 +5549,14 @@ class _Elaborator(
 
     @cached_property
     def _imported_bodies(self) -> ImportedBodies:
-        """The keys of the program's imported computations."""
+        """The keys of the program's imported computations.
+
+        The context is what the lowering of a body reads of the program besides
+        its statements. Whether the program is a checking program is not among
+        it: that decides what is asked of the finished module. So a checking
+        program and the program that runs share the bodies of a module that
+        neither abstracts, specializes, nor bounds anything for.
+        """
         syntax = self.source.syntax
         return ImportedBodies(
             self.source.imported,
@@ -5558,9 +5565,9 @@ class _Elaborator(
             file=self.source.file_path,
             context={
                 "protocol": QVR_SOURCE_VERSION,
-                "checking": syntax.checking,
                 "abstract": list(syntax.abstract),
                 "specialized": list(syntax.specialized),
+                "bounds": canonical_syntax(syntax.bounds),
                 "programs": self.source.elaborate_programs,
             },
         )

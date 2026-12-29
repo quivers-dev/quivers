@@ -16,13 +16,19 @@ import pytest
 
 from quivers.cli import main
 from quivers.dsl import _imported_bodies as imported_bodies
-from quivers.dsl.ast_nodes import Statement
+from quivers.dsl.ast_nodes import DeductionDecl, Statement
+from quivers.dsl.ast_nodes.module import DeductionBound
 from quivers.dsl.ast_nodes.qiec import QiecComputationDecl, QiecEffectInstanceDecl
 from quivers.dsl.loading import check_flat_program
 from quivers.dsl.modules import MappingLoader, interpret, load_source_graph
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
-from quivers.dsl.qiec_lowering import _Elaborator
+from quivers.dsl.qiec_lowering import (
+    QvrQiecLowerer,
+    QvrQiecSource,
+    _Elaborator,
+    qiec_projection,
+)
 from quivers.incremental import engine as engine_module
 from quivers.incremental.bodies import BODIES_NAMESPACE, StoredBodies
 from quivers.incremental.store import ArtifactStore
@@ -358,6 +364,93 @@ def test_a_body_is_not_taken_by_a_program_without_an_instance_it_calls(
 
 def test_the_way_a_program_is_checked_is_in_its_keys() -> None:
     assert _key(ALPHA, checking="relaxed") != _key(ALPHA)
+
+
+def _source(
+    *,
+    checking: bool = False,
+    abstract: tuple[str, ...] = (),
+    specialized: tuple[str, ...] = (),
+    bounds: tuple[DeductionBound, ...] = (),
+) -> QvrQiecSource:
+    """A program that imports ``lib.shapes``, checked in one of the ways one is."""
+    loader = MappingLoader({"lib.base": BASE, "lib.shapes": SHAPES})
+    flat = interpret(
+        load_source_graph(ALPHA, label="alpha.qvr", module_path="alpha", loader=loader)
+    )
+    return QvrQiecSource(
+        syntax=qiec_projection(
+            flat.module.with_(
+                checking=checking,
+                abstract=abstract,
+                specialized=specialized,
+                bounds=bounds,
+            )
+        ),
+        module_name="alpha",
+        file_path="alpha.qvr",
+        imported=flat.module.imported,
+    )
+
+
+def test_a_checking_program_and_the_one_that_runs_share_their_imports(
+    held: _Recorded,
+) -> None:
+    checking = QvrQiecLowerer().check(_source(checking=True)).module
+    assert sorted(held.lowered) == IMPORTED and checking.checking
+    held.lowered.clear()
+    run = QvrQiecLowerer().check(_source()).module
+    assert held.lowered == [] and not run.checking
+    with imported_bodies.using_held_bodies(imported_bodies.ProcessBodies()):
+        assert dumps(QvrQiecLowerer().check(_source()).module) == dumps(run)
+    assert run.computations == checking.computations
+
+
+def _bound(algebra: str) -> DeductionBound:
+    """What generic code knows of a module parameter's deduction."""
+    (declaration,) = (
+        item
+        for item in parse(
+            "deduction Known : Hue -> Hue\n    atoms red, green\n"
+        ).statements
+        if isinstance(item, DeductionDecl)
+    )
+    return DeductionBound(
+        name="G", declaration=declaration, algebra=algebra, carrier_name="Bool"
+    )
+
+
+@pytest.mark.parametrize(
+    ("abstract", "specialized", "bounds"),
+    [
+        (("lib.shapes:area",), (), ()),
+        ((), ("lib.shapes:area",), ()),
+        ((), (), (_bound("boolean"),)),
+        ((), (), (_bound("counting"),)),
+    ],
+    ids=["abstract", "specialized", "bound", "other-bound"],
+)
+def test_what_a_checking_program_leaves_open_is_in_its_keys(
+    abstract: tuple[str, ...],
+    specialized: tuple[str, ...],
+    bounds: tuple[DeductionBound, ...],
+) -> None:
+    def key(source: QvrQiecSource) -> str:
+        """The key of ``lib.shapes:area`` in a program."""
+        found = _Elaborator(source)._imported_bodies.find("lib.shapes:area")
+        assert found is not None
+        return found[0]
+
+    asked = key(
+        _source(
+            checking=True, abstract=abstract, specialized=specialized, bounds=bounds
+        )
+    )
+    assert asked not in {
+        key(_source()),
+        key(_source(checking=True)),
+        key(_source(checking=True, bounds=(_bound("tropical"),))),
+    }
 
 
 def test_a_held_body_is_the_one_the_program_lowers() -> None:
