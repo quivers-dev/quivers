@@ -1,11 +1,13 @@
 """Recursive model identity, canonical normalization, and closed wire graphs."""
 
 import copy
+from typing import Literal
 
 import didactic.api as dx
 import pytest
 import torch
 
+from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec import (
     TYPE,
     REAL,
@@ -26,7 +28,7 @@ from quivers.qiec import (
     TypeVariable,
     UserIndexSort,
 )
-from quivers.qiec._models import QiecModel, validate_shape
+from quivers.qiec._models import QiecModel, child_models, validate_shape
 from quivers.qiec.serialization import SerializationError, dumps, loads
 from quivers.qiec.entries import EntryPoint, EntryRun
 from quivers.qiec.distributions import ReferenceBackend, RuntimeDistribution
@@ -240,3 +242,50 @@ def test_compiled_field_checks_preserve_negative_shapes(value, annotation) -> No
     """Scalar exactness, tuple positions, keys, and union members stay checked."""
     with pytest.raises(TypeError):
         validate_shape(value, annotation, path="field")
+
+
+class _Leafy(QiecModel):
+    """A record with one field of any value, beside fields that are leaves."""
+
+    value: HeldValue = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    count: int = 3
+    ratio: float = 0.5
+    flag: bool = True
+    label: str = "leaf"
+    absent: str | None = None
+    tag: Literal["leafy"] = "leafy"
+
+
+_FIRST = _Leafy(value=1)
+_SECOND = _Leafy(value=2)
+_THIRD = _Leafy(value=3)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0, []),
+        (0.0, []),
+        (False, []),
+        ("Metric", []),
+        (None, []),
+        (b"", []),
+        ((), []),
+        ((0, 0, 0), []),
+        (("Metric", "Ordinal"), []),
+        ((None, ((0, "x"), (True, None))), []),
+        (_FIRST, [_FIRST]),
+        ((_FIRST, _SECOND), [_SECOND, _FIRST]),
+        (
+            (0, _FIRST, "x", None, (1, (_SECOND, 2.0), _THIRD)),
+            [_THIRD, _SECOND, _FIRST],
+        ),
+        (_Leafy(value=_FIRST), [_Leafy(value=_FIRST)]),
+    ],
+    ids=lambda item: repr(item)[:40],
+)
+def test_the_records_in_a_records_fields(
+    value: HeldValue, expected: list[_Leafy]
+) -> None:
+    """Every leaf is left out, in a field and in a tuple at any depth."""
+    assert list(child_models(_Leafy(value=value))) == expected

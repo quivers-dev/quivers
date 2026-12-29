@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable, Iterator
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
-from quivers.qiec._models import QiecModel
+from quivers.qiec._models import QiecModel, child_models
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import TypeId
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
@@ -158,22 +158,13 @@ def _mentioned(argument: StaticArgument) -> frozenset[str]:
         Their names.
     """
     found: set[str] = set()
-    pending: list[QiecModel | tuple[QiecModel, ...]] = [argument]
+    pending: list[QiecModel] = [argument]
     while pending:
         node = pending.pop()
         if isinstance(node, TypeVariable | IndexVariable):
             found.add(node.name)
-        elif isinstance(node, tuple):
-            pending.extend(node)
         else:
-            tail = node.tail if isinstance(node, TypeRow) else None
-            if tail is not None:
-                found.add(tail.name)
-            pending.extend(
-                part
-                for part in (getattr(node, name) for name in type(node).__field_specs__)
-                if isinstance(part, tuple | QiecModel)
-            )
+            pending.extend(child_models(node))
     return frozenset(found)
 
 

@@ -8,6 +8,7 @@ met than a finite closure of these small declarations can have.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from random import Random
 
 import pytest
@@ -282,3 +283,91 @@ def test_a_family_is_opened_only_when_its_values_are_held() -> None:
 
     assert len(list(HeldTypes(recorded).types_in(applied))) == 3
     assert asked == ["Option", "Ghost"]
+
+
+_INDEXED = """\
+index Scale = Metric | Ordinal
+
+index Depth = Zero | Succ(Depth)
+
+family Row[A : Type] : Type
+    constructor Empty : Row[A]
+    constructor Cell : A, Row[A] -> Row[A]
+
+family Clock[C : Type](k : Scale) : Type
+    constructor MetricClock : C -> Clock[C](Metric)
+
+family Tower[C : Type](d : Depth) : Type
+    constructor Base : C -> Tower[C](Zero)
+    constructor Raise : C -> Tower[C](Succ(Zero))
+
+family Sized[C : Type](n : Nat) : Type
+    constructor Three : C -> Sized[C](3)
+
+family Climb[d : Depth] : Type
+    constructor Stop : Climb[d]
+    constructor Up : Climb[Succ(d)] -> Climb[d]
+
+family Level[d : Depth] : Type
+    constructor Same : Row[Level[d]] -> Level[d]
+
+family Clocks[C : Type] : Type
+    constructor Clocks : Row[Clock[C](Metric)] -> Clocks[C]
+
+family Towers[C : Type] : Type
+    constructor Towers : Row[Tower[C](Succ(Zero))] -> Towers[C]
+
+family Sizes[C : Type] : Type
+    constructor Sizes : Row[Sized[C](3)] -> Sizes[C]
+
+family Nested[C : Type] : Type
+    constructor Nested : Row[Clock[Nested[C]](Metric)] -> Nested[C]
+"""
+"""Families applied at indices of a sort with constructors and at a number."""
+
+
+def _every_family(
+    module: QiecModule,
+) -> Callable[[TypeApplication], OpenedFamily | None]:
+    """A reader that opens all the constructors of every family, indexed or not."""
+    families = {item.type_constructor.id: item for item in module.families}
+    constructors = {item.id: item for item in module.constructors}
+
+    def opened(type_: TypeApplication) -> OpenedFamily | None:
+        """The family a type applies, with its constructors."""
+        family = families.get(type_.constructor.id)
+        if family is None:
+            return None
+        return OpenedFamily(
+            family=family,
+            constructors=tuple(constructors[item] for item in family.constructors),
+        )
+
+    return opened
+
+
+@pytest.mark.parametrize(
+    ("type_", "recursive", "larger", "holds"),
+    [
+        ("Clocks[Bool]", False, False, ["Bool", "Clock", "Clocks", "Row"]),
+        ("Towers[Bool]", False, False, ["Bool", "Row", "Tower", "Towers"]),
+        ("Sizes[Bool]", False, False, ["Bool", "Row", "Sized", "Sizes"]),
+        ("Nested[Bool]", True, False, ["Clock", "Nested", "Row"]),
+        ("Climb[Zero]", True, True, ["Climb"]),
+        ("Level[Zero]", True, False, ["Level", "Row"]),
+    ],
+)
+def test_an_argument_applied_at_an_index_is_read(
+    type_: str, recursive: bool, larger: bool, holds: list[str]
+) -> None:
+    """The names and arities an index's sort records are no part of a type."""
+    module, applied = _probe(_INDEXED, type_)
+    held = HeldTypes(_every_family(module))
+    assert held.is_recursive(applied) is recursive
+    assert held.holds_ever_larger(applied) is larger
+    names = {
+        item.constructor.name.split(":")[-1]
+        for item in held.types_in(applied)
+        if isinstance(item, TypeApplication)
+    }
+    assert sorted(names) == holds

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from functools import cache
 from inspect import get_annotations
 import sys
@@ -433,3 +433,32 @@ class QiecModel(ValueModel):
             raise TypeError(f"{name} is not a recursive kernel field")
         validate_shape(value, field_types(cls)[name], path=f"{cls.__name__}.{name}")
         self._store_opaque(name, value)
+
+
+def child_models(node: QiecModel) -> Iterator[QiecModel]:
+    """The records in one record's fields, at any depth of tuples.
+
+    A field may also hold a number, a string or None, alone or in a tuple:
+    an index sort has the arities of its constructors, and their names. Those
+    are leaves and are left out.
+
+    Parameters
+    ----------
+    node : QiecModel
+        The record.
+
+    Yields
+    ------
+    QiecModel
+        Each record directly in a field or in a tuple there, field by field,
+        and in a tuple the last first. The records inside a yielded one are
+        not among them.
+    """
+    for name in type(node).__field_specs__:
+        pending: list[HeldValue] = [getattr(node, name)]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, QiecModel):
+                yield item
+            elif isinstance(item, tuple):
+                pending.extend(item)
