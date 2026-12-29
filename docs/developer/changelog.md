@@ -136,6 +136,10 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - `qvr migrate` from 0.97.0 quotes an undecided effect law with a doc comment in its remedy, where it quoted the doc comment.
 - `qvr migrate` migrates each unit of a run once. A unit read by several others was migrated again for each, which on a long chain of imports made the run many times longer.
 - `qvr migrate` from 0.97.0 leaves a name bound to a list that sums to one as written, and a `softmax` that an `experiment` binds.
+- `qvr migrate` from 0.97.0 converts a table of integers where a call runs a program at the elements of its domain or at an observed table: `law[S, Time, Time](order, ...)` becomes `law[S, Time, Time](from_int[Fin Time](order), ...)`. It refused such a call.
+- `qvr migrate` from 0.97.0 converts an observed class that a `let` binds to an integer: `let code = codes[t]` becomes `let code = from_int[Fin K](codes[t])`. A scan's cell that cannot name the number of classes takes it as a static parameter `K : Nat`. It refused such a program. A draw of a program given that parameter is refused at the draw, which must list the number of classes.
+- `qvr migrate` from 0.97.0 notes each observed integer it types as a class: an integer outside the classes had log density `-inf` in 0.97.0 and is now refused as the program runs.
+- `qvr migrate` from 0.97.0 divides the start weights of a scan that sums its state out by their sum, as 0.97.0 did. A program with other start weights migrated without a message and was refused when it ran.
 
 ### Added
 
