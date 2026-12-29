@@ -39,13 +39,14 @@ from quivers.dsl.meta.library import meta_library
 from quivers.dsl.modules.loader import ModuleSource
 from quivers.dsl.parser.names import value_members
 from quivers.dsl.parser.scopes import (
-    INSTANCE_REFERENCE_POSITIONS,
+    CONSTRUCTOR_KINDS,
     Declared,
     FileNames,
     ImportedName,
     ModuleImport,
     ModuleOpen,
     Occurrence,
+    admits_kinds,
 )
 
 _MODULE_NAME_KINDS: frozenset[str] = frozenset({"module", "signature"})
@@ -479,11 +480,41 @@ class ModuleScope:
             ),
         )
 
-    def unqualified_symbol(self, name: str, line: int, column: int) -> Symbol | None:
-        """The symbol a bare name names, or ``None`` when nothing does."""
+    def unqualified_symbol(
+        self, name: str, line: int, column: int, occurrence: Occurrence | None = None
+    ) -> Symbol | None:
+        """The symbol a bare name names, or ``None`` when nothing does.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        line, column : int
+            Where it is written.
+        occurrence : Occurrence | None
+            The token that writes it, whose position names only declarations
+            of some kinds (`quivers.dsl.parser.scopes.admits_kinds`); any
+            declaration when omitted.
+
+        Returns
+        -------
+        Symbol | None
+            The declaration.
+
+        Raises
+        ------
+        ModuleError
+            If two declarations the position can name are in scope.
+        """
         if self.has_own(name):
-            return self.own_symbol(name)
-        candidates = self.unqualified.get(name, [])
+            own = self.own_symbol(name)
+            if occurrence is None or admits_kinds(occurrence, own.kinds):
+                return own
+        candidates = [
+            item
+            for item in self.unqualified.get(name, [])
+            if occurrence is None or admits_kinds(occurrence, item[0].kinds)
+        ]
         if not candidates:
             return None
         origins = {(entry.origin, entry.origin_name) for entry, _ in candidates}
@@ -545,25 +576,6 @@ def _split_remainder(
     return remainder[: len(remainder) - members], members
 
 
-def _admits(symbol: Symbol, names_instance: bool) -> bool:
-    """Whether a reference position may name a symbol.
-
-    Parameters
-    ----------
-    symbol : Symbol
-        The symbol a name finds.
-    names_instance : bool
-        Whether the position names an effect instance.
-
-    Returns
-    -------
-    bool
-        ``True`` unless the position names an instance and the symbol is
-        declared as none.
-    """
-    return not names_instance or "instance" in symbol.kinds
-
-
 def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
     if occurrence.parent_kind == "deriving_class" and occurrence.field == "name":
         # A bare built-in class belongs to the meta prelude even when
@@ -583,24 +595,20 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
             return base.with_(members=len(segments) - 1)
         return None
     head = segments[0]
-    # An instance has a namespace of its own: a position that names one by a
-    # bare name reads it only as an instance, so a computation or a type of
-    # the same name does not capture it, and a name no instance declaration
-    # carries stays the module's own implicit instance.
-    # Only a bare instance name is read among instances: in a qualified
-    # name the head is the module or parameter the instance belongs to.
-    instance_segments = len(segments) - (occurrence.position == "request")
-    names_instance = instance_segments == 1 and (
-        occurrence.position == "request"
-        or (occurrence.parent_kind, occurrence.field) in INSTANCE_REFERENCE_POSITIONS
-    )
+    # A bare name reads only the declarations its position can name: an
+    # instance, a type, or what is applied to values (`admits_kinds`). A
+    # declaration of another namespace does not capture it, and a name no
+    # declaration of its own namespace carries stays a builtin, or the
+    # module's own implicit instance.
     symbol: Symbol | None = None
     consumed = 0
     # The segments the name read occupies: one, or a member path.
     named = 1
     current: ModuleScope | None = scope
     while current is not None and symbol is None:
-        if current.has_own(head) and _admits(current.own_symbol(head), names_instance):
+        if current.has_own(head) and admits_kinds(
+            occurrence, current.own_symbol(head).kinds
+        ):
             symbol = current.own_symbol(head)
             consumed = 1
             break
@@ -652,8 +660,9 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
             named = len(name.split("."))
             consumed = length + named
             break
-        found = current.unqualified_symbol(head, occurrence.line, occurrence.column)
-        symbol = found if found is not None and _admits(found, names_instance) else None
+        symbol = current.unqualified_symbol(
+            head, occurrence.line, occurrence.column, occurrence
+        )
         consumed = 1
         current = current.parent
     if symbol is None:
@@ -1145,7 +1154,7 @@ def pattern_label(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
             return None
         if rest:
             return _resolve_reference(scope, occurrence.with_(position="value"))
-        if "constructor" not in symbol.kinds and not (
+        if CONSTRUCTOR_KINDS.isdisjoint(symbol.kinds) and not (
             applied and not CALLED_KINDS.isdisjoint(symbol.kinds)
         ):
             return None

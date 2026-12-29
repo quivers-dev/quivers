@@ -62,7 +62,7 @@ from quivers.dsl.modules import (
 )
 from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
 from quivers.dsl.modules.resolve import Resolution as NameResolution
-from quivers.dsl.parser.scopes import Declared, Occurrence, Region
+from quivers.dsl.parser.scopes import CONSTRUCTOR_KINDS, Declared, Occurrence, Region
 from quivers.dsl.semirings import STANDARD_MODULE
 from quivers.packages.versions import Version
 from quivers.packages.workspace import BuiltModule
@@ -374,7 +374,7 @@ def _core_identity(
         ``None`` when the core does not keep it.
     """
     primary = kinds[0] if kinds else ""
-    if primary == "constructor":
+    if primary in CONSTRUCTOR_KINDS:
         return _constructor_identity(qiec, hashes, flat)
     found = _declaration(hashes, _HASHED_KINDS.get(primary, ()), flat)
     return None if found is None else found[1]
@@ -888,7 +888,7 @@ class _ModuleSymbols:
         flat = _entry_flat_name(entry, self.root)
         kind = "/".join(entry.kinds) or "name"
         primary = entry.kinds[0] if entry.kinds else ""
-        if primary == "constructor":
+        if primary in CONSTRUCTOR_KINDS:
             yield self._constructor(path, flat, entry).with_(origin=origin)
             return
         found = _declaration(self.hashes, _HASHED_KINDS.get(primary, ()), flat)

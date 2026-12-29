@@ -203,7 +203,7 @@ from quivers.dsl.ast_nodes.notation import NotationDecl, OpenNotationDecl
 from quivers.dsl.notation.scoping import ModuleNotations, scope_statement, scope_test
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
-from quivers.dsl.parser.scopes import FileNames, Region
+from quivers.dsl.parser.scopes import CONSTRUCTOR_KINDS, FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
 from quivers.qiec._deduction_witness import CERTIFICATE
 from quivers.qiec.names import (
@@ -3374,7 +3374,7 @@ class ModuleSystem:
         """
         statements = self.statements(region)
         for declared in self.names(region).declarations:
-            if declared.name == name and declared.kind != "constructor":
+            if declared.name == name and declared.kind not in CONSTRUCTOR_KINDS:
                 return _unwrap(self.tree(region), statements[declared.statement])
         for declared in self.names(region).declarations:
             if declared.name == name:
@@ -3583,7 +3583,7 @@ class ModuleSystem:
             signature states by its signature alone (`module M : S`).
         """
         statement = tree.kind(vid)
-        if kind == "constructor":
+        if kind in CONSTRUCTOR_KINDS:
             return "member"
         if statement in _SPECIFICATION_FORMS:
             if statement == "family_spec":
@@ -6608,7 +6608,7 @@ class ModuleSystem:
                 kinds = symbol.kinds
                 role: LawNameRole | None = (
                     "constructor"
-                    if "constructor" in kinds
+                    if not CONSTRUCTOR_KINDS.isdisjoint(kinds)
                     else "computation"
                     if "computation" in kinds
                     else None
