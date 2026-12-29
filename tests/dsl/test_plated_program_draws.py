@@ -76,7 +76,7 @@ def _agree(
     assert float(machine.log_joint) == pytest.approx(expected, abs=1e-9)
 
 
-def _caller(call: str, codomain: str = "Real 1", plate: str = "Draws") -> str:
+def _caller(call: str, plate: str = "Draws", codomain: str = "Real 1") -> str:
     """The program that draws ``one`` over a plate."""
     return (
         f"\nexport program many(m : Real) : Draws -> {codomain}\n"
@@ -142,7 +142,7 @@ def test_a_call_reads_the_inner_vector_of_each_run(static: str, plate: str) -> N
         "    let v : n <- sample Normal(loc=k, scale=1.0)\n"
         f"    let c <- total{static}(v, k)\n"
         "    let y <- sample Normal(loc=c, scale=0.5)\n    return y\n"
-        + _caller("one[2](m)", plate=plate)
+        + _caller("one[2](m)", plate)
     )
     _agree(
         source,
@@ -160,7 +160,7 @@ def test_a_call_over_two_run_axes_is_refused_at_the_call() -> None:
         "define twice(x : Real) : Real !{} =\n    return 2.0 * x\n\n"
         + ONE
         + "    let y <- twice(u)\n    return y\n"
-        + _caller("one(m)", plate="Draws * Two")
+        + _caller("one(m)", "Draws * Two")
     )
     text = HEAD + source
     with pytest.raises(CompileError, match="takes one run axis") as error:
@@ -177,7 +177,7 @@ def test_the_plate_indexes_returned_records() -> None:
         "    return result\n\n"
         "program one[n : Nat]() : Once -> Finish\n"
         "    let v : n <- sample Exponential(rate=1.0)\n"
-        "    let w <- first(v)\n    return w\n" + _caller("one[2]()", "Finish")
+        "    let w <- first(v)\n    return w\n" + _caller("one[2]()", codomain="Finish")
     )
     draws = ((0.1, 0.5), (0.3, 0.2), (0.9, 1.2))
     result = loads(HEAD + source).run(
@@ -253,7 +253,7 @@ def test_a_declared_sampler_keeps_its_clock_parameters(size: int) -> None:
         SHIFTED
         + "\nprogram one(loc : Real[Fin 2]) : Once -> Real 1\n"
         + "    let v : Two <- sample Shifted(loc=loc, scale=0.5)\n    return v\n"
-        + _caller("one([0.1, 0.4])", plate=plate)
+        + _caller("one([0.1, 0.4])", plate)
     )
     sampled = loads(HEAD + source).run("many", data={"m": M}, seed=0)
     assert sampled.value.shape == (size, 2)
@@ -402,7 +402,7 @@ def test_a_nested_traversal_reads_the_static_run_count() -> None:
 
 def test_a_plate_over_named_values() -> None:
     _agree(
-        ONE + "    return u\n" + _caller("one(m)", plate="Side"),
+        ONE + "    return u\n" + _caller("one(m)", "Side"),
         {"r": U},
         sum(_normal(u, M) for u in U),
         native=False,

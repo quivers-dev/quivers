@@ -35,9 +35,7 @@ object K : FinSet 3
 object D : FinSet 2
 object I : FinSet 6
 object One : FinSet 1
-family Measurement : Type = Real
-
-program p : One -> Measurement
+program p : One -> Real 1
     let x{annotation} <- sample {family}{options}
     return x
 export p
@@ -61,8 +59,13 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
     "lkj-cholesky": ("LKJCholesky(concentration=1.5)", ("[D, D]",)),
 }
 
-# a draw nothing sizes: an LKJ factor with neither an annotation nor axes
-REFUSED = {("lkj-cholesky", "", "", ""), ("lkj-cholesky", "", "", "I")}
+# a draw nothing sizes: an LKJ factor, or a simplex point of one number, with
+# neither an annotation nor axes
+REFUSED = {
+    (name, "", "", iid)
+    for name in ("lkj-cholesky", "symmetric-dirichlet")
+    for iid in ("", "I")
+}
 
 
 def _combinations() -> list[tuple[str, str, str, str]]:

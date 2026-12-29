@@ -23,6 +23,8 @@ from torch.distributions import (
 )
 
 from quivers.dsl import loads
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.types import INT, REAL
 
 _DTYPE = torch.float64
 _EXTENTS = {"A": 3, "B": 2, "C": 4}
@@ -118,8 +120,9 @@ def test_a_form_scores_independent_entries(
         if observed
         else f"let v : {annotation} <- sample"
     )
+    codomain = {REAL: "Real 1", INT: "Int"}[FAMILIES[text.partition("(")[0]].element]
     program = loads(
-        f"{_OBJECTS}export program many(u : Real[Fin {axes[-1]}]) : A -> A\n"
+        f"{_OBJECTS}export program many(u : Real[Fin {axes[-1]}]) : A -> {codomain}\n"
         f"    {bind} {text} [{clause}]\n    return v\n"
     )
     for runs in (1, 2):
@@ -180,7 +183,7 @@ def test_a_real_space_in_a_clause_is_the_values_coordinates(
     )
     program = loads(
         _OBJECTS.replace("object C : FinSet 4", "object C : Real 4")
-        + "export program many(u : Real[Fin 4]) : A -> A\n"
+        + "export program many(u : Real[Fin 4]) : A -> Real 1\n"
         f"    {bind} {text} [{clause}]\n    return v\n"
     ).morphism
     score = program.log_joint(torch.zeros(1, 1, dtype=_DTYPE), {"u": u, "v": value})
@@ -210,7 +213,7 @@ def test_a_parameter_over_the_last_axis_is_read_along_it_at_any_size(
     program = loads(
         f"{_OBJECTS}object D : FinSet 4\n"
         + ("" if drawn else "export ")
-        + f"program many{'' if drawn else '(u : Real[Fin C])'} : A -> A\n"
+        + f"program many{'' if drawn else '(u : Real[Fin C])'} : A -> Real 1\n"
         + ("    let u : C <- sample Normal(loc=0.0, scale=1.0)\n" if drawn else "")
         + f"    {'observe' if observed else 'let'} {site} <- "
         f"{'' if observed else 'sample '}Normal(loc=u, scale=0.5) [over={clause}]\n"
@@ -243,7 +246,7 @@ def test_an_observation_with_no_annotation_reads_a_computed_table_by_its_object(
     u, v = torch.randn(4, dtype=_DTYPE), torch.randn(4, 3, 4, dtype=_DTYPE)
     program = loads(
         f"{_OBJECTS}object D : FinSet 4\n"
-        f"export program many(u : Real[{declared}]) : A -> A\n"
+        f"export program many(u : Real[{declared}]) : A -> Real 1\n"
         "    let m = u * 1.0\n"
         "    observe v <- Normal(loc=m, scale=0.5) [over=[D, A, C]]\n"
         "    return v\n"
@@ -291,7 +294,7 @@ def test_a_repeated_observation_in_a_real_space_is_scored_whole_in_each_run(
         expected = law.log_prob(v).sum()
     program = loads(
         _OBJECTS.replace("object C : FinSet 4", "object C : Real 4")
-        + "export program many(u : Real[Fin 4], t : Real[Fin 4, Fin 4]) : A -> A\n"
+        + "export program many(u : Real[Fin 4], t : Real[Fin 4, Fin 4]) : A -> Real 1\n"
         f"    observe v <- {text} [{clause}]\n    return v\n"
     ).morphism
     score = program.log_joint(

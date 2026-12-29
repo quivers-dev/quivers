@@ -33,7 +33,7 @@ _ROWS_SOURCE = f"""
 object Time : FinSet {_ROWS}
 object One : FinSet 1
 
-program rows(path : Real[Fin Time, Fin {_STATE}]) : One -> One
+program rows(path : Real[Fin Time, Fin {_STATE}]) : One -> Real 1
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)
     observe y : Time <- Normal(loc=level, scale=0.5)
@@ -52,7 +52,7 @@ where
     define drift(t : Real, x : Real[Fin {_STATE}]) : Real[Fin {_STATE}] !{{}} =
         return matmul(a, tanh(x)) - x + c * sin(t)
 
-program field(a : Real[Fin {_STATE}, Fin {_STATE}], c : Real[Fin {_STATE}], ts : Real[Fin Time], x0 : Real[Fin {_STATE}]) : One -> One
+program field(a : Real[Fin {_STATE}, Fin {_STATE}], c : Real[Fin {_STATE}], ts : Real[Fin Time], x0 : Real[Fin {_STATE}]) : One -> Real 1
     let path <- trajectory(a, c, ts, x0)
     let level = map(path, row -> row[0])
     let w <- sample Normal(loc=0.0, scale=1.0)

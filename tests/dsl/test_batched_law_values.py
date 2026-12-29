@@ -18,9 +18,7 @@ RACE = """import std.weights as Weights
 define plate[n : Nat](rates : Real[Fin n]) : Sampleable[Real] !{} =
     return Exponential(rate=rates)
 
-family Measurement : Type = Real
-
-program race[Clock : Nat](rates : Real[Fin Clock], time : Real[Fin Clock], code : Int[Fin Clock]) : Clock -> Measurement
+program race[Clock : Nat](rates : Real[Fin Clock], time : Real[Fin Clock], code : Int[Fin Clock]) : Clock -> Real 1
     let law <- plate[Clock](rates)
     observe time : Clock <- law [cens=code]
     return time
@@ -71,10 +69,8 @@ module Clocks : PlatedLatency
         return Exponential(rate=rates)
 """
 
-RACES = """family Measurement : Type = Real
-
-module Races(Law : PlatedLatency)
-    program race[Clock : Nat](p : Law.Params[Fin Clock], time : Real[Fin Clock], code : Int[Fin Clock]) : Clock -> Measurement
+RACES = """module Races(Law : PlatedLatency)
+    program race[Clock : Nat](p : Law.Params[Fin Clock], time : Real[Fin Clock], code : Int[Fin Clock]) : Clock -> Real 1
         observe time : Clock <- Law.plate[Clock](p) [cens=code]
         return time
     export race

@@ -32,7 +32,7 @@ def _source(draw: str, u: str, s: str, objects: str = "") -> str:
 object B : FinSet 3
 object C : FinSet 2
 {objects}
-export program m(u : {u}, s : {s}) : A -> A
+export program m(u : {u}, s : {s}) : A -> Real 1
     {draw}
     return v
 """

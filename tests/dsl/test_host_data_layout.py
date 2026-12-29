@@ -276,9 +276,7 @@ def test_a_program_lays_out_numbers_given_as_arrays_as_a_tensor(compiled: str) -
 
 PLATED = """\
 object Resp : FinSet 6
-object Integers : Int
-
-program ord : Resp -> Integers
+program ord : Resp -> Int
     let eta <- sample Normal(loc=0.0, scale=1.0)
     observe y : Resp <- OrderedLogistic(predictor=eta, cutpoints=cuts)
     return y

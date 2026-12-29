@@ -339,7 +339,6 @@ MARGINALIZED = """import std.weights as Weights
 instance random : Random
 
 object Trial : FinSet 1
-object ResponseCode : Int
 object Trials : FinSet 4
 object Side : FinSet 2
 
@@ -365,11 +364,11 @@ distribution Flip(bias : Real) [bias=unit_interval, support=boolean] : Int
         let m <- mass(bias, y)
         return log(m)
 
-program flipped(y : Int) : Trial -> ResponseCode
+program flipped(y : Int) : Trial -> Int
     observe y <- Flip(bias=0.25)
     return y
 
-program many(y : Int[Fin Trials], bias : Real[Fin Trials]) : Trials -> ResponseCode
+program many(y : Int[Fin Trials], bias : Real[Fin Trials]) : Trials -> Int
     observe y : Trials <- Flip(bias=bias)
     return y
 

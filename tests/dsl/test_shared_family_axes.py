@@ -22,9 +22,7 @@ GMRF = """object Entry : FinSet {entries}
 object Other : FinSet {other}
 object One : FinSet 1
 
-family Measurement : Type = Real
-
-program density(rows : Int[Fin Entry], cols : Int[Fin {cols}], vals : Real[Fin Entry], m : Real[Fin 3]) : One -> Measurement
+program density(rows : Int[Fin Entry], cols : Int[Fin {cols}], vals : Real[Fin Entry], m : Real[Fin 3]) : One -> Real 1
     observe w <- GaussianMarkov(loc=m, rows=rows, cols=cols, values=vals)
     return w
 
@@ -35,9 +33,7 @@ SAR = """object Entry : FinSet {entries}
 object Other : FinSet {other}
 object One : FinSet 1
 
-family Measurement : Type = Real
-
-program density(rows : Int[Fin Entry], cols : Int[Fin Entry], vals : Real[Fin {cols}], m : Real[Fin 3], seen : Bool[Fin 3]) : One -> Measurement
+program density(rows : Int[Fin Entry], cols : Int[Fin Entry], vals : Real[Fin {cols}], m : Real[Fin 3], seen : Bool[Fin 3]) : One -> Real 1
     observe w <- SarSeries(loc=m, rho=0.3, scale=1.0, rows=rows, cols=cols, values=vals, observed=seen, df=4.0)
     return w
 

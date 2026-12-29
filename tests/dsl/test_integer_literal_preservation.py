@@ -56,7 +56,7 @@ def test_trial_bound_rejects_exact_authored_integer_before_rounding(number, surf
         declarations = f"define count() : Int !{{}} =\n    return {number}\n"
         body = "    let n <- count()\n    observe y : Row <- Binomial(total_count=n, probs=0.5)\n    return y\n"
     else:
-        declarations = "program part(n : Nat) : Row -> Row\n    observe y : Row <- Binomial(total_count=n, probs=0.5)\n    return y\n"
+        declarations = "program part(n : Nat) : Row -> Int\n    observe y : Row <- Binomial(total_count=n, probs=0.5)\n    return y\n"
         if surface == "program":
             body = f"    let z <- program part({number})\n    return z\n"
         else:
@@ -69,7 +69,7 @@ def test_trial_bound_rejects_exact_authored_integer_before_rounding(number, surf
     source = (
         "object Row : FinSet 1\n"
         + declarations
-        + "program main : Row -> Row\n"
+        + "program main : Row -> Int\n"
         + body
         + "export main\n"
     )
@@ -81,7 +81,7 @@ def test_trial_bound_rejects_exact_authored_integer_before_rounding(number, surf
 
 def test_integer_draw_literal_roundtrip_keeps_its_ast_numeric_kind():
     number = 2**53 + 1
-    source = f"object Row : FinSet 1\nprogram main : Row -> Row\n    observe y : Row <- Binomial(total_count={number}, probs=0.5)\n    return y\nexport main\n"
+    source = f"object Row : FinSet 1\nprogram main : Row -> Int\n    observe y : Row <- Binomial(total_count={number}, probs=0.5)\n    return y\nexport main\n"
     module = parse(module_to_source(parse(source)))
     program = next(item for item in module.statements if isinstance(item, ProgramDecl))
     assert str(number) in module_to_source(module)

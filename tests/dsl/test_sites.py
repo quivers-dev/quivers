@@ -46,9 +46,7 @@ ROOT = """import {path} as D
 
 object Obs : FinSet 4
 
-family Measurement : Type = Real
-
-program fit : Obs -> Measurement
+program fit : Obs -> Real 1
     let a <- program D.model(0.5)
     observe y : Obs <- Normal(loc=a, scale=0.5)
     return a

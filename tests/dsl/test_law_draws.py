@@ -261,9 +261,7 @@ def test_a_law_call_checks_arity_before_lifting(target: str, arity: int) -> None
 define law(m : Real, s : Real) : Sampleable[Real] !{{}} =
     return LogNormal(loc=m, scale=s)
 
-family Measurement : Type = Real
-
-program model(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Measurement
+program model(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Row
     let mu <- sample Normal(loc=0.0, scale=1.0)
     observe y : Row <- {target}
     return mu
@@ -321,9 +319,7 @@ def test_draws_from_law_values_refuse_malformed_steps(step: str, message: str) -
 define law(m : Real, s : Real) : Sampleable[Real] !{{}} =
     return LogNormal(loc=m, scale=s)
 
-family Measurement : Type = Real
-
-program p(y : Real[Fin Row]) : Row -> Measurement
+program p(y : Real[Fin Row]) : Row -> Row
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let d = LogNormal(loc=mu, scale=0.5)
     let m = mu + 1.0

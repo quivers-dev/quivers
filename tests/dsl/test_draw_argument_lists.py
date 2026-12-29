@@ -52,14 +52,14 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         lambda v: D.Categorical(logits=torch.tensor([0.2, -0.3, 0.5])).log_prob(v["c"]),
     ),
     "Dirichlet": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let v <- sample Dirichlet(concentration=[1.0, 2.0, 3.0])\n    return v",
         {},
         {"v": [0.2, 0.3, 0.5]},
         lambda v: D.Dirichlet(torch.tensor([1.0, 2.0, 3.0])).log_prob(v["v"]),
     ),
     "MultivariateNormal": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let v <- sample MultivariateNormal(loc=[0.0, 1.0], scale_tril="
         "[[1.0, 0.0], [0.5, 1.0]]) [over=Two]\n    return v",
         {},
@@ -69,7 +69,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ).log_prob(v["v"]),
     ),
     "MultivariateNormal beside a sampled mean": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let m <- sample Normal(loc=0.0, scale=1.0) [over=Two]\n"
         "    let v <- sample MultivariateNormal(loc=m, scale_tril="
         "[[1.0, 0.0], [0.5, 1.0]]) [over=Two]\n    return v",
@@ -81,7 +81,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ),
     ),
     "LowRankMVN": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let v <- sample LowRankMVN(loc=[0.0, 1.0], cov_factor=[[1.0], [0.5]], "
         "cov_diag=[1.0, 2.0]) [over=Two]\n    return v",
         {},
@@ -93,7 +93,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ).log_prob(v["v"]),
     ),
     "MixtureNormal": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let v <- sample MixtureNormal(weights=[0.3, 0.7], loc=[-1.0, 1.0], "
         "scale=[1.0, 0.5])\n    return v",
         {},
@@ -104,7 +104,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ).log_prob(v["v"]),
     ),
     "MixtureNormal beside sampled locations": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let m <- sample Normal(loc=0.0, scale=1.0) [over=Two]\n"
         "    let v <- sample MixtureNormal(weights=[0.3, 0.7], loc=m, "
         "scale=[1.0, 0.5])\n    return v",
@@ -119,7 +119,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ),
     ),
     "Mixture": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let v <- sample Mixture(weights=[0.3, 0.7], components="
         "[Normal(loc=-1.0, scale=1.0), Normal(loc=1.0, scale=0.5)])\n    return v",
         {},
@@ -130,7 +130,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ).log_prob(v["v"]),
     ),
     "OrderedLogistic": (
-        "program p : Resp -> Resp\n"
+        "program p : Resp -> Int\n"
         "    observe y : Resp <- OrderedLogistic(predictor=0.3, "
         "cutpoints=[-1.5, -0.5, 0.5, 1.5])\n    return y",
         {"y": [0, 1, 4, 2]},
@@ -142,7 +142,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ),
     ),
     "OrderedLogistic beside a sampled predictor": (
-        "program p : Resp -> Resp\n"
+        "program p : Resp -> Int\n"
         "    let eta <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y : Resp <- OrderedLogistic(predictor=eta, "
         "cutpoints=[-1.5, -0.5, 0.5, 1.5])\n    return y",
@@ -156,7 +156,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ),
     ),
     "OneHotCategorical": (
-        "program p : One -> One\n"
+        "program p : One -> Int\n"
         "    let v <- sample OneHotCategorical(probs=[0.2, 0.3, 0.5]) [over=K]\n"
         "    return v",
         {},
@@ -166,7 +166,7 @@ CASES: dict[str, tuple[str, dict[str, Value], dict[str, Value], Oracle]] = {
         ),
     ),
     "Wishart": (
-        "program p : One -> One\n"
+        "program p : One -> Real 1\n"
         "    let v : Two <- sample Wishart(df=4.0, scale_tril=[[1.0, 0.0], [0.5, 1.0]])"
         " [over=[Two, Two]]\n"
         "    return v",
@@ -258,7 +258,7 @@ def test_a_list_literal_scores_the_oracle_on_both_paths(case: str) -> None:
     ("body", "error", "message"),
     [
         (
-            "program p : One -> One\n"
+            "program p : One -> Real 1\n"
             "    let v <- sample MultivariateNormal(loc=Normal(loc=0.0, scale=1.0), "
             "scale_tril=[[1.0, 0.0], [0.5, 1.0]]) [over=Two]\n    return v",
             QiecDiagnosticError,
@@ -266,7 +266,7 @@ def test_a_list_literal_scores_the_oracle_on_both_paths(case: str) -> None:
             r"a value",
         ),
         (
-            "program p : One -> One\n"
+            "program p : One -> Real 1\n"
             "    let a <- sample Normal(loc=0.0, scale=1.0)\n"
             "    let v <- sample Dirichlet(concentration=[a, 2.0, 3.0])\n    return v",
             CompileError,

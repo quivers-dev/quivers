@@ -17,9 +17,7 @@ instance score : Score
 define scored(mu : Real) : Real !{{score}} =
     perform score.add(log_mass({expression}))
     return mu
-family Measurement : Type = Real
-
-program model : One -> Measurement
+program model : One -> Real 1
     let a <- sample Normal(loc=0.0, scale=1.0)
     let m <- scored(a)
     return m
@@ -178,9 +176,7 @@ def test_program_distribution_locals_are_shared_checked_constructions(through_ca
     source = f"""object One : FinSet 1
 define query(d : Sampleable[Real]) : LogWeight !{{}} =
     return log_mass(d)
-family Measurement : Type = Real
-
-program model : One -> Measurement
+program model : One -> Real 1
     let a <- sample Normal(loc=0.0, scale=1.0)
     let base = Normal(loc=a, scale=1.0)
     let restricted = Restrict(base=base, low=-1.0, high=2.0)
@@ -218,9 +214,7 @@ def test_source_mass_preserves_boolean_endpoint_flags_and_atoms(closed, expected
 def test_named_draw_endpoint_flags_are_reserved_boolean_literals(closed):
     flag = "true" if closed else "false"
     source = f"""object One : FinSet 1
-object Integers : Int
-
-program model : One -> Integers
+program model : One -> Int
     observe y <- Restrict(base=Poisson(rate=1.4), low=0.0, high=2.0, lower_closed={flag})
     return y
 export model

@@ -116,12 +116,11 @@ def _source(transform: str, value_type: str) -> str:
     """
     base = f"MultivariateNormal(loc=m, scale_tril={_literal(SCALE_TRIL)})"
     return f"""object D : FinSet 3
-object Values : Real 1
-
-program observed(y : {value_type}, m : Real[Fin D]) : D -> Values
+program observed(y : {value_type}, m : Real[Fin D]) : D -> Real 1
     let s <- sample Normal(loc=0.0, scale=1.0)
     observe y <- Transformed(base={base}, transforms={transform})
     return s
+object Values : Real 1
 
 program drawn(m : Real[Fin D]) : D -> Values
     let q <- sample Transformed(base={base}, transforms={transform})

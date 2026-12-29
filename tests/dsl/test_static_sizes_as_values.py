@@ -56,7 +56,7 @@ test "a size the call writes" =
 """
 
 HEAD = "object Row : FinSet 3\nobject Count : FinSet 7\n"
-TRIALS = """program trials[n : Nat](p : Real) : Row -> Count
+TRIALS = """program trials[n : Nat](p : Real) : Row -> Int
     let k <- sample Binomial(total_count=n, probs=p)
     return k
 """

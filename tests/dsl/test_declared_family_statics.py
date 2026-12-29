@@ -39,7 +39,6 @@ from quivers.transpile import UnsupportedConstruct, transpile
 PLACED = """instance random : Random
 
 object Trial : FinSet 1
-object ResponseCode : Int
 object Row : FinSet 4
 object Place : FinSet 3
 object Many : FinSet 2000
@@ -79,7 +78,7 @@ def _mass(place: int, rate: float, places: int) -> float:
     return -rate * place - math.log(total)
 
 
-OBSERVED = """program seen(y : Int[Fin Row]) : Row -> ResponseCode
+OBSERVED = """program seen(y : Int[Fin Row]) : Row -> Int
     let rate <- sample HalfNormal(scale=1.0)
     observe y : Row <- Placed[3](rate=rate)
     return y
@@ -115,7 +114,7 @@ def test_an_observation_binds_the_written_size() -> None:
 @pytest.mark.parametrize("places", [2, 5])
 def test_a_sampler_draws_at_the_written_size(places: int) -> None:
     """Draws cover the written places with the written law's frequencies."""
-    source = f"""{PLACED}program drawn() : Many -> ResponseCode
+    source = f"""{PLACED}program drawn() : Many -> Int
     let y : Many <- sample Placed[{places}](rate=0.3)
     return y
 """
@@ -149,15 +148,15 @@ def test_a_marginalized_latent_is_drawn_at_the_written_size() -> None:
 
 def test_a_size_may_be_the_programs_own_binder() -> None:
     """A generic program passes its binder on, at each size it is run at."""
-    source = f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> ResponseCode
+    source = f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> Int
     observe y <- Placed[k](rate=0.5)
     return y
 
-program two(y : Int) : Trial -> ResponseCode
+program two(y : Int) : Trial -> Int
     let a <- program generic[2](y)
     return y
 
-program four(y : Int) : Trial -> ResponseCode
+program four(y : Int) : Trial -> Int
     let a <- program generic[2 + 2](y)
     return y
 """
@@ -174,7 +173,7 @@ program four(y : Int) : Trial -> ResponseCode
 def test_a_generic_program_runs_as_an_entry_at_a_given_size() -> None:
     """The size stays the program's binder until the entry is instantiated."""
     module = _lower(
-        f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> ResponseCode
+        f"""{PLACED}program generic[k : Nat](y : Int) : Trial -> Int
     observe y <- Placed[k + 1](rate=0.5)
     return y
 """
@@ -224,7 +223,7 @@ def test_sizes_that_do_not_fit_the_telescope_are_refused(
     draw: str, fragment: str
 ) -> None:
     """Each binder takes one size, and only binders take sizes."""
-    source = f"""{PLACED}program seen(y : Int) : Trial -> ResponseCode
+    source = f"""{PLACED}program seen(y : Int) : Trial -> Int
     observe y <- {draw}
     return y
 """
@@ -296,7 +295,6 @@ def test_written_sizes_cross_the_wire_and_inferred_ones_leave_no_field() -> None
 
 
 _COUPLED = """object Trial : FinSet 1
-object ResponseCode : Int
 
 distribution Paired[n : Nat, m : Nat](a : Real[Fin (n + m)], b : Real[Fin (n + m + m)]) : Real
     define log_density(y : Real) : Real !{{}} =

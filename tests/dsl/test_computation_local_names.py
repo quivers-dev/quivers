@@ -17,7 +17,7 @@ define choice(v : Real[C]) : C !{} =
 """
 
 CHOOSER = """
-program chooser(v : Real[C]) : C -> C
+program chooser(v : Real[C]) : C -> FinSet 3
     let y = argmax(v)
     return y
 """
@@ -129,7 +129,7 @@ def test_a_generated_name_holds_no_line(source: str, name: str) -> None:
 
 
 SAMPLED = """
-program sampled(v : Real[C]) : C -> C
+program sampled(v : Real[C]) : C -> FinSet 3
     let shift <- sample Normal(loc=0.0, scale=1.0)
     let moved = map(softmax(v), x -> x + shift)
     let y = argmax(moved)

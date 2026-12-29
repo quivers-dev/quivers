@@ -15,6 +15,8 @@ import pytest
 from quivers.dsl import loads
 from quivers.qiec.entries import HostValue
 from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.types import BOOL, INT
 
 _HEADER = "object K : FinSet 3\nobject One : FinSet 1\nobject Resp : FinSet 4\n\n"
 
@@ -58,7 +60,9 @@ def _site_program(draw: str) -> str:
     str
         The module source.
     """
-    codomain = "K" if draw.startswith("Categorical(") else "One"
+    family = FAMILIES[draw.partition("(")[0]]
+    # A law over classes returns a member of the finite set it counts.
+    codomain = "K" if family.class_count else {INT: "Int", BOOL: "Bool"}[family.element]
     return (
         _HEADER + f"program p : One -> {codomain}\n    let v <- sample {draw}\n"
         "    return v\nexport p\n"

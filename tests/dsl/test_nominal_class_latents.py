@@ -272,9 +272,7 @@ def test_a_table_the_program_leaves_undeclared_ranges_over_its_reader() -> None:
 object State : {low, high}
 object Trial : FinSet 1
 
-family Measurement : Type = Real
-
-export program fit(p : Real[State]) : Trial -> Measurement
+export program fit(p : Real[State]) : Trial -> Real 1
     marginalize z : State <- Categorical(probs=p)
         observe seen <- Normal(loc=means[z], scale=1.0)
     return seen

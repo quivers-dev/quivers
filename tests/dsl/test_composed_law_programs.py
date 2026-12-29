@@ -22,8 +22,6 @@ from quivers.qiec import run_named
 _PRELUDE = """\
 import std.weights as weights
 
-family Measurement : Type = Real
-
 signature Law
     family Params : Type
     define law(p : Params) : Sampleable[Real] !{}
@@ -38,7 +36,7 @@ module Recorded(L : Law) : RecordedLaw
     export family Params : Type = L.Params
     export define law(p : Params) : Sampleable[Real] !{} =
         L.law(p)
-    program clock(p : L.Params, time : Real) : Trial -> Measurement
+    program clock(p : L.Params, time : Real) : Trial -> Real 1
         let law <- L.law(p)
         observe time <- law [cens=CODE]
         return time
