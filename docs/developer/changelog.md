@@ -129,6 +129,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - `qvr migrate` from 0.97.0 keeps a block comment that opens a body where 0.98.0 reads one there.
 - `qvr migrate` from 0.97.0 writes `Nat` for a position slot of a deduction with a doc comment. It left the slot `Int` without a message, or refused the file it had written.
 - `qvr migrate` from 0.97.0 quotes an undecided effect law with a doc comment in its remedy, where it quoted the doc comment.
+- `qvr migrate` migrates each unit of a run once. A unit read by several others was migrated again for each, which on a long chain of imports made the run many times longer.
 - `qvr migrate` from 0.97.0 leaves a name bound to a list that sums to one as written, and a `softmax` that an `experiment` binds.
 
 ### Added
