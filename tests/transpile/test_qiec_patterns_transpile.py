@@ -137,7 +137,7 @@ define shape(t : Term, k : Int) : Real !{} =
 _MODEL = """\
 object Resp : FinSet 3
 
-program model : Resp -> Resp
+program model : Resp -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let a <- wide(Green, Blue, Red)
     let b <- wide(Blue, Red, Green)

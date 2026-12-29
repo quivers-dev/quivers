@@ -65,7 +65,7 @@ define omega() : Lambda.Term !{} =
 _MODEL = """\
 object Resp : FinSet 3
 
-program model : Resp -> Resp
+program model : Resp -> Real 1
     let mu <- sample Normal(loc=0.0, scale=1.0)
     let t <- omega()
     let w <- weight(t)

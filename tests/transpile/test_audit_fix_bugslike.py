@@ -17,13 +17,45 @@ from quivers.dsl.parser import parse
 from quivers.transpile import transpile
 
 
-def _scalar_model(step: str) -> str:
-    """A one-sample program exercising a single family."""
-    return f"object O:FinSet 8\nprogram g:O->O\n    {step}\n    return t\nexport g"
+def _scalar_model(step: str, codomain: str) -> str:
+    """A one-sample program exercising a single family.
+
+    Parameters
+    ----------
+    step : str
+        The step that draws ``t``.
+    codomain : str
+        The space the drawn value lies in.
+
+    Returns
+    -------
+    str
+        The program's source.
+    """
+    return (
+        f"object O:FinSet 8\nprogram g:O->{codomain}\n"
+        f"    {step}\n    return t\nexport g"
+    )
 
 
-def _emit(step: str, target: str) -> str:
-    return transpile(parse(_scalar_model(step)), target=target).decode()
+def _emit(step: str, target: str, codomain: str = "Real 1") -> str:
+    """The program one target emits for a single drawn step.
+
+    Parameters
+    ----------
+    step : str
+        The step that draws ``t``.
+    target : str
+        The transpilation target.
+    codomain : str
+        The space the drawn value lies in.
+
+    Returns
+    -------
+    str
+        The emitted source.
+    """
+    return transpile(parse(_scalar_model(step, codomain)), target=target).decode()
 
 
 def _dense(text: str) -> str:
@@ -254,7 +286,9 @@ def test_webppl_weibull_grafts_runtime_helper() -> None:
 
 def test_webppl_negbinomial_grafts_runtime_helper() -> None:
     out = _emit(
-        "let t <- sample NegativeBinomial(total_count=10.0,probs=0.3)", "webppl"
+        "let t <- sample NegativeBinomial(total_count=10.0,probs=0.3)",
+        "webppl",
+        codomain="Int",
     )
     assert "var NegativeBinomial = function" in out
     assert _dense("sample(NegativeBinomial({") in _dense(out)
