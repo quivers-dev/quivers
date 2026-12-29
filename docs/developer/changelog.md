@@ -55,6 +55,7 @@ The first eight entries correct results that 0.98.0 returned without an error.
     - It converts the positions of a `topk` record that is used whole, and migrates `m[j, 1]` with `j : Fin 2` to `m[int(j), 1]`.
     - It keeps the value of a composite that ends in another draw. For `define both = e >> h`, with `e` drawing a class and `h` a real number, the 0.98.0 migration converted the value of `h` with `int(...)`: in one run `a / 2.0` was -0.3122 in 0.97.0 and 0.0 after that migration.
     - It reads an exported declaration with documentation above it as the declaration it exports. The 0.98.0 migration did not see a documented exported object and could declare a second one.
+    - It migrates a program with a static size, such as `pick[n : Nat]`, that another program draws at a written size and whose class it reads by position. The 0.98.0 migration refused it, taking the class at `Fin n` and at `Fin 3` for one value at two types.
     - It keeps a doc comment, a pragma or a block comment that opened an indented body as an ordinary comment, which is how 0.97.0 read it.
     - It refuses, at its place, an object or symbol named `Complex` where it is used, a rule variable that has the name of a constructor in scope, and a binder named `true`, `false` or `unit`.
 - NUTS stops a trajectory where its ends turn back, whatever the units of the parameters. The turning check multiplied the momentum by the inverse metric, so under an adapted metric the lengths of trajectories depended on the units. The posterior that a run targets was correct.
