@@ -122,6 +122,9 @@ The first eight entries correct results that 0.98.0 returned without an error.
 - A judgment over an extended syntax uses judgments over the syntax it extends. A premise whose sorts all come from the base was refused as a judgment that is not declared. A premise over an unrelated syntax is refused with the sorts that no one syntax has.
 - `qvr migrate` from 0.97.0 migrates a program with a doc comment and a finite domain parameter, and a documented abstract `family` item that an axis ranges over. It refused both.
 - `qvr migrate` from 0.97.0 writes a skipped comment that opens the body of a documented declaration as an ordinary comment. Before, a program with `#{ ... }# let x = ...` there migrated to one that read the `let`.
+- `qvr migrate` from 0.97.0 keeps a block comment that opens a body where 0.98.0 reads one there.
+- `qvr migrate` from 0.97.0 writes `Nat` for a position slot of a deduction with a doc comment. It left the slot `Int` without a message, or refused the file it had written.
+- `qvr migrate` from 0.97.0 quotes an undecided effect law with a doc comment in its remedy, where it quoted the doc comment.
 - `qvr migrate` from 0.97.0 leaves a name bound to a list that sums to one as written, and a `softmax` that an `experiment` binds.
 
 ### Added
