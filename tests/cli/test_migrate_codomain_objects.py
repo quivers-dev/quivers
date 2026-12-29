@@ -370,6 +370,21 @@ def test_an_export_keeps_its_place_after_the_inserted_object(tmp_path: Path) -> 
     assert "object Values : Real 1\n\nexport program regression" in migrated
 
 
+@pytest.mark.parametrize("comment", ["", "# Plain.\n", "#! Documented.\n"])
+def test_a_documented_export_is_migrated_as_its_declaration(
+    comment: str, tmp_path: Path
+) -> None:
+    program = REGRESSION.split("\n\n", 1)[1]
+    source = (
+        f"{comment}export object Obs : Real 3\n"
+        f"{comment}export object Scores : Real 1\n\n{comment}export {program}"
+    )
+    migrated = _retargeted(
+        tmp_path / "typing.qvr", source, _factor(source, "regression", "Real")
+    )
+    assert migrated == source.replace("-> Obs", "-> Scores")
+
+
 def test_a_table_of_tuples_gets_an_object_of_the_product_of_its_components(
     tmp_path: Path,
 ) -> None:

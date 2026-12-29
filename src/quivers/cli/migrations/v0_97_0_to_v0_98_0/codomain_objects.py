@@ -124,11 +124,25 @@ _DECLARES_PROGRAMS = _BODIES | {"program_decl"}
 
 
 def _unexported(view: SchemaView, vid: str) -> str:
-    """The declaration an ``export`` wraps, or the vertex itself."""
-    if view.kind(vid) != "exported_decl":
+    """The declaration an ``export`` wraps, or the vertex itself.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The target revision's parse of the file.
+    vid : str
+        A member of the file or of a body.
+
+    Returns
+    -------
+    str
+        The declaration. An ``export`` holds the documentation written above
+        it too, which comes first.
+    """
+    declaration = view.field(vid, "declaration")
+    if view.kind(vid) != "exported_decl" or declaration is None:
         return vid
-    inner = view.outgoing_vids(vid)
-    return inner[0] if inner else vid
+    return declaration
 
 
 def _members(view: SchemaView, body: str | None) -> list[str]:

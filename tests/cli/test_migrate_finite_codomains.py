@@ -295,6 +295,20 @@ def test_a_draw_read_at_two_lengths_is_refused_at_its_step() -> None:
     )
 
 
+@pytest.mark.parametrize("export", ["", "export "])
+@pytest.mark.parametrize("comment", ["", "#! The model.\n", "# The model.\n"])
+def test_a_documented_declaration_is_read_as_its_declaration(
+    export: str, comment: str
+) -> None:
+    source = (
+        f"{comment}{export}object Row : FinSet 4\n"
+        f"{comment}{export}object Flagged : Real 1 * Bool\n\n"
+        f"{comment}{export}program p : Row -> Row\n"
+        "    let k = for i : Fin 4. (1.0, true)\n    return k\n"
+    )
+    assert _migrated(source) == source.replace("-> Row", "-> Flagged")
+
+
 def test_a_table_of_tuples_is_returned_at_their_product() -> None:
     source = f"""{_ROW}program p : Row -> Row
     let k = for i : Fin 4. ((1.0, true), 3)
