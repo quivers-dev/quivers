@@ -17,6 +17,7 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.effects import EffectRow, render_row
 from quivers.qiec.identifiers import EffectInstanceId, RowVariableId
+from quivers.qiec.kinds import Telescope
 from quivers.qiec.types import (
     axis_name,
     AxisType,
@@ -26,6 +27,7 @@ from quivers.qiec.types import (
     as_stored,
     render_axis,
     render_static,
+    render_telescope,
 )
 
 
@@ -247,6 +249,33 @@ class RowMention(QiecModel):
         return render_row(self.row, dict(self.instances), dict(self.tails), spell)
 
 
+class TelescopeMention(QiecModel):
+    """A static telescope, written as `render_telescope` writes it.
+
+    Parameters
+    ----------
+    telescope : Telescope
+        The binders, in order.
+    """
+
+    telescope: Telescope = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    def render(self, spell: Callable[[str], str]) -> str:
+        """The telescope as the message writes it.
+
+        Parameters
+        ----------
+        spell : Callable[[str], str]
+            How the stored name of a declared sort is written.
+
+        Returns
+        -------
+        str
+            The rendered binder list, ``[]`` for no binders.
+        """
+        return render_telescope(self.telescope, spell) or "[]"
+
+
 type Mention = (
     NameMention
     | TypeMention
@@ -255,6 +284,7 @@ type Mention = (
     | SizeMention
     | DimensionMention
     | RowMention
+    | TelescopeMention
 )
 """A name or a type a diagnostic message mentions."""
 
@@ -517,6 +547,22 @@ def mention_row(
     )
 
 
+def mention_telescope(telescope: Telescope) -> TelescopeMention:
+    """A mention of a static telescope.
+
+    Parameters
+    ----------
+    telescope : Telescope
+        The binders, in order.
+
+    Returns
+    -------
+    TelescopeMention
+        The mention.
+    """
+    return TelescopeMention(telescope=telescope)
+
+
 def mention_type(written: TypeExpr) -> TypeMention:
     """A mention of a type.
 
@@ -542,6 +588,7 @@ __all__ = [
     "RowMention",
     "SizeMention",
     "StaticMention",
+    "TelescopeMention",
     "TypeMention",
     "mention_axis",
     "mention_dimension",
@@ -549,6 +596,7 @@ __all__ = [
     "mention_row",
     "mention_size",
     "mention_static",
+    "mention_telescope",
     "mention_type",
     "phrase",
 ]

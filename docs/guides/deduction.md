@@ -1460,8 +1460,18 @@ The mapped index also has a positional name, `x3` for category-only spans
 and `x4` for spans with a form.
 Each `axiom` clause names a lexical production. A lexical operation can
 take the word as a `String` or have no value parameters. Rule operations
-take the interpreted premises in order. The compiler instantiates their
-static parameters from the expected premise and conclusion types.
+take the interpreted premises in order. The compiler solves an operation's
+static parameters from the expected parameter and result types.
+
+An operation with a static parameter that its types do not mention reads the
+constructor's indices. Its static parameters begin with the constructor's
+full telescope, in the declared order and at the declared sorts, and its
+types determine any parameter after those. The telescope of a lexical
+entry is the two endpoints of its span, then the logical form when the
+span carries one, so `define word[i : Nat, j : Nat]() : Expr(Entity)` reads
+the positions of a word in a category-only deduction. The telescope of a rule is the rule's own variables, in the
+order in which its premises first mention them, followed by the image of
+each category variable that the interpreted types use.
 
 Call `parse_proofs(D, sentence, limit, meaning)` or
 `parse_normalized_proofs(D, sentence, limit, meaning)` to request proof

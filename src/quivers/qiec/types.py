@@ -26,6 +26,7 @@ from quivers.qiec.kinds import (
     EFFECT,
     NAT,
     TYPE,
+    ArrowKind,
     ContextSort,
     EffectBinder,
     IndexBinder,
@@ -2298,6 +2299,79 @@ def render_static(term: StaticArgument, spell: Callable[[str], str] = as_stored)
     raise TypeError(f"not a static term: {term!r}")
 
 
+def render_sort(sort: IndexSort, spell: Callable[[str], str] = as_stored) -> str:
+    """Render an index sort in the surface spelling.
+
+    Parameters
+    ----------
+    sort : IndexSort
+        The sort.
+    spell : Callable[[str], str]
+        How the name of a declared sort or signature is written; the name
+        as stored by default.
+
+    Returns
+    -------
+    str
+        ``Nat``, ``Int``, ``String``, ``Shape`` with its rank in brackets
+        when it is fixed, ``Context[signature]``, or a declared sort's name.
+
+    Raises
+    ------
+    TypeError
+        If the value is not an index sort.
+    """
+    if isinstance(sort, NatSort):
+        return "Nat"
+    if isinstance(sort, IntSort):
+        return "Int"
+    if isinstance(sort, TextSort):
+        return "String"
+    if isinstance(sort, ShapeSort):
+        return "Shape" if sort.rank is None else f"Shape[{sort.rank}]"
+    if isinstance(sort, ContextSort):
+        return f"Context[{spell(sort.signature)}]"
+    if isinstance(sort, UserIndexSort):
+        return spell(sort.name)
+    raise TypeError(f"not an index sort: {sort!r}")
+
+
+def render_telescope(
+    telescope: Telescope, spell: Callable[[str], str] = as_stored
+) -> str:
+    """Render a static telescope as a bracketed binder list.
+
+    Parameters
+    ----------
+    telescope : Telescope
+        The binders, in order.
+    spell : Callable[[str], str]
+        How the name of a declared sort is written; the name as stored by
+        default.
+
+    Returns
+    -------
+    str
+        ``[a : Type, n : Nat]``, or the empty string for no binders. An
+        arrow kind is written ``Type -> Type`` and an effect binder
+        ``e : Effect``.
+    """
+    rendered = []
+    for binder in telescope:
+        if isinstance(binder, IndexBinder):
+            sort = render_sort(binder.sort, spell)
+        elif isinstance(binder, TypeBinder):
+            sort = "Type"
+            kind = binder.kind
+            while isinstance(kind, ArrowKind):
+                sort = f"Type -> {sort}"
+                kind = kind.codomain
+        else:
+            sort = "Effect"
+        rendered.append(f"{binder.name} : {sort}")
+    return f"[{', '.join(rendered)}]" if rendered else ""
+
+
 _TENSOR_ID = TypeId.derive("builtin", "Tensor")
 """The identity of the builtin tensor constructor, which renders as axes."""
 
@@ -2498,7 +2572,9 @@ __all__ = [
     "axis_name",
     "render_axis",
     "render_row_fields",
+    "render_sort",
     "render_static",
+    "render_telescope",
     "static_kind",
     "validate_static_argument",
 ]

@@ -87,9 +87,13 @@ from quivers.qiec.builtins import BUILTIN_EFFECTS
 from quivers.qiec.effects import EffectDef, OperationDef
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.invariants import InternalInvariantError
-from quivers.qiec.kinds import ArrowKind, EffectBinder, IndexBinder, TypeBinder
 from quivers.qiec.names import member_name
-from quivers.qiec.types import FunctionType, TypeExpr, render_static
+from quivers.qiec.types import (
+    FunctionType,
+    TypeExpr,
+    render_static,
+    render_telescope,
+)
 
 
 type QiecBindingKind = Literal[
@@ -1254,53 +1258,6 @@ def qiec_surface_values(
     }
 
 
-def _render_binder(binder: TypeBinder | IndexBinder | EffectBinder) -> str:
-    """Render one static binder in the surface spelling.
-
-    Parameters
-    ----------
-    binder : TypeBinder | IndexBinder | EffectBinder
-        The binder.
-
-    Returns
-    -------
-    str
-        ``name : Type`` for a type binder (an arrow kind rendered as
-        ``Type -> Type``), ``name : Sort`` for an index binder, and
-        ``name : Effect`` for an effect binder.
-    """
-    if isinstance(binder, TypeBinder):
-        kind = binder.kind
-        rendered = "Type"
-        while isinstance(kind, ArrowKind):
-            rendered = f"Type -> {rendered}"
-            kind = kind.codomain
-        return f"{binder.name} : {rendered}"
-    if isinstance(binder, IndexBinder):
-        return f"{binder.name} : {render_static(binder.sort)}"
-    return f"{binder.name} : Effect"
-
-
-def _render_telescope(
-    binders: tuple[TypeBinder | IndexBinder | EffectBinder, ...],
-) -> str:
-    """Render a static telescope as a bracketed binder list.
-
-    Parameters
-    ----------
-    binders : tuple[TypeBinder | IndexBinder | EffectBinder, ...]
-        The binders, in order.
-
-    Returns
-    -------
-    str
-        ``[a : Type, n : Nat]``, or the empty string for no binders.
-    """
-    if not binders:
-        return ""
-    return "[" + ", ".join(_render_binder(binder) for binder in binders) + "]"
-
-
 def render_operation(operation: OperationDef) -> str:
     """Render one operation of an effect interface as its declaration line.
 
@@ -1318,7 +1275,7 @@ def render_operation(operation: OperationDef) -> str:
         parenthesized, as is the result of an operation with no arguments
         when it is one, since the first arrow ends the arguments.
     """
-    head = f"{operation.name}{_render_telescope(operation.telescope)}"
+    head = f"{operation.name}{render_telescope(operation.telescope)}"
     result = render_static(operation.result_type)
     if not operation.arguments:
         return f"{head} : {_arity_entry(operation.result_type)}"
@@ -1359,7 +1316,7 @@ def render_effect(effect: EffectDef) -> str:
         The ``effect`` header line followed by one indented line per
         operation.
     """
-    lines = [f"effect {effect.ref.name}{_render_telescope(effect.telescope)}"]
+    lines = [f"effect {effect.ref.name}{render_telescope(effect.telescope)}"]
     lines.extend(
         f"    {render_operation(operation)}" for operation in effect.operations
     )

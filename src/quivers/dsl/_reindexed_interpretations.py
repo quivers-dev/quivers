@@ -17,6 +17,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl._row_elaboration import match_static
 from quivers.qiec._proof_interpretation import (
     _carrier_at,
+    constructor_arguments,
     prepare_closed_interpretation,
 )
 from quivers.qiec.checking import ComputationSignature, KernelError
@@ -29,6 +30,7 @@ from quivers.qiec.index_maps import IndexMap, IndexMapClause
 from quivers.qiec.kinds import IndexBinder, UserIndexSort
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.names import member_name, declaration_of
+from quivers.qiec.phrases import mention_name, mention_static, mention_telescope, phrase
 from quivers.qiec.rules import (
     AxiomSlot,
     Ground,
@@ -320,6 +322,103 @@ def _match(
     return pattern == actual
 
 
+def _static_arguments(
+    operation: ComputationSignature,
+    constructor: Rule | AxiomSlot,
+    solved: dict[str, StaticArgument],
+) -> tuple[StaticArgument, ...]:
+    """Complete the static arguments that an operation's types determine.
+
+    An operation with a binder that its types leave open reads the
+    constructor's indices, so its telescope begins with the constructor's
+    whole telescope, as in an interpretation without reindexing
+    (`constructor_arguments`). The types determine every binder after it.
+
+    Parameters
+    ----------
+    operation : ComputationSignature
+        The operation assigned to the constructor.
+    constructor : Rule | AxiomSlot
+        The rule or lexical entry of the companion presentation.
+    solved : dict[str, StaticArgument]
+        The arguments the parameter and result types determine, by binder.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...]
+        One argument per binder of the operation, in order.
+
+    Raises
+    ------
+    KernelError
+        If the operation leaves a binder open and its telescope does not
+        begin with the constructor's, the types give one of those binders
+        another index than the constructor does, or a later binder is open.
+    """
+    telescope = operation.telescope
+    unsolved = [binder.name for binder in telescope if binder.name not in solved]
+    if not unsolved:
+        return tuple(solved[binder.name] for binder in telescope)
+    size = len(constructor.telescope)
+    refused = (
+        "operation ",
+        mention_name(operation.name, quoted=True),
+        " does not match the indexed interpretation of ",
+        mention_name(constructor.name, quoted=True),
+        ": ",
+    )
+    telescopes = (
+        "its telescope ",
+        mention_telescope(telescope),
+        " and the constructor's telescope ",
+        mention_telescope(constructor.telescope),
+    )
+    opened = ", ".join(repr(name) for name in unsolved)
+    try:
+        read = constructor_arguments(telescope[:size], constructor)
+    except (TypeError, ValueError) as error:
+        raise KernelError(
+            phrase(
+                *refused,
+                f"its types do not determine {opened}, and an operation that reads "
+                "the constructor's indices begins with all of its binders, in order "
+                "and at their sorts; ",
+                *telescopes,
+                " differ",
+            ),
+            "qiec-interpretation",
+        ) from error
+    for binder, argument in zip(telescope, read, strict=False):
+        determined = solved.get(binder.name, argument)
+        if determined != argument:
+            raise KernelError(
+                phrase(
+                    *refused,
+                    f"its types make {binder.name!r} the index ",
+                    mention_static(determined),
+                    ", and the constructor's binder at that position is ",
+                    mention_static(argument),
+                    "; ",
+                    *telescopes,
+                    " differ in order",
+                ),
+                "qiec-interpretation",
+            )
+    for binder in telescope[size:]:
+        if binder.name not in solved:
+            raise KernelError(
+                phrase(
+                    *refused,
+                    f"neither its types nor the constructor's indices determine "
+                    f"{binder.name!r}; ",
+                    *telescopes,
+                    " leave it open",
+                ),
+                "qiec-interpretation",
+            )
+    return *read, *(solved[binder.name] for binder in telescope[size:])
+
+
 def _adapter(
     elaborator: _Elaborator,
     declaration: QiecInterpretationDecl,
@@ -362,13 +461,12 @@ def _adapter(
             for formal, actual in zip(operation.parameters, expected, strict=True)
         )
         or not _match(operation.result, result, names, solved)
-        or names != solved.keys()
     ):
         raise KernelError(
             f"operation {operation.name!r} does not match the indexed interpretation of {constructor.name!r}",
             "qiec-interpretation",
         )
-    arguments = tuple(solved[binder.name] for binder in operation.telescope)
+    arguments = _static_arguments(operation, constructor, solved)
     substitution = instantiate_telescope(operation.telescope, arguments)
     effects = substitute_row(operation.effects, substitution)
     origin = elaborator._origin(

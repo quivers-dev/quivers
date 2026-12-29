@@ -459,6 +459,8 @@ RENDERERS = {
     "render_static",
     "render_axis",
     "render_row",
+    "render_sort",
+    "render_telescope",
     "hole_sites",
     "refuse_holes",
 }
@@ -523,7 +525,7 @@ STORED = {
     "dsl/program_theory.py:_write_entry",
     "dsl/program_theory.py:write",
     "dsl/qiec_tooling.py:_arity_entry",
-    "dsl/qiec_tooling.py:_render_binder",
+    "dsl/qiec_tooling.py:render_effect",
     "dsl/qiec_tooling.py:render_operation",
 }
 
