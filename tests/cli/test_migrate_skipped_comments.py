@@ -8,9 +8,16 @@ from pathlib import Path
 import pytest
 
 from quivers.cli.migrations import v0_97_0_to_v0_98_0 as hop
-from quivers.cli.migrations._common import SchemaView
+from quivers.cli.migrations._common import (
+    MigrationError,
+    SchemaView,
+    parse_validated_source,
+)
 from quivers.cli.migrations._grammar import parse as parse_at
-from quivers.cli.migrations.v0_97_0_to_v0_98_0.skipped_comments import DOCUMENTED
+from quivers.cli.migrations.v0_97_0_to_v0_98_0.skipped_comments import (
+    NO_LINE_BEFORE,
+    DOCUMENTED,
+)
 from quivers.dsl import loads
 from tests.cli._chain_support import at_head
 
@@ -149,3 +156,147 @@ define f(x : Real) : Real !{{}} =
     migrated = hop.migrate(source.encode()).decode()
     assert migrated == source.replace(line, "# " + line[1:])
     assert loads(at_head(migrated)).run("f", 0.5).value == 1.5
+
+
+_OPENED = {
+    "module": "module M\n    {line}\n    export define f(x : Real) : Real !{{}} =\n"
+    "        return x + 1.0\n",
+    "documented module": "#! A module.\nmodule M\n    {line}\n"
+    "    export define f(x : Real) : Real !{{}} =\n        return x + 1.0\n",
+    "signature": "signature S\n    {line}\n    family T : Type\n",
+}
+"""Bodies that take a line before their first item."""
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("body", list(_OPENED))
+@pytest.mark.parametrize(
+    ("line", "kept"),
+    [
+        ("#{ off }#", "#{ off }#"),
+        ("#{ off }#  ", "#{ off }#"),
+        ("#{ off }# let x = 5.0", "#{ off }# # let x = 5.0"),
+        ("#{ off }# # plain", "#{ off }# # # plain"),
+        ("#{ off }# #! more", "#{ off }# # #! more"),
+        ("#{ open", "# { open"),
+    ],
+)
+def test_a_block_comment_stays_one_where_the_target_reads_it(
+    line: str, kept: str, body: str, newline: str
+) -> None:
+    source = _OPENED[body].format(line=line).replace("\n", newline)
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated == _OPENED[body].format(line=kept).replace("\n", newline)
+    parse_validated_source(hop.TARGET_REVISION, migrated.encode())
+
+
+@pytest.mark.parametrize("docs", ["", "#! Adds one.\n"], ids=["plain", "documented"])
+@pytest.mark.parametrize("line", ["#{ off }#", "#{ off }# let x = 5.0"])
+def test_a_body_with_no_place_for_a_line_keeps_the_words_as_a_comment(
+    line: str, docs: str
+) -> None:
+    """The target refuses the block comment there, so none can be kept."""
+    source = (docs + _BODY.format(line=line)).replace("\n", "\r\n")
+    with pytest.raises(MigrationError):
+        parse_validated_source(
+            hop.TARGET_REVISION, source.replace(" let x = 5.0", "").encode()
+        )
+    migrated = hop.migrate(source.encode()).decode()
+    assert migrated == source.replace("#{", "# {")
+    assert loads(at_head(migrated)).run("f", 0.5).value == 1.5
+
+
+Symbols = frozenset[str]
+
+
+def _starts(rules: dict[str, Grammar], rule: Grammar, open_: Symbols) -> Symbols:
+    """The symbols a grammar rule can start with, ``""`` when it can be empty."""
+    assert isinstance(rule, dict)
+    match rule["type"]:
+        case "SYMBOL":
+            name = str(rule["name"])
+            if name not in rules:
+                return frozenset({name})
+            if name in open_:
+                return frozenset()
+            return _starts(rules, rules[name], open_ | {name})
+        case "BLANK":
+            return frozenset({""})
+        case "CHOICE":
+            return frozenset().union(
+                *(_starts(rules, item, open_) for item in _members(rule))
+            )
+        case "SEQ":
+            found: Symbols = frozenset()
+            for item in _members(rule):
+                starts = _starts(rules, item, open_)
+                found |= starts - {""}
+                if "" not in starts:
+                    return found
+            return found | {""}
+        case "REPEAT":
+            return _starts(rules, rule["content"], open_) | {""}
+        case "STRING" | "PATTERN":
+            return frozenset({repr(rule["value"])})
+        case _:
+            return _starts(rules, rule["content"], open_)
+
+
+def _members(rule: dict[str, Grammar]) -> list[Grammar]:
+    """The members of a grammar sequence or choice."""
+    members = rule["members"]
+    assert isinstance(members, list)
+    return members
+
+
+def _after_indents(
+    rules: dict[str, Grammar], rule: Grammar, after: Symbols, open_: Symbols
+) -> list[Symbols]:
+    """What can follow each indent a rule writes, through its hidden rules."""
+    assert isinstance(rule, dict)
+    kind = rule["type"]
+    if kind == "SYMBOL":
+        name = str(rule["name"])
+        if name == "_indent":
+            return [after]
+        if name not in rules or not name.startswith("_") or name in open_:
+            return []
+        return _after_indents(rules, rules[name], after, open_ | {name})
+    if kind == "CHOICE":
+        return [
+            found
+            for item in _members(rule)
+            for found in _after_indents(rules, item, after, open_)
+        ]
+    if kind == "SEQ":
+        members = _members(rule)
+        collected: list[Symbols] = []
+        for index, item in enumerate(members):
+            rest = _starts(
+                rules, {"type": "SEQ", "members": members[index + 1 :]}, frozenset()
+            )
+            follows = (rest - {""}) | (after if "" in rest else frozenset())
+            collected.extend(_after_indents(rules, item, follows, open_))
+        return collected
+    if "content" not in rule:
+        return []
+    if kind in ("REPEAT", "REPEAT1"):
+        after = after | (_starts(rules, rule["content"], frozenset()) - {""})
+    return _after_indents(rules, rule["content"], after, open_)
+
+
+def test_the_bodies_with_no_line_before_are_the_target_grammar_s() -> None:
+    """A block comment's line ends in a newline, which the body must take."""
+    grammars = Path(__file__).parents[2] / "grammars/qvr/vcs/parsers"
+    rules = json.loads(
+        (grammars / hop.TARGET_REVISION / "source/src/grammar.json").read_text()
+    )["rules"]
+    assert NO_LINE_BEFORE == {
+        name
+        for name, rule in rules.items()
+        if not name.startswith("_")
+        and any(
+            "_newline" not in follows
+            for follows in _after_indents(rules, rule, frozenset(), frozenset())
+        )
+    }

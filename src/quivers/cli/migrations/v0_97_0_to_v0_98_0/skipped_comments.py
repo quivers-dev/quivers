@@ -4,17 +4,22 @@ A doc comment ``#! text``, a pragma ``#[k = v]`` or ``#![k = v]`` and a
 block comment ``#{ text }#`` are tokens of the grammar. At v0.97.0 the
 scanner skipped every line that starts with ``#`` while it looked for the
 first item of an indented body, so one of these forms on such a line was an
-ordinary comment to the end of its line. Now it is read: most bodies have no
-place for it and do not parse, and what follows a block comment on its line,
-once skipped with it, would be a part of the program.
+ordinary comment to the end of its line. Now it is read: a doc comment or a
+pragma there has no place in most bodies and does not parse, and what follows
+a block comment on its line, once skipped with it, would be a part of the
+program.
 
 The hop puts a space after the ``#`` of each skipped line, which makes it
-the ordinary comment it was. A doc comment directly above a declaration that
+the ordinary comment it was. A block comment stays one where the target
+reads it, and only what follows it on its line becomes a comment; a body of
+`NO_LINE_BEFORE` takes no block comment on a line above its first item. A doc comment directly above a declaration that
 carries documentation is left as written: it documents that declaration, and
 documentation has no part in what a program computes.
 """
 
 from __future__ import annotations
+
+import re
 
 from quivers.cli.migrations._common import SchemaView
 from quivers.cli.migrations._features import Edit, Feature, RewriteExample, insert_at
@@ -113,6 +118,28 @@ lines of its body.
 """
 
 
+NO_LINE_BEFORE = frozenset(
+    {
+        "computation_decl",
+        "loss_decl",
+        "qiec_case_branch",
+        "qiec_handle_computation",
+        "qiec_handler_operation_clause",
+        "qiec_handler_return_clause",
+        "qiec_if_computation",
+        "qiec_instance_computation",
+    }
+)
+"""The target's rules with a body that takes no line before its first item.
+
+A block comment alone on a line leaves the line's end to the body, so these
+refuse one there, and every other body reads it as the comment it is.
+"""
+
+_BLOCK = re.compile(rb"#\{[^}]*(?:\}[^#][^}]*)*\}#")
+"""A block comment, as both releases write one."""
+
+
 def _skipped_lines(view: SchemaView) -> list[int]:
     """The offsets of the ``#`` of each richer comment v0.97.0 skipped.
 
@@ -142,6 +169,66 @@ def _skipped_lines(view: SchemaView) -> list[int]:
         ):
             found.append(offset)
     return found
+
+
+def _body(view: SchemaView, offset: int) -> frozenset[str]:
+    """The rules whose body a skipped line opens.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The released parse of the file.
+    offset : int
+        The line's first character.
+
+    Returns
+    -------
+    frozenset[str]
+        The rules of the narrowest vertices around the line, several when
+        one spans no more than another it holds.
+    """
+    around = [
+        (high - low, view.kind(vertex.id))
+        for vertex in view.schema.vertices
+        for low, high in [view.span(vertex.id)]
+        if low <= offset < high
+    ]
+    narrowest = min(width for width, _ in around)
+    return frozenset(kind for width, kind in around if width == narrowest)
+
+
+def _as_comment(view: SchemaView, offset: int) -> list[Edit]:
+    """Write one line v0.97.0 skipped so that the target skips it too.
+
+    A block comment the target reads in its place is kept, and what follows
+    it on the line becomes an ordinary comment. Any other line becomes one
+    from its start.
+
+    Parameters
+    ----------
+    view : SchemaView
+        The released parse of the file.
+    offset : int
+        The line's first character.
+
+    Returns
+    -------
+    list[Edit]
+        The edits, none when the target skips the line as it is.
+    """
+    line = view.source[offset:].splitlines()[0]
+    block = _BLOCK.match(line)
+    if block is None or _body(view, offset) & NO_LINE_BEFORE:
+        return [insert_at(offset + 1, " ")]
+    after = line[block.end() :]
+    rest = after.lstrip(b" \t")
+    if rest:
+        return [insert_at(offset + len(line) - len(rest), "# ")]
+    if after:
+        return [
+            Edit(start=offset + block.end(), end=offset + len(line), replacement="")
+        ]
+    return []
 
 
 def _documents(view: SchemaView, offset: int) -> bool:
@@ -186,12 +273,13 @@ def _written_as_comments(view: SchemaView) -> list[Edit]:
     Returns
     -------
     list[Edit]
-        A space after the ``#`` of each.
+        The edits of each, as `_as_comment` writes them.
     """
     return [
-        insert_at(offset + 1, " ")
+        edit
         for offset in _skipped_lines(view)
         if view.source[offset : offset + 2] != b"#!" or not _documents(view, offset)
+        for edit in _as_comment(view, offset)
     ]
 
 
