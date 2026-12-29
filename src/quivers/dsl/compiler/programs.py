@@ -242,7 +242,7 @@ from quivers.dsl.compiler._deduction_terms import (
 from quivers.dsl.compiler._call_lowering import (
     names_elements,
     draws_a_law,
-    draws_a_parameter_law,
+    parameter_law_refusal,
     has_structural_lets,
     FirstOrderForms,
     lower_calls,
@@ -6233,7 +6233,8 @@ class _ProgramsMixin:
                 )
         decl, scan_effects = self._expand_cell_scans(decl)
         # Read before call lowering folds a let that rebinds the parameter.
-        parameter_law = draws_a_parameter_law(
+        parameter_law = parameter_law_refusal(
+            decl.name,
             decl.draws,
             frozenset(parameter.name for parameter in decl.value_parameters),
         )
@@ -6253,6 +6254,15 @@ class _ProgramsMixin:
                 set(decl.params or ()) | {p.name for p in decl.value_parameters},
             )
         )
+        if not step_program and parameter_law is not None:
+            # The reason a user reads is that of the first step with no
+            # compiled form, and at one draw the parameter is the cause.
+            recorded = self._call_refusals.get(decl.name)
+            if recorded is None or (parameter_law.line, parameter_law.col) <= (
+                recorded.line,
+                recorded.col,
+            ):
+                self._call_refusals[decl.name] = parameter_law
         if not step_program and decl.name not in self._call_refusals:
             drawn_refusal = self._drawn_program_refusal(
                 decl.draws, frozenset({decl.name})
@@ -6263,7 +6273,6 @@ class _ProgramsMixin:
             decl.return_computation is not None
             or any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
-            or parameter_law
             or self._enumerates_jointly(decl.name)
             or ranges_over_open_axis
             or decl.name in self._call_refusals

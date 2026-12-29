@@ -2133,10 +2133,10 @@ def draws_a_law(steps: tuple[ProgramStep, ...], computations: frozenset[str]) ->
     return visit(steps)
 
 
-def draws_a_parameter_law(
-    steps: tuple[ProgramStep, ...], parameters: frozenset[str]
-) -> bool:
-    """Whether a program draws from a law one of its value parameters holds.
+def parameter_law_refusal(
+    program: str, steps: tuple[ProgramStep, ...], parameters: frozenset[str]
+) -> CompileError | None:
+    """The refusal of a draw from a law one of a program's parameters holds.
 
     A value parameter is a value and never a family, so a draw naming it,
     or naming a let that rebinds it, draws from the law the caller passes.
@@ -2145,6 +2145,8 @@ def draws_a_parameter_law(
 
     Parameters
     ----------
+    program : str
+        The program's name.
     steps : tuple[ProgramStep, ...]
         Program body and nested marginalization scopes.
     parameters : frozenset[str]
@@ -2152,13 +2154,14 @@ def draws_a_parameter_law(
 
     Returns
     -------
-    bool
-        Whether a draw names a parameter, or a let that rebinds one.
+    CompileError | None
+        The refusal, located at the first such draw and naming the
+        parameter, or ``None`` when every draw names a family.
     """
-    holders = set(parameters)
+    holders = {name: name for name in parameters}
 
-    def visit(body: tuple[ProgramStep, ...]) -> bool:
-        """Whether a body, or a block it scopes, draws from a parameter.
+    def visit(body: tuple[ProgramStep, ...]) -> CompileError | None:
+        """The refusal of the first draw from a parameter in a body.
 
         Parameters
         ----------
@@ -2167,25 +2170,35 @@ def draws_a_parameter_law(
 
         Returns
         -------
-        bool
-            Whether one of its draws names a parameter's law.
+        CompileError | None
+            The refusal, or ``None``.
         """
         for step in body:
-            if isinstance(step, LetStep):
-                if isinstance(step.value, LetExprVar) and step.value.name in holders:
-                    holders.add(step.name)
-                else:
-                    holders.discard(step.name)
+            if (
+                isinstance(step, LetStep)
+                and isinstance(step.value, LetExprVar)
+                and step.value.name in holders
+            ):
+                holders[step.name] = holders[step.value.name]
             if isinstance(step, SampleStep) and step.operation != "sample":
                 continue
             if (
                 isinstance(step, SampleStep | ObserveStep | MarginalizeStep)
                 and step.morphism in holders
             ):
-                return True
-            if isinstance(step, MarginalizeStep) and visit(step.scope):
-                return True
-        return False
+                return CompileError(
+                    f"program {program!r} cannot be fit on the compiled "
+                    "runtime: this draw is from the law its parameter "
+                    f"{holders[step.morphism]!r} holds, which is known only "
+                    "when the program runs",
+                    step.line,
+                    step.col,
+                )
+            if isinstance(step, MarginalizeStep):
+                found = visit(step.scope)
+                if found is not None:
+                    return found
+        return None
 
     return visit(steps)
 

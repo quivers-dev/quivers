@@ -16,6 +16,7 @@ import torch
 
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
+from quivers.dsl.compiler import CompileError
 from quivers.dsl.compiler._call_lowering import FirstOrderForms
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
@@ -415,3 +416,65 @@ def test_a_sum_that_only_a_declaration_mentions_is_declared() -> None:
     assert set(family.constructors) <= {item.id for item in translated.constructors}
     assert set(grid.constructors) <= {item.id for item in translated.constructors}
     _density(source, "unread", 2.0)
+
+
+HANDED = """
+program timed({parameters}, duration : Real) : Trial -> Int
+{lets}    observe duration <- {law}
+    let point = 0
+    return point
+"""
+"""A program that draws from a law, handed to it or made by a call."""
+
+LAW_OF = """
+define law_of(mu : Real) : Sampleable[Real] !{} =
+    return LogNormal(loc=mu, scale=0.5)
+"""
+"""A law made from its location."""
+
+
+@pytest.mark.parametrize(
+    ("lets", "law"), [("", "law"), ("    let renamed = law\n", "renamed")]
+)
+def test_a_draw_from_a_law_a_parameter_holds_says_so(lets: str, law: str) -> None:
+    """The refusal names the parameter and stands at the draw."""
+    program = HANDED.format(parameters="law : Sampleable[Real]", lets=lets, law=law)
+    source = f"object Trial : FinSet 1\n{program}\nexport timed\n"
+    compiled = loads(source).morphism
+    assert isinstance(compiled, CheckedProgram)
+    refusal = compiled.refusal
+    assert isinstance(refusal, CompileError)
+    assert "from the law its parameter 'law' holds" in str(refusal)
+    lines = source.splitlines()
+    assert refusal.line == 1 + lines.index(f"    observe duration <- {law}")
+
+
+def test_a_law_made_by_a_call_in_the_program_is_compiled() -> None:
+    program = HANDED.format(
+        parameters="mu : Real", lets="    let law <- law_of(mu)\n", law="law"
+    )
+    source = f"object Trial : FinSet 1\n{LAW_OF}{program}\nexport timed\n"
+    compiled = loads(source).morphism
+    assert isinstance(compiled, MonadicProgram)
+    assert not isinstance(compiled, CheckedProgram)
+    observed = {"mu": 0.2, "duration": torch.tensor([1.5])}
+    joint = trace(compiled, torch.zeros(1, 1), observed).log_joint
+    assert joint is not None
+    expected = torch.distributions.LogNormal(0.2, 0.5).log_prob(torch.tensor(1.5))
+    assert joint.sum().item() == pytest.approx(expected.item(), abs=1e-6)
+
+
+def test_a_call_refused_before_the_draw_gives_the_reason() -> None:
+    """The refusal is that of the first step with no compiled form."""
+    program = HANDED.format(
+        parameters="law : Sampleable[Real]",
+        lets="    let base <- fixture()\n    score early = base\n",
+        law="law",
+    )
+    source = f"{INTERPRETER}object Trial : FinSet 1\n{program}\nexport timed\n"
+    compiled = loads(source).morphism
+    assert isinstance(compiled, CheckedProgram)
+    refusal = compiled.refusal
+    assert isinstance(refusal, CompileError)
+    assert "no first-order form" in str(refusal)
+    assert refusal.line == 1 + source.splitlines().index("    let base <- fixture()")
