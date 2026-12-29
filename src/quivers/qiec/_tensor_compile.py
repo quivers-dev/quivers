@@ -22,6 +22,7 @@ from torch import fx
 from torch.nn import functional as F
 from torch.utils._python_dispatch import is_in_torch_dispatch_mode
 
+from quivers._positions import demand
 from quivers.qiec._tensor_contraction import _operands
 from quivers.qiec._tensor_operands import _gather_chain, _tabulation
 from quivers.qiec.canonical import tensor_shape
@@ -34,7 +35,11 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.module import QiecModule, declaration_registry, validate_module
 from quivers.qiec.numbers import NumberDomain, static_shape
-from quivers.qiec.primitives import _real_sqrt, _refuse_zero_divisor, primitive
+from quivers.qiec.primitives import (
+    _real_sqrt,
+    _refuse_zero_divisor,
+    primitive,
+)
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -72,7 +77,7 @@ from quivers.qiec.types import (
     TypeExpr,
     fin_extent,
 )
-from quivers.qiec.evaluator import RuntimeRecord
+from quivers.qiec.evaluator import EvaluationError, RuntimeRecord
 
 
 class TensorCompileError(ValueError):
@@ -202,6 +207,30 @@ def _literal(n: float | int) -> _Expr:
     return _Expr("literal", (), number=n)
 
 
+def _checked(position: _Expr, extent: int) -> _Expr:
+    """Hold integers to the positions of an axis.
+
+    Parameters
+    ----------
+    position
+        The integers.
+    extent
+        The number of positions.
+
+    Returns
+    -------
+    _Expr
+        The integers themselves where they are known to be positions: a
+        literal in range, or the index of an axis no longer than this one.
+        Otherwise a node that checks them when it runs.
+    """
+    if (position.op == "axis" and position.number <= extent) or (
+        position.op == "literal" and 0 <= position.number < extent
+    ):
+        return position
+    return _Expr("position", position.shape, (position,), extent)
+
+
 def _gather(x: _Expr, i: _Expr) -> _Expr:
     """Index one leading dimension, simplifying identity ranges.
 
@@ -217,8 +246,9 @@ def _gather(x: _Expr, i: _Expr) -> _Expr:
     _Expr
         The selected element or slice.
     """
-    if x.op == "range" and i.op == "axis" and i.number == x.shape[0]:
-        return i
+    if x.op == "range":
+        # A position read out of the positions of an axis is that position.
+        return _checked(i, x.shape[0])
     return _Expr("gather", x.shape[1:], (x, i))
 
 
@@ -514,6 +544,57 @@ def _divide(left: torch.Tensor | float, right: torch.Tensor) -> torch.Tensor:
     return left / right
 
 
+def _within(index: torch.Tensor | int, extent: int, refusal: str) -> None:
+    """Refuse integers outside an axis as the reference machine refuses them.
+
+    Parameters
+    ----------
+    index
+        Integers of any shape, or one host integer.
+    extent
+        The number of positions.
+    refusal
+        The machine's message.
+
+    Raises
+    ------
+    EvaluationError
+        If one lies outside the axis.
+    """
+    if isinstance(index, torch.Tensor):
+        demand((index >= 0) & (index < extent), lambda: EvaluationError(refusal))
+    elif not 0 <= index < extent:
+        raise EvaluationError(refusal)
+
+
+def _position(index: torch.Tensor | int, extent: int) -> torch.Tensor | int:
+    """Check that integers are positions of an axis.
+
+    Parameters
+    ----------
+    index
+        Integers of any shape, or one host integer.
+    extent
+        The number of positions.
+
+    Returns
+    -------
+    torch.Tensor
+        The integers, unchanged.
+
+    Raises
+    ------
+    EvaluationError
+        If one lies outside the axis.
+    """
+    _within(
+        index,
+        extent,
+        f"a position is outside Fin {extent}, whose positions are 0 to {extent - 1}",
+    )
+    return index
+
+
 _POINTWISE = {
     "mul_real": operator.mul,
     "div_real": operator.truediv,
@@ -611,6 +692,8 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
                     ix = lift(i)
                     if ix.shape == (n,):
                         return _Expr("select_rows", shape, (src, ix))
+        if body.op == "position":
+            return _Expr("position", shape, (lift(body.args[0]),), body.number)
         if body.op in _POINTWISE or body.op.startswith("host:"):
             args = []
             for x in body.args:
@@ -868,21 +951,13 @@ class _Lower:
             shape = tensor_shape(v.result_type)
             if fin_extent(v.result_type if shape is None else shape[0]) is None:
                 raise TensorCompileError("an element of a named type at a position")
-            extent = fin_extent(v.result_type)
+            extent = fin_extent(v.result_type if shape is None else shape[0])
             position = self.value(v.value, env)
-            # The projection's check holds by construction exactly when the
-            # position ranges over an axis no longer than the extent; any
-            # other position keeps its run-time check, which no tensor
-            # operation here performs.
-            if (
-                position.op == "axis"
-                and extent is not None
-                and isinstance(extent, IndexLiteral)
-                and isinstance(extent.value, int)
-                and position.number <= extent.value
+            if not isinstance(extent, IndexLiteral) or not isinstance(
+                extent.value, int
             ):
-                return position
-            raise TensorCompileError("a checked position projection")
+                raise TensorCompileError("expected a positive static extent")
+            return _checked(position, extent.value)
         if isinstance(v, Gather):
             x = self.value(v.value, env)
             index = self.value(v.index, env)
@@ -1312,6 +1387,18 @@ def _emit(
         elif x.op == "repeat":
             expanded = graph.call_method("expand", (args[0], x.shape))
             node = graph.call_method("clone", (expanded,))
+        elif x.op == "range":
+            node = graph.call_function(
+                torch.arange,
+                (x.shape[0],),
+                {
+                    "device": graph.call_function(
+                        getattr, (nodes[inputs[real_input]], "device")
+                    )
+                },
+            )
+        elif x.op == "position":
+            node = graph.call_function(_position, (args[0], x.number))
         elif x.op in ("mean", "sum", "prod", "sum_axis", "amin", "amax"):
             node = graph.call_method(
                 "sum" if x.op == "sum_axis" else x.op, (args[0], -1)

@@ -370,6 +370,10 @@ attention, including a guarded masked normalization that returns zero on
 an empty row. Use finite inputs and intermediate scores. Evaluation order
 and floating point rounding may differ from the reference machine.
 
+A position projected onto `Fin n` is checked on every call unless the axis
+it ranges over already proves the bound, and one outside raises the error
+of the reference machine at that term.
+
 An ordering check can compare the current position with `amax(positions)`
 before appending a row to a cache. At a tie, `amax(positions) < position` is false.
 The compiler handles `sum`, `prod`, `amax` and `amin` over static real vectors,

@@ -11,6 +11,7 @@ import torch
 from quivers.dsl import loads
 from quivers.qiec import _tensor_compile, run_named, ExecutionFailure
 from quivers.qiec._tensor_compile import TensorCompileError
+from quivers.qiec.evaluator import EvaluationError
 from quivers.qiec.numbers import NumberDomain
 from tests.qiec.tensor_example import SOURCE, case, reference
 
@@ -760,26 +761,32 @@ define pick(x:Real[Fin 3], ks:Int[Fin 2]) : Real[Fin 2] !{} =
 """
 
 
-def test_a_position_projection_compiles_only_where_its_check_holds():
-    """A projection compiles over an axis within its extent; any other is refused with its reason.
+def test_a_position_projection_checks_what_its_axis_does_not_prove():
+    """A projection within its extent needs no check; any other keeps its own.
 
-    The compiled entry has no run-time check of its own, so a projection
-    whose position may fall outside the extent is refused by
-    ``compile_tensor`` with that reason, and the reference machine runs
-    it with the check.
+    Outside the extent the compiled call raises the error the reference
+    machine raises at that term. ``Program.run`` reports the same error as an
+    ``ExecutionFailure`` that names the computation, which a direct call of a
+    prepared function does not have.
     """
     p = loads(POSITIONS)
     x = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
     torch.testing.assert_close(p.compile_tensor("gather")(x), x)
-    for name, line in (("wider", 4), ("pick", 6)):
-        with pytest.raises(
-            TensorCompileError,
-            match=rf"^<source>:{line}: {name}: a checked position projection$",
-        ):
-            p.compile_tensor(name)
-    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
-        p.run("wider", torch.zeros(4, dtype=torch.float64), fuel=1000)
-    picked = p.run("pick", x, torch.tensor([2, 0]), fuel=1000).value
-    assert picked.tolist() == [3.0, 1.0]
-    with pytest.raises(ExecutionFailure, match="a position is outside Fin 3"):
-        p.run("pick", x, torch.tensor([3, 0]), fuel=1000)
+    pick = p.compile_tensor("pick")
+    ks = torch.tensor([2, 0])
+    assert pick(x, ks).tolist() == [3.0, 1.0]
+    assert p.run("pick", x, ks, fuel=1000).value.tolist() == [3.0, 1.0]
+    y = torch.zeros(4, dtype=torch.float64)
+    for name, args in (
+        ("wider", (y,)),
+        ("pick", (x, torch.tensor([3, 0]))),
+        ("pick", (x, torch.tensor([0, -1]))),
+    ):
+        with pytest.raises(ExecutionFailure) as machine:
+            p.run(name, *args, fuel=1000)
+        with pytest.raises(EvaluationError) as compiled:
+            p.compile_tensor(name)(*args)
+        cause = machine.value.__context__
+        assert type(compiled.value) is type(cause) is EvaluationError
+        assert str(compiled.value) == str(cause)
+        assert str(cause) == "a position is outside Fin 3, whose positions are 0 to 2"
