@@ -20,7 +20,7 @@ from quivers.inference import trace
 HEAD = """object Dim : FinSet 2
 object Item : FinSet 3
 object One : FinSet 1
-program p : One -> One
+program p : One -> Real 1
     {step}
     return sigma
 export p

@@ -71,7 +71,7 @@ def _source(law: str, rows: int | None) -> str:
     objects = "" if rows is None else f"object Row : FinSet {rows}\n"
     return (
         f"object One : FinSet 1\n{objects}\n"
-        f"program seen({inputs}) : One -> One\n"
+        f"program seen({inputs}) : One -> Real 1\n"
         f"    observe y{plate} <- {law}({given})\n"
         "    return y\n\nexport seen\n"
     )

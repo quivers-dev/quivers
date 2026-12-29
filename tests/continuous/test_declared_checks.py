@@ -530,7 +530,7 @@ def test_extended_log_joint(monkeypatch: pytest.MonkeyPatch) -> None:
         ESCAPING
         + """
 object Row : FinSet 2
-program score(y : Real[Fin Row]) : Row -> Row
+program score(y : Real[Fin Row]) : Row -> Real 1
     observe y : Row <- Escaping(rate=1.0, escape=0.25)
     return y
 export score

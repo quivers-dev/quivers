@@ -366,7 +366,7 @@ def test_checked_source_vector_events_preserve_heterogeneous_trial_batches(
     parameter = "probs" if family == "Multinomial" else "concentration"
     source = f"""object Row : FinSet {rows}
 object Category : FinSet {categories}
-program model(n:Int[Fin Row], p:Real[Fin Row, Fin Category], y:Int[Fin Row, Fin Category]):Row->Row
+program model(n:Int[Fin Row], p:Real[Fin Row, Fin Category], y:Int[Fin Row, Fin Category]):Row->Int
     observe y : Row <- {family}(total_count=n,{parameter}=p) [over=Category]
     return y
 export model
@@ -487,7 +487,7 @@ def test_checked_weighted_vector_events_reduce_categories_before_row_weights(
 
     source = f"""object Row : FinSet 2
 object Category : FinSet 3
-program model(n:Int[Fin Row], p:Real[Fin Row, Fin Category], y:Int[Fin Row, Fin Category], w:Real[Fin Row]):Row->Row
+program model(n:Int[Fin Row], p:Real[Fin Row, Fin Category], y:Int[Fin Row, Fin Category], w:Real[Fin Row]):Row->Int
     observe y : Row <- {family}(total_count=n,{parameter}=p) [over=Category,weights=w]
     return y
 export model
@@ -536,7 +536,7 @@ def test_literal_vector_real_parameters_survive_integer_program_domain(family):
     event = "" if family == "Categorical" else ", Fin Category"
     axes = "" if family == "Categorical" else " [over=Category]"
     element = {"Dirichlet": "Real", "Categorical": "(Fin Category)"}.get(family, "Int")
-    output = "Category" if family == "Categorical" else "Row"
+    output = {"(Fin Category)": "Category", "Real": "Real 1"}.get(element, element)
     source = f"""object Row : FinSet 2
 object Category : FinSet 3
 program model(y:{element}[Fin Row{event}]):Row->{output}
@@ -602,7 +602,7 @@ def test_count_row_extent_is_inferred_from_typed_runtime_parameters(family, para
     from quivers.modeling import Model
 
     source = f"""object Category : FinSet 3
-program model[n:Nat](trials:Int[Fin n], p:Real[Fin n, Fin Category], y:Int[Fin n, Fin Category]):n->n
+program model[n:Nat](trials:Int[Fin n], p:Real[Fin n, Fin Category], y:Int[Fin n, Fin Category]):n->Int
     observe y:n <- {family}(total_count=trials,{parameter}=p) [over=Category]
     return y
 export model
@@ -630,7 +630,7 @@ def test_checked_source_count_capacity_is_checked_before_parameter_packing(
     trial = "9007199254740993" if literal else "trials"
     source = f"""object Row : FinSet 2
 object Category : FinSet 3
-program model({declared}y:Int[Fin Row, Fin Category]):Row->Row
+program model({declared}y:Int[Fin Row, Fin Category]):Row->Int
     observe y:Row <- {family}(total_count={trial},{parameter}=[0.2,0.3,0.5]) [over=Category]
     return y
 export model

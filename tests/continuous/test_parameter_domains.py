@@ -32,6 +32,7 @@ from quivers._parameter_domains import (
 )
 from quivers._positions import rejects_position
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+from quivers._family_schemas import FAMILY_ALIASES
 from quivers.continuous._low_rank_normal import LowRankMultivariateNormal
 from quivers.continuous._von_mises import VonMises
 from quivers.continuous.inline import make_inline_distribution
@@ -40,6 +41,7 @@ from quivers.dsl import loads
 from quivers.dsl.ast_nodes import DrawArgName, DrawArgNamed, DrawArgScalar
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.types import BOOL, COMPLEX, INT, REAL
 from quivers.program import Program
 from quivers.qiec.execution import ExecutionFailure
 from tests.qiec.test_reference_alternatives import _CASES as ALTERNATIVES
@@ -258,6 +260,10 @@ def _type(value: torch.Tensor) -> str:
     return f"{element}[{axes}]" if axes else element
 
 
+_SPACES = {REAL: "Real 1", COMPLEX: "Complex 1", INT: "Int", BOOL: "Bool"}
+"""The space of a table of values of each element type."""
+
+
 class _Case(ValueModel):
     """One law, its arguments with the record parameter each fills, a point."""
 
@@ -278,7 +284,10 @@ class _Case(ValueModel):
             if self.law.startswith("OneHot")
             else f"observe y <- {self.law}"
         )
-        codomain = "K" if self.law.startswith("Categorical(") else "One"
+        name = self.law.partition("(")[0]
+        family = FAMILIES[FAMILY_ALIASES.get(name, name)]
+        # A law over classes returns a member of the finite set it counts.
+        codomain = "K" if family.class_count else _SPACES[family.element]
         return (
             "object One : FinSet 1\nobject D : FinSet 2\nobject K : FinSet 3\n\n"
             f"program seen({header}) : One -> {codomain}\n    {step}\n"
@@ -628,7 +637,7 @@ def test_every_constraint_of_the_registry_is_decided() -> None:
 def test_a_sampler_reads_a_refused_parameter_as_a_rejected_position() -> None:
     """A computed scale that underflows is a position, not a program defect."""
     model = loads(
-        "object One : FinSet 1\n\nprogram seen(p : Real) : One -> One\n"
+        "object One : FinSet 1\n\nprogram seen(p : Real) : One -> Real 1\n"
         "    let z <- sample Normal(loc=0.0, scale=1.0)\n"
         "    observe y <- Normal(loc=0.0, scale=z)\n    return z\n\nexport seen\n"
     ).morphism
@@ -655,7 +664,7 @@ _HEAD = "object One : FinSet 1\nobject K : FinSet 3\nobject R : Real 1\n\n"
 
 def _drawn(law: str) -> str:
     return (
-        f"{_HEAD}program seen : One -> One\n    let y <- sample {law}\n"
+        f"{_HEAD}program seen : One -> Real 1\n    let y <- sample {law}\n"
         "    return y\n\nexport seen\n"
     )
 
@@ -763,7 +772,7 @@ def test_a_point_outside_the_support_is_not_blamed_on_a_parameter() -> None:
     """The checks an infinite density calls for pass where every parameter is a member."""
     program = loads(
         "object One : FinSet 1\n\n"
-        "program seen(s : Real) : One -> One\n"
+        "program seen(s : Real) : One -> Real 1\n"
         "    observe y <- Exponential(rate=s)\n    return y\n\nexport seen\n"
     ).morphism
     data = {
