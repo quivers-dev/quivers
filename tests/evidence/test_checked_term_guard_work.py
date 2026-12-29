@@ -88,7 +88,11 @@ def test_guard_term_conversion_depends_on_distinct_matches_and_term_size(
             f"Cost.lex.{i}": weight for i, weight in enumerate(logits.unbind())
         }
         with CallCounter(
-            {"lexical_decode": _ground, "guard_reification": DeductionTerms.write}
+            {
+                "lexical_decode": _ground,
+                "guard_conversion": DeductionTerms.write_value,
+                "guard_reification": DeductionTerms._constructed,
+            }
         ) as counter:
             result = run_program(
                 module,
@@ -100,10 +104,12 @@ def test_guard_term_conversion_depends_on_distinct_matches_and_term_size(
 
         # Count one decode per term node and category per lexical row,
         # including two nullary nodes for "y". At each of the two rules
-        # there are just two distinct complete matches. Each reconstructs
-        # one d+1-node form. A shallow Case still receives the whole form.
+        # there are just two distinct complete matches. Each is converted
+        # once, which builds the d+1 nodes of its form once each. A shallow
+        # Case still receives the whole form.
         assert counter.counts == {
             "lexical_decode": entries * (depth + 2) + 2,
+            "guard_conversion": 4,
             "guard_reification": 4 * (depth + 1),
         }
         (trace,) = [
