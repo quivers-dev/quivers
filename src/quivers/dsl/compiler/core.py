@@ -618,7 +618,11 @@ class Compiler(
         module : QiecModule | None
             The module, or ``None`` to lower the source again when it is read.
         """
-        self._forms = None if module is None else FirstOrderForms(module)
+        self._forms = (
+            None
+            if module is None
+            else FirstOrderForms(module, tuple(item.name for item in module.entries))
+        )
 
     @property
     def qiec_module(self) -> QiecModule | None:

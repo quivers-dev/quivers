@@ -1330,21 +1330,28 @@ def _program_computation(module: QiecModule, program: str) -> NamedComputation |
 class FirstOrderForms:
     """The first-order forms of one checked module's programs.
 
-    A program is compiled from the first-order form of what it reaches, and
-    of nothing else: a computation it does not reach, such as another program
-    or a fixture of an imported module's tests, may have no first-order form,
-    which says nothing of this one. A compiler makes one of these per checked
-    module and hands each program its own forms (`of`).
+    A program is compiled from the first-order form of what it reaches: a
+    computation it does not reach, such as another program or a fixture of an
+    imported module's tests, may have no first-order form, which says nothing
+    of this one. The programs that have a form are translated together, so a
+    computation that several of them reach is translated and its handlers are
+    discharged once. A compiler makes one of these per checked module and
+    hands each program its forms (`of`).
 
     Parameters
     ----------
     module : QiecModule
         The checked module.
+    programs : tuple[str, ...]
+        The names of the programs compiled from it.
     """
 
-    def __init__(self, module: QiecModule) -> None:
+    def __init__(self, module: QiecModule, programs: tuple[str, ...]) -> None:
         self.module = module
+        self.programs = programs
         self._programs: dict[str, ProgramForms] = {}
+        self._together: dict[bool, tuple[frozenset[str], QiecModule]] = {}
+        self._forms: dict[bool, tuple[QiecModule, Callees]] = {}
 
     def of(self, program: str) -> ProgramForms:
         """One program's first-order forms.
@@ -1358,32 +1365,113 @@ class FirstOrderForms:
         -------
         ProgramForms
             Its forms, the same object for the same program.
+
+        Raises
+        ------
+        ValueError
+            If the program is not one of `programs`.
         """
+        if program not in self.programs:
+            raise ValueError(f"{program!r} is not compiled from these forms")
         found = self._programs.get(program)
         if found is None:
-            found = ProgramForms(self.module, program)
+            found = ProgramForms(self, program)
             self._programs[program] = found
         return found
 
+    def together(self, elements: bool) -> tuple[frozenset[str], QiecModule]:
+        """The programs that have a first-order form, and all they reach.
 
-class ProgramForms:
-    """The first-order forms of what one program reaches, each derived once.
+        Every program is tried at once. When what they reach has no form,
+        each is tried by itself, which finds the ones that have none.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        tuple[frozenset[str], QiecModule]
+            The programs' names, and the module they are translated from.
+        """
+        found = self._together.get(elements)
+        if found is None:
+            programs = self.programs
+            scope = program_scope(self.module, *programs)
+            if not _has_form(scope, elements):
+                programs = tuple(
+                    program
+                    for program in programs
+                    if _has_form(self.of(program).reached, elements)
+                )
+                scope = program_scope(self.module, *programs)
+            found = (frozenset(programs), scope)
+            self._together[elements] = found
+        return found
+
+    def at(self, elements: bool) -> tuple[QiecModule, Callees]:
+        """What the programs that have a form are compiled from.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        tuple[QiecModule, Callees]
+            The first-order module, and the computations the programs call,
+            their handlers discharged.
+        """
+        found = self._forms.get(elements)
+        if found is None:
+            form = first_order_module(self.together(elements)[1], elements=elements)
+            found = (form, Callees(discharge_first_order(form), form))
+            self._forms[elements] = found
+        return found
+
+
+def _has_form(module: QiecModule, elements: bool) -> bool:
+    """Whether a module has a first-order form.
 
     Parameters
     ----------
     module : QiecModule
-        The checked module the program is of.
+        The checked module.
+    elements : bool
+        Whether an element of a finite family or sum is its position.
+
+    Returns
+    -------
+    bool
+        Whether the translation is not refused.
+    """
+    try:
+        eliminate(module, elements=elements)
+    except EliminationError:
+        return False
+    return True
+
+
+class ProgramForms:
+    """The first-order forms one program is compiled from.
+
+    Parameters
+    ----------
+    forms : FirstOrderForms
+        The forms of the module's programs.
     program : str
-        The program's name in it.
+        The program's name in the module.
     """
 
-    def __init__(self, module: QiecModule, program: str) -> None:
-        self.module = module
+    def __init__(self, forms: FirstOrderForms, program: str) -> None:
+        self.forms = forms
+        self.module = forms.module
         self.program = program
-        self._forms: dict[bool, tuple[QiecModule, Callees]] = {}
 
     @cached_property
-    def scope(self) -> QiecModule:
+    def reached(self) -> QiecModule:
         """What the program reaches (`quivers.qiec._program_scope.program_scope`).
 
         Returns
@@ -1393,8 +1481,25 @@ class ProgramForms:
         """
         return program_scope(self.module, self.program)
 
+    def scope(self, elements: bool) -> QiecModule:
+        """What the program is translated from, at one choice of elements.
+
+        Parameters
+        ----------
+        elements : bool
+            Whether an element of a finite family or sum is its position.
+
+        Returns
+        -------
+        QiecModule
+            What every program that has a form reaches, when this one has,
+            and else what it reaches, whose translation is refused.
+        """
+        programs, scope = self.forms.together(elements)
+        return scope if self.program in programs else self.reached
+
     def translated(self, elements: bool) -> QiecModule:
-        """What the program reaches, translated to first order.
+        """The program's scope, translated to first order.
 
         Parameters
         ----------
@@ -1411,7 +1516,7 @@ class ProgramForms:
         EliminationError
             If a computation the program reaches has no first-order form.
         """
-        return first_order_module(self.scope, elements=elements)
+        return first_order_module(self.scope(elements), elements=elements)
 
     def at(self, elements: bool) -> tuple[QiecModule, Callees]:
         """What the program is compiled from, at one choice of elements.
@@ -1424,7 +1529,7 @@ class ProgramForms:
         Returns
         -------
         tuple[QiecModule, Callees]
-            The first-order module, and the computations the program calls,
+            The first-order module, and the computations its programs call,
             their handlers discharged.
 
         Raises
@@ -1432,12 +1537,8 @@ class ProgramForms:
         EliminationError
             If a computation the program reaches has no first-order form.
         """
-        found = self._forms.get(elements)
-        if found is None:
-            form = self.translated(elements)
-            found = (form, Callees(discharge_first_order(form), form))
-            self._forms[elements] = found
-        return found
+        self.translated(elements)
+        return self.forms.at(elements)
 
     def holds_positions(self, compiled: str) -> bool:
         """Whether a program's compiled steps hold finite elements as positions.
@@ -3299,7 +3400,7 @@ class CallLowering:
             The layout the module's elements are erased by.
         """
         return module_layout(
-            eliminate(self.forms.scope, elements=self.positions).module
+            eliminate(self.forms.scope(self.positions), elements=self.positions).module
         )
 
     @cached_property

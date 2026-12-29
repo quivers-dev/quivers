@@ -5725,7 +5725,7 @@ class _ProgramsMixin:
                 expr.col,
             )
         cached = self._forms
-        self._forms = FirstOrderForms(checked)
+        self._forms = FirstOrderForms(checked, (unique_name,))
         self._instantiated_program_contracts[unique_name] = (
             entry,
             StaticSubstitution(),

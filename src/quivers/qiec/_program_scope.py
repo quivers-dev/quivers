@@ -151,8 +151,8 @@ def omit_declarations(module: QiecModule, omitted: Set[StableId]) -> QiecModule:
     )
 
 
-def program_scope(module: QiecModule, program: str) -> QiecModule:
-    """A module with only what one of its programs reaches.
+def program_scope(module: QiecModule, *programs: str) -> QiecModule:
+    """A module with only what some of its programs reach.
 
     A law a program constructs reaches the members of its declaration, so a
     declared distribution or bijector stays when the program draws from it
@@ -162,27 +162,29 @@ def program_scope(module: QiecModule, program: str) -> QiecModule:
     ----------
     module : QiecModule
         The checked module.
-    program : str
-        The program's name.
+    *programs : str
+        The programs' names.
 
     Returns
     -------
     QiecModule
-        The module with the program and every computation, handler and
-        declared law it reaches, among them the helpers its elaboration
+        The module with the programs and every computation, handler and
+        declared law they reach, among them the helpers their elaboration
         made, such as a marginalized block's body. The module itself when
         that is all of it.
 
     Raises
     ------
     ValueError
-        If the module has no program of the name.
+        If the module has no program of a name.
     """
-    roots: set[StableId] = {
-        item.computation for item in module.entries if item.name == program
+    entries: dict[str, StableId] = {
+        item.name: item.computation for item in module.entries
     }
-    if not roots:
-        raise ValueError(f"module {module.module!r} has no program {program!r}")
+    for program in programs:
+        if program not in entries:
+            raise ValueError(f"module {module.module!r} has no program {program!r}")
+    roots = {entries[program] for program in programs}
     laws = {
         item.name: {member.computation for member in item.members}
         for item in (*module.declared_families, *module.declared_bijectors)

@@ -327,13 +327,33 @@ def test_a_name_that_is_no_program_has_no_scope() -> None:
         program_scope(module, "level")
 
 
-def test_each_program_has_its_own_forms() -> None:
-    forms = FirstOrderForms(_checked(INTERPRETER + READING + APART + REACHES))
+def _names(module: QiecModule) -> set[str]:
+    return {item.name for item in module.computations}
+
+
+def test_the_programs_that_have_a_form_are_translated_together() -> None:
+    """A program without a form takes no other program's with it."""
+    beside = APART.replace("program apart", "program beside")
+    source = INTERPRETER + READING + APART + beside + REACHES
+    forms = FirstOrderForms(_checked(source), ("apart", "beside", "reaches"))
     assert forms.of("apart") is forms.of("apart")
-    names = {item.name for item in forms.of("apart").translated(True).computations}
-    assert names == {"apart", "level"}
+    together = forms.of("apart").translated(True)
+    assert forms.of("beside").translated(True) is together
+    assert _names(together) == {"apart", "beside", "level"}
+    assert forms.of("apart").at(True) is forms.of("beside").at(True)
     with pytest.raises(EliminationError, match="calls template 'run'"):
         forms.of("reaches").translated(True)
+    with pytest.raises(EliminationError, match="calls template 'run'"):
+        forms.of("reaches").at(True)
+
+
+def test_forms_are_of_the_programs_they_were_made_for() -> None:
+    forms = FirstOrderForms(
+        _checked(INTERPRETER + READING + APART + REACHES), ("apart",)
+    )
+    assert _names(forms.of("apart").translated(True)) == {"apart", "level"}
+    with pytest.raises(ValueError, match="'reaches' is not compiled"):
+        forms.of("reaches")
 
 
 LAWS = """\
@@ -406,7 +426,7 @@ family Grid : Type
 def test_a_sum_that_only_a_declaration_mentions_is_declared() -> None:
     """A declaration no program reads still has its axes when it is translated."""
     source = SUM_AXIS + READING + UNREAD
-    forms = FirstOrderForms(_checked(source))
+    forms = FirstOrderForms(_checked(source), ("unread",))
     translated = forms.of("unread").translated(False)
     validate_module(translated)
     (grid,) = (item for item in translated.families if item.name == "Grid")
