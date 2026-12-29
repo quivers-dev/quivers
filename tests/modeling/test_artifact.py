@@ -591,7 +591,7 @@ def test_loaded_fit_reuses_existing_cross_validation_callback_with_identical_sco
 
 @pytest.mark.parametrize("count", [1, 3])
 def test_static_extent_specialization_and_parameter_free_guide_survive(tmp_path, count):
-    source = """program fixed[n:Nat](y:Real[Fin n]):n->n
+    source = """program fixed[n:Nat](y:Real[Fin n]):n->Real 1
     observe y:n <- Normal(loc=0.2,scale=0.8)
     return y
 export fixed

@@ -478,11 +478,10 @@ def test_boolean_observations_require_boolean_values_before_inference():
 @pytest.mark.parametrize("classes", [2, 3])
 def test_observed_positions_use_the_current_logit_width(classes: int) -> None:
     model = Model("""object Trial : FinSet 5
-object Choice : FinSet _
-program pick(scores : Real[Fin Trial, Fin Choice]) : Trial -> Choice
+program pick : Trial -> Int
     let bias <- sample Normal(loc=0.0, scale=1.0)
     observe choice : Trial <- Categorical(logits=scores)
-    return choice
+    return int(choice)
 export pick
 """)
     scores = torch.arange(5 * classes, dtype=torch.float64).reshape(5, classes)
