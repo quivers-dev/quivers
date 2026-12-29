@@ -47,26 +47,55 @@ receives by the factor's value type:
 | Codomain factor | Its values | A returned name fits when |
 | --- | --- | --- |
 | `Real N`, `Complex N` | vectors of `N` real or complex numbers, `Real[Fin N]` or `Complex[Fin N]` | its numbers are of that type and, for `N > 1`, its trailing axis has `N` entries |
+| a finite set: `FinSet K`, an object of it, a static size `n`, an alphabet, or `M.T` where `T` is finite | the elements of the set: `Fin K`, `Fin n`, or the letters | its entries are elements of that set |
 | a value type `T`, or an object of it, `object P : T`, where `T` is declared (`Meaning.Proofs`), a record, or builtin (`Bool`, `Int`, `LogWeight`, `String`, `Unit`) | the values of `T` | its entries are of type `T` |
 
 At width one the trailing axis may be written or left out: `Real` and `Real[Fin 1]` are each one
-value of `Real 1`, and `Real[Fin G]` is `G` such values over a plate. An axis of a returned vector
-or square matrix that only the data would size takes the width, so a covariance draw returned at
-`Real 3` is three vectors of three entries. A returned value that does not fit is refused at the
+value of `Real 1`, and a returned vector of any length is a table of them. For `N > 1` a returned
+vector or square matrix that only the data would size takes the width, so a covariance draw returned at
+`Real 3` is three vectors of three entries. `Real 1` gives no length, so an input that sizes the vector
+is declared: `program p(mu : Real[Fin 2], L : Real[Fin 2, Fin 2]) : Row -> Real 1` returns the draw of
+`MultivariateNormal(loc=mu, scale_tril=L)`. A returned value that does not fit is refused at the
 program, with `qiec-program`.
 
-A finite codomain holds the elements of a finite set: `object X : FinSet K` holds those of `Fin K`,
-and a type named where an object stands is the object of its values: `program p : Row -> Bool`
-returns a boolean, as it does at an `object Flags : Bool`. A name `family T : Type = U` is read as
-`U` is, so a program returns at a `Real[Fin 2]` under that name what it returns at `Real 2`. In a
-functor body, `program step : O.State -> O.State` over an abstract `family State : Type` is checked
-once, against the values of `O.State`, and each application reads the type its argument supplies. A
-finite set written `FinSet K` also names the plate a program's draws range over, as in `program m : Row -> Row` returning one
-observation per row, so it is not compared with the returned values. One case is refused: a value whose elements are
-positions of `Fin K`, such as a class kernel's draws, returned at a finite set whose size is known
-and is not `K`. Comparing a finite codomain with the values it holds is open work. It needs a separate object for
-each table a program returns over a plate, so that the plate and the values are no longer named by
-the same object. The refused form for other codomains:
+An object means the same values on both sides of the arrow, so what `p : A -> X` returns can be
+passed to `q : X -> B`. A finite codomain holds the elements of a finite set: `object X : FinSet K`
+holds those of `Fin K`, and an alphabet holds its own letters and no others. A type named where an
+object stands is the object of its values: `program p : Row -> Bool` returns a boolean, as it does at
+an `object Flags : Bool`. A name `family T : Type = U` is read as `U` is, so a program returns at a
+`Real[Fin 2]` under that name what it returns at `Real 2`. In a functor body,
+`program step : O.State -> O.State` over an abstract `family State : Type` is checked once, against
+the values of `O.State`, and each application reads the type its argument supplies.
+
+The codomain says what one value is. The plates of the draws lead the returned table and are not
+written in it: a program that observes one real for each `Row` returns values of `Real 1`, and a
+program that draws one class for each `Row` returns values of `Class`.
+
+```qvr
+object Class : FinSet 3
+object Row : FinSet 4
+
+program measured : Row -> Real 1
+    observe y : Row <- Normal(loc=0.0, scale=1.0)
+    return y
+
+program sorted : Row -> Class
+    let z : Row <- sample Categorical(probs=[0.2, 0.3, 0.5])
+    return z
+
+export sorted
+```
+
+Three results are not the elements of a set, though a set has some part in them:
+
+- A `Dirichlet` draw over `K` classes is a vector of `K` real numbers, which `Real K` holds. A program
+  that draws `theta` and then returns a class drawn from it says at the draw how long `theta` is, as
+  `let theta <- sample Dirichlet(concentration=1.0) [over=Class]`, since the class does not.
+- A class whose number of alternatives only the data fix, as in `Categorical(logits=scores)` with
+  `scores` an input, belongs to no set the program names. Return its position, `int(z)`, at `Int`.
+- A count is an integer, even when its largest value is known. Return it at `Int`.
+
+A returned value that is not an element of its codomain is refused:
 
 <!-- compile: refused "program 'p' returns 'z' of type" -->
 ```qvr

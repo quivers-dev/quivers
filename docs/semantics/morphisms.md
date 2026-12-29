@@ -220,7 +220,7 @@ declaration is checked against them once:
 | values of a type with an order, all of them listed in the record's `finite_support` (as for `Bernoulli`, `False` before `True`) | a finite set of as many elements | the element of `Fin K` at the value's position |
 | integers, from a discrete family | `Real n`, `Complex n` | the integers, embedded as numbers |
 | values of a type `T` | an object of one value of `T`, as in `object Flag : Bool` | the value itself |
-| reals or complex numbers | a finite set | a draw over the set as a plate, as for a finite program codomain |
+| reals or complex numbers | a finite set | a draw over the set as a plate |
 
 A literal class argument is one vector, with one entry per element of the codomain; a nested list
 is refused. The draw claims `Fin K` at the codomain's size, and the checker holds the construction

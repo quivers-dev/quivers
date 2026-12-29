@@ -290,7 +290,10 @@ arguments substituted, becomes the type of `x`, and the effects the callee leave
 caller's row. It is a different form from the pure `let x = e`.
 
 `score name = e` requires $e$ to be a scalar log weight. It binds the value, which the trace records, and
-performs `Score.add` in the elaborated computation. `return e` is checked against the declared codomain.
+performs `Score.add` in the elaborated computation. `return e` is checked against the declared codomain:
+with plates of extents $n_1, \ldots, n_k$, a program returns at $B$ a table over them of values of $B$, and the
+values of a finite set are its elements ([the returned value and the
+codomain](../reference/qvr/probabilistic-programs.md#the-returned-value-and-the-codomain)).
 The elaborated entry point may also record data inputs that do not appear in the domain.
 
 ### 3.2 Plates, events, and index maps {#32-plates-events-and-fibrations}
