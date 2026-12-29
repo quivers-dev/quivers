@@ -35,7 +35,7 @@ MODEL = """import coins.prior as P
 
 object Obs : FinSet 4
 
-export program center : Obs -> Obs
+export program center : Obs -> Real 1
     let s <- P.scale()
     let a <- sample Normal(loc=0.0, scale=s)
     observe y : Obs <- Normal(loc=a, scale=0.5)

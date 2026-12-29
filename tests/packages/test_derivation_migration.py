@@ -451,7 +451,7 @@ RECORDED = """import response_models.likelihood as L
 
 object Obs : FinSet 4
 
-export program fit(scale : Real) : Obs -> Obs
+export program fit(scale : Real) : Obs -> Real 1
     let mu <- sample Normal(loc=0.0, scale=scale)
     let shift <- L.lognormal(mu)
     observe y : Obs <- Normal(loc=shift, scale=1.0)
