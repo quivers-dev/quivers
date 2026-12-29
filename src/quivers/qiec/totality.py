@@ -18,14 +18,29 @@ sufficient condition, sound and incomplete, in the style of the
 
 Sizes are those of the structural (subterm) order on constructor values,
 which is well founded because a value is a finite tree: a field of a
-constructor value is strictly smaller than the value. A call's
-*size-change graph* relates each parameter of the caller to each parameter
-of the callee: the argument passed is strictly smaller than the caller's
-parameter (a field bound by a `case` on it), no larger (the parameter
-itself), or unrelated (no edge). By the size-change principle, an infinite
+constructor value is strictly smaller than the value, and so is a
+component of a tuple. A call's *size-change graph* relates each parameter
+of the caller to each parameter of the callee: the argument passed is
+strictly smaller than the caller's parameter (a field bound by a `case` on
+it), no larger (the parameter itself), or unrelated (no edge). A parameter
+of a product type counts as one parameter for each component, at any
+depth, so arguments passed together in a tuple are followed as arguments
+passed one by one are. By the size-change principle, an infinite
 sequence of calls would make some value descend forever, which no value
 can, when every idempotent graph from a computation to itself in the
 composition closure of the graphs has a strict edge from a parameter to
+itself.
+
+The check reads first-order bodies. In the first-order form of a program
+(`quivers.qiec.elimination`) a function value is a constructor of a
+generated family whose fields are the values the function captures, and an
+application is a `case` on it that calls the body of the function it finds.
+A captured value, a function included, is therefore a field, strictly
+smaller than the function that captures it, and a cycle of calls through
+function values is judged as every other cycle is. The argument needs no
+condition on the types of the functions: a run builds each function value
+from values it has already built, so such a value is a finite tree also
+when a family has a constructor that takes a function of the family
 itself.
 
 The graphs are read by an abstract interpretation of each body, so a
@@ -50,12 +65,14 @@ computation again.
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from itertools import count
 from types import MappingProxyType
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
+from quivers.qiec.axes import product_components
 from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.identifiers import ComputationId, ConstructorId
 from quivers.qiec.module import NamedComputation, called_computations
@@ -82,6 +99,7 @@ from quivers.qiec.terms import (
     VariantCase,
     Var,
 )
+from quivers.qiec.types import TypeExpr
 
 
 class TotalityError(ValueError):
@@ -94,9 +112,10 @@ class Edge(dx.Model):
     Parameters
     ----------
     source : int
-        A parameter position of the calling computation.
+        A parameter position of the calling computation, each component of
+        a parameter of a product type at a position of its own.
     target : int
-        A parameter position of the called computation.
+        A parameter position of the called computation, counted alike.
     strict : bool
         Whether the argument at ``target`` is strictly smaller than the
         caller's parameter at ``source``, rather than no larger.
@@ -380,6 +399,75 @@ def _field_of(value: _Abstract) -> _Abstract:
     return _related(smaller | within, frozenset())
 
 
+def _component(value: _Abstract, position: int) -> _Abstract:
+    """The abstract value of a component of a tuple, or a field of a record.
+
+    Parameters
+    ----------
+    value : _Abstract
+        The tuple or the record.
+    position : int
+        The component.
+
+    Returns
+    -------
+    _Abstract
+        The component when the value's parts are known, and otherwise a
+        value strictly smaller than every parameter that bounds the whole.
+    """
+    if isinstance(value, _Tuple):
+        return value.items[position]
+    if isinstance(value, _Built):
+        return value.fields[position]
+    return _field_of(value)
+
+
+def _parameter(type_: TypeExpr, positions: Iterator[int]) -> _Abstract:
+    """The abstract value of a parameter at the start of a body.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The parameter's type.
+    positions : Iterator[int]
+        The positions not yet taken, in order.
+
+    Returns
+    -------
+    _Abstract
+        For a product, the tuple of its components' values, each at
+        positions of its own; for any other type, the next position itself.
+    """
+    components = product_components(type_)
+    if components is not None:
+        return _Tuple(items=tuple(_parameter(item, positions) for item in components))
+    return _Related(smaller=frozenset(), within=frozenset({next(positions)}))
+
+
+def _spread(value: _Abstract, type_: TypeExpr) -> Iterator[_Abstract]:
+    """The parts of an argument, one for each position of its parameter.
+
+    Parameters
+    ----------
+    value : _Abstract
+        The argument.
+    type_ : TypeExpr
+        The parameter's type.
+
+    Yields
+    ------
+    _Abstract
+        The argument itself, or for a product each component's parts, in
+        the order in which `_parameter` numbers the positions.
+    """
+    components = product_components(type_)
+    if components is None:
+        yield value
+        return
+    for position, component in enumerate(components):
+        yield from _spread(_component(value, position), component)
+
+
 def _distinct(values: Iterable[_Abstract]) -> tuple[_Abstract, ...]:
     """The values of several paths, each once.
 
@@ -467,11 +555,12 @@ class _Interpreter:
         """
         self.caller = caller
         self.owner = [caller.name]
+        positions = count()
         self.computation(
             caller.body,
             {
-                parameter: _Related(smaller=frozenset(), within=frozenset({position}))
-                for position, parameter in enumerate(caller.parameters)
+                parameter: _parameter(parameter.type, positions)
+                for parameter in caller.parameters
             },
         )
 
@@ -506,10 +595,7 @@ class _Interpreter:
                 position=value.position, payload=self.value(value.payload, env)
             )
         if isinstance(value, Projection):
-            whole = self.value(value.value, env)
-            if isinstance(whole, _Tuple):
-                return whole.items[value.position]
-            return _UNRELATED
+            return _component(self.value(value.value, env), value.position)
         if isinstance(value, LetValue):
             inner = dict(env)
             for binding in value.bindings:
@@ -798,17 +884,24 @@ def _graph(
     call : Call or ApplyPure
         The call.
     computations : Mapping[ComputationId, NamedComputation]
-        Every computation, for the callee's name.
+        Every computation, for the callee's name and parameters.
     arguments : tuple of _Abstract
         The abstract value of each argument.
 
     Returns
     -------
     SizeChange
-        The edges from the caller's parameters to the callee's.
+        The edges from the caller's parameters to the callee's, each
+        product counted as its components.
     """
     relation: dict[tuple[int, int], bool] = {}
-    for target, argument in enumerate(arguments):
+    parameters = computations[call.callee].parameters
+    parts = (
+        part
+        for parameter, argument in zip(parameters, arguments, strict=True)
+        for part in _spread(argument, parameter.type)
+    )
+    for target, argument in enumerate(parts):
         smaller, within = _bounds(argument)
         for source in within:
             relation[source, target] = False

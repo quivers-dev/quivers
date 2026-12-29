@@ -503,8 +503,9 @@ The check reads each body abstractly and records, for every call, how each argum
 relates to the parameters of the caller: strictly smaller, no larger, or unrelated. A
 value that a `case` pattern binds from a constructor's field is strictly smaller than the
 value the `case` inspects, and a constructor applied to known values selects its branch
-when it is inspected. A sum injection of a smaller value is no larger, and a tuple
-component keeps the relation of the value it holds. Every other value, including the
+when it is inspected. A sum injection of a smaller value is no larger. A tuple counts as
+its components, at any depth, and a record as its fields: a parameter `p : Tree * Int` is
+followed as two parameters. Every other value, including the
 result of a call, is unrelated to the parameters. The check composes these relations
 along every path of calls to closure, and it proves the computations total when each
 cycle of calls has an argument that strictly decreases around it. Thus structural
@@ -540,16 +541,20 @@ is unrelated to its arguments.
 The check is sound and incomplete. It proves no recursion on an `Int`, so `triangle`
 cannot be called from a guard even though it stops, and a decrease that only the body of
 a called computation shows, such as recurring on the result of a helper that removes a
-constructor, is not seen. A recursive computation with static parameters is checked at
+constructor, is not seen. Neither is a decrease inside an argument that a constructor
+builds, as in `walk(Hold(l))`; a tuple or a record in place of `Hold` is followed. A recursive computation with static parameters is checked at
 the static arguments a guard calls it at.
 
 A computation that takes, returns or builds functions, such as the `fold` a
 [`deriving`](meta-and-deriving.md#fold) clause generates, is checked in its first-order
 form: a call that passes a known function calls the computation specialized to that
 function, and an application of a function chosen at run time is a `case` on the functions
-it may be. Each application is thereby a call the check reads, and a cycle that passes
-through a function, held in a constructor's field or passed as an argument, is refused as
-any other cycle is.
+it may be. Each application is thereby a call the check reads. The values a function
+captures are smaller than the function, as fields are smaller than a constructor value.
+Thus a fold into a function, which carries an accumulator, is proved, since each function
+it builds calls only functions it captured. A cycle that passes through a function, held in
+a constructor's field or passed as an argument, and has no decrease is refused as any other
+cycle is.
 
 ## Entry points
 
