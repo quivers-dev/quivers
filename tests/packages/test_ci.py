@@ -30,9 +30,11 @@ from quivers.packages.atnames import (
 from quivers.packages.atrepo import JsonObject, JsonValue, StoredRecord
 from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, IndexRequirement
-from quivers.packages.lockfile import LockedModule
+from quivers.packages.lockfile import LockedModule, LockedPackage, read_lockfile
 from quivers.packages.release import content_entry, record_pin
+from quivers.packages.surface import running_surface
 from quivers.packages.versions import Version
+from quivers.packages.workspace import Workspace
 
 from tests.packages._support import commit_all, git, isolate_git
 
@@ -741,11 +743,12 @@ def test_stage_links_siblings_and_path_qualified_pins(
     staged = (packages["ccg"] / "qvr.toml").read_text()
     assert 'grammar = {path = "../grammar"}' in staged
     assert 'categorial = {path = "../categorial"}' in staged
-    worlds = (packages["grammar"] / "qvr.toml").read_text()
-    assert "worlds = {path = " in worlds
-    assert (packages["worlds"] / "qvr.toml").read_text().count(
-        'logic = {path = "../logic"}'
-    ) == 1
+    checkout = (stage / "pins" / "0").resolve()
+    for dependent, pinned in (("grammar", "worlds"), ("worlds", "logic")):
+        revision = git(checkout, "rev-parse", pinned)
+        assert (packages[dependent] / "qvr.toml").read_text().count(
+            f'{pinned} = {{git = "{checkout.as_uri()}", rev = "{revision}"}}'
+        ) == 1
     assert not (stage / "source" / ".git").exists()
 
 
@@ -949,6 +952,259 @@ def test_root_package_is_locked_as_itself(
     }
 
 
+# The surface a pin is read at ------------------------------------------------
+
+EARLIER = "v0.97.0"
+
+PAIRS = """export family Pair : Type
+    constructor Both : Real * Real -> Pair
+
+export define total(p : Pair) : Real !{} =
+    case p motive => Real
+        Both(x, y) =>
+            return x + y
+"""
+"""A module whose constructor states its arity with a product, as `EARLIER` reads it."""
+
+PAIRS_NOW = PAIRS.replace("Real * Real", "Real, Real")
+
+WRAP = """import pairs as P
+
+export family Wrapped : Type
+    constructor Wrap : P.Pair * Real -> Wrapped
+
+export define unwrap(w : Wrapped) : Real !{} =
+    case w motive => Real
+        Wrap(p, z) =>
+            let t <- P.total(p)
+            return t + z
+"""
+
+APP = """import pairs as P
+import wrap as W
+
+export define main() : Real !{} =
+    let t <- W.unwrap(W.Wrap(P.Both(1.0, 2.0), 4.0))
+    return t
+"""
+
+
+def _module(
+    root: Path,
+    name: str,
+    source: str,
+    dependencies: Mapping[str, str] | None = None,
+    *,
+    quivers: str = ">=0.97",
+    directory: str = "",
+) -> Path:
+    """A member with one literate module, valid from the release ``quivers`` names."""
+    path = _member(root, name, "1.0.0", dependencies, directory=directory)
+    (path / f"{name}.qvr.md").write_text(f"# {name}\n\n```qvr\n{source}```\n")
+    manifest = path / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "modules =", f'quivers = "{quivers}"\nmodules =', 1
+        )
+    )
+    return path
+
+
+def _locked(directory: Path) -> dict[str, LockedPackage]:
+    locked = read_lockfile(directory)
+    assert locked is not None
+    return {package.name: package for package in locked.packages}
+
+
+@pytest.fixture
+def user_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A private store of migrated copies, for this process and its children."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "user-cache"))
+    return tmp_path / "user-cache" / "quivers" / "surfaces"
+
+
+def _application(
+    tmp_path: Path, dependencies: Mapping[str, str], source: str = APP
+) -> Path:
+    """A workspace whose one member, ``app``, has these dependencies."""
+    root = _workspace(tmp_path / "grammars", {"app": {}})
+    _module(root, "app", source, dependencies)
+    return root
+
+
+def test_a_pin_is_locked_and_checked_as_the_same_package_fetched_by_git(
+    tmp_path: Path, user_cache: Path
+) -> None:
+    """Pins written at an earlier surface, one importing the other, go through the
+    whole source check, and its lock states what a git dependency's states."""
+    upstream = tmp_path / "upstream"
+    _module(upstream, "pairs", PAIRS)
+    _module(upstream, "wrap", WRAP, {"pairs": '"1.0.0"'})
+    commit = commit_all(upstream, "upstream")
+    root = _application(tmp_path, {"pairs": '"1.0.0"', "wrap": '"1.0.0"'})
+    _add_pins(
+        root,
+        upstream.resolve().as_uri(),
+        commit,
+        {"pairs": "packages/pairs", "wrap": "packages/wrap"},
+    )
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    assert ci.source(root, _config(root), stage=stage) == ("app",)
+    staged = _locked(stage / "source" / "packages" / "app")
+
+    links: dict[str, str] = {}
+    for name, source in (("pairs", PAIRS), ("wrap", WRAP)):
+        alone = _module(
+            tmp_path, name, source, dict(links) or None, directory=f"alone/{name}"
+        )
+        revision = commit_all(alone, name)
+        links[name] = f'{{ git = "{alone.resolve().as_uri()}", rev = "{revision}" }}'
+    consumer = _module(tmp_path, "app", APP, links, directory="consumer")
+    Workspace(consumer).lock()
+    fetched = _locked(consumer)
+
+    for name in ("pairs", "wrap"):
+        assert (staged[name].language, staged[name].surface) == (
+            EARLIER,
+            running_surface(),
+        )
+        # Where the package was fetched from is all the two locks differ in.
+        place = {"location": "", "commit": "", "revision": ""}
+        assert staged[name].with_(**place) == fetched[name].with_(**place)
+    held = (stage / "pins" / "0" / "packages" / "pairs" / "pairs.qvr.md").read_text()
+    assert PAIRS in held
+
+
+def test_a_sibling_at_an_earlier_surface_is_read_as_written(
+    tmp_path: Path, user_cache: Path
+) -> None:
+    linked = {name: _sibling(name, "1.0.0") for name in ("pairs", "wrap")}
+    root = _application(tmp_path, linked)
+    sibling = _module(root, "pairs", PAIRS)
+    _module(root, "wrap", WRAP, {"pairs": linked["pairs"]})
+    (root / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/pairs", "packages/wrap", "packages/app"]\n'
+    )
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(root, _config(root), stage)
+    with pytest.raises(ValueError, match="branch 'Both' binds 2 fields; expected 1"):
+        Workspace(packages["app"]).lock()
+    module = "pairs.qvr.md"
+    assert (packages["pairs"] / module).read_bytes() == (sibling / module).read_bytes()
+    assert not user_cache.exists()
+
+
+def test_a_pin_at_the_running_surface_is_read_unchanged(
+    tmp_path: Path, user_cache: Path
+) -> None:
+    upstream = tmp_path / "upstream"
+    pairs = _module(upstream, "pairs", PAIRS_NOW)
+    manifest = pairs / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "modules =", f'language = "{running_surface()}"\nmodules =', 1
+        )
+    )
+    script = pairs / "run.sh"
+    script.write_bytes(b"#!/bin/sh\r\nexit 0\n")
+    script.chmod(0o755)
+    commit = commit_all(upstream, "upstream")
+    root = _application(
+        tmp_path,
+        {"pairs": '"1.0.0"'},
+        "import pairs as P\n\nexport define main() : Real !{} =\n"
+        "    let t <- P.total(P.Both(1.0, 2.0))\n    return t\n",
+    )
+    _add_pins(root, upstream.resolve().as_uri(), commit, {"pairs": "packages/pairs"})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(root, _config(root), stage)
+    workspace = Workspace(packages["app"])
+    workspace.lock()
+    pinned = _locked(packages["app"])["pairs"]
+    assert (pinned.language, pinned.surface) == (running_surface(), "")
+    assert not user_cache.exists()
+
+    build = workspace.resolve()
+    package = build.package("pairs")
+    assert package is not None
+    read = Path(workspace.read_package(package, build).directory)
+    assert (read / "pairs.qvr.md").read_bytes() == (pairs / "pairs.qvr.md").read_bytes()
+
+    def files(directory: Path, tree: str) -> set[str]:
+        listed = git(directory, "ls-tree", "-r", tree).splitlines()
+        return {line for line in listed if not line.endswith("\tqvr.toml")}
+
+    authored = files(upstream, f"{commit}:packages/pairs")
+    assert any(line.startswith("100755") for line in authored)
+    assert files(stage / "pins" / "0", pinned.commit) == authored
+
+
+def test_a_pinned_repository_that_is_a_workspace_member_of_itself(
+    grammars: Path, tmp_path: Path
+) -> None:
+    """The staged commit of a package at its repository's top has the relinked
+    manifest and a workspace manifest that asks for no published workspace."""
+    url, commit = _pinned_workspace_repository(tmp_path)
+    study = tmp_path / "study"
+    _member(study, "study", directory=".")
+    (study / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["."]\n' + _requirement()
+    )
+    study_commit = commit_all(study, "study")
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'study = "0.1.0"\n')
+    _pin_workspace(grammars, url, commit)
+    _add_pins(grammars, study.resolve().as_uri(), study_commit, {"study": "."})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(grammars, _config(grammars), stage)
+    build = Workspace(packages["grammar"]).resolve()
+    assert build.workspaces == ()
+    assert build.dependencies_of("grammar") == ("std", "study")
+    assert build.dependencies_of("study") == ("clocks", "observation", "std")
+    assert {
+        package.name: package.source
+        for package in build.packages
+        if package.name != "std"
+    } == {"clocks": "git", "observation": "git", "study": "git"}
+
+
+@pytest.mark.parametrize(
+    ("dependency", "message"),
+    [
+        (
+            "grammar",
+            r"logic, which \[bootstrap.logic\] pins, depends on grammar, a package "
+            "this repository holds; pin a release of logic that does not depend on "
+            "this repository's workspace",
+        ),
+        ("worlds", "the pinned packages depend on each other: .*logic"),
+    ],
+)
+def test_a_pin_depends_only_on_pins_that_do_not_depend_on_it(
+    grammars: Path, tmp_path: Path, dependency: str, message: str
+) -> None:
+    upstream = tmp_path / "upstream"
+    _member(upstream, "logic", "0.2.0", {dependency: '"0.1.0"'})
+    _member(upstream, "worlds", "0.1.0", {"logic": '"0.2.0"'})
+    commit = commit_all(upstream, "upstream")
+    manifest = grammars / "packages" / "ccg" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'worlds = "0.1.0"\n')
+    _add_pins(
+        grammars,
+        upstream.resolve().as_uri(),
+        commit,
+        {"logic": "packages/logic", "worlds": "packages/worlds"},
+    )
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match=message):
+        ci.stage_sources(grammars, _config(grammars), stage)
+
+
 # Workspace pins ------------------------------------------------------------
 
 
@@ -1031,11 +1287,8 @@ def test_workspace_pin_links_every_member(grammars: Path, tmp_path: Path) -> Non
     for package in ("examples", "grammar", "ccg"):
         staged = (packages[package] / "qvr.toml").read_text()
         assert "[workspaces]" not in staged
-        assert "clocks = {path = " in staged and "observation = {path = " in staged
-    assert (
-        'clocks = {path = "../clocks"}'
-        in (packages["observation"] / "qvr.toml").read_text()
-    )
+        assert "clocks = {git = " in staged and "observation = {git = " in staged
+    assert "clocks = {git = " in (packages["observation"] / "qvr.toml").read_text()
     assert "[workspaces]" not in (stage / "source" / "qvr-workspace.toml").read_text()
 
 

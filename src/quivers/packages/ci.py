@@ -51,9 +51,9 @@ The modes, one function each:
 
 - `layout`: check every member (or the package) and list the source checks
   in dependency order.
-- `source`: stage a copy of the repository in which every sibling and every
-  pinned dependency is a path dependency, then lock, fetch, build offline,
-  and test one source check (or all of them).
+- `source`: stage a copy of the repository in which every sibling is a path
+  dependency and every pinned dependency a git dependency, then lock, fetch,
+  build offline, and test one source check (or all of them).
 - `require_main_ci`: require that every source check passed on the
   release commit's push to the release branch.
 - `plan`, `publish`, `verify`: plan a release from a stable GitHub release
@@ -67,6 +67,7 @@ Every refusal raises `CiError`, whose message says what to change.
 from __future__ import annotations
 
 import fnmatch
+import graphlib
 import hashlib
 import json
 import os
@@ -107,6 +108,7 @@ from quivers.packages.index import IndexEntry
 from quivers.packages.manifest import (
     DEFAULT_INDEX_URL,
     EXAMPLES_DIRECTORY,
+    GitSource,
     Manifest,
     ManifestError,
     WorkspaceDependency,
@@ -188,7 +190,7 @@ class BootstrapPin(dx.Model):
     ``qvr-workspace.toml`` and ``.github/qvr-ci.toml``, whose
     ``[release].workspace`` is the pin's name. A manifest's ``[workspaces]``
     entry on that workspace is checked against the pinned configuration's
-    publisher and version, then linked as one path dependency per member.
+    publisher and version, then linked as one git dependency per member.
 
     Attributes
     ----------
@@ -1564,7 +1566,7 @@ def _workspace_requirements(
 
 
 def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
-    """Copy the repository so every dependency is a reviewed path dependency.
+    """Copy the repository so every dependency is a sibling or a reviewed commit.
 
     The copy leaves out ``.git``, ``.qvr``, ``qvr.lock``, virtual
     environments, and caches. Each bootstrap pin is fetched once per
@@ -1575,13 +1577,18 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
     and no pin and the repository, may provide one package.
 
     Every dependency of every member, further package, and pinned package
-    reached from them is then rewritten to a path dependency on a sibling or
-    a pinned package, whose version must satisfy the declared minimum. Every
-    ``[workspaces]`` entry, the package's own or one its workspace manifest
-    adds, must name a pinned workspace by its publisher, with a minimum its
-    pinned version satisfies, and becomes one path dependency per member;
-    the entries are then removed from the staged manifests and workspace
-    manifests, so no build resolves a workspace from the network.
+    reached from them is then rewritten to name a sibling or a pinned
+    package, whose version must satisfy the declared minimum. A sibling is
+    source under development and becomes a path dependency, read as written.
+    A pinned package is fetched source and becomes a git dependency on a
+    commit in the staged checkout, so a build reads it at the running
+    compiler's language surface (`quivers.packages.surface`), as it reads the
+    same package fetched from its own repository. Every ``[workspaces]``
+    entry, the package's own or one its workspace manifest adds, must name a
+    pinned workspace by its publisher, with a minimum its pinned version
+    satisfies, and becomes one git dependency per member; the entries are
+    then removed from the staged manifests and workspace manifests, so no
+    build resolves a workspace from the network.
 
     Parameters
     ----------
@@ -1602,7 +1609,9 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
     CiError
         If a pin names another package or workspace, two sources provide one
         package, a pin is unused, a dependency or workspace dependency has
-        no sibling or pin, or a minimum or publisher is unsatisfied.
+        no sibling or pin, a minimum or publisher is unsatisfied, or a
+        pinned package depends on a package of the repository or, through
+        other pins, on itself.
     """
     members = member_manifests(root, config)
     name = members[0].name if not config.workspace else "source"
@@ -1620,6 +1629,7 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
         packages[package] = directory
         checked.append(package)
     checkouts: dict[tuple[str, str], Path] = {}
+    pins = {pin.name: pin for pin in config.bootstrap}
     provider: dict[str, str] = {}
     workspaces: dict[str, PinnedWorkspace] = {}
     for pin in config.bootstrap:
@@ -1646,14 +1656,14 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
                 )
             packages[package] = directory
             provider[package] = pin.name
-    reached: set[str] = set()
+    links: dict[str, tuple[str, ...]] = {}
     frontier = list(checked)
     while frontier:
         current = frontier.pop()
-        if current in reached:
+        if current in links:
             continue
-        reached.add(current)
-        frontier.extend(_link(current, packages, provider, workspaces))
+        links[current] = _links(current, packages, provider, workspaces)
+        frontier.extend(links[current])
     for directory in (copy, *checkouts.values()):
         path = directory / WORKSPACE_MANIFEST
         if not path.is_file():
@@ -1662,20 +1672,153 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
         if "workspaces" in document:
             del document["workspaces"]
             path.write_text(tomlkit.dumps(document), encoding="utf-8")
-    used = {provider[package] for package in reached if package in provider}
+    used = {provider[package] for package in links if package in provider}
     unused = sorted({pin.name for pin in config.bootstrap} - used)
     if unused:
         raise CiError(f"remove the unused bootstrap pins: {', '.join(unused)}")
+    commits: dict[str, GitSource] = {}
+    for package in _pin_order(links, provider):
+        _write_links(packages[package], links[package], packages, commits)
+        pin = pins[provider[package]]
+        checkout = checkouts[pin.url(), pin.commit].resolve()
+        commits[package] = _commit_package(package, packages[package], checkout)
+    for package in links.keys() - provider.keys():
+        _write_links(packages[package], links[package], packages, commits)
     return packages
 
 
-def _link(
+def _pin_order(
+    links: Mapping[str, tuple[str, ...]], provider: Mapping[str, str]
+) -> tuple[str, ...]:
+    """The pinned packages a build reaches, each after those it depends on.
+
+    Parameters
+    ----------
+    links : Mapping[str, tuple[str, ...]]
+        The dependencies of each reached package.
+    provider : Mapping[str, str]
+        The pin providing each pinned package.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The reached packages a pin provides, in dependency order.
+
+    Raises
+    ------
+    CiError
+        If one of them depends on a package no pin provides, or on itself
+        through others.
+    """
+    pinned = {name: links[name] for name in sorted(links) if name in provider}
+    for name, dependencies in pinned.items():
+        for dependency in dependencies:
+            if dependency not in provider:
+                raise CiError(
+                    f"{name}, which [bootstrap.{provider[name]}] pins, depends on "
+                    f"{dependency}, a package this repository holds; pin a release "
+                    f"of {name} that does not depend on this repository's workspace"
+                )
+    try:
+        return tuple(graphlib.TopologicalSorter(pinned).static_order())
+    except graphlib.CycleError as error:
+        raise CiError(
+            f"the pinned packages depend on each other: {' -> '.join(error.args[1])}"
+        ) from error
+
+
+def _write_links(
+    directory: Path,
+    links: Sequence[str],
+    packages: Mapping[str, Path],
+    commits: Mapping[str, GitSource],
+) -> None:
+    """Rewrite one staged package's manifest to name its staged dependencies.
+
+    Parameters
+    ----------
+    directory : Path
+        The package's directory.
+    links : Sequence[str]
+        The packages it depends on.
+    packages : Mapping[str, Path]
+        Every staged package's directory, by name.
+    commits : Mapping[str, GitSource]
+        The staged commit of each pinned package. A dependency with none is
+        a package of the repository, linked by path.
+    """
+    path = directory / "qvr.toml"
+    document = tomlkit.parse(path.read_text(encoding="utf-8"))
+    if links:
+        if "dependencies" not in document:
+            document["dependencies"] = tomlkit.table()
+        dependencies = document["dependencies"]
+        assert isinstance(dependencies, dict)
+        for dependency in links:
+            linked = tomlkit.inline_table()
+            commit = commits.get(dependency)
+            if commit is None:
+                target = packages[dependency]
+                linked["path"] = Path(os.path.relpath(target, directory)).as_posix()
+            else:
+                linked["git"] = commit.url
+                linked["rev"] = commit.rev
+            dependencies[dependency] = linked
+    if "workspaces" in document:
+        del document["workspaces"]
+    path.write_text(tomlkit.dumps(document), encoding="utf-8")
+
+
+def _commit_package(name: str, directory: Path, checkout: Path) -> GitSource:
+    """Commit a pinned package to its checkout as a repository's top directory.
+
+    The commit holds the package's files as the pinned commit has them, with
+    the staged manifests in place of the authored ones. It is a branch of the
+    checkout named after the package, so a fetch of the checkout has it.
+
+    Parameters
+    ----------
+    name : str
+        The package.
+    directory : Path
+        Its directory in the checkout, whose manifests are staged.
+    checkout : Path
+        The checkout, at the pinned commit.
+
+    Returns
+    -------
+    GitSource
+        The checkout's URL and the commit.
+
+    Raises
+    ------
+    CiError
+        If a git command fails.
+    """
+    relative = directory.relative_to(checkout).as_posix()
+    _git(checkout, "read-tree", f"HEAD:{'' if relative == '.' else relative}")
+    for manifest in ("qvr.toml", WORKSPACE_MANIFEST):
+        file = directory / manifest
+        if file.is_file():
+            blob = _git(checkout, "hash-object", "-w", "--no-filters", str(file))
+            entry = f"100644,{blob},{manifest}"
+            _git(checkout, "update-index", "--add", "--cacheinfo", entry)
+    commit = _git(
+        checkout,
+        *("-c", "user.name=qvr ci", "-c", "user.email=qvr-ci@localhost"),
+        *("commit-tree", "-m", f"Stage {name}", _git(checkout, "write-tree")),
+    )
+    _git(checkout, "update-ref", f"refs/heads/{name}", commit)
+    return GitSource(url=checkout.as_uri(), rev=commit)
+
+
+def _links(
     current: str,
     packages: Mapping[str, Path],
     provider: Mapping[str, str],
     workspaces: Mapping[str, PinnedWorkspace],
-) -> list[str]:
-    """Rewrite one staged package's dependencies as path dependencies.
+) -> tuple[str, ...]:
+    """The staged packages one staged package depends on.
 
     Parameters
     ----------
@@ -1690,8 +1833,9 @@ def _link(
 
     Returns
     -------
-    list[str]
-        The packages it now depends on.
+    tuple[str, ...]
+        The siblings and pinned packages its dependencies name, then the
+        members of the workspaces it depends on.
 
     Raises
     ------
@@ -1702,7 +1846,7 @@ def _link(
     directory = packages[current]
     path = directory / "qvr.toml"
     text = path.read_text(encoding="utf-8")
-    links: dict[str, Path] = {}
+    links: dict[str, None] = {}
     declared = _table(tomllib.loads(text).get("dependencies"), f"{path} [dependencies]")
     for dependency, declaration in declared.items():
         target = packages.get(dependency)
@@ -1729,7 +1873,7 @@ def _link(
                     f"the {'pinned' if dependency in provider else 'sibling'} "
                     f"version {actual.render()} does not satisfy"
                 )
-        links[dependency] = target
+        links[dependency] = None
     for requirement in _workspace_requirements(directory, text):
         pinned = workspaces.get(requirement.name)
         if pinned is None:
@@ -1754,21 +1898,8 @@ def _link(
                 f"{actual.render()} does not satisfy"
             )
         for member in pinned.members:
-            links.setdefault(member, packages[member])
-    document = tomlkit.parse(text)
-    if links:
-        if "dependencies" not in document:
-            document["dependencies"] = tomlkit.table()
-        dependencies = document["dependencies"]
-        assert isinstance(dependencies, dict)
-        for dependency, target in links.items():
-            linked = tomlkit.inline_table()
-            linked["path"] = Path(os.path.relpath(target, directory)).as_posix()
-            dependencies[dependency] = linked
-    if "workspaces" in document:
-        del document["workspaces"]
-    path.write_text(tomlkit.dumps(document), encoding="utf-8")
-    return list(links)
+            links[member] = None
+    return tuple(links)
 
 
 def check_package(
