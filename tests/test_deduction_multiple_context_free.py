@@ -25,6 +25,11 @@ from quivers.qiec.program_runtime import run_deduction
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "docs" / "examples" / "source"
 
+# The shortest sentence the cross-serial grammar licenses: one accusative pair
+# inside the finite cluster's own pair. It has one derivation, whose rules all
+# have weight one.
+_CROSS_SERIAL = "mer d'chind es huus lönd aastriiche".split()
+
 DISCONTINUOUS = """
 object Term : FinSet 4
 deduction G : Term -> Term [start=S, depth=2]
@@ -157,17 +162,18 @@ def test_copy_language_weights_agree() -> None:
 
 
 @pytest.mark.slow
-def test_the_cross_serial_grammar_scores_one_derivation_on_both_evaluators() -> None:
+def test_the_agenda_scores_one_cross_serial_derivation() -> None:
     program = load(_EXAMPLES / "wmcfg.qvr")
-    # The shortest sentence the grammar licenses: one accusative pair
-    # inside the finite cluster's own pair.
-    tokens = "mer d'chind es huus lönd aastriiche".split()
-    view = program.deductions["WMCFG"](tokens)
+    view = program.deductions["WMCFG"](_CROSS_SERIAL)
     assert [item for item, _ in view.goal_items] == [("span", 0, 6, ("atom", "S"))]
-    agenda = float(view.goal_weight().detach())
-    checked = run_deduction(program.qiec, "WMCFG", tokens=tokens).weight
-    assert agenda == 0.0
-    assert checked == 0.0
+    assert float(view.goal_weight().detach()) == 0.0
+
+
+@pytest.mark.slow
+def test_the_checked_search_scores_one_cross_serial_derivation() -> None:
+    program = load(_EXAMPLES / "wmcfg.qvr")
+    checked = run_deduction(program.qiec, "WMCFG", tokens=_CROSS_SERIAL)
+    assert checked.weight == 0.0
 
 
 @pytest.mark.parametrize(
