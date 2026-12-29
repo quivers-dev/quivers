@@ -78,7 +78,9 @@ def test_paired_controls_require_the_expected_numerical_changes(
     rescored = shifted.with_(
         program="rescored", detail="the log joint density is -1.0 and -2.0"
     )
-    observations = [shifted, rescored]
+    crossed = rescored.with_(path="equal_sizes.qvr", program="crossed")
+    nested = rescored.with_(path="nested_axes.qvr", program="nested")
+    observations = [shifted, rescored, crossed, nested]
     monkeypatch.setattr(gate, "compare", lambda *args, **kwargs: observations)
     assert gate.unseen_controls("v0.98.0", release, release) == []
     for missed in (
@@ -90,6 +92,7 @@ def test_paired_controls_require_the_expected_numerical_changes(
     ):
         observations[1] = missed
         assert gate.unseen_controls("v0.98.0", release, release) == [missed]
+    observations[1] = rescored
     observations.pop()
     with pytest.raises(ValueError, match="requires controls"):
         gate.unseen_controls("v0.98.0", release, release)

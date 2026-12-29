@@ -1,0 +1,13 @@
+# The law's spread ranges over the rows, which have as many elements as the law's
+# own axes. The previous release read it along a column in both runtimes, so they
+# agreed on a density that is not the program's.
+object Row : FinSet 2
+object Side : FinSet 2
+object Column : FinSet 2
+object Total : Real 1
+
+program nested(mean : Real[Fin Row, Fin Side, Fin Column], width : Real[Fin Row]) : Unit -> Total
+    let spread = exp(width)
+    let y : Row <- sample Independent(base=Normal(loc=mean, scale=spread), reinterpreted_batch_ndims=2)
+    return sum(y)
+export nested
