@@ -381,10 +381,11 @@ _single, _double = (
 @pytest.mark.parametrize(
     ("type_", "score", "given", "read", "dtype"),
     [
-        ("Pair", "c.x * log(0.3)", {"x": 0.7, "w": 0.1}, torch.float64, torch.float64),
+        ("Pair", "c.x * log(0.3)", {"x": 0.7, "w": 0.1}, torch.float32, torch.float32),
+        ("Pair", "c.x * log(0.3)", {**_double, "x": 0.7}, torch.float64, torch.float64),
         ("Pair", "c.x * log(0.3)", _single, torch.float32, torch.float32),
         ("Pair", "c.x * log(0.3)", _double, torch.float64, torch.float64),
-        ("Pair", "c.x * log(0.3)", {**_single, "w": 0.1}, torch.float32, torch.float64),
+        ("Pair", "c.x * log(0.3)", {**_single, "w": 0.1}, torch.float32, torch.float32),
         (
             "Outer",
             "c.inner.x * log(0.3)",
@@ -413,6 +414,13 @@ _single, _double = (
             torch.float32,
             torch.float32,
         ),
+        (
+            "Pair[Fin 2]",
+            "c[1].x * log(0.3)",
+            (_single, _double),
+            torch.float64,
+            torch.float64,
+        ),
     ],
 )
 def test_the_numbers_inside_host_data_count_towards_the_precision(
@@ -422,7 +430,7 @@ def test_the_numbers_inside_host_data_count_towards_the_precision(
     read: torch.dtype,
     dtype: torch.dtype,
 ) -> None:
-    """A field given as a Python number is a double-precision number."""
+    """A field given as a Python number is read at the precision of the run."""
     program = loads(_RECORDS.format(type=type_, score=score)).morphism
     assert isinstance(program, MonadicProgram)
     entry = torch.tensor(0.7, dtype=read)

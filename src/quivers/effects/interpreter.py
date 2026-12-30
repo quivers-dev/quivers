@@ -182,13 +182,12 @@ positional sum whose summand's element is one), a tuple of such values
 (a product), or a list of them (a collection whose items have no tensor
 form)."""
 
-_NUMBER_DTYPES: dict[NumberKind, torch.dtype] = {
-    "real": torch.float64,
+_DISCRETE_DTYPES: dict[NumberKind, torch.dtype] = {
     "integer": torch.long,
     "truth": torch.bool,
 }
-"""The tensor dtype a number of each kind inside a structured datum takes. A
-Python number is a double-precision number, and is read as one."""
+"""The tensor dtype an integer and a truth value inside a structured datum
+take. A real has none of its own, and takes the working precision of the run."""
 
 type CompiledDatum = GivenValue | tuple[CompiledDatum, ...] | list[CompiledDatum]
 """A given value in the form the compiled runtime reads: a record as the
@@ -2703,7 +2702,7 @@ def _run_data(
 
 
 def _compiled_datum(
-    program: MonadicProgram, name: str, value: GivenValue
+    program: MonadicProgram, name: str, value: GivenValue, precision: torch.dtype
 ) -> CompiledDatum:
     """A run's host datum in the form the compiled runtime reads.
 
@@ -2715,6 +2714,9 @@ def _compiled_datum(
         The datum's name.
     value : GivenValue
         The datum as the run is given it.
+    precision : torch.dtype
+        The run's working precision, at which a Python number is read as a
+        real.
 
     Returns
     -------
@@ -2735,7 +2737,7 @@ def _compiled_datum(
         return value
     _, registry = host_entry(program)
     held = program.host_held_types.get(name, expected)
-    return compiled_host_datum(expected, value, f"${name}", registry, held)
+    return compiled_host_datum(expected, value, f"${name}", registry, held, precision)
 
 
 def compiled_host_datum(
@@ -2744,6 +2746,7 @@ def compiled_host_datum(
     path: str,
     registry: KernelRegistry,
     held: TypeExpr,
+    precision: torch.dtype,
 ) -> CompiledDatum:
     """A structured host datum in the form the compiled runtime reads.
 
@@ -2774,6 +2777,9 @@ def compiled_host_datum(
         its elements are erased: an element of a finite type held as an
         ``Int`` is read at ``type_`` and given as its position, and a
         tensor of them as the tensor of their positions.
+    precision : torch.dtype
+        The run's working precision, at which a Python number is read as a
+        real.
 
     Returns
     -------
@@ -2792,7 +2798,7 @@ def compiled_host_datum(
         if isinstance(value, torch.Tensor):
             return value
         try:
-            return torch.as_tensor(value, dtype=_NUMBER_DTYPES[kind])
+            return torch.as_tensor(value, dtype=_DISCRETE_DTYPES.get(kind, precision))
         except (TypeError, ValueError, RuntimeError) as error:
             raise TypeError(
                 f"host datum {path} is read at {rendered}, and {value!r} is not "
@@ -2837,6 +2843,7 @@ def compiled_host_datum(
                 f"{path}.{field.label}",
                 registry,
                 within,
+                precision,
             )
             for field, within in zip(
                 type_.row.fields, _held_parts(held, len(type_.row.fields)), strict=True
@@ -2850,7 +2857,9 @@ def compiled_host_datum(
                 f"{len(components)} components"
             )
         return tuple(
-            compiled_host_datum(component, item, f"{path}[{index}]", registry, within)
+            compiled_host_datum(
+                component, item, f"{path}[{index}]", registry, within, precision
+            )
             for index, (component, item, within) in enumerate(
                 zip(components, value, _held_parts(held, len(components)), strict=True)
             )
@@ -2871,7 +2880,9 @@ def compiled_host_datum(
             else held_element
         )
         items = [
-            compiled_host_datum(inner, item, f"{path}[{index}]", registry, within)
+            compiled_host_datum(
+                inner, item, f"{path}[{index}]", registry, within, precision
+            )
             for index, item in enumerate(value)
         ]
         if held_element != INT:
@@ -3627,14 +3638,14 @@ def _given_dtypes(value: CompiledDatum) -> Iterator[torch.dtype]:
     Parameters
     ----------
     value : CompiledDatum
-        A value given to a run, as the run reads it: a tensor, or a value
-        with tensors inside it, such as a list of records.
+        A value given to a run: a tensor, or a value with tensors inside it,
+        such as a list of records.
 
     Yields
     ------
     torch.dtype
-        The dtype of each floating tensor. A law given as an argument has
-        its own numbers and yields none.
+        The dtype of each floating tensor. A Python number has no precision
+        and yields none, and neither does a law, which has its own numbers.
     """
     match value:
         case torch.Tensor():
@@ -3716,22 +3727,22 @@ def _run_once(
     for label, value in sites.items():
         if "@" not in label:
             axis.given(program, label, _site_carries(kernel, label, value))
-    read = {
-        name: _compiled_datum(program, name, data[name])
-        for name in kernel.data
-        if name not in sites
-    }
     given = (
         *sites.values(),
         *supplied.values(),
-        *(v for name, v in {**data, **read}.items() if name not in kernel.weights),
+        *(value for name, value in data.items() if name not in kernel.weights),
     )
+    precision = literal_dtype_for(
+        x.dtype, *(dtype for value in given for dtype in _given_dtypes(value))
+    )
+    read = {
+        name: _compiled_datum(program, name, data[name], precision)
+        for name in kernel.data
+        if name not in sites
+    }
     run = RunContext(
         kernel=kernel,
-        literal_dtype=literal_dtype_for(
-            x.dtype,
-            *(dtype for value in given for dtype in _given_dtypes(value)),
-        ),
+        literal_dtype=precision,
         validator=host_value,
         observations=_observations_in_visit_order(kernel, dict(sites)),
         supplied=supplied,

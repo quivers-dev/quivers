@@ -3,7 +3,9 @@
 A numeric literal in a program is an exact double-precision number. A run fixes a working
 precision, the promotion of its input's floating dtype with those of all the values given to
 it: observations, values given for draws, and host data, with the tensors inside records and
-lists. A Python number inside a record is read in double precision. The weights of an observation do not count: they multiply
+lists. A Python number
+inside a record has no precision of its own, as a literal has none, and is read at the
+working precision. The weights of an observation do not count: they multiply
 its log density and enter no computation of the program. In arithmetic, a literal beside a
 floating value takes the dtype of that value: `0.1 * x` has the dtype of `x`. A literal that
 has no such value beside it, as in `0.5 * 0.3`, or that is an argument of a function or an item of a list, takes
