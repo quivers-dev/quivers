@@ -538,7 +538,7 @@ class ForwardPlan:
         self._axis = axis
         # The given values by name and the fixed sites by label, in the
         # order the signature lists them.
-        self._literal_dtype = signature_precision(signature)
+        self._literal_dtype = signature_precision(signature, kernel.weights)
         self._names = tuple(name for name, _ in signature[1])
         self._fixed = tuple(label for label, _ in signature[2])
         self._checked = False

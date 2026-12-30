@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import partial
 from typing import TypeIs, cast
 
@@ -122,6 +122,7 @@ from quivers.qiec.evaluator import (
     RuntimeInjection,
     RuntimeRecord,
     RuntimeRequest,
+    RuntimeVariant,
     element_tree,
 )
 from quivers.qiec.identifiers import SiteProvenance, SourceOrigin
@@ -181,12 +182,13 @@ positional sum whose summand's element is one), a tuple of such values
 (a product), or a list of them (a collection whose items have no tensor
 form)."""
 
-_NUMBER_DTYPES: dict[NumberKind, Callable[[], torch.dtype]] = {
-    "real": torch.get_default_dtype,
-    "integer": lambda: torch.long,
-    "truth": lambda: torch.bool,
+_NUMBER_DTYPES: dict[NumberKind, torch.dtype] = {
+    "real": torch.float64,
+    "integer": torch.long,
+    "truth": torch.bool,
 }
-"""The tensor dtype a number of each kind inside a structured datum takes."""
+"""The tensor dtype a number of each kind inside a structured datum takes. A
+Python number is a double-precision number, and is read as one."""
 
 type CompiledDatum = GivenValue | tuple[CompiledDatum, ...] | list[CompiledDatum]
 """A given value in the form the compiled runtime reads: a record as the
@@ -2790,7 +2792,7 @@ def compiled_host_datum(
         if isinstance(value, torch.Tensor):
             return value
         try:
-            return torch.as_tensor(value, dtype=_NUMBER_DTYPES[kind]())
+            return torch.as_tensor(value, dtype=_NUMBER_DTYPES[kind])
         except (TypeError, ValueError, RuntimeError) as error:
             raise TypeError(
                 f"host datum {path} is read at {rendered}, and {value!r} is not "
@@ -3619,6 +3621,41 @@ def _run_at_position(
     return _run_value(kernel, label, value[position] if per_run else value, per_run)
 
 
+def _given_dtypes(value: CompiledDatum) -> Iterator[torch.dtype]:
+    """The floating dtypes of the tensors a given value holds.
+
+    Parameters
+    ----------
+    value : CompiledDatum
+        A value given to a run, as the run reads it: a tensor, or a value
+        with tensors inside it, such as a list of records.
+
+    Yields
+    ------
+    torch.dtype
+        The dtype of each floating tensor. A law given as an argument has
+        its own numbers and yields none.
+    """
+    match value:
+        case torch.Tensor():
+            if value.is_floating_point():
+                yield value.dtype
+        case Mapping():
+            for field in value.values():
+                yield from _given_dtypes(field)
+        case tuple() | list():
+            for item in value:
+                yield from _given_dtypes(item)
+        case RuntimeRecord():
+            for held in value.values:
+                yield from _given_dtypes(cast(CompiledDatum, held))
+        case RuntimeConstructor():
+            for held in value.fields:
+                yield from _given_dtypes(cast(CompiledDatum, held))
+        case RuntimeVariant() | RuntimeInjection():
+            yield from _given_dtypes(cast(CompiledDatum, value.payload))
+
+
 def _run_once(
     program: MonadicProgram,
     kernel: ProgramKernel,
@@ -3679,12 +3716,21 @@ def _run_once(
     for label, value in sites.items():
         if "@" not in label:
             axis.given(program, label, _site_carries(kernel, label, value))
-    given = (*sites.values(), *supplied.values(), *data.values())
+    read = {
+        name: _compiled_datum(program, name, data[name])
+        for name in kernel.data
+        if name not in sites
+    }
+    given = (
+        *sites.values(),
+        *supplied.values(),
+        *(v for name, v in {**data, **read}.items() if name not in kernel.weights),
+    )
     run = RunContext(
         kernel=kernel,
         literal_dtype=literal_dtype_for(
             x.dtype,
-            *(value.dtype for value in given if isinstance(value, torch.Tensor)),
+            *(dtype for value in given for dtype in _given_dtypes(value)),
         ),
         validator=host_value,
         observations=_observations_in_visit_order(kernel, dict(sites)),
@@ -3869,10 +3915,7 @@ def _run_once(
     body, parameters = wrapper.body, wrapper.parameters
     arguments = [
         x,
-        *(
-            sites[name] if name in sites else _compiled_datum(program, name, data[name])
-            for name in kernel.data
-        ),
+        *(sites[name] if name in sites else read[name] for name in kernel.data),
     ]
     attachments = RuntimeAttachments()
     for installation in installations:

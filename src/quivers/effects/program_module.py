@@ -261,6 +261,10 @@ class ProgramKernel(QiecModel):
         The number of enclosing scan axes by stacked site label.
     reversed_observation_axes
         The axes of supplied observations whose scans visit them right to left.
+    weights
+        The host data read only as the weights of observations. A weight
+        multiplies a log density and enters no computation of the program,
+        so its precision is not one the program computes at.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -290,6 +294,9 @@ class ProgramKernel(QiecModel):
     )
     reversed_observation_axes: dict[str, tuple[int, ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    weights: frozenset[str] = dx.field(
+        default=frozenset(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
 
@@ -824,6 +831,10 @@ class _Builder:
         self.instances: list[NamedEffectInstance] = []
         self.step_instances: dict[tuple[str, EffectRef], NamedEffectInstance] = {}
         self.steps: list[HostStep] = []
+        # The locals, by identity, that a step reads only to weight a
+        # density, and those that some step computes with.
+        self.weighting: set[int] = set()
+        self.computing: set[int] = set()
         self.sites: list[str] = []
         self.site_types: dict[str, TypeExpr] = {}
         self.site_morphisms: dict[str, ContinuousMorphism] = {}
@@ -937,6 +948,7 @@ class _Builder:
         answer_type: TypeExpr,
         site: str | None = None,
         reads: Sequence[str] | None = None,
+        weighting: frozenset[str] = frozenset(),
     ) -> Local:
         """Add a host step and bind its result.
 
@@ -958,6 +970,8 @@ class _Builder:
             The site label of a draw step.
         reads : Sequence[str] | None
             The names the step reads, or ``None`` for every visible name.
+        weighting : frozenset[str]
+            The names among them the step reads only to weight a density.
 
         Returns
         -------
@@ -967,6 +981,10 @@ class _Builder:
         environment_names, environment, environment_type = self._environment(
             frame, reads
         )
+        for item, read in zip(environment_names, environment.items, strict=True):
+            assert isinstance(read, Var)
+            uses = self.weighting if item in weighting else self.computing
+            uses.add(id(read.local))
         effect = EffectRef(
             id=COMPUTE.id, name=COMPUTE.name, arguments=(environment_type, answer_type)
         )
@@ -1202,6 +1220,11 @@ class _Builder:
                 label: _scan_event_shape(morphism)
                 for label, morphism in self.site_morphisms.items()
             },
+            weights=frozenset(
+                name
+                for name, local in zip(self.data, parameters[1:], strict=True)
+                if id(local) in self.weighting - self.computing
+            ),
             scan_depths=self.scan_depths,
             reversed_observation_axes=self.reversed_observation_axes,
         )
@@ -1278,8 +1301,6 @@ class _Builder:
                     )
                 )
             )
-        if isinstance(spec, Observe) and isinstance(spec.weights, str | Indexed):
-            reads = tuple(dict.fromkeys((*reads, *_arg_reads((spec.weights,)))))
         if isinstance(spec, Observe) and spec.event is not None:
             reads = tuple(dict.fromkeys((*reads, *spec.event.names())))
         if isinstance(spec, Observe) and spec.law is not None:
@@ -1289,6 +1310,11 @@ class _Builder:
                     (*reads, *(frame.visible() if declared is None else declared))
                 )
             )
+        weighting: frozenset[str] = frozenset()
+        if isinstance(spec, Observe) and isinstance(spec.weights, str | Indexed):
+            names = _arg_reads((spec.weights,))
+            weighting = frozenset(names).difference(reads)
+            reads = tuple(dict.fromkeys((*reads, *names)))
         categorical = extract_morphism(morphism)
         if categorical is not None and not isinstance(morphism, ContinuousMorphism):
             # A categorical morphism is deterministic: its tensor is
@@ -1319,6 +1345,7 @@ class _Builder:
             sampleable_type(type_),
             site=label,
             reads=reads,
+            weighting=weighting,
         )
         self._sample(frame, label, sampleable, type_, program, spec)
         if len(spec.names) > 1:
@@ -1416,6 +1443,10 @@ class _Builder:
         inner = self._enter(frame, callee, arguments)
         self._steps(inner, callee)
         result, result_type = _result(inner, callee)
+        returned = result.items if isinstance(result, TupleValue) else (result,)
+        for item in returned:
+            assert isinstance(item, Var)
+            self.computing.add(id(item.local))
         self._bind(frame, spec.name, result_type, Return(value=result))
 
     def _scan(self, frame: _Frame, program: MonadicProgram, spec: Scan) -> None:

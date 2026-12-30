@@ -1181,7 +1181,7 @@ def test_a_float32_constant_let_is_outside_the_tolerance(monkeypatch):
     program = loads(_LET_PROGRAM.format(expression="0.05"))
     expected = _let_exact(mp.mpf("0.05"))
     monkeypatch.setattr(
-        joint_plan, "signature_precision", lambda signature: torch.float32
+        joint_plan, "signature_precision", lambda signature, weights: torch.float32
     )
     rounded = float(
         _monadic(program)

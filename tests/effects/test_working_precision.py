@@ -18,8 +18,9 @@ import pytest
 import torch
 from torch.distributions import Normal
 
-from quivers.continuous.programs import MonadicProgram
+from quivers.continuous.programs import HostDatum, MonadicProgram
 from quivers.dsl import loads
+from quivers.inference.trace import trace
 from quivers.dsl.compiler import programs
 from quivers.effects import joint_plan
 from quivers.effects.interpreter import REFERENCE_EVALUATOR
@@ -317,8 +318,10 @@ def test_the_precision_is_read_once_for_a_compiled_layout(
     reads: list[torch.dtype] = []
     read = joint_plan.signature_precision
 
-    def counted(signature: joint_plan.JointSignature) -> torch.dtype:
-        reads.append(read(signature))
+    def counted(
+        signature: joint_plan.JointSignature, weights: frozenset[str]
+    ) -> torch.dtype:
+        reads.append(read(signature, weights))
         return reads[-1]
 
     monkeypatch.setattr(joint_plan, "signature_precision", counted)
@@ -353,3 +356,124 @@ def test_a_value_called_outside_a_run_has_the_precision_of_its_arguments(
     torch.testing.assert_close(
         actual, expected.sum() if actual.dim() == 0 else expected
     )
+
+
+_RECORDS = """object One : FinSet 1
+
+record Pair {{x : Real, w : Real}}
+
+record Outer {{inner : Pair}}
+
+program p(c : {type}) : One -> Int
+    score s = {score}
+    let point = 0
+    return point
+
+export p
+"""
+
+_single, _double = (
+    {"x": torch.tensor(0.7, dtype=dtype), "w": torch.tensor(0.1, dtype=dtype)}
+    for dtype in (torch.float32, torch.float64)
+)
+
+
+@pytest.mark.parametrize(
+    ("type_", "score", "given", "read", "dtype"),
+    [
+        ("Pair", "c.x * log(0.3)", {"x": 0.7, "w": 0.1}, torch.float64, torch.float64),
+        ("Pair", "c.x * log(0.3)", _single, torch.float32, torch.float32),
+        ("Pair", "c.x * log(0.3)", _double, torch.float64, torch.float64),
+        ("Pair", "c.x * log(0.3)", {**_single, "w": 0.1}, torch.float32, torch.float64),
+        (
+            "Outer",
+            "c.inner.x * log(0.3)",
+            {"inner": _double},
+            torch.float64,
+            torch.float64,
+        ),
+        (
+            "Outer",
+            "c.inner.x * log(0.3)",
+            {"inner": _single},
+            torch.float32,
+            torch.float32,
+        ),
+        (
+            "Pair[Fin 2]",
+            "c[1].x * log(0.3)",
+            [_single, _double],
+            torch.float64,
+            torch.float64,
+        ),
+        (
+            "Pair[Fin 2]",
+            "c[1].x * log(0.3)",
+            [_single, _single],
+            torch.float32,
+            torch.float32,
+        ),
+    ],
+)
+def test_the_numbers_inside_host_data_count_towards_the_precision(
+    type_: str,
+    score: str,
+    given: HostDatum,
+    read: torch.dtype,
+    dtype: torch.dtype,
+) -> None:
+    """A field given as a Python number is a double-precision number."""
+    program = loads(_RECORDS.format(type=type_, score=score)).morphism
+    assert isinstance(program, MonadicProgram)
+    entry = torch.tensor(0.7, dtype=read)
+    expected = entry.to(dtype) * torch.log(torch.tensor(0.3, dtype=dtype))
+    for _ in range(2):
+        actual = program.log_joint(torch.zeros(1, 1), {"c": given})
+        assert actual.dtype == dtype
+        torch.testing.assert_close(
+            actual, expected.expand(1), rtol=2 * torch.finfo(dtype).eps, atol=0.0
+        )
+
+
+_WEIGHTED = """object Resp : FinSet 3
+
+program p(w : Real[Fin Resp]) : Resp -> Real 1
+    let m = log(0.3){other}
+    let sigma = 0.7
+    observe y : Resp <- Normal(loc=m, scale=sigma) [weights=w]
+    return y
+
+export p
+"""
+
+
+@pytest.mark.parametrize(
+    ("other", "dtype"),
+    [("", torch.float32), (" + sum(w) * 0.0", torch.float64)],
+    ids=["weight-only", "also-computed-with"],
+)
+def test_the_weights_of_an_observation_do_not_count_towards_the_precision(
+    other: str, dtype: torch.dtype
+) -> None:
+    """A weight multiplies the density of a row and enters no law."""
+    program = loads(_WEIGHTED.format(other=other)).morphism
+    assert isinstance(program, MonadicProgram)
+    y = torch.tensor([0.2, -0.4, 1.1])
+    w = torch.tensor([0.5, 2.0, 0.1], dtype=torch.float64)
+    x = torch.zeros(1, 1, dtype=torch.long)
+    recorded = trace(program, x, {"y": y, "w": w})
+    raw = recorded.sites["y"].sampleable.raw_log_prob_pointwise(
+        recorded.sites["y"].value
+    )
+    assert raw.dtype == dtype
+    score = (y.to(dtype) - torch.log(torch.tensor(0.3, dtype=dtype))) / 0.7
+    expected = -0.5 * score.square() - math.log(0.7) - 0.5 * math.log(2 * math.pi)
+    torch.testing.assert_close(
+        raw.reshape(-1), expected, rtol=16 * torch.finfo(dtype).eps, atol=0.0
+    )
+    for _ in range(2):
+        joint = program.log_joint(x, {"y": y, "w": w})
+        assert joint.dtype == torch.float64
+        torch.testing.assert_close(
+            joint.sum(), (w * raw.reshape(-1)).sum(), rtol=1e-12, atol=0.0
+        )

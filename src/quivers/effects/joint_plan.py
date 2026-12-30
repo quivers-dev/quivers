@@ -191,22 +191,28 @@ def joint_signature(
     return _joint_signature(x, values, fixed_site_values() or {})
 
 
-def signature_precision(signature: JointSignature) -> torch.dtype:
+def signature_precision(
+    signature: JointSignature, weights: frozenset[str]
+) -> torch.dtype:
     """The working precision of a run of one layout.
 
     Parameters
     ----------
     signature : JointSignature
         The layout.
+    weights : frozenset[str]
+        The values read only as the weights of observations.
 
     Returns
     -------
     torch.dtype
         The promotion of the input's floating dtype with those of every
-        value given.
+        value given, except the weights.
     """
     given, values, _ = signature
-    return literal_dtype_for(given[1], *(layout[1] for _, layout in values))
+    return literal_dtype_for(
+        given[1], *(layout[1] for name, layout in values if name not in weights)
+    )
 
 
 def _joint_signature(
@@ -1155,7 +1161,7 @@ class JointPlan:
         self._instructions = tuple(instructions)
         self._slots = slots
         self._signature = signature
-        self._literal_dtype = signature_precision(signature)
+        self._literal_dtype = signature_precision(signature, kernel.weights)
         self._value_names = tuple(name for name, _ in signature[1])
         self._fixed_names = tuple(name for name, _ in signature[2])
         self._sites = sites
