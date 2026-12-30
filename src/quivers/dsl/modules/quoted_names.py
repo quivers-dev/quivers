@@ -127,16 +127,18 @@ class NameParameters(dx.Model):
         NameParameters
             The table with the module's computations added.
         """
-        declared: list[QiecComputationDecl] = []
+        # Lowering refuses a second declaration of a name, so the first one
+        # alone is read here.
+        declared: dict[str, QiecComputationDecl] = {}
         for statement in statements:
             item = (
                 statement.declaration if isinstance(statement, MetaDecl) else statement
             )
             if isinstance(item, QiecComputationDecl):
-                declared.append(item)
+                declared.setdefault(item.name, item)
         computations = dict(self.computations)
         local_computations = dict(self.local_computations)
-        for decl in declared:
+        for decl in declared.values():
             computations[decl.name] = _unknown(decl)
             local_computations[decl.name] = {
                 local.name: _unknown(local) for local in decl.locals
@@ -144,7 +146,7 @@ class NameParameters(dx.Model):
         changed = True
         while changed:
             changed = False
-            for decl in declared:
+            for decl in declared.values():
                 locals_ = local_computations[decl.name]
                 for local in decl.locals:
                     found = _carried(local, computations, locals_)
