@@ -159,7 +159,11 @@ from quivers.transpile._pure_calls import (
     replace_locals as _replace_locals,
 )
 from quivers.dsl._list_resumptions import list_resume
-from quivers.dsl.let_expr_traversal import let_expr_children, substitute_let_expr
+from quivers.dsl.let_expr_traversal import (
+    let_expr_children,
+    scoped_names,
+    substitute_let_expr,
+)
 from quivers.dsl.pure_builtins import (
     BUILTIN_REGISTRY,
     HOST_ONLY_BUILTINS,
@@ -821,10 +825,12 @@ def names_beside(module: surface.Module) -> frozenset[str]:
 def written_callees(declaration: surface.QiecComputationDecl) -> frozenset[str]:
     """The computations a declaration may call, as it writes their names.
 
-    A call its local definitions make is its own, and a name it defines
-    locally names that definition in its body and in every other one. A
-    computation passed as a function is written as a value, so every name
-    written as a value is given, one a parameter or a step binds included.
+    A computation passed as a function is written as a value, so a name
+    written as a value is given as a callee is. A name that a parameter, a
+    step, a pattern or a function binds denotes that binding wherever it is
+    in scope, whatever computation of the module has the same name, and a
+    path of fields ``x.l`` denotes a part of ``x``. A name the declaration
+    defines locally names that definition in its body and in every other one.
 
     Parameters
     ----------
@@ -834,34 +840,38 @@ def written_callees(declaration: surface.QiecComputationDecl) -> frozenset[str]:
     Returns
     -------
     frozenset of str
-        The callee of every call step and the name of every value of its
-        body and of its local definitions, without the names of those
-        definitions.
+        The callee of every call step and the name of every value that is
+        free in its body or in one of its local definitions.
     """
     found: set[str] = set()
     # each visited node is kept alive, so a later node cannot reuse its id
-    seen: dict[int, dx.Model] = {}
-    pending: list[_SyntaxField] = [declaration.body]
+    seen: dict[tuple[int, frozenset[str]], dx.Model] = {}
+    pending: list[tuple[_SyntaxField, frozenset[str]]] = [(declaration, frozenset())]
     while pending:
-        value = pending.pop()
+        value, bound = pending.pop()
         if isinstance(value, tuple | list | frozenset):
-            pending.extend(value)
+            pending.extend((item, bound) for item in value)
             continue
         if isinstance(value, dict):
-            pending.extend(value.values())
+            pending.extend((item, bound) for item in value.values())
             continue
-        if not isinstance(value, dx.Model) or id(value) in seen:
+        if not isinstance(value, dx.Model) or (id(value), bound) in seen:
             continue
-        seen[id(value)] = value
-        if isinstance(value, surface.QiecCallComputation):
-            found.add(value.callee)
+        seen[id(value), bound] = value
+        if isinstance(value, surface.QiecComputationDecl):
+            bound = bound | {local.name for local in value.locals}
+        elif isinstance(value, surface.QiecCallComputation):
+            if value.callee not in bound:
+                found.add(value.callee)
         elif isinstance(value, surface.LetExprVar):
-            found.add(value.name)
-        pending.extend(getattr(value, name) for name in type(value).__field_specs__)
-    return frozenset(
-        found.union(*(written_callees(local) for local in declaration.locals))
-        - {local.name for local in declaration.locals}
-    )
+            if not bound.intersection((value.name, value.name.partition(".")[0])):
+                found.add(value.name)
+        scopes = scoped_names(value)
+        pending.extend(
+            (getattr(value, name), bound.union(scopes.get(name, ())))
+            for name in type(value).__field_specs__
+        )
+    return frozenset(found)
 
 
 class _GuardClosure(ValueModel):

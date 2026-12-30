@@ -25,31 +25,20 @@ import re
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import Statement
-from quivers.dsl.ast_nodes.axes import LetExprReduction, LetExprTabulation
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprCall,
-    LetExprLambda,
     LetExprNode,
     LetExprString,
     LetExprVar,
 )
 from quivers.dsl.ast_nodes.meta import MetaDecl, SpliceDecl
 from quivers.dsl.ast_nodes.qiec import (
-    QiecAsPattern,
-    QiecBindComputation,
-    QiecBinderPattern,
     QiecCallComputation,
-    QiecCaseBranch,
     QiecComputationDecl,
     QiecConstructorValue,
-    QiecHandlerOperationClause,
-    QiecHandlerReturnClause,
-    QiecNamePattern,
-    QiecPatternBind,
-    QiecPatternBinding,
     QiecPureBinding,
-    QiecRecordFieldPattern,
 )
+from quivers.dsl.let_expr_traversal import scoped_names
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import HoleModule, ModuleIdentity, flat_name
 from quivers.dsl.modules.resolve import file_scope, resolve_occurrence
@@ -320,75 +309,6 @@ def _name_arguments(entry: NameParameter, call: _Call) -> tuple[int, ...]:
     return tuple(found)
 
 
-def _pattern_names(pattern: _Node) -> tuple[str, ...]:
-    """The variables a pattern may bind.
-
-    A bare name in a pattern may be a nullary constructor, which only
-    elaboration can tell; it is counted as a variable, so it can only hide
-    a computation or a name parameter, never invent one.
-
-    Parameters
-    ----------
-    pattern : _Node
-        A pattern, or a piece of one.
-
-    Returns
-    -------
-    tuple[str, ...]
-        The names, in source order.
-    """
-    if isinstance(pattern, tuple):
-        return tuple(name for item in pattern for name in _pattern_names(item))
-    if not isinstance(pattern, dx.Model):
-        return ()
-    own: tuple[str, ...] = ()
-    if isinstance(pattern, QiecNamePattern | QiecAsPattern):
-        own = (pattern.name,)
-    elif isinstance(pattern, QiecBinderPattern):
-        own = pattern.binders
-    elif isinstance(pattern, QiecRecordFieldPattern) and pattern.pattern is None:
-        own = (pattern.label,)
-    return own + tuple(
-        name
-        for field in type(pattern).__field_specs__
-        for name in _pattern_names(getattr(pattern, field))
-    )
-
-
-def _scopes(node: dx.Model) -> Mapping[str, tuple[str, ...]]:
-    """The variables a node binds, by the field they scope over.
-
-    Parameters
-    ----------
-    node : dx.Model
-        A syntax node.
-
-    Returns
-    -------
-    Mapping[str, tuple[str, ...]]
-        For each field of the node that is in the scope of a binder the
-        node introduces, the names it binds there.
-    """
-    if isinstance(node, QiecPureBinding | QiecBindComputation):
-        return {"then": (node.binder.name,)}
-    if isinstance(node, QiecPatternBinding | QiecPatternBind):
-        return {"then": _pattern_names(node.pattern)}
-    if isinstance(node, QiecCaseBranch):
-        names = _pattern_names(node.pattern)
-        return {"guard": names, "body": names}
-    if isinstance(node, LetExprLambda):
-        return {"body": (node.param,)}
-    if isinstance(node, LetExprTabulation | LetExprReduction):
-        return {"body": tuple(binder.name for binder in node.binders)}
-    if isinstance(node, QiecHandlerReturnClause):
-        return {"body": (node.binder.name,)}
-    if isinstance(node, QiecHandlerOperationClause):
-        return {"body": tuple(item.name for item in node.parameters)}
-    if isinstance(node, QiecComputationDecl):
-        return {"body": tuple(item.name for item in node.parameters)}
-    return {}
-
-
 def _alias(node: dx.Model) -> tuple[str, str] | None:
     """The variable a binding makes another name for, if it does.
 
@@ -484,7 +404,7 @@ def _flow(
                 argument = call[1][index]
                 if isinstance(argument, LetExprVar) and argument.name in carriers:
                     found.add(carriers[argument.name])
-    scopes = _scopes(node)
+    scopes = scoped_names(node)
     alias = _alias(node)
     for field in type(node).__field_specs__:
         introduced = scopes.get(field, ())
@@ -539,7 +459,7 @@ def _rewrite(
         return node
     if isinstance(node, QiecComputationDecl) and locals_ is None:
         locals_ = names.local_computations.get(node.name, {})
-    scopes = _scopes(node)
+    scopes = scoped_names(node)
     changes: dict[str, _Node] = {}
     for field in type(node).__field_specs__:
         value = getattr(node, field)
