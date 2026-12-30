@@ -3125,7 +3125,7 @@ programs = [
 
 [[member]]
 cause = "its checked form is another at the working release"
-reason = "It asks for the weights of a deduction's chart by one query of the kernel, or calls a computation that does. The two releases gave the same weights, to within 4e-16, for 8 lists of axioms of the prover of montague_nli, with the learned weight of every rule set and with gradients, for 9 runs of the cyclic deduction, and for 74 sentences of the other deductions that have a lexicon; the programs of the PCFG files are compared here."
+reason = "It asks for the weights of a deduction's chart by one query of the kernel, or calls a computation that does. The two releases gave the same weights, to within 4e-16, for 8 lists of axioms of the prover of montague_nli, with the learned weight of every rule set and with gradients, for 9 runs of the cyclic deduction, and for 70 sentences of the other deductions that have a lexicon; the programs of the PCFG files are compared here."
 programs = [
     "docs/examples/qiec/checked-cyclic-deduction.qvr Branching.run",
     "docs/examples/source/montague_nli/montague_nli.qvr Prover.run",
@@ -3150,7 +3150,7 @@ programs = [
 
 [[member]]
 cause = "its checked form is gone at the working release"
-reason = "The weights of a deduction's chart are found by one query of the kernel, so the computations that made its rounds, compared and ordered its items and chose its goal are gone. The two releases gave the same weights, to within 4e-16, for 8 lists of axioms of the prover of montague_nli, with the learned weight of every rule set and with gradients, for 9 runs of the cyclic deduction, and for 74 sentences of the other deductions that have a lexicon; the programs of the PCFG files are compared here."
+reason = "The weights of a deduction's chart are found by one query of the kernel, so the computations that made its rounds, compared and ordered its items and chose its goal are gone. The two releases gave the same weights, to within 4e-16, for 8 lists of axioms of the prover of montague_nli, with the learned weight of every rule set and with gradients, for 9 runs of the cyclic deduction, and for 70 sentences of the other deductions that have a lexicon; the programs of the PCFG files are compared here."
 programs = [
     "docs/examples/qiec/checked-cyclic-deduction.qvr Branching.$chart_add",
     "docs/examples/qiec/checked-cyclic-deduction.qvr Branching.$chart_equal",
@@ -3872,7 +3872,7 @@ programs = [
 
 [[member]]
 cause = "its checked form is new at the working release"
-reason = "The one query that finds the weights of a deduction's chart asks this computation for the weight of a rule or of a lexical entry, where that weight is computed. The two releases gave the same weights, to within 4e-16, for 8 lists of axioms of the prover of montague_nli, with the learned weight of every rule set and with gradients, for 9 runs of the cyclic deduction, and for 74 sentences of the other deductions that have a lexicon; the programs of the PCFG files are compared here."
+reason = "The one query that finds the weights of a deduction's chart asks this computation for the weight of a rule or of a lexical entry, where that weight is computed. The two releases gave the same weights, to within 4e-16, for 8 lists of axioms of the prover of montague_nli, with the learned weight of every rule set and with gradients, for 9 runs of the cyclic deduction, and for 70 sentences of the other deductions that have a lexicon; the programs of the PCFG files are compared here."
 programs = [
     "docs/examples/qiec/checked-cyclic-deduction.qvr Branching.$chart_entry0",
     "docs/examples/qiec/checked-cyclic-deduction.qvr Branching.$chart_weight0",
