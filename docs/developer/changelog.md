@@ -4,7 +4,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
-## [0.99.0] - 2026-12-26
+## [0.99.0] - 2026-12-30
 
 This release has four themes. First, the codomain of a program names the value the program returns, so a finite codomain holds elements of its set. Second, a parameter of a draw is matched to the draw's axes by the objects they range over, which corrects several values that 0.98.0 returned without an error. Third, the chart of a deduction is settled by one indexed query in every semiring, and a certificate search takes a search order. Fourth, QVR computations can call structural judgments. Migrate sources with `qvr migrate` before loading them with 0.99.0.
 
